@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
 import subprocess
 import sys
 import time
+import urllib.error
 import urllib.request
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -48,8 +50,13 @@ class Play:
     def ask(self, move: str, limit: float = LONG, **more) -> dict:
         port = load(self.root / "player.json")["port"]
         request = urllib.request.Request(f"http://127.0.0.1:{port}", data=json.dumps({"move": move, **more}).encode())
-        with urllib.request.urlopen(request, timeout=limit) as response:
-            return json.loads(response.read())
+        try:
+            with urllib.request.urlopen(request, timeout=limit) as response:
+                return json.loads(response.read())
+        except urllib.error.URLError as error:
+            if isinstance(error.reason, ConnectionRefusedError):
+                raise SystemExit("This window is closed: it closes itself after two hours without a move. Its record stays in the folder; start a new play to go on.") from None
+            raise
 
     def op(self, **op) -> dict:
         return self.ask("op", op=op)
@@ -206,7 +213,7 @@ def options() -> argparse.Namespace:
         added.add_argument("play", type=Path, help="the play's own folder")
         return added
 
-    s = move("start", "Open a fresh copy of a course in a hidden window")
+    s = move("start", "Open a fresh copy of a course in a hidden window, which closes itself after two hours without a move")
     s.add_argument("--courses", type=Path, required=True)
     s.add_argument("--course", required=True)
     s.add_argument("--at", default="2027-02-01T15:00", help="the day and time the learner sits down")
@@ -239,7 +246,8 @@ def main():
         return
     play = Play(args.play)
     if args.move == "stop":
-        play.ask("stop")
+        with contextlib.suppress(SystemExit):
+            play.ask("stop")
         play.world.sign_out()
         used = ", ".join(f"{model} ({calls} calls)" for model, calls in play.ran_on().items()) or "no model"
         print(f"Closed. The tutor ran on {used}. The record is in {play.world.folder}/.magnesium")

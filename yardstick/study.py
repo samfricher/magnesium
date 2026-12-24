@@ -2,11 +2,13 @@
 from __future__ import annotations
 
 import argparse
+import multiprocessing
 import os
 import shutil
 import statistics
 import sys
 import tempfile
+import threading
 import time
 from collections import Counter
 from concurrent.futures import ProcessPoolExecutor
@@ -43,6 +45,14 @@ def chosen(args, found: dict) -> list[tuple[str, str, int]]:
 def length(scenario) -> float:
     minutes = sum(m for _, _, m in scenario.diary) or scenario.days * scenario.shows_up * sum(m for _, m in scenario.sittings)
     return minutes / scenario.pace
+
+
+def end_with_the_study():
+    def wait():
+        multiprocessing.parent_process().join()
+        os._exit(1)
+
+    threading.Thread(target=wait, daemon=True).start()
 
 
 def one(job: tuple) -> dict:
@@ -122,7 +132,7 @@ def main() -> int:
     began, jobs, work = time.monotonic(), chosen(args, found), Path(tempfile.mkdtemp(prefix="magnesium-study-"))
     try:
         params = load_params(args.courses / "learner.json")
-        with ProcessPoolExecutor(args.parallel) as pool:
+        with ProcessPoolExecutor(args.parallel, initializer=end_with_the_study) as pool:
             runs = list(pool.map(one, [(args.courses, args.binary.resolve(), work, params, job) for job in jobs]))
     finally:
         shutil.rmtree(work, ignore_errors=True)

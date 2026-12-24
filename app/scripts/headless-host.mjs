@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { webkit } from "playwright-core";
 
+const ONCE_LEFT = 'read _; sleep 5; kill -9 -- "-$0"';
 const VIEW = { width: 1040, height: 720 };
 const hosts = new Set();
 let browser = null;
@@ -71,10 +72,11 @@ export async function play(page, answers) {
 }
 
 export async function openPage(host, { env, log, port = 0, storageState, before }) {
-  const child = spawn(host, ["--dist", process.env.MAGNESIUM_HEADLESS_DIST, "--port", String(port)], { env, stdio: ["ignore", "pipe", "pipe"] });
+  const child = spawn(host, ["--dist", process.env.MAGNESIUM_HEADLESS_DIST, "--port", String(port)], { env, detached: true, stdio: ["ignore", "pipe", "pipe"] });
+  const guard = spawn("/bin/sh", ["-c", ONCE_LEFT, String(child.pid)], { detached: true, stdio: ["pipe", "ignore", "ignore"] });
   hosts.add(child);
   child.stderr.pipe(log, { end: false });
-  const exited = new Promise((done) => child.on("exit", (code) => (hosts.delete(child), done(code))));
+  const exited = new Promise((done) => child.on("exit", (code) => (hosts.delete(child), guard.stdin.end(), done(code))));
   const url = await new Promise((done, fail) => {
     let seen = "";
     child.stdout.on("data", (chunk) => {

@@ -15,6 +15,9 @@ const log = createWriteStream(join(root, "window.log"), { flags: "a" });
 const ahead = () => Number(readFileSync(given.ahead, "utf8"));
 const env = { ...clean(process.env), ...given.env };
 
+const PATIENCE = 120;
+let moving = 0;
+let quiet = 0;
 let open = null;
 let page = null;
 let kept = {};
@@ -63,6 +66,7 @@ async function launch() {
   page = open.page;
   page.on("pageerror", ({ message }) => errors.push(message));
   await page.exposeFunction("told", (data) => {
+    quiet = 0;
     const { event, payload } = JSON.parse(data);
     if (event === "agent") HEARD[payload.type]?.(payload);
   });
@@ -131,16 +135,24 @@ const server = createServer(async (request, response) => {
   let text = "";
   for await (const chunk of request) text += chunk;
   const asked = JSON.parse(text);
+  moving += 1;
   const answer = await Promise.resolve()
     .then(() => MOVES[asked.move](asked))
     .then(
       (said) => ({ ok: true, ...said }),
       (error) => ({ ok: false, error: String(error) }),
     );
+  moving -= 1;
+  quiet = 0;
   response.end(JSON.stringify(answer));
 });
 
 for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => close().finally(() => process.exit(130)));
+
+setInterval(() => {
+  quiet = moving ? 0 : quiet + 1;
+  if (quiet === PATIENCE) close().finally(() => process.exit(0));
+}, 60_000);
 
 const first = await launch().catch((error) => ({ ok: false, error: String(error) }));
 server.listen(0, "127.0.0.1", () => {
