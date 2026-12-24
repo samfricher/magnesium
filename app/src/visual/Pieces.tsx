@@ -2,7 +2,7 @@ import { memo, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, t
 
 import { renderInline } from "../render";
 import { cleanMarkup } from "./markup";
-import type { Branch, CodePiece, GraphEdge, GraphPiece, GroupPiece, Piece, PlotPiece, StackPiece, TablePiece, TapePiece, TreePiece, WordsPiece } from "./read";
+import type { CodePiece, GraphEdge, GraphPiece, GroupPiece, Piece, PlotPiece, StackPiece, TablePiece, TapePiece, TreePiece, WordsPiece } from "./read";
 import { apart, areaPath, barGap, cellsShown, drawEdge, drawLoop, letters, linePath, placeNodes, placeTags, placeTree, scaled, tickWords, ticksOf, toned, toneOf, TREE_LETTER, type Place, type Scale, type Series } from "./shape";
 
 type Shown<P> = { piece: P; tall: boolean };
@@ -11,9 +11,9 @@ export const names = (...given: unknown[]): string => given.filter(Boolean).join
 const within = (value: number, [low, high]: [number, number]): boolean => value >= low && value <= high;
 const clamp = (value: number, low: number, high: number): number => Math.min(high, Math.max(low, value));
 
-export const Words = memo(function Words({ text, className, style }: { text: string; className?: string; style?: CSSProperties }) {
+export const Words = memo(function Words({ text, className, tone, style }: { text: string; className?: string; tone?: string; style?: CSSProperties }) {
   const html = useMemo(() => renderInline(text), [text]);
-  return <span className={names("vis-words", className)} style={style} dangerouslySetInnerHTML={{ __html: html }} />;
+  return <span className={names("vis-words", className)} data-tone={toneOf(tone) || undefined} style={style} dangerouslySetInnerHTML={{ __html: html }} />;
 });
 
 const Caption = ({ text }: { text?: string }) => (text ? <Words className="vis-caption" text={text} /> : null);
@@ -325,8 +325,6 @@ function Graph({ piece, tall }: Shown<GraphPiece>) {
   );
 }
 
-const toneStyle = ({ tone }: Branch) => (["", "quiet"].includes(toneOf(tone)) ? {} : { "--tone": `var(--vis-${toneOf(tone)})` });
-
 function Tree({ piece }: Shown<TreePiece>) {
   const box = useRef<HTMLDivElement>(null);
   const width = useWidth(box);
@@ -342,7 +340,7 @@ function Tree({ piece }: Shown<TreePiece>) {
           {leaves.map(({ branch, x, y, parent }, n) => parent && <line key={n} className={names("vis-limb", branch.on && "on")} x1={shift + parent.x} y1={parent.y * row + 29 + (parent.branch.note ? 13 : 0)} x2={shift + x} y2={y * row + 4} />)}
         </svg>
         {leaves.map(({ branch, x, y }, n) => (
-          <Words key={n} className={names("vis-leaf", branch.on && "on")} text={branch.label} style={{ left: shift + x, top: y * row + 17, ...toneStyle(branch) }} />
+          <Words key={n} className={names("vis-leaf", branch.on && "on")} tone={branch.tone} text={branch.label} style={{ left: shift + x, top: y * row + 17 }} />
         ))}
         {leaves.map(({ branch, x, y }, n) => branch.note && <Words key={n} className="vis-node-note" text={branch.note} style={{ left: shift + x, top: y * row + 28 }} />)}
       </div>

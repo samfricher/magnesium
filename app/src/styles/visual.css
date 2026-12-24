@@ -121,7 +121,7 @@
 .vis-limb { stroke: var(--line); stroke-width: 1.2; }
 .vis-limb.on { stroke: var(--ink); stroke-width: 1.8; }
 .vis-leaf { transform: translate(-50%, -50%); padding: 1px 6px; border-radius: 4px; font: 400 0.882rem/1.4 var(--read); color: var(--text); border: 1px solid transparent; }
-.vis-leaf[style*="--tone"] { border-color: var(--tone); }
+.vis-leaf[data-tone]:not([data-tone="quiet"]) { border-color: var(--tone); }
 .vis-leaf.on { background: color-mix(in srgb, var(--ink) 15%, transparent); color: var(--ink); }
 
 .vis-strip { position: relative; }
@@ -140,7 +140,6 @@
 
 .vis .vis-code pre { margin: 0; padding: 0; max-height: 40rem; overflow: auto; background: none; border-radius: 0; font: 400 0.824rem/1.6 var(--mono); }
 .vis-line { display: block; padding: 0 0.5rem; border-radius: 3px; white-space: pre; width: max-content; min-width: 100%; }
-.vis-line:empty::after { content: " "; }
 .vis-line > i { display: inline-block; width: 1.9ch; margin-right: 1.1ch; text-align: right; font-style: normal; color: var(--quiet); }
 .vis .vis-line > code { padding: 0; background: none; font: inherit; }
 .vis-line mark { padding: 1px 2px; margin: 0 -2px; border-radius: 3px; background: color-mix(in srgb, var(--ink) 20%, transparent); color: inherit; }

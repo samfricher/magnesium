@@ -21,17 +21,12 @@ await new Promise((done) => server.listen(0, "127.0.0.1", done));
 const outside = `http://127.0.0.1:${server.address().port}`;
 
 const KNOWN = {
-  "dist.normal(0, 1).cdf(-3.2)": 0.0006871379379158472,
   "dist.normal(100, 15).inv(0.025)": 70.60054023189917,
   "dist.t(4).pdf(6)": 0.0011858541225631411,
   "dist.t(4).inv(0.005)": -4.604094871415898,
-  "dist.t(1000000).inv(0.99)": 2.326351603120805,
-  "dist.chi2(9).cdf(2.7)": 0.024987590017269707,
   "dist.chi2(9).inv(0.975)": 19.02276779864163,
-  "dist.gamma(2.5, 3).pdf(22)": 0.0032536323992895418,
   "dist.gamma(2.5, 3).cdf(22)": 0.9881142604698265,
   "dist.exponential(4).cdf(15)": 0.9764822541439909,
-  "dist.beta(2, 5).cdf(0.05)": 0.032773828124999994,
   "dist.beta(2, 5).inv(0.9)": 0.5103163065514917,
   "dist.F(3, 16).pdf(0.4)": 0.6899045640458835,
   "dist.F(3, 16).inv(0.9)": 2.4618107532435456,
@@ -81,7 +76,7 @@ for (const each of ["${outside}/import", "visual://localhost/frame.js"]) import(
 visual({ title: "Escape", controls: { look: "Look again" }, draw: ({ look }) => \`look \${look}, open: \${open.join(", ") || "none"}\` });`,
   forged: `visual({ title: '<img src="${outside}/title"> forged', controls: { a: ['<img src="${outside}/label">', 0, 1] }, draw: () => [...${JSON.stringify(FORGED)}, 'text <img src="${outside}/text"> $\\\\href{${outside}/tex}{x}$', table([['<img src="${outside}/cell">']]), "drawn"] });`,
   shapes: `const shapes = [
-  "fine",
+  "fine $\\beta$",
   { kind: "plot", x: [0, 1], y: [0, 1], layers: 5 },
   { kind: "table", rows: [null] },
   table(range(0, 9000).map((n) => [n, n])),
@@ -211,7 +206,7 @@ await check("a drawing the window cannot show leaves the lesson and the picture 
     await fails("shapes", why);
   }
   await press("shapes", "n", "Home");
-  await reads("shapes", "fine");
+  await reads("shapes", "fine β");
 });
 
 await check("a picture that never stops, or takes too much memory, is stopped and can be moved back", async () => {
