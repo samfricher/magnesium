@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 
-import { asShown, splitAttached, splitQuote } from "../lesson";
+import { splitAttached, splitQuote } from "../lesson";
 import { NOTICED_SHOWN, noticedAfter, noticedKey, noticedLabel } from "../noticed";
 import { renderPlain } from "../render";
 import { Line, Rich } from "../surface/Rich";
@@ -35,7 +35,7 @@ function Message({ event, day, acts }: { event: string; day: string; acts: Notic
         <Rich text={message.text} final onSource={(source) => acts.onRead(source.path, source.page)} onNote={acts.onNote} place={`noticed\u0000${event}`} />
       </div>
     );
-  const quoted = splitQuote(asShown({ learner: message.text }).text);
+  const quoted = splitQuote(message.text);
   const attached = splitAttached(quoted.text);
   return (
     <div className="map-message" data-role="noticed-message">

@@ -79,13 +79,13 @@ assert.equal(unanswered({ ok: true, interrupted: false }, false), false);
 
 {
   const said = (state) => [...state.earlier.map((turn) => turn.learner), ...(state.live ? [state.live.learner] : [])];
-  let state = reduce(emptySession, { type: "sent", shown: "start", now: 1 });
+  let state = reduce(emptySession, { type: "sent", turn: { learner: "start", ms: 1 } });
   state = reduce(state, { type: "event", event: { type: "text_done", text: "Hello." } });
-  state = reduce(state, { type: "sent", shown: "x = 2", now: 2 });
+  state = reduce(state, { type: "sent", turn: { learner: "x = 2", ms: 2 } });
   assert.deepEqual(said(reduce(state, { type: "unsent", ms: 2 })), ["start"], "a message that comes back leaves the page");
-  const next = reduce(reduce(state, { type: "event", event: { type: "turn_ended", ok: false, interrupted: false, error: null } }), { type: "sent", shown: "why?", now: 3 });
+  const next = reduce(reduce(state, { type: "event", event: { type: "turn_ended", ok: false, interrupted: false, error: null } }), { type: "sent", turn: { learner: "why?", ms: 3 } });
   assert.deepEqual(said(reduce(next, { type: "unsent", ms: 2 })), ["start", "why?"], "also when another message has gone since, which stays");
-  const picked = reduce(state, { type: "picked", shown: "the second", now: 4 });
+  const picked = reduce(state, { type: "picked", learner: "the second", ms: 4 });
   assert.deepEqual(said(reduce(picked, { type: "unsent", ms: 2 })), ["start"], "with what was picked in its reply");
   assert.equal(reduce(state, { type: "unsent", ms: 9 }), state);
 }

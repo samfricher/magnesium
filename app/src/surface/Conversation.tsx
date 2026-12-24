@@ -1,6 +1,6 @@
 import { memo, useEffect, useRef, useState } from "react";
 
-import { asShown, opening, splitAttached, splitQuote, type Card, type LessonTurn, type Live, type Notice } from "../lesson";
+import { opening, splitAttached, splitQuote, type Card, type LessonTurn, type Live, type Notice } from "../lesson";
 import { largeTex } from "../maths";
 import { renderPlain } from "../render";
 import type { SourceRef } from "../sources";
@@ -195,11 +195,10 @@ function Learner({ turn, showQuestion, onMark, onStrike }: { turn: LessonTurn; s
   const text = turn.learner;
   if (text.trim() === "") return null;
   if (turn.said === "opening" || opening(text)) return null;
-  const shown = asShown(turn);
-  const quoted = splitQuote(shown.text);
+  const quoted = splitQuote(text);
   const attached = splitAttached(quoted.text);
   const words = attached.text;
-  const tag = shown.signals.confidence;
+  const tag = turn.signals?.confidence;
   const marks = turn.marks ?? [];
   const notAnswer = onStrike && marks.some((mark) => mark.record) ? <NotAnswer marks={marks} onStrike={onStrike} says={!tag} /> : null;
   const said = tag && allStruck(marks.filter((mark) => mark.record)) ? `${tag}, ${NOT_COUNTED.toLowerCase()}` : tag;
@@ -281,7 +280,7 @@ export const Turn = memo(function Turn({ turn, first, last, open, linksOpen, ope
 });
 
 export function Working({ live }: { live: Live }) {
-  if (live.status === "idle" || (live.status === "writing" && (live.streaming !== "" || live.done.length > 0))) return null;
+  if (live.status === "idle" || (live.status === "writing" && (live.streaming !== "" || live.tutor !== ""))) return null;
   const words = live.status === "working" && live.doing ? live.doing : null;
   return (
     <p className={`working ${live.status}`} role="status" aria-label={words ?? "The tutor is writing"}>
@@ -382,7 +381,7 @@ export function Cards(props: { cards: Card[]; onDecide: (id: string, decision: D
   return (
     <>
       {props.cards.map((card) =>
-        card.kind === "permission" ? (
+        card.type === "permission" ? (
           <PermissionCard key={card.id} card={card} onDecide={props.onDecide} />
         ) : (
           <QuestionCard key={card.id} card={card} onAnswer={props.onAnswer} />
@@ -392,7 +391,7 @@ export function Cards(props: { cards: Card[]; onDecide: (id: string, decision: D
   );
 }
 
-function PermissionCard({ card, onDecide }: { card: Extract<Card, { kind: "permission" }>; onDecide: (id: string, decision: Decision) => void }) {
+function PermissionCard({ card, onDecide }: { card: Extract<Card, { type: "permission" }>; onDecide: (id: string, decision: Decision) => void }) {
   const first = useFirstChoice();
   const always = card.always ?? "Always allow";
   return (
@@ -408,7 +407,7 @@ function PermissionCard({ card, onDecide }: { card: Extract<Card, { kind: "permi
           Refuse
         </button>
       </p>
-      {card.canAlways && (
+      {card.can_always && (
         <p className="card-always">
           <button className="act" data-drive="allow-always" onClick={() => onDecide(card.id, "allow_always")}>
             or {always.charAt(0).toLowerCase() + always.slice(1)}
@@ -419,7 +418,7 @@ function PermissionCard({ card, onDecide }: { card: Extract<Card, { kind: "permi
   );
 }
 
-function QuestionCard({ card, onAnswer }: { card: Extract<Card, { kind: "question" }>; onAnswer: (id: string, answers: Answer[]) => void }) {
+function QuestionCard({ card, onAnswer }: { card: Extract<Card, { type: "question" }>; onAnswer: (id: string, answers: Answer[]) => void }) {
   const first = useFirstChoice();
   return (
     <div className="card" role="group" aria-label="The tutor asks">

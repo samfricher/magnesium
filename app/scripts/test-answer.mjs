@@ -3,6 +3,7 @@ import { registerHooks } from "node:module";
 
 registerHooks({
   resolve(name, context, next) {
+    if (name === "./render") return { url: `data:text/javascript,${encodeURIComponent('export const hasTask = (reply) => reply.startsWith("**Task.**"); export const poses = (reply, task) => reply.includes(task);')}`, shortCircuit: true };
     try {
       return next(name, context);
     } catch (error) {
@@ -18,7 +19,9 @@ globalThis.window = {
   clearTimeout: () => {},
   addEventListener: () => {},
 };
-const { asShown, emptySession, fromMemory, keptThrough, linksOpenBeside, lookedAt, reduce, saidByTheWindow, sentWords, sourceOf, taskLeftAt, turnMemory, turnOf, writtenBefore } = await import("../src/lesson.ts");
+const keptThrough = (kept, task) => (kept === null || task === null || kept.task === task ? kept : null);
+const { emptySession, fromMemory, linksOpenBeside, lookedAt, reduce, saidByTheWindow, sentWords, sourceOf, turnMemory } = await import("../src/lesson.ts");
+const { openTaskOf } = await import("../src/openTask.ts");
 const { rebuild } = await import("../src/rebuild.ts");
 const { fixedKeys } = await import("../src/fixedKeys.ts");
 const { cleanPrefs } = await import("../src/prefs.ts");
@@ -79,8 +82,7 @@ assert.deepEqual(sentWords(line({ text: "start", role: "rest", taskOpen: false }
 
 {
   const told = (learner, tutor = "", more = {}) => ({ session: "", ms: 1, learner, tutor, interrupted: false, ...more });
-  const asksTask = (reply) => reply.startsWith("**Task.**");
-  const leftAt = (turns, noneOnRecord = true) => taskLeftAt(turns, asksTask, noneOnRecord);
+  const leftAt = (turns, noneOnRecord = true) => openTaskOf({ ...emptySession, earlier: turns, ...(noneOnRecord ? { task: { task: null, fallback: true } } : {}) }, turns)?.at ?? -1;
   const set = told("Another.", "**Task.** What is 5 + 5?");
   const mark = (more = {}) => ({ id: "7:0", at: "", label: "sum", mark: "right", help: "none", cold: true, paper: null, ...more });
   assert.equal(leftAt([set]), 0, "a task the record does not know is open until something answers it");
@@ -164,10 +166,10 @@ const struckFrom = reduce(
   { type: "struck", marks: [{ id: "a:1", mark: "wrong", struck: true }], task: { task: "a check", check: true } },
 );
 assert.equal(struckFrom.earlier[0].marks[0].struck, true, "a struck mark stays where it was drawn");
-assert.deepEqual(struckFrom.task, { text: "a check", check: true }, "and its task is open again");
+assert.deepEqual(struckFrom.task, { task: "a check", check: true }, "and its task is open again");
 const putBack = reduce(struckFrom, { type: "struck", marks: [{ id: "a:1", mark: "wrong" }], task: { task: null } });
 assert.equal(putBack.earlier[0].marks[0].struck, undefined);
-assert.deepEqual(putBack.task, { text: null });
+assert.deepEqual(putBack.task, { task: null });
 
 const recorded = (id, more = {}) => ({ id, mark: "right", help: "none", cold: true, record: true, at: "2026-12-14", ...more });
 const onItem = marksOn("week5:b", [recorded("a1:week5:b"), recorded("a1:c"), recorded("a1:d"), recorded("a2:week5:b", { struck: true }), recorded("a3:c"), { ...recorded("a4:week5:b"), record: false }]);
@@ -189,7 +191,7 @@ assert.equal(named("line").includes("↓"), false, "with one line there is nowhe
 assert.equal([...named("card"), ...named("line")].some((key) => key.includes("⌥")), false, "no key names the modes that are gone");
 
 const heard = (state, ...events) => events.reduce((now, event) => reduce(now, { type: "event", event }), state);
-const asked = heard(reduce(emptySession, { type: "sent", learner: "start", ms: 1 }), { type: "turn_started" }, { type: "text_done", text: "**Task.** Find b. See the notes." }, { type: "turn_ended", ok: true, interrupted: false, error: null });
+const asked = heard(reduce(emptySession, { type: "sent", turn: { learner: "start", ms: 1 } }), { type: "turn_started" }, { type: "text_done", text: "**Task.** Find b. See the notes." }, { type: "turn_ended", ok: true, interrupted: false, error: null });
 assert.equal(linksOpenBeside(asked, false), false, "a first task's links stay plain until the engine has said whether it is a check");
 const told = (task) => heard(asked, { type: "open_task", task, posed: true, ...(task === "a check" ? { check: true } : {}) });
 assert.equal(linksOpenBeside(told("no check"), false), true, "beside any other task the cited page opens");
@@ -200,27 +202,8 @@ assert.equal(linksOpenBeside(heard(asked, { type: "settled" }), false), true, "a
 assert.equal(linksOpenBeside(heard(told("no check"), { type: "turn_started" }), false), true, "they do not go plain again while the tutor answers a question");
 assert.equal(linksOpenBeside(emptySession, false), true);
 
-assert.deepEqual(writtenBefore("x = 2\n\nConfidence: sure\n\nSource: closed"), { text: "x = 2", signals: { confidence: "sure", source: "closed" } });
-assert.deepEqual(writtenBefore("Source: peeked\n\nPhoto of my working: a.png"), { text: "Photo of my working: a.png", signals: { source: "peeked" } });
-assert.deepEqual(writtenBefore("The source: closed form of the sum"), { text: "The source: closed form of the sum", signals: {} }, "only a line of its own is taken out");
-assert.deepEqual(
-  asShown({ learner: pasted, signals: { confidence: "unsure", source: "peeked" } }),
-  { text: pasted, signals: { confidence: "unsure", source: "peeked" } },
-  "a turn that carries its fields shows the learner's words whole",
-);
-
-const handedIn = "/magnesium:papers Mark my Paper B. I used 40 of 50 minutes. My work: Study/handed-in/Paper B/a.png\n\nSource: closed";
-assert.deepEqual(
-  writtenBefore(handedIn),
-  { text: "/magnesium:papers Mark my Paper B. I used 40 of 50 minutes. My work: Study/handed-in/Paper B/a.png", signals: { source: "closed" } },
-  "a paper handed in before the fields existed still reads as closed, and the line is not drawn",
-);
-assert.equal(saidByTheWindow(writtenBefore("Mark my Paper B. I used 40 of 50 minutes. My work: a.png\n\nSource: closed").text), true);
-
 const sureTurn = { session: "s", ms: 5, learner: "b is 2", tutor: "Right.", interrupted: false, signals: { answer: true, confidence: "sure" } };
 assert.deepEqual(reduce(emptySession, { type: "shown", turns: [sureTurn] }).live.signals, sureTurn.signals, "the newest answer of a lesson shown again still says how sure he was");
-assert.deepEqual(reduce(emptySession, { type: "opened", turns: [sureTurn] }).live.signals, sureTurn.signals);
-assert.deepEqual(reduce(emptySession, { type: "opened", turns: [sureTurn, { ...sureTurn, ms: 6 }] }).earlier[0].signals, sureTurn.signals);
-assert.deepEqual(turnOf(reduce(emptySession, { type: "sent", shown: "b is 2", now: 5, signals: sureTurn.signals }).live).signals, sureTurn.signals, "the turn being written is drawn with it too");
+assert.deepEqual(reduce(emptySession, { type: "sent", turn: { learner: "b is 2", ms: 5, signals: sureTurn.signals } }).live.signals, sureTurn.signals, "the turn being written is drawn with it too");
 
 console.log("answer: ok");

@@ -66,7 +66,7 @@ const olderPage = pageOf(all, first.turns[0].ms, OLDER_PAGE);
 const older = rebuild(olderPage.turns, null, "s", { open: olderPage.open_task ?? null, beforeMs: olderPage.before_ms ?? null });
 const grown = reduce(shown, { type: "older", turns: older });
 assert.deepEqual(
-  [...grown.earlier.map((turn) => turn.ms), grown.live.since],
+  [...grown.earlier.map((turn) => turn.ms), grown.live.ms],
   [...olderPage.turns, ...first.turns].map((turn) => turn.ms),
   "an earlier page goes above what is drawn, and the turn being answered stays the live one",
 );
@@ -75,7 +75,7 @@ const sending = { ...grown, live: { ...grown.live, status: "streaming" } };
 const marked = reduce(sending, { type: "marks", turns: rebuild([...olderPage.turns, ...first.turns], marks, "s", { open: olderPage.open_task ?? null, beforeMs: olderPage.before_ms ?? null }) });
 assert.deepEqual(
   marked.earlier.filter((turn) => turn.marks).map((turn) => turn.ms),
-  whole.filter((turn) => turn.marks && turn.ms < grown.live.since && turn.ms >= olderPage.turns[0].ms).map((turn) => turn.ms),
+  whole.filter((turn) => turn.marks && turn.ms < grown.live.ms && turn.ms >= olderPage.turns[0].ms).map((turn) => turn.ms),
   "marks that arrive after an earlier page find their turns by time, even while a reply is being written",
 );
 assert.equal(marked.live, sending.live, "a reply being written is left alone");

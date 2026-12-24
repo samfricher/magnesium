@@ -3,7 +3,7 @@ import { forwardRef, startTransition, useCallback, useEffect, useImperativeHandl
 import { DRAWN_AT_MOST, FIRST_PAGE, OLDER_PAGE, takeTurns } from "../ahead";
 import { holdsWords, keptAmong, markedSince, marksSoFar, NO_DRAFT, sameDraft, together, type Draft, type Sent } from "../draft";
 import { NONE_WAITING, nextToGo, reached, waits, type Box } from "../sendQueue";
-import { busy as isBusyNow, CHECKS_WORDS, disputeWords, emptySession, fromMemory, keptThrough, linksOpenBeside, lookedAt, openingWords, opening, pickedWords, reduce, sourceOf, STUCK, turnMemory, turnOf, tutorText, unanswered, withMark, type LessonTurn, type Said, type SessionState } from "../lesson";
+import { busy as isBusyNow, CHECKS_WORDS, disputeWords, emptySession, fromMemory, joinDiffs, linksOpenBeside, lookedAt, openingWords, opening, pickedWords, reduce, sourceOf, STUCK, turnMemory, unanswered, withMark, type LessonTurn, type Said, type SessionState } from "../lesson";
 import { actionOf, flushPlaces, keepChange, keyName, keepPlace, movePlace, placeKey as keyOf, placeOf, type KeyAction, type Memory, type Prefs } from "../prefs";
 import { answerLabel } from "../formats";
 import { coverage, hasTask, liftMath, poses, renderMarkdown } from "../render";
@@ -162,11 +162,9 @@ function Choices({ choices, focus }: { choices: Rest["choices"]; focus: boolean 
   );
 }
 
-function liveTurn(session: SessionState): LessonTurn | null {
-  return session.live ? turnOf(session.live) : null;
-}
-
 const NO_MATHS: string[] = [];
+
+const turnsOf = ({ earlier, live }: SessionState): LessonTurn[] => (live ? [...earlier, live] : earlier);
 
 const inShort = (task: string) => parkedAsk(task) ?? firstWords(askInShort(task));
 const copyOf = (task: string) => (askOf(task) !== task.trim() || /^(?:\*\*|#)/.test(task.trim()) ? inShort(task) : parkedAsk(task));
@@ -362,7 +360,7 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
         const held: Loaded = { id, turns: page.turns, start: startOf(page), marks: null, asking: false };
         loaded.current = held;
         setUnloaded(page.from);
-        dispatch({ type: "shown", turns: rebuild(page.turns, null, id, held.start), ...(page.last_noted ? { task: { text: page.last_noted.task, check: page.last_noted.check } } : {}) });
+        dispatch({ type: "shown", turns: rebuild(page.turns, null, id, held.start), task: page.last_noted });
         setSittingStart(0);
         restoring.current = kept.seenMs > 0 ? kept.fromFoot : 0;
         setPhase("lesson");
@@ -411,7 +409,7 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
     return [...(loaded.current.marks ?? []), ...earlier.flatMap((turn) => turn.marks ?? []), ...(live?.marks ?? [])];
   };
   const sendsFrom = (role: Sent["role"], learner: string, draft: Draft): Sent => {
-    const ms = Math.max(Date.now(), (now.current.session.live?.since ?? 0) + 1);
+    const ms = Math.max(Date.now(), (now.current.session.live?.ms ?? 0) + 1);
     return { role, learner, ms, draft, marks: marksSoFar(marksKnown(), ms) };
   };
   const settleSent = (sent: Sent) => {
@@ -453,7 +451,7 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
 
   const onEvent = (event: AgentEvent) => {
     const before = now.current.session.live;
-    if (event.type === "step_begun" && before) placeHead(before.since);
+    if (event.type === "step_begun" && before) placeHead(before.ms);
     if ((event.type === "text_delta" || event.type === "text_done") && event.text.trim() !== "") heard.current = true;
     const unheard = event.type === "exited" || (event.type === "turn_ended" && unanswered(event, heard.current));
     const sent = onItsWay.current;
@@ -495,12 +493,8 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
         dispatch({ type: "planned", change: diff });
         const live = now.current.session.live;
         const sessionId = now.current.props.tab.session;
-        if (live && sessionId) keepChange(sessionId, live.learner, tutorText(live), { ...(live.change ?? {}), ...diff, changes: [...(live.change?.changes ?? []), ...diff.changes] });
-        setChanged((old) => ({
-          changes: [...(old?.changes ?? []), ...diff.changes],
-          moved: { ...(old?.moved ?? {}), ...diff.moved },
-          examFrom: old?.examFrom ?? diff.examFrom,
-        }));
+        if (live && sessionId) keepChange(sessionId, live.learner, live.tutor, joinDiffs(live.change, diff));
+        setChanged((old) => joinDiffs(old, diff));
       });
     }
   };
@@ -524,16 +518,16 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
     keepPlace(now.current.place, { inLesson: true });
     props.claim(props.tab.key);
     try {
-      const opened = await api.openSession(resume, { folder, session: resume ? props.tab.session : null, title });
+      await api.openSession(resume, { folder, session: resume ? props.tab.session : null, title });
       if (!resume) {
         loaded.current = freshLoaded();
         setUnloaded(0);
         setRecordPage(null);
-        dispatch({ type: "opened", turns: opened.turns });
+        dispatch({ type: "opened" });
       } else dispatch({ type: "reopened" });
       setSittingStart(0);
       heard.current = false;
-      dispatch({ type: "sent", shown, now: sent?.ms ?? Date.now(), ...(said ? { said } : {}) });
+      dispatch({ type: "sent", turn: { ms: sent?.ms ?? Date.now(), learner: shown, said } });
       await send(api);
       return true;
     } catch (problem) {
@@ -594,7 +588,7 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
       }
       spot.follow();
       heard.current = false;
-      dispatch({ type: "sent", shown: text, now: sent?.ms ?? Date.now(), ...(said ? { said } : {}), ...(question ? { question } : {}), ...(signals ? { signals } : {}) });
+      dispatch({ type: "sent", turn: { ms: sent?.ms ?? Date.now(), learner: text, said, question, signals } });
       shown = true;
       act();
       going.current = picture;
@@ -682,8 +676,7 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
   const stop = async () => {
     const { session, props } = now.current;
     if (!props.live || !session.open) return;
-    const turns = [...session.earlier, ...(liveTurn(session) ? [liveTurn(session)!] : [])];
-    const open = openTaskOf(session, turns);
+    const open = openTaskOf(session, turnsOf(session));
     const line = open ? firstWords(askInShort(open.text)) : null;
     try {
       await api.stop(line);
@@ -1080,10 +1073,7 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
     return () => cancelAnimationFrame(frame);
   }, [props.active]);
 
-  const turns: LessonTurn[] = useMemo(() => {
-    const live = liveTurn(session);
-    return live ? [...session.earlier, live] : session.earlier;
-  }, [session]);
+  const turns = useMemo(() => turnsOf(session), [session]);
   const task = useMemo(() => openTaskOf(session, turns), [session, turns]);
   const taskMaths = useMemo(() => (task ? liftMath(task.text).math.map((each) => each.tex) : NO_MATHS), [task?.text]);
   const label = useMemo(() => (task ? answerLabel(task.text) : null), [task?.text]);
@@ -1116,7 +1106,7 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
   const cards = props.prefs.answer === "card";
   const lastTurn = turns[turns.length - 1];
   const comes = useMemo(
-    () => (cards && settling && !ownBusy && lastTurn && !lastTurn.interrupted && hasTask(lastTurn.tutor) && !(task && poses(lastTurn.tutor, task.text)) ? { text: taskText(lastTurn.tutor), at: turns.length - 1, known: false } : null),
+    () => (cards && settling && !ownBusy && lastTurn && !lastTurn.interrupted && hasTask(lastTurn.tutor) && !(task && poses(lastTurn.tutor, task.text)) ? { text: taskText(lastTurn.tutor), at: turns.length - 1, check: false, known: false } : null),
     [cards, settling, ownBusy, lastTurn?.tutor, task, turns.length],
   );
   const cardTask: OpenTask | null = cards ? (comes ?? task) : null;
@@ -1149,7 +1139,7 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
   const streaming = ownBusy && live?.status === "writing";
   const moment = `${acted} ${phase} ${props.panel} ${props.active} ${page} ${settling}`;
   wantedCopy.current = () => {
-    const settingTask = ownBusy && live !== null && replyOf(live.since)?.querySelector(".prose .task") != null;
+    const settingTask = ownBusy && live !== null && replyOf(live.ms)?.querySelector(".prose .task") != null;
     const hidden = cards || task === null || folded || (ownBusy && live !== null && !asksSomething(live)) || (settling && !streaming) || settingTask;
     return hidden || questionInView() ? null : copyOf(task.text);
   };
@@ -1309,7 +1299,7 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
   });
 
   const rest = restView();
-  const holdingStep = heldStep !== null && heldStep === session.live?.since && !folded;
+  const holdingStep = heldStep !== null && heldStep === session.live?.ms && !folded;
   useLayoutEffect(() => {
     if (heldStep !== null && !holdingStep) setHeldStep(null);
   }, [heldStep, holdingStep]);
@@ -1515,7 +1505,7 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
   );
   const onAnswer = useCallback(
     (id: string, answers: Answer[]) => {
-      dispatch({ type: "picked", shown: pickedWords(answers), now: Date.now() });
+      dispatch({ type: "picked", learner: pickedWords(answers), ms: Date.now() });
       void api.answer(id, answers).then(
         () => dispatch({ type: "event", event: { type: "withdrawn", id } }),
         (problem) => note(String(problem)),
@@ -1534,7 +1524,7 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
     flushPlaces();
   };
   useEffect(() => {
-    if (phase === "lesson" && !ownBusy && !settling && keptThrough(memoryKept, taskText_) !== memoryKept) keepMemory(null);
+    if (phase === "lesson" && !ownBusy && !settling && taskText_ !== null && memoryKept !== null && memoryKept.task !== taskText_) keepMemory(null);
   }, [phase, ownBusy, settling, memoryKept, taskText_]);
   const looked = useRef(() => {});
   looked.current = () => {
