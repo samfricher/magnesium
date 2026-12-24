@@ -20,7 +20,7 @@
 .prose h2 { font-size: 1.12rem; }
 .prose h3,
 .prose h4 { font-style: italic; }
-.prose h1 { font-size: 1.235rem; font-weight: 400; line-height: 1.3; }
+.prose h1 { font-size: 1.235rem; line-height: 1.3; }
 .prose ul,
 .prose ol { margin: 0 0 0.85em; padding-left: 1.3em; }
 .prose li { margin: 0.2em 0; }
@@ -29,7 +29,6 @@
 .prose a { color: inherit; text-decoration: underline; text-decoration-color: var(--faint); text-underline-offset: 3px; }
 .prose a:hover { text-decoration-color: var(--ink); }
 .prose a.source { cursor: pointer; }
-.prose .source-shut { color: inherit; }
 .prose blockquote { margin: 0 0 0.85em; padding-left: 1em; border-left: 1px solid var(--faint); color: var(--quiet); }
 .prose hr { border: 0; border-top: 1px solid var(--faint); margin: 1.4em 0; }
 
@@ -63,6 +62,7 @@
 
 .prose .diagram { overflow-x: auto; margin: 0.4em 0 1em; }
 .prose .diagram svg { max-width: 100%; height: auto; }
+.prose .diagram :is(.node rect, .cluster rect, rect.actor, rect.note) { rx: 4px; ry: 4px; }
 
 .formula math { font-family: "STIX Two Math", math; }
 .prose .formula math { font-size: 1.06em; margin-block: -0.2em; }
@@ -91,9 +91,8 @@ math .tml-tag { padding-left: 2em; }
   padding: 0.05rem 0 0.05rem calc(var(--hang) - 2px);
   border-left: 2px solid transparent;
 }
-.prose div.task > :last-child { margin-bottom: 0; }
-.turn.open .prose div.task { border-left-color: color-mix(in srgb, var(--ink) 45%, var(--faint)); }
-.prose p.task > strong:first-child { font-weight: 600; }
+.prose :is(div.task, .fmt, .fmt-step, .fmt-case) > :last-child { margin-bottom: 0; }
+.turn.open .prose div.task { padding-bottom: 0.2rem; border-left-color: color-mix(in srgb, var(--ink) 45%, var(--faint)); }
 .prose p.task > strong:first-child::after { content: "."; }
 
 .prose.has-task-rule { position: relative; }
@@ -110,7 +109,6 @@ math .tml-tag { padding-left: 2em; }
 .turn.open .prose.has-task-rule::before { background: color-mix(in srgb, var(--ink) 45%, var(--faint)); }
 
 .turn.open .tutor { margin-bottom: 0; }
-.turn.open .prose div.task { padding-bottom: 0.2rem; }
 
 .prose .earlier { font: 400 0.765rem/1 var(--app); color: var(--quiet); margin-right: 0.35em; }
 
@@ -135,20 +133,16 @@ math .tml-tag { padding-left: 2em; }
 .now > article.turn:not(.open):not(.last) > .tutor > .prose.has-task-rule::before { left: 0; }
 
 .prose .fmt { margin: 0.9rem 0 1rem; }
-.prose .fmt > :last-child { margin-bottom: 0; }
 .prose .fmt-head { margin: 0 0 0.35rem; font: 400 0.765rem/1.5 var(--app); color: var(--ink); }
 .prose ol.fmt-list { margin: 0.45rem 0 0; padding-left: 1.7rem; }
 .prose .fmt-step { margin: 0 0 0.5rem; padding-left: 0.15rem; }
 .prose .fmt-step > p { margin: 0; }
-.prose .fmt-step > :last-child { margin-bottom: 0; }
-.prose .fmt-blank { padding: 0.5rem 0.65rem; border: 1px dashed color-mix(in srgb, var(--ink) 50%, var(--faint)); border-radius: 4px; }
-.prose .fmt-blank { cursor: text; }
+.prose .fmt-blank { padding: 0.5rem 0.65rem; border: 1px dashed color-mix(in srgb, var(--ink) 50%, var(--faint)); border-radius: 4px; cursor: text; }
 .prose .fmt-blank::marker { color: var(--ink); font-weight: 600; }
 .prose .fmt-blank-words { font: italic 400 0.941rem/1.4 var(--read); color: var(--ink); }
 .prose .fmt-cases { display: grid; grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr)); gap: 0.9rem 1.5rem; margin-top: 0.4rem; }
 .prose .fmt-case { padding-top: 0.45rem; border-top: 1px solid var(--faint); min-width: 0; }
 .prose .fmt-case-title { margin: 0 0 0.3rem; font: 600 0.824rem/1.45 var(--app); color: var(--text); }
-.prose .fmt-case > :last-child { margin-bottom: 0; }
 .prose .fmt-predict { padding: 0.6rem 0.85rem 0.7rem; border-radius: 4px; background: var(--ink-soft); }
 .prose .visual { margin: 1.1rem 0 1.2rem; }
 .doc-prose .visual::before { content: "An interactive picture. It is drawn in a lesson."; font: 400 0.765rem/1.6 var(--app); color: var(--quiet); }

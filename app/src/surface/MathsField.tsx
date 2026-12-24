@@ -1,3 +1,4 @@
+import type { MathfieldElement } from "mathlive";
 import { createElement, forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
 
 import { fieldShortcuts } from "../maths";
@@ -9,35 +10,15 @@ export type MathsFieldHandle = {
   type: (char: string) => boolean;
 };
 
-type Selected = { ranges: [number, number][] };
-
-type Field = HTMLElement & {
-  mathVirtualKeyboardPolicy: string;
-  inlineShortcuts: Record<string, unknown>;
-  menuItems: unknown[];
-  popoverPolicy: string;
-  smartMode: boolean;
-  getValue: ((format: string) => string) & ((range: Selected, format: string) => string);
-  setValue: (value: string) => void;
-  selection: Selected;
-  position: number;
-  executeCommand: (command: unknown) => boolean;
-};
-
 let loading: Promise<void> | null = null;
 let loaded = false;
 
-export function loadMathsField(): Promise<void> {
-  if (loading) return loading;
-  const from = performance.now();
-  loading = Promise.all([import("mathlive"), import("mathlive/fonts.css")]).then(([lib]) => {
+const loadMathsField = () =>
+  (loading ??= Promise.all([import("mathlive"), import("mathlive/fonts.css")]).then(([lib]) => {
     lib.MathfieldElement.fontsDirectory = null;
     lib.MathfieldElement.soundsDirectory = null;
     loaded = true;
-    performance.measure("maths-field-load", { start: from });
-  });
-  return loading;
-}
+  }));
 
 type Props = {
   label: string;
@@ -49,7 +30,7 @@ type Props = {
 
 export const MathsField = forwardRef<MathsFieldHandle, Props>(function MathsField(props, ref) {
   const [ready, setReady] = useState(loaded);
-  const field = useRef<Field | null>(null);
+  const field = useRef<MathfieldElement | null>(null);
   const latest = useRef(props);
   latest.current = props;
 
@@ -64,39 +45,31 @@ export const MathsField = forwardRef<MathsFieldHandle, Props>(function MathsFiel
   useEffect(() => {
     const el = field.current;
     if (!ready || !el) return;
+    const { initial, takes } = latest.current;
     el.mathVirtualKeyboardPolicy = "manual";
     el.popoverPolicy = "off";
     el.smartMode = false;
     el.menuItems = [];
     el.inlineShortcuts = fieldShortcuts(el.inlineShortcuts);
-    if (latest.current.initial) {
-      el.setValue(latest.current.initial);
-      if (latest.current.initial.includes("\\placeholder")) {
-        el.executeCommand("moveToMathfieldStart");
-        el.executeCommand("moveToNextPlaceholder");
-      } else el.executeCommand("moveToMathfieldEnd");
+    if (initial) {
+      el.setValue(initial);
+      const blank = initial.includes("\\placeholder");
+      el.executeCommand(blank ? "moveToMathfieldStart" : "moveToMathfieldEnd");
+      if (blank) el.executeCommand("moveToNextPlaceholder");
     }
-    const onInput = () => latest.current.onChange(el.getValue("latex"));
-    const onKey = (event: KeyboardEvent) => latest.current.onKey(event, el.getValue("latex").trim() === "");
-    let tries = latest.current.takes === false ? 0 : 40;
-    let frame = 0;
+    const over = new AbortController();
+    let tries = takes === false ? 0 : 40;
     const take = () => {
-      frame = 0;
-      if (tries-- <= 0 || document.activeElement === el) return;
+      if (over.signal.aborted || tries-- <= 0 || document.activeElement === el) return;
       el.focus();
       if (document.activeElement !== el) el.shadowRoot?.querySelector<HTMLElement>("[part=keyboard-sink]")?.focus({ preventScroll: true });
-      if (document.activeElement !== el) frame = requestAnimationFrame(take);
+      if (document.activeElement !== el) requestAnimationFrame(take);
     };
-    el.addEventListener("input", onInput);
-    el.addEventListener("keydown", onKey, true);
-    el.addEventListener("mount", take);
+    el.addEventListener("input", () => latest.current.onChange(el.getValue("latex")), { signal: over.signal });
+    el.addEventListener("keydown", (event) => latest.current.onKey(event, el.getValue("latex").trim() === ""), { capture: true, signal: over.signal });
+    el.addEventListener("mount", take, { signal: over.signal });
     take();
-    return () => {
-      if (frame) cancelAnimationFrame(frame);
-      el.removeEventListener("input", onInput);
-      el.removeEventListener("keydown", onKey, true);
-      el.removeEventListener("mount", take);
-    };
+    return () => over.abort();
   }, [ready]);
 
   useImperativeHandle(ref, () => ({
@@ -122,9 +95,9 @@ export const MathsField = forwardRef<MathsFieldHandle, Props>(function MathsFiel
       const el = field.current;
       if (!el) return false;
       el.focus();
-      const chosen = el.selection;
-      const ends = chosen.ranges.flat();
-      if (Math.min(...ends) !== Math.max(...ends) && !/^\\placeholder\{[^{}]*\}$/.test(el.getValue(chosen, "latex"))) el.position = Math.max(...ends);
+      const ends = el.selection.ranges.flat();
+      const over = Math.min(...ends) !== Math.max(...ends) && !/^\\placeholder\{[^{}]*\}$/.test(el.getValue(el.selection, "latex"));
+      if (over) el.position = Math.max(...ends);
       el.executeCommand(["typedText", char, { focus: true, feedback: false, simulateKeystroke: true }]);
       return true;
     },

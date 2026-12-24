@@ -191,8 +191,3 @@ export function locate(pieces: Piece[], task: string): Found | null {
     end: { piece: last.piece, at: last.at === -1 ? -1 : last.at + 1 },
   };
 }
-
-export function ruleAction(boxes: number, skipped: boolean): "draw" | "clear" | "keep" {
-  if (boxes > 0) return "draw";
-  return skipped ? "keep" : "clear";
-}

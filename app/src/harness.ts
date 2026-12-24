@@ -957,7 +957,6 @@ async function run(op: Op): Promise<Result> {
         field_focused: field !== null && document.activeElement === field,
         field_sink: field?.shadowRoot?.querySelector("[part=keyboard-sink]")?.tagName ?? null,
         window_focused: document.hasFocus(),
-        field_load_ms: performance.getEntriesByName("maths-field-load")[0]?.duration ?? null,
         look: document.documentElement.dataset.field ?? null,
         line: boxOf(line?.querySelector("[data-drive=answer], [data-drive=composer]") ?? null)?.value() ?? null,
         drawn: Array.from(line?.querySelectorAll<HTMLElement>(".field .line-maths") ?? []).map((each) => each.dataset.src ?? ""),

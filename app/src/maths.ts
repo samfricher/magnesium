@@ -718,7 +718,7 @@ const TEX_READS = table(
   {
     le: "<=", ge: ">=", ne: "!=", approx: "~~", sim: "~", to: "->", pm: "+-", cdot: "*", div: "/", infty: " inf ", lbrack: "[", rbrack: "]", vert: "|",
     lparen: "(", rparen: ")", differentialD: "d", exponentialE: "e", imaginaryI: "i", sum: " sum", prod: " prod", int: " int", lim: " lim",
-    quad: " ", displaystyle: "", left: "", right: "",
+    quad: " ", displaystyle: "", left: "", right: "", placeholder: "",
   },
 );
 
@@ -775,7 +775,6 @@ function fromTex(given: string): string {
     if (name === "frac") return `(${wrapped(group())}/${wrapped(group())})`;
     if (name === "binom") return `((${group()}) choose (${group()}))`;
     if (name === "begin") return matrix();
-    if (name === "placeholder") return eat(/(\[[^\]]*\])?\{[^}]*\}/y) ? "" : "";
     if (name === "sqrt") {
       const index = eat(/\[\s*(\d+)\s*\]/y);
       return src[at] === "[" ? unread() : ` sqrt${index ? `_${index[1]}` : ""}(${group()})`;
@@ -791,6 +790,7 @@ function fromTex(given: string): string {
       return UPRIGHT.has(said) || APPLIES.has(said) || FUNCS[said] ? ` ${said}` : unread();
     }
     if (name === "differentialD") eat(/ */y);
+    if (name === "placeholder") eat(/(\[[^\]]*\])?\{[^}]*\}/y);
     return TEX_READS[name] ?? unread();
   };
   const one = (): string => {
@@ -932,8 +932,8 @@ export function wordsFor(taskTex: string[], field = false): { tex: string; type:
   return found.filter((each, n) => found.findIndex((other) => other.type === each.type) === n).slice(0, 6);
 }
 
-export function fieldShortcuts(given: Record<string, unknown>): Record<string, unknown> {
-  const mine: Record<string, unknown> = { ...given, inf: "\\infty" };
+export function fieldShortcuts<T>(given: Readonly<Record<string, T>>): Record<string, T | string> {
+  const mine: Record<string, T | string> = { ...given, inf: "\\infty" };
   delete mine.xx;
   for (const stem of [..."abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ", ...Object.keys(GREEK)])
     for (const accent of ACCENTS) if (accented(stem + accent)) mine[stem + accent] = `\\${accent}{${GREEK[stem] ? "\\" : ""}${stem}}`;

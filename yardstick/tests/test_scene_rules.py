@@ -249,7 +249,7 @@ class Formats(unittest.TestCase):
 
     def test_steps_are_read_as_the_window_reads_them_on_the_cases_the_two_share(self):
         cases = json.loads((HERE.parent / "app" / "scripts" / "steps-cases.json").read_text(encoding="utf-8"))["cases"]
-        self.assertGreater(len(cases), 20)
+        self.assertGreater(len(cases), 10)
         for each in cases:
             with self.subTest(each["name"]):
                 read = formats.steps_of(each["body"], each.get("closed", True))

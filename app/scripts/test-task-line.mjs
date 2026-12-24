@@ -106,11 +106,3 @@ assert.equal(locate([t("Take "), f("x^2+5x+6"), t(".")], "Take x^2"), null, "sto
 assert.equal(find(teaching, "   "), null);
 
 console.log("taskLine: every case passed");
-
-{
-  const { ruleAction } = await import("../src/taskLine.ts");
-  assert.equal(ruleAction(3, false), "draw");
-  assert.equal(ruleAction(0, false), "clear", "words not on the page: no line");
-  assert.equal(ruleAction(0, true), "keep", "a skipped reply keeps its line for when it is drawn again");
-  console.log("task rule: ok");
-}

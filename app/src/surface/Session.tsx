@@ -5,7 +5,6 @@ import { holdsWords, keptAmong, markedSince, marksSoFar, NO_DRAFT, sameDraft, to
 import { sentMaths } from "../maths";
 import { NONE_WAITING, nextToGo, reached, waits, type Box } from "../sendQueue";
 import { busy as isBusyNow, CHECKS_WORDS, disputeWords, emptySession, fromMemory, keptThrough, linksOpenBeside, lookedAt, openingWords, opening, pickedWords, reduce, sourceOf, STUCK, turnMemory, turnOf, tutorText, unanswered, withMark, type LessonTurn, type Said, type SessionState } from "../lesson";
-import { drawHeadNow, stillHeld } from "../stepHead";
 import { actionOf, flushPlaces, keepChange, keyName, keepPlace, movePlace, placeKey as keyOf, placeOf, type KeyAction, type Memory, type Prefs } from "../prefs";
 import { answerLabel } from "../formats";
 import { coverage, hasTask, heldAnswerGoes, liftMath, poses, renderMarkdown } from "../render";
@@ -462,10 +461,8 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
   const placeHead = (ms: number) => {
     const reply = replyOf(ms);
     const view = surface.current;
-    const folded = now.current.page === "folded";
-    const shown = !folded && now.current.props.active && view !== null && view.clientHeight > 0;
-    const place = { folded, shown, replyTop: shown && reply ? reply.getBoundingClientRect().top : null, viewTop: shown && view ? view.getBoundingClientRect().top : 0 };
-    if (!drawHeadNow(place)) setHeldStep(ms);
+    if (now.current.page === "folded" || !now.current.props.active || !view || view.clientHeight === 0) return;
+    if (!reply || reply.getBoundingClientRect().top > view.getBoundingClientRect().top) setHeldStep(ms);
   };
   const replyOf = (ms: number) => surface.current?.querySelector<HTMLElement>(`article.turn[data-ms="${ms}"] .tutor`) ?? null;
 
@@ -1449,7 +1446,7 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
   });
 
   const rest = restView();
-  const holdingStep = stillHeld(heldStep, session.live?.since ?? null, folded);
+  const holdingStep = heldStep !== null && heldStep === session.live?.since && !folded;
   useLayoutEffect(() => {
     if (heldStep !== null && !holdingStep) setHeldStep(null);
   }, [heldStep, holdingStep]);
