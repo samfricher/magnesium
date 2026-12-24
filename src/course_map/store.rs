@@ -2,7 +2,7 @@ use std::ops::{Deref, DerefMut};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use rusqlite::types::{FromSql, FromSqlResult, ToSqlOutput, ValueRef};
+use rusqlite::types::{FromSql, FromSqlError, FromSqlResult, ToSqlOutput, ValueRef};
 use rusqlite::{Connection, Params, ToSql, Transaction, TransactionBehavior, params_from_iter};
 use serde::{Serialize, de::DeserializeOwned};
 
@@ -41,8 +41,11 @@ impl<T: Serialize> ToSql for Json<T> {
 
 impl<T: DeserializeOwned + Default> FromSql for Json<T> {
     fn column_result(value: ValueRef<'_>) -> FromSqlResult<Self> {
-        let text = value.as_str_or_null()?.unwrap_or_default();
-        Ok(Self(serde_json::from_str(text).unwrap_or_default()))
+        let Some(text) = value.as_str_or_null()? else {
+            return Ok(Self::default());
+        };
+        let read = serde_json::from_str(text).map(Self);
+        read.map_err(|error| FromSqlError::Other(error.into()))
     }
 }
 
@@ -161,7 +164,13 @@ pub(crate) fn existing(workspace: &Workspace) -> Result<Option<Connection>, Stri
 
 pub(crate) fn read(conn: &Connection) -> Result<Map, String> {
     Map::load(conn).map_err(|error| {
-        format!("this folder's course map cannot be read by this Magnesium, so it was left as it is ({error})")
+        let why = match error {
+            rusqlite::Error::SqlInputError { msg, .. } => msg,
+            error => error.to_string(),
+        };
+        format!(
+            "this folder's course map cannot be read by this Magnesium, so it was left as it is ({why}). Another version wrote it, or it is damaged. To start a new map, move .magnesium/map.sqlite out of the folder and plan the course again."
+        )
     })
 }
 

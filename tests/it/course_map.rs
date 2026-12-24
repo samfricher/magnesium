@@ -769,19 +769,25 @@ fn a_plan_written_during_a_lesson_reaches_its_next_turn_once() {
 
 #[test]
 fn a_map_this_version_cannot_read_stops_the_lesson_and_is_left_as_it_is() {
-    let study = Study::estimators(30, &["task.d1"]);
-    let map = study.e.control("map.sqlite");
-    let older = "ALTER TABLE targets DROP COLUMN forecast; PRAGMA wal_checkpoint(TRUNCATE);";
-    let conn = rusqlite::Connection::open(&map).unwrap();
-    conn.execute_batch(older).unwrap();
-    drop(conn);
-    let before = std::fs::read(&map).unwrap();
-    let talk = json!({"message": "talk", "target": "m"});
-    let refused = v2::tool_output(&study.e, "claude", lessons::THREAD, "turn", talk);
-    let said = String::from_utf8_lossy(&refused.stderr);
-    assert!(
-        said.contains("course map cannot be read by this Magnesium"),
-        "{refused:?}"
-    );
-    assert_eq!(std::fs::read(&map).unwrap(), before);
+    for unreadable in [
+        "ALTER TABLE targets DROP COLUMN forecast",
+        "UPDATE targets SET sessions = '{\"another\": \"shape\"}'",
+    ] {
+        let study = Study::estimators(30, &["task.d1"]);
+        let map = study.e.control("map.sqlite");
+        let conn = rusqlite::Connection::open(&map).unwrap();
+        conn.execute_batch(&format!("{unreadable}; PRAGMA wal_checkpoint(TRUNCATE);"))
+            .unwrap();
+        drop(conn);
+        let before = std::fs::read(&map).unwrap();
+        let talk = json!({"message": "talk", "target": "m"});
+        let refused = v2::tool_output(&study.e, "claude", lessons::THREAD, "turn", talk);
+        let said = String::from_utf8_lossy(&refused.stderr);
+        assert!(
+            said.contains("course map cannot be read by this Magnesium"),
+            "{unreadable}: {refused:?}"
+        );
+        assert!(!said.contains("SELECT"), "{said}");
+        assert_eq!(std::fs::read(&map).unwrap(), before);
+    }
 }

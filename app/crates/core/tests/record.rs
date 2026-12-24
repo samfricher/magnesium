@@ -2,15 +2,28 @@
 
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, channel};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
 use mg_core::agent::AgentEvent;
 use mg_core::claude::ClaudeCode;
 use mg_core::{Manager, Store, runtime};
 use serde_json::{Value, json};
+
+static MAGNESIUM: LazyLock<()> = LazyLock::new(|| {
+    let name = format!("magnesium-record-{}", std::process::id());
+    let program = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
+    let nearest = "until [ -e \"$1.json\" ] || [ \"$PWD\" = / ]; do cd ..; done";
+    executable(&program, &format!("{nearest}\ncat \"$1.json\" 2>/dev/null"));
+    unsafe { std::env::set_var(runtime::PROGRAM_ENV, program) };
+});
+
+fn executable(path: &Path, script: &str) {
+    fs::write(path, format!("#!/bin/sh\n{script}\n")).unwrap();
+    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+}
 
 struct Course {
     dir: tempfile::TempDir,
@@ -19,36 +32,23 @@ struct Course {
 
 impl Course {
     fn new() -> Self {
+        LazyLock::force(&MAGNESIUM);
         let dir = tempfile::tempdir().unwrap();
         let folder = dir.path().canonicalize().unwrap().join("course");
         for made in [&folder.join(".magnesium"), &dir.path().join("agent")] {
             fs::create_dir_all(made).unwrap();
         }
         let course = Self { dir, folder };
-        course.program(
-            "magnesium",
-            &format!(
-                "cat '{}'/\"$1\".json 2>/dev/null",
-                course.dir.path().display()
-            ),
-        );
-        course.program(
-            "claude",
+        executable(
+            &course.dir.path().join("claude"),
             &format!(
                 "export STAND_IN_LOG='{0}/agent.log' STAND_IN_STATE='{0}/agent'\nexec python3 '{1}/tests/stand_in_agent.py' \"$@\"",
                 course.dir.path().display(),
                 env!("CARGO_MANIFEST_DIR")
             ),
         );
-        unsafe { std::env::set_var(runtime::PROGRAM_ENV, course.dir.path().join("magnesium")) };
         course.marks(&[]);
         course
-    }
-
-    fn program(&self, name: &str, script: &str) {
-        let path = self.dir.path().join(name);
-        fs::write(&path, format!("#!/bin/sh\n{script}\n")).unwrap();
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
     }
 
     fn says(&self, command: &str, value: Value) {
