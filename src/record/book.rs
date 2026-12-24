@@ -1,5 +1,6 @@
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Deref;
 use std::sync::LazyLock;
 
 use chrono::NaiveDate;
@@ -90,12 +91,7 @@ rows_of! {
 
 pub(super) static NO_MAP: LazyLock<RecordView> = LazyLock::new(RecordView::default);
 
-pub(crate) struct Book<'a> {
-    pub(crate) conn: &'a Connection,
-    pub(crate) view: &'a RecordView,
-    pub(crate) now: i64,
-    pub(crate) today: NaiveDate,
-    pub(crate) since: i64,
+pub(crate) struct Rows {
     pub(crate) moves: Moves,
     pub(crate) mapped_from: Option<i64>,
     pub(crate) turns: Vec<Turn>,
@@ -106,7 +102,24 @@ pub(crate) struct Book<'a> {
     pub(super) asked: Vec<(String, i64, i64, i64)>,
     pub(super) remarks: Vec<Row>,
     pub(super) told: Vec<Form>,
+}
+
+pub(crate) struct Book<'a> {
+    pub(crate) conn: &'a Connection,
+    pub(crate) view: &'a RecordView,
+    pub(crate) now: i64,
+    pub(crate) today: NaiveDate,
+    pub(crate) since: i64,
+    rows: &'a Rows,
     histories: OnceCell<BTreeMap<String, History>>,
+}
+
+impl Deref for Book<'_> {
+    type Target = Rows;
+
+    fn deref(&self) -> &Rows {
+        self.rows
+    }
 }
 
 impl Answer {
@@ -146,21 +159,11 @@ pub(crate) struct Unsure<'a> {
     pub(crate) missed: bool,
 }
 
-impl<'a> Book<'a> {
-    pub(super) fn read(
-        conn: &'a Connection,
-        of: &str,
-        view: &'a RecordView,
-        now: i64,
-    ) -> Result<Self> {
-        let moves = Moves::load(conn)?;
-        let turns = turns(conn, now)?;
-        let mut book = Self {
-            conn,
-            view,
-            now,
-            today: crate::sittings::local_day(now),
-            since: sitting_start(&turns, now),
+impl Rows {
+    pub(super) fn read(conn: &Connection, of: &str, now: i64) -> Result<Self> {
+        let mut rows = Self {
+            moves: Moves::load(conn)?,
+            turns: turns(conn, now)?,
             mapped_from: conn
                 .row("SELECT CAST(value AS INTEGER) FROM meta WHERE key = 'mapped_from_turn'", [])?
                 .map(|(turn,)| turn),
@@ -183,42 +186,26 @@ impl<'a> Book<'a> {
             asked: conn.rows(rules::ASKED, [])?,
             remarks: noticed::remarks(conn, now)?,
             told: noticed::told(conn, now)?,
-            histories: OnceCell::new(),
-            moves,
-            turns,
         };
-        let turns = &book.turns;
+        let turns = &rows.turns;
         let kept = |no: i64| turns.binary_search_by_key(&no, |turn| turn.no).is_ok();
-        book.touches.retain(|touch| kept(touch.turn));
-        book.tasks.retain(|task| kept(task.turn));
-        book.answers.retain(|answer| kept(answer.turn));
+        rows.touches.retain(|touch| kept(touch.turn));
+        rows.tasks.retain(|task| kept(task.turn));
+        rows.answers.retain(|answer| kept(answer.turn));
         for (task, item) in
             conn.rows::<(i64, String)>("SELECT task_no, item FROM task_items", [])?
         {
-            if let Some(at) = book.task_at(task) {
-                book.tasks[at].items.insert(item);
+            if let Some(at) = rows.task_at(task) {
+                rows.tasks[at].items.insert(item);
             }
         }
-        for part in book.answers.iter_mut().flat_map(|answer| &mut answer.parts) {
-            part.home = book.moves.home(&part.item);
+        for part in rows.answers.iter_mut().flat_map(|answer| &mut answer.parts) {
+            part.home = rows.moves.home(&part.item);
         }
-        for chosen in &mut book.choices {
-            chosen.home = book.moves.home(&chosen.item);
+        for chosen in &mut rows.choices {
+            chosen.home = rows.moves.home(&chosen.item);
         }
-        Ok(book)
-    }
-
-    pub(crate) fn items(&self) -> &BTreeMap<String, History> {
-        self.histories.get_or_init(|| state::histories(self))
-    }
-
-    pub(crate) fn when(&self, ms: i64) -> String {
-        let day = crate::sittings::local_day(ms);
-        match (self.today - day).num_days() {
-            0 => "today".into(),
-            1 => "yesterday".into(),
-            _ => day.to_string(),
-        }
+        Ok(rows)
     }
 
     pub(crate) fn turn(&self, no: i64) -> &Turn {
@@ -290,6 +277,33 @@ impl<'a> Book<'a> {
         let any = !crate::mcp::catalog::window_surface() && !before.clone().any(own);
         before.rfind(|task| task.closed.is_none_or(|closed| closed == turn) && (any || own(task)))
     }
+}
+
+impl<'a> Book<'a> {
+    pub(super) fn of(conn: &'a Connection, rows: &'a Rows, view: &'a RecordView, now: i64) -> Self {
+        Self {
+            conn,
+            view,
+            now,
+            today: crate::sittings::local_day(now),
+            since: sitting_start(&rows.turns, now),
+            rows,
+            histories: OnceCell::new(),
+        }
+    }
+
+    pub(crate) fn items(&self) -> &BTreeMap<String, History> {
+        self.histories.get_or_init(|| state::histories(self))
+    }
+
+    pub(crate) fn when(&self, ms: i64) -> String {
+        let day = crate::sittings::local_day(ms);
+        match (self.today - day).num_days() {
+            0 => "today".into(),
+            1 => "yesterday".into(),
+            _ => day.to_string(),
+        }
+    }
 
     pub(crate) fn unsure_under<'b>(
         &self,
@@ -351,7 +365,7 @@ pub(super) fn turns(conn: &Connection, now: i64) -> Result<Vec<Turn>> {
     conn.rows(
         "SELECT t.turn_no AS no, t.turn_id AS id, t.thread, t.target, t.at_ms AS at, t.day, t.learner_event,
                 t.reply_event, t.learner_reported AS reported,
-                EXISTS(SELECT 1 FROM sitting_ends e WHERE e.turn_no = t.turn_no) AS ended
+                t.turn_no IN (SELECT turn_no FROM sitting_ends) AS ended
            FROM turns t WHERE t.at_ms <= ?1 ORDER BY t.turn_no",
         [now],
     )

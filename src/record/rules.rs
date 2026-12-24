@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use super::book::{Answer, Book};
+use super::book::{Answer, Book, Rows};
 use super::turn::{AnswerKind, ErrorKind, Help, Mark, Posed, SourceState, day_in, wire};
 use crate::attempts::local_time;
 use crate::study_day::{PassWait, Rollover, earliest_pass_ms, pass_wait};
@@ -92,9 +92,9 @@ pub(super) struct Past {
 pub(super) const ASKED: &str = "SELECT i.item, i.task_no, coalesce(
     (SELECT n.turn_no FROM turns n
       WHERE n.thread = k.thread AND n.turn_no BETWEEN k.turn_no AND coalesce(k.closed_turn, n.turn_no)
-        AND EXISTS(SELECT 1 FROM (SELECT n.record_json AS sent UNION ALL
-                                  SELECT m.record_json FROM amendments m WHERE m.turn_no = n.turn_no),
-                                 json_each(sent, '$.reply.task.items') j WHERE j.value = i.item)
+        AND (EXISTS(SELECT 1 FROM json_each(n.record_json, '$.reply.task.items') j WHERE j.value = i.item)
+          OR EXISTS(SELECT 1 FROM amendments m, json_each(m.record_json, '$.reply.task.items') j
+                     WHERE m.turn_no = n.turn_no AND j.value = i.item))
       ORDER BY n.turn_no LIMIT 1), k.turn_no), t.at_ms
   FROM task_items i JOIN tasks k ON k.task_no = i.task_no JOIN turns t ON t.turn_no = k.turn_no";
 
@@ -126,16 +126,16 @@ impl Past {
         past
     }
 
-    pub(super) fn taught(book: &Book) -> Self {
+    pub(super) fn taught(rows: &Rows) -> Self {
         let mut past = Self::default();
-        for touch in &book.touches {
-            let at_ms = book.turn(touch.turn).at;
+        for touch in &rows.touches {
+            let at_ms = rows.turn(touch.turn).at;
             past.meet(&touch.item, touch.turn, at_ms, Met::Taught);
             let reply = past.replies.entry(touch.turn).or_default();
             reply.at_ms = at_ms;
             reply.taught.push((touch.item.clone(), touch.how.clone()));
         }
-        past.tasks = book.tasks.iter().map(|task| (task.no, task.turn)).collect();
+        past.tasks = rows.tasks.iter().map(|task| (task.no, task.turn)).collect();
         past
     }
 

@@ -746,6 +746,7 @@ impl Evidence {
         };
         evidence.read = true;
         evidence.answered_at = found.practice_at;
+        evidence.marks = found.marks;
         for (item, detail) in found.items {
             if detail.due {
                 evidence.due.insert(item.clone());

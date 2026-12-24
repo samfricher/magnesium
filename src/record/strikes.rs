@@ -4,7 +4,7 @@ use rusqlite::config::DbConfig;
 use rusqlite::{Connection, TransactionBehavior, params};
 use serde::Deserialize;
 
-use super::book::{self, Answer, Book, NO_MAP, Task};
+use super::book::{self, Answer, Rows, Task};
 use super::rules::{FOREVER, Fix, Met, Past, Verdict};
 use super::store::Done;
 use super::turn::{ErrorKind, Mark, Posed, SourceState};
@@ -103,8 +103,8 @@ struct Set {
     items: Vec<String>,
 }
 
-struct Log<'a> {
-    book: Book<'a>,
+struct Log {
+    rows: Rows,
     calls: BTreeMap<i64, Calls>,
 }
 
@@ -128,10 +128,10 @@ impl SentAnswer {
     }
 }
 
-impl<'a> Log<'a> {
-    fn read(conn: &'a Connection) -> rusqlite::Result<Self> {
+impl Log {
+    fn read(conn: &Connection) -> rusqlite::Result<Self> {
         let mut log = Self {
-            book: Book::read(conn, "main.", &NO_MAP, FOREVER)?,
+            rows: Rows::read(conn, "main.", FOREVER)?,
             calls: BTreeMap::new(),
         };
         for (turn, at_ms, sent) in conn.rows::<(i64, i64, String)>(
@@ -147,8 +147,8 @@ impl<'a> Log<'a> {
     }
 
     fn call(&mut self, no: i64, at_ms: i64, sent: Sent) {
-        let Book { tasks, answers, .. } = &self.book;
-        let thread = &self.book.turn(no).thread;
+        let Rows { tasks, answers, .. } = &self.rows;
+        let thread = &self.rows.turn(no).thread;
         let calls = self.calls.entry(no).or_default();
         if !sent.answers.is_empty() {
             calls.marked_ms = at_ms;
@@ -188,21 +188,21 @@ impl<'a> Log<'a> {
     }
 
     fn without(&self, conn: &Connection, struck: &BTreeSet<i64>) -> Done<World> {
-        let book = &self.book;
-        let mut past = Past::taught(book);
+        let rows = &self.rows;
+        let mut past = Past::taught(rows);
         let mut world = World::default();
         let mut open: Vec<&Task> = Vec::new();
         let mut threads = BTreeSet::new();
         for (no, calls) in &self.calls {
-            let turn = book.turn(*no);
-            past.own_ids = book.mapped_from.is_none_or(|from| *no < from);
+            let turn = rows.turn(*no);
+            past.own_ids = rows.mapped_from.is_none_or(|from| *no < from);
             let at_hand =
                 open.iter().rev().copied().find(|task| {
                     task.thread == turn.thread || !threads.contains(turn.thread.as_str())
                 });
             let mut closes = false;
             for (no, sent) in calls.answers.iter().filter(|(no, _)| !struck.contains(no)) {
-                let answer = book.answer(*no).expect("it was read with the log");
+                let answer = rows.answer(*no).expect("it was read with the log");
                 let on = match at_hand {
                     Some(task) if task.takes(conn, sent.question())? => Some(task.no),
                     _ => None,
@@ -224,7 +224,7 @@ impl<'a> Log<'a> {
                 world.close(&mut open, *no, |other| other.no == task.no);
             }
             for set in &calls.tasks {
-                let task = book.task(Some(set.task)).expect("it was read with the log");
+                let task = rows.task(Some(set.task)).expect("it was read with the log");
                 let same = |other: &&Task| other.is(&task.thread, &task.reference, task.posed);
                 let again = open.iter().rev().copied().find(same);
                 if let Some(before) = again.filter(|_| set.new) {
@@ -236,7 +236,7 @@ impl<'a> Log<'a> {
                     open.push(task);
                 }
                 let root = again.unwrap_or(task);
-                let posed_at = book.turn(root.turn).at;
+                let posed_at = rows.turn(root.turn).at;
                 for item in &set.items {
                     let place = world.tasks.entry(root.no).or_default();
                     if place.items.insert(item.clone()) || again.is_none() {
@@ -294,7 +294,7 @@ impl World {
             else {
                 continue;
             };
-            let task = log.book.task(*on).map(|task| task.reference.as_str());
+            let task = log.rows.task(*on).map(|task| task.reference.as_str());
             conn.execute(
                 "UPDATE main.answers SET task_no = ?2, ref = ?3 WHERE answer_no = ?1",
                 params![answer, on, sent.question().or(task)],

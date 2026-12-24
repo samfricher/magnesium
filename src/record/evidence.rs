@@ -3,10 +3,11 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{Value, json};
 
+use super::adapt::PlanEvidence;
 use super::book::{Answer, Book, Part};
 use super::schedule::{Schedule, current_target};
 use super::turn::{Choice, ErrorKind, Help, Mark, Sureness, wire};
-use super::{facts, noticed};
+use super::{adapt, facts, noticed};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct ItemEvidence {
@@ -32,6 +33,7 @@ pub(crate) struct ItemEvidence {
 pub(crate) struct Evidence {
     pub(crate) items: BTreeMap<String, ItemEvidence>,
     pub(crate) practice_at: Vec<i64>,
+    pub(crate) marks: PlanEvidence,
 }
 
 fn earlier(was: Option<i64>, at: i64) -> Option<i64> {
@@ -57,7 +59,10 @@ fn count(entry: &mut ItemEvidence, answer: &Answer, part: &Part) {
 }
 
 pub(crate) fn read(book: &Book, viewed: Option<&str>) -> Evidence {
-    let mut evidence = Evidence::default();
+    let mut evidence = Evidence {
+        marks: adapt::read(book, None),
+        ..Evidence::default()
+    };
     let marked: BTreeSet<&String> = book.marks().map(|(_, part)| &part.home).collect();
     for home in marked {
         let mut marks = book.counted(home);

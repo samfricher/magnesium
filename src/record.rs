@@ -29,7 +29,7 @@ use std::process::ExitCode;
 use rusqlite::{Connection, TransactionBehavior};
 use serde_json::{Value, json};
 
-use book::{Book, NO_MAP, Task};
+use book::{Book, NO_MAP, Rows, Task};
 use schedule::{Schedule, current_target};
 use store::{Done, fail};
 
@@ -55,12 +55,9 @@ fn read_in<T>(
     now_ms: i64,
     then: impl FnOnce(&Book) -> T,
 ) -> Done<T> {
-    Ok(then(&Book::read(
-        conn,
-        "",
-        view.unwrap_or(&NO_MAP),
-        now_ms,
-    )?))
+    let rows = Rows::read(conn, "", now_ms)?;
+    let view = view.unwrap_or(&NO_MAP);
+    Ok(then(&Book::of(conn, &rows, view, now_ms)))
 }
 
 fn read_with<T>(
@@ -74,8 +71,21 @@ fn read_with<T>(
         .transpose()
 }
 
+fn read_on<T>(
+    workspace: &Workspace,
+    conn: &Connection,
+    now_ms: i64,
+    then: impl FnOnce(&Book) -> T,
+) -> Done<T> {
+    let rows = Rows::read(conn, "", now_ms)?;
+    let view = record_view(workspace, Some(&adapt::read(&rows, None))).unwrap_or_default();
+    Ok(then(&Book::of(conn, &rows, &view, now_ms)))
+}
+
 fn read<T>(workspace: &Workspace, now_ms: i64, then: impl FnOnce(&Book) -> T) -> Done<Option<T>> {
-    read_with(workspace, record_view(workspace).as_ref(), now_ms, then)
+    let conn = store::open_read(workspace)?;
+    conn.map(|conn| read_on(workspace, &conn, now_ms, then))
+        .transpose()
 }
 
 pub(crate) fn evidence(
@@ -261,7 +271,7 @@ pub(crate) fn carried(
 ) -> Option<String> {
     let conn = store::open(workspace).ok()?;
     let text = |book: &Book| carried::text(book, &thread_key(host), room);
-    read_in(&conn, record_view(workspace).as_ref(), now_ms, text).ok()
+    read_on(workspace, &conn, now_ms, text).ok()
 }
 
 pub(crate) fn opening_facts(
@@ -273,7 +283,7 @@ pub(crate) fn opening_facts(
 ) -> Option<String> {
     let conn = store::open(workspace).ok()?;
     let thread = thread_key(host);
-    let found = read_in(&conn, record_view(workspace).as_ref(), now_ms, |book| {
+    let found = read_on(workspace, &conn, now_ms, |book| {
         let on_thread = book.on_thread(&thread).next().is_some();
         if carried.is_none() && on_thread && book.since < now_ms {
             return Vec::new();

@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{Value, json};
 
-use super::book::{Book, Turn};
+use super::book::{Book, Rows, Turn};
 use super::commit::Committed;
 use super::facts::named;
 use super::schedule::Schedule;
@@ -26,9 +26,9 @@ pub(crate) struct PlanEvidence {
     pub(crate) answered: BTreeMap<String, i64>,
 }
 
-pub(crate) fn read(book: &Book, without_turn: Option<i64>) -> PlanEvidence {
+pub(crate) fn read(rows: &Rows, without_turn: Option<i64>) -> PlanEvidence {
     let mut evidence = PlanEvidence::default();
-    for (answer, part) in book.marks_by_time() {
+    for (answer, part) in rows.marks_by_time() {
         if Some(answer.turn) == without_turn {
             continue;
         }
@@ -44,13 +44,13 @@ pub(crate) fn read(book: &Book, without_turn: Option<i64>) -> PlanEvidence {
             evidence.latest.insert(part.home.clone(), (pass, answer.at));
         }
     }
-    for answer in &book.answers {
+    for answer in &rows.answers {
         if Some(answer.turn) == without_turn {
             continue;
         }
-        let task = book.task(answer.task).map(|task| &task.reference);
+        let task = rows.task(answer.task).map(|task| &task.reference);
         for reference in answer.reference.iter().chain(task) {
-            let answered = evidence.answered.entry(book.moves.home(reference));
+            let answered = evidence.answered.entry(rows.moves.home(reference));
             let last = answered.or_insert(answer.at);
             *last = answer.at.max(*last);
         }

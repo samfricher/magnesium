@@ -499,14 +499,8 @@ impl<'a> Schedule<'a> {
         chosen: Option<&Chosen>,
         minutes: f64,
     ) -> Option<ItemPlan<'a>> {
-        let Book {
-            view,
-            moves,
-            now,
-            today,
-            ..
-        } = self.book;
-        let (now, today) = (*now, *today);
+        let (view, moves) = (self.book.view, &self.book.moves);
+        let (now, today) = (self.book.now, self.book.today);
         let on_map = view.items.contains_key(item);
         let known =
             state.last.is_some() || state.shown_gap.is_some() && (on_map || view.items.is_empty());

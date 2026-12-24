@@ -3,7 +3,7 @@ use rusqlite::Connection;
 use serde_json::{Value, json};
 
 use super::strike;
-use crate::record::book::{Book, NO_MAP};
+use crate::record::book::{Book, NO_MAP, Rows};
 use crate::record::check::Prepared;
 use crate::record::commit::{Committed, Sent, write};
 use crate::record::said::Said;
@@ -215,7 +215,8 @@ fn derived(conn: &Connection, now: i64) -> Vec<String> {
                FROM tasks k JOIN (SELECT * FROM task_items ORDER BY task_no, item) i ON i.task_no = k.task_no",
         ),
     ];
-    let book = Book::read(conn, "", &NO_MAP, now).unwrap();
+    let rows = Rows::read(conn, "", now).unwrap();
+    let book = Book::of(conn, &rows, &NO_MAP, now);
     let schedule = Schedule::of(&book, None);
     out.push(schedule.to_json().to_string());
     out.push(evidence::errors(&book).to_string());
@@ -270,7 +271,8 @@ fn an_answer_struck_beside_another_leaves_what_the_other_showed() {
         if struck {
             strike(&mut conn, &made.answers[1].answer.id, true, NOON + DAY).unwrap();
         }
-        let book = Book::read(&conn, "", &NO_MAP, NOON + DAY).unwrap();
+        let rows = Rows::read(&conn, "", NOON + DAY).unwrap();
+        let book = Book::of(&conn, &rows, &NO_MAP, NOON + DAY);
         book.items()["b"].state.clone()
     };
     assert_eq!(plan(true).passes.len(), 1);

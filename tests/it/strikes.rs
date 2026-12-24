@@ -100,6 +100,14 @@ fn a_mark_looked_at_again_is_corrected_and_the_same_work_is_never_marked_twice()
     assert!(refused.contains("no answer for the same work"), "{refused}");
     l.turn(again);
     assert_eq!(count(), 2, "the new answer beside it is marked");
+
+    let corrections = || {
+        let sql = "SELECT count(*) FROM corrections";
+        l.tool("record", json!({"action": "query", "sql": sql}))["rows"][0][0].clone()
+    };
+    assert_eq!(corrections(), 1);
+    strike(&l, &[&answer]);
+    assert_eq!(corrections(), 0, "the tutor's own query leaves it out too");
 }
 
 #[test]

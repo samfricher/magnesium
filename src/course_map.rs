@@ -252,14 +252,12 @@ fn noticed_beside(map: Option<&Map>, evidence: &Evidence) -> Value {
 
 fn record_evidence(workspace: &Workspace, map: &Map, target: Option<&str>) -> Evidence {
     let view = view_of(map);
-    let mut evidence = Evidence::from_record(crate::record::evidence(
+    Evidence::from_record(crate::record::evidence(
         workspace,
         Some(&view),
         target,
         now_ms(),
-    ));
-    evidence.marks = crate::record::plan_evidence(workspace).unwrap_or_default();
-    evidence
+    ))
 }
 
 pub(crate) fn handle(cwd: &Path, mut request: CourseMapRequest) -> Result<Value, String> {
@@ -1171,8 +1169,12 @@ fn target_view(
                 .map(|t| json!({"question": t.question, "source": t.source, "changed": t.changed}))
                 .collect::<Vec<_>>()
         );
-        value["not_tried"] =
-            crate::record::not_tried(workspace, &view_now(workspace, map), slug, now_ms());
+        value["not_tried"] = crate::record::not_tried(
+            workspace,
+            &view_now(map, Some(&evidence.marks)),
+            slug,
+            now_ms(),
+        );
         value["sureness"] = crate::record::sureness(workspace);
         value["sure_later"] = crate::record::sure_later(&value["sureness"]);
         value["carrying"] = json!(
@@ -1782,22 +1784,25 @@ pub(crate) fn facts_changed_since(workspace: &Workspace, since_ms: i64) -> Vec<V
         .unwrap_or_default()
 }
 
-pub(crate) fn record_view(workspace: &Workspace) -> Option<RecordView> {
+pub(crate) fn record_view(
+    workspace: &Workspace,
+    marks: Option<&crate::record::PlanEvidence>,
+) -> Option<RecordView> {
     let store = MapStore::open_existing(workspace).ok()??;
     let map = Map::load(&store.conn).ok()?;
-    Some(view_now(workspace, &map))
+    Some(view_now(&map, marks))
 }
 
-fn view_now(workspace: &Workspace, map: &Map) -> RecordView {
+fn view_now(map: &Map, marks: Option<&crate::record::PlanEvidence>) -> RecordView {
     let mut view = view_of(map);
-    if let Some(marks) = crate::record::plan_evidence(workspace) {
+    if let Some(marks) = marks {
         for target in &mut view.targets {
-            let ahead = facts::ahead(map, &target.slug, &marks);
+            let ahead = facts::ahead(map, &target.slug, marks);
             if let Some(blocks) = view.ahead.get_mut(&target.slug) {
                 for block in blocks.iter_mut() {
                     let planned = block.tasks.len();
                     block.tasks.retain(|task| {
-                        facts::task_state(map, &target.slug, task, &marks) == facts::TaskState::Left
+                        facts::task_state(map, &target.slug, task, marks) == facts::TaskState::Left
                     });
                     if planned > 0 && block.tasks.is_empty() {
                         block.sections.clear();

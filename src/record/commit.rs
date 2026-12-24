@@ -4,7 +4,7 @@ use chrono::NaiveDate;
 use rusqlite::{Connection, Transaction, TransactionBehavior, params};
 use serde_json::{Value, json};
 
-use super::book::{self, Answer, Book, Task};
+use super::book::{self, Answer, Book, Rows, Task};
 use super::check::{self, Prepared};
 use super::rules::{FOREVER, Fix, Past, Verdict};
 use super::said::{Captured, Said};
@@ -598,7 +598,8 @@ pub(crate) fn write(
         return Err(LOOK_AGAIN.into());
     }
     let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
-    let book = Book::read(&tx, "", view, FOREVER)?;
+    let rows = Rows::read(&tx, "", FOREVER)?;
+    let book = Book::of(&tx, &rows, view, FOREVER);
     let mut past = Past::of(&book);
     let first = book.on_thread(thread).next().is_none();
     let turn = write_call(&tx, &book, &sent)?;
@@ -825,8 +826,10 @@ fn record(
     }
     let thread = thread_key(host);
     let conn = store::open(workspace)?;
-    let view = crate::course_map::record_view(workspace).unwrap_or_default();
-    let book = Book::read(&conn, "", &view, now_ms)?;
+    let rows = Rows::read(&conn, "", now_ms)?;
+    let marks = adapt::read(&rows, None);
+    let view = crate::course_map::record_view(workspace, Some(&marks)).unwrap_or_default();
+    let book = Book::of(&conn, &rows, &view, now_ms);
     let unplaced = place_items(&book, &mut request)?;
     let request = &request;
     let target = match kept_words(request.target.as_deref()).and(request.target.clone()) {
@@ -886,7 +889,8 @@ fn record(
     let closing = request.end_sitting
         && crate::closing::end_sitting(workspace, Some(&host.host_thread_id), now_ms)
             .is_ok_and(|(_, shown)| shown.is_some());
-    let book = Book::read(&conn, "", &view, now_ms)?;
+    let rows = Rows::read(&conn, "", now_ms)?;
+    let book = Book::of(&conn, &rows, &view, now_ms);
     let schedule = Schedule::of(&book, committed.target.as_deref());
     let mut out = facts::result(&schedule, &committed, request);
     if let Some(recheck) = &committed.recheck {
