@@ -18,7 +18,6 @@ mod webkit;
 mod window;
 
 #[cfg(target_os = "macos")]
-#[cfg(target_os = "macos")]
 mod drive;
 #[cfg(target_os = "macos")]
 mod share;

@@ -6,7 +6,7 @@ use serde_json::{Map, Value, json};
 
 use super::book::{Answer, Book, Chosen, Part, Task};
 use super::commit::{Answered, Committed};
-use super::rules::{SOURCE_NOT_SAID, Verdict};
+use super::rules::{NO_ANSWER, SOURCE_NOT_SAID, Verdict};
 use super::schedule::Schedule;
 use super::standing;
 use super::turn::{AnswerKind, Choice, IF_FROM_MEMORY, Mark, Sureness, TurnRequest, wire};
@@ -599,6 +599,9 @@ pub(crate) fn result(schedule: &Schedule, committed: &Committed, request: &TurnR
         }
     }
     let fixes = committed.corrected.iter().map(|(answer, fix)| {
+        if fix.verdict.why == NO_ANSWER {
+            return format!("{} in {answer} {NO_ANSWER}", fix.item);
+        }
         let decided = decided(fix.mark, &fix.verdict);
         let mark = wire(&fix.mark);
         format!("{} in {answer} now {mark}: {decided}", fix.item)

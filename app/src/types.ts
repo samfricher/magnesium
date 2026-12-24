@@ -112,6 +112,7 @@ export type AgentEvent =
   | { type: "exited"; expected: boolean; detail: string | null }
   | { type: "plan_changed" }
   | { type: "marked"; mark: Mark; quiet?: boolean }
+  | { type: "unmarked"; id: string }
   | { type: "open_task"; task: string | null; posed: boolean; fallback?: boolean; check?: boolean }
   | { type: "closing"; lines: string[] }
   | { type: "settled" };

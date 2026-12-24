@@ -179,7 +179,6 @@ fn wanted(spec: &Spec) -> Menus {
         (
             "Session",
             vec![
-                Line,
                 command("look-back", "Show the Lesson", "cmd+arrowup"),
                 Line,
                 command("symbols", "Symbols", "cmd+shift+m"),
@@ -261,7 +260,10 @@ impl MenuBar {
         }
         app.set_menu(bar)?;
         #[cfg(target_os = "macos")]
-        shown[WINDOW].0.set_as_windows_menu_for_nsapp()?;
+        {
+            shown[WINDOW].0.set_as_windows_menu_for_nsapp()?;
+            shown[WINDOW + 1].0.set_as_help_menu_for_nsapp()?;
+        }
         Ok(Self(Mutex::new(shown)))
     }
 

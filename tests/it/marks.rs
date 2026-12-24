@@ -78,19 +78,49 @@ fn on_a_course_map_a_first_sight_right_answer_passes_and_without_one_an_id_named
 }
 
 #[test]
-fn a_remark_marked_as_a_gap_gives_the_passes_back_once_it_is_put_right() {
+fn a_mark_on_a_remark_is_taken_out_whatever_slips_came_before_it() {
     let passes = |l: &Lesson| l.plan("a")["pass_days"].as_array().unwrap().len();
+    let marks = |l: &Lesson| l.read(&["attempts"])["attempts"].as_array().unwrap().len();
+    let slip = json!({"items": [{"item": "a", "mark": "wrong", "error": "slip"}], "help": "none", "source": "closed"});
+    let remark = |l: &Lesson| {
+        l.asks(&["a"]);
+        let gap = l.answers(marked("a", "wrong"));
+        assert_eq!(passes(l), 0);
+        let fix = json!({"answer": gap["answer"], "item": "a", "mark": "wrong", "no_answer": true});
+        l.turn(json!({"message": "talk", "correct": [fix]}));
+        fix
+    };
     let l = Lesson::new();
     for _ in 0..2 {
         l.answers_alone("a", "right");
         l.days(1);
     }
+    for _ in 0..2 {
+        remark(&l);
+        assert_eq!((passes(&l), marks(&l)), (2, 2));
+        l.days(1);
+    }
     l.asks(&["a"]);
-    let gap = l.answers(marked("a", "wrong"));
-    assert_eq!(passes(&l), 0);
-    let fix = json!({"answer": gap["answer"], "item": "a", "mark": "wrong", "error": "slip", "note": "a question, not an answer"});
-    l.turn(json!({"message": "talk", "correct": [fix]}));
-    assert_eq!(passes(&l), 2);
+    l.answers(slip);
+    assert_eq!(
+        passes(&l),
+        2,
+        "a first real slip after two remarks is still a slip"
+    );
+    l.days(1);
+    let fix = remark(&l);
+    assert_eq!(
+        (passes(&l), marks(&l)),
+        (2, 3),
+        "a remark after a real slip is no second slip"
+    );
+
+    l.turn(json!({"message": "talk", "correct": [with(fix, json!({"no_answer": false}))]}));
+    assert_eq!(
+        (passes(&l), marks(&l)),
+        (0, 4),
+        "a mark taken out by mistake can be put back"
+    );
 }
 
 #[test]

@@ -97,7 +97,7 @@ Can count from tomorrow: units of a rate.
 
 Tell the tutor what really happened, such as "that wasn't a gap, I misread the question". It looks at your original work again, and corrects the mark or says why it stands. In the study window, point at the mark and press Disagree. The first mark is kept beside the correction.
 
-If it marked something you did not mean as an answer, say that too. The miss becomes a slip, which clears none of your passes.
+If it marked something you did not mean as an answer, say that too. The mark is taken out and counts for nothing.
 
 ## The study window
 

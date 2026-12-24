@@ -5,7 +5,7 @@ use rusqlite::{Connection, Transaction, TransactionBehavior, params};
 use serde_json::{Value, json};
 
 use super::book::{self, Answer, Book, Rows, Task};
-use super::rules::{FOREVER, Fix, Past, Verdict};
+use super::rules::{FOREVER, Fix, NO_ANSWER, Past, Verdict};
 use super::said::{Captured, Said};
 use super::schedule::{Schedule, current_target, only_test_to_come};
 use super::shape::{SAT_ON_DAY, check_shape, place_items};
@@ -477,7 +477,8 @@ fn correct(
         let Some(answer) = book.answers.iter().find(|answer| answer.id == id) else {
             return Err(format!("turn: no answer {} to correct", fix.answer).into());
         };
-        if !answer.parts.iter().any(|part| part.item == item) {
+        let marked = "SELECT EXISTS(SELECT 1 FROM answer_items WHERE answer_no = ?1 AND item = ?2)";
+        if !tx.value::<bool>(marked, params![answer.no, item])? {
             return Err(format!("turn: answer {} did not use {item}", fix.answer).into());
         }
         ids.insert(answer.no, id);
@@ -485,6 +486,7 @@ fn correct(
             answer: answer.no,
             item: item.to_owned(),
             mark: fix.mark,
+            no_answer: fix.no_answer,
             error: fix.error,
             source: fix.source,
             at_ms: sent.now_ms,
@@ -524,8 +526,9 @@ fn dispute(tx: &Connection, sent: &Dispute, turn_no: i64, now_ms: i64) -> Done<O
                     ORDER BY c.correction_no DESC LIMIT 1),
                   (SELECT n.text FROM notes n WHERE n.answer_no = a.answer_no AND n.item = m.item))
            FROM marks m JOIN answers a ON a.answer_no = m.answer_no
-          WHERE m.item = ?1 AND (?2 IS NULL OR a.answer_id = ?2) ORDER BY a.answer_no DESC LIMIT 1",
-        params![item, kept_words(sent.answer.as_deref())],
+          WHERE m.item = ?1 AND (?2 IS NULL OR a.answer_id = ?2) AND m.why <> ?3
+          ORDER BY a.answer_no DESC LIMIT 1",
+        params![item, kept_words(sent.answer.as_deref()), NO_ANSWER],
     )?;
     let Some((answer_no, answer, mark, note)) = found else {
         return Ok(None);

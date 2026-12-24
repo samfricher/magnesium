@@ -474,6 +474,10 @@ impl Settling {
                 continue;
             };
             read = true;
+            let held: HashSet<&str> = rows.iter().map(|mark| mark.id.as_str()).collect();
+            for (id, _) in before.extract_if(|id, _| !held.contains(id.as_str())) {
+                self.say(AgentEvent::Unmarked { id });
+            }
             let mut fresh = Vec::new();
             for mark in rows {
                 if before.get(&mark.id) == Some(&mark) {

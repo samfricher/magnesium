@@ -45,7 +45,7 @@ pub(crate) fn read(rows: &Rows, without_turn: Option<i64>) -> PlanEvidence {
         }
     }
     for answer in &rows.answers {
-        if Some(answer.turn) == without_turn {
+        if Some(answer.turn) == without_turn || answer.parts.is_empty() {
             continue;
         }
         let task = rows.task(answer.task).map(|task| &task.reference);

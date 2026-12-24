@@ -362,8 +362,8 @@ fn answers(conn: &Connection, now: i64) -> Result<Vec<Answer>> {
                       ORDER BY c.correction_no DESC LIMIT 1) AS fix_note,
                     m.corrected_turn IS NOT NULL AS corrected
                FROM marks m LEFT JOIN notes n ON n.answer_no = m.answer_no AND n.item = m.item
-              ORDER BY m.answer_no, m.item",
-        [],
+              WHERE m.why <> ?1 ORDER BY m.answer_no, m.item",
+        [rules::NO_ANSWER],
     )?;
     for part in parts {
         if let Ok(at) = answers.binary_search_by_key(&part.answer, |answer| answer.no) {

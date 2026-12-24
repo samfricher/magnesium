@@ -323,8 +323,8 @@ export function sceneOf(name) {
 const WIDE = { width: 1040, height: 720 };
 const NARROW = { width: 720, height: 560 };
 const CHOSEN = { large: { size: 25 } };
-const view = (scene, { size = scene.startsWith("paper-long") ? NARROW : WIDE, as = null } = {}) => ({
-  name: [scene, size === NARROW && scene !== "paper-long" && "narrow", as].filter(Boolean).join("-"),
+const view = (scene, { size = WIDE, as = null } = {}) => ({
+  name: [scene, size === NARROW && "narrow", as].filter(Boolean).join("-"),
   scene,
   size,
   prefs: CHOSEN[as],

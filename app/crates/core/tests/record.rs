@@ -197,6 +197,10 @@ fn a_mark_put_right_later_is_shown_again_and_announced_only_when_the_answer_chan
         };
         assert_eq!((mark.id.as_str(), *said), ("a-1", quiet), "{field}");
     }
+    manager.send("that was no answer").unwrap();
+    course.marks(&[]);
+    let seen = events.until("mark", |event| matches!(event, AgentEvent::Unmarked { .. }));
+    assert_eq!(json!(seen.last()), json!({"type": "unmarked", "id": "a-1"}));
 }
 
 #[test]
@@ -286,4 +290,11 @@ fn the_window_keeps_its_courses_when_a_setting_was_saved_empty_and_sets_an_unrea
     let kept = fs::read_to_string(root.join("state.unreadable.json")).unwrap();
     assert_eq!(kept, "{\"recent\": [");
     assert_eq!(course.store().recent().len(), 1);
+
+    let whole = fs::read_to_string(&file).unwrap();
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o000)).unwrap();
+    course.store().opened(&course.folder);
+    let aside = root.join("state.unreadable.json");
+    fs::set_permissions(&aside, fs::Permissions::from_mode(0o600)).unwrap();
+    assert_eq!(fs::read_to_string(aside).unwrap(), whole);
 }

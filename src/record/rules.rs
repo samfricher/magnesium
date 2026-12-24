@@ -7,6 +7,7 @@ use crate::study_day::{PassWait, Rollover, earliest_pass_ms, pass_wait};
 
 pub(crate) const SOURCE_NOT_SAID: &str = "nobody said whether it was from memory";
 pub(super) const FOREVER: i64 = 1 << 50;
+pub(crate) const NO_ANSWER: &str = "taken out: it was no answer";
 const GUESSED: &str = "a guess asked for before teaching: it earns no pass and clears none";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -29,6 +30,7 @@ pub(super) struct Fix {
     pub(super) answer: i64,
     pub(super) item: String,
     pub(super) mark: Mark,
+    pub(super) no_answer: bool,
     pub(super) error: Option<ErrorKind>,
     pub(super) source: Option<SourceState>,
     pub(super) at_ms: i64,
@@ -322,6 +324,20 @@ impl Past {
         verdict
     }
 
+    fn take_out(&mut self, answer: i64, item: &str) -> Verdict {
+        let at = (self.answers[&answer].at, answer);
+        if let Some(marks) = self.marks.get_mut(item) {
+            marks.remove(&at);
+        }
+        Verdict {
+            outcome: "practised",
+            why: NO_ANSWER.into(),
+            error: None,
+            if_from_memory: false,
+            first_met: false,
+        }
+    }
+
     pub(super) fn step_passes(&self, answer: i64, item: &str) -> bool {
         self.answers.get(&answer).is_some_and(|given| {
             let verdict = self.judge(answer, item, Mark::Right, None, given.at);
@@ -361,6 +377,7 @@ impl Past {
                         answer,
                         item,
                         mark: Mark::Right,
+                        no_answer: false,
                         error: None,
                         source: None,
                         at_ms,
@@ -370,6 +387,10 @@ impl Past {
         }
         all.into_iter()
             .map(|mut fix| {
+                if fix.no_answer {
+                    let verdict = self.take_out(fix.answer, &fix.item);
+                    return (fix, verdict);
+                }
                 fix.source = sources.get(&fix.answer).map(|(source, _)| *source);
                 let before = self.marked(fix.answer, &fix.item);
                 let kept = before

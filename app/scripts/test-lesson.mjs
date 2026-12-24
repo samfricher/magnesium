@@ -103,6 +103,7 @@ const ended = { type: "turn_ended", ok: true, interrupted: false, error: null };
   assert.deepEqual(corrected.earlier[0].marks.map((each) => each.mark), ["right", "wrong"], "a corrected mark replaces the one its own turn holds");
   assert.equal(corrected.live.marks, undefined);
   assert.deepEqual(marked("a0:z").live.marks.map((each) => each.id), ["a0:z"], "one no drawn turn holds shows under the message that asked");
+  assert.deepEqual(heard(talking, { type: "unmarked", id: "a1:b" }).earlier[0].marks.map((each) => each.id), ["a2:c"], "a mark that was no answer leaves its turn");
   assert.equal(marked("a0:z", {}, true).live.marks, undefined, "a change that only follows from another answer is not a new mark");
 }
 

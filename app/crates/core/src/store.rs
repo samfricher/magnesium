@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::env;
 use std::fs;
-use std::io::{Read, Seek, SeekFrom, Write};
+use std::io::{ErrorKind, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 
@@ -201,15 +201,14 @@ impl Store {
 
     pub fn at(root: PathBuf) -> Self {
         let file = root.join("state.json");
-        let data = match fs::read(&file).map(|text| serde_json::from_slice(&text)) {
-            Ok(Ok(data)) => data,
-            Ok(Err(error)) => {
+        let read = fs::read(&file).and_then(|text| Ok(serde_json::from_slice(&text)?));
+        let data = read.unwrap_or_else(|error| {
+            if error.kind() != ErrorKind::NotFound {
                 eprintln!("the window's state could not be read and was set aside: {error}");
                 let _ = fs::rename(&file, root.join("state.unreadable.json"));
-                Data::default()
             }
-            Err(_) => Data::default(),
-        };
+            Data::default()
+        });
         Self {
             root,
             data: Mutex::new(data),

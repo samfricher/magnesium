@@ -307,6 +307,11 @@ pub(crate) struct Correction {
     pub(crate) item: String,
     pub(crate) mark: Mark,
     #[serde(default)]
+    #[schemars(
+        description = "true when the learner never meant it as an answer: the mark, sent as it stands, is taken out and counts for nothing."
+    )]
+    pub(crate) no_answer: bool,
+    #[serde(default)]
     #[schemars(description = "One line on what broke (non-right marks).")]
     pub(crate) note: Option<String>,
     #[serde(default)]

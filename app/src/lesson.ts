@@ -117,6 +117,11 @@ function marked(state: SessionState, mark: Mark, quiet: boolean): SessionState {
   return onLive(state, { marks: [...(state.live?.marks ?? []).filter((held) => held.id !== mark.id), mark] });
 }
 
+function unmarked(state: SessionState, id: string): SessionState {
+  const without = <T extends LessonTurn>(turn: T): T => (turn.marks ? { ...turn, marks: turn.marks.filter((held) => held.id !== id) } : turn);
+  return { ...state, earlier: state.earlier.map(without), live: state.live && without(state.live) };
+}
+
 function onEvent(state: SessionState, event: AgentEvent): SessionState {
   const live = state.live ?? liveFrom({ ms: Date.now(), learner: "", tutor: "", interrupted: false }, "idle");
   const withoutCard = (id: string) => state.cards.filter((card) => card.id !== id);
@@ -156,6 +161,8 @@ function onEvent(state: SessionState, event: AgentEvent): SessionState {
     }
     case "marked":
       return marked(state, event.mark, event.quiet === true);
+    case "unmarked":
+      return unmarked(state, event.id);
     case "closing":
       return onLive(state, { closing: event.lines });
     case "settled":

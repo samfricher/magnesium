@@ -62,6 +62,9 @@ pub enum AgentEvent {
         #[serde(skip_serializing_if = "std::ops::Not::not")]
         quiet: bool,
     },
+    Unmarked {
+        id: String,
+    },
     OpenTask {
         task: Option<String>,
         posed: bool,

@@ -23,7 +23,7 @@ CREATE TABLE turns(turn_no INTEGER PRIMARY KEY, thread TEXT, learner_event TEXT,
 CREATE TABLE tasks(task_no INTEGER PRIMARY KEY, turn_no INTEGER);
 CREATE TABLE task_words(task_no INTEGER PRIMARY KEY, text TEXT);
 CREATE TABLE answers(answer_no INTEGER PRIMARY KEY, task_no INTEGER, turn_no INTEGER, day TEXT, at_ms INTEGER, help TEXT, guess INTEGER DEFAULT 0);
-CREATE TABLE marks(answer_no INTEGER, item TEXT, outcome TEXT, mark TEXT, source TEXT DEFAULT 'closed');
+CREATE TABLE marks(answer_no INTEGER, item TEXT, outcome TEXT, mark TEXT, source TEXT DEFAULT 'closed', why TEXT DEFAULT '');
 CREATE TABLE touches(turn_no INTEGER, item TEXT, how TEXT);
 """
 

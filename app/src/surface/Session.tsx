@@ -459,6 +459,8 @@ export function Session({ tab }: { tab: SessionTab }) {
         const words = [markWords(mark), passDaySpoken(mark), passWords(mark)].filter(Boolean).join(" ");
         return setMarkSaid((said) => (said ? `${said} ${words}` : words));
       }
+      case "unmarked":
+        return kept.setMarks((known) => known && known.filter((mark) => mark.id !== event.id));
       case "plan_changed":
         void planChanged();
     }
