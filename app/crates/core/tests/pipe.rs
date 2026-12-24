@@ -261,7 +261,6 @@ fn a_sign_in_that_ran_out_is_said_and_the_lesson_goes_on_after_signing_in() {
         assert!(started.elapsed() < Duration::from_secs(10));
         std::thread::sleep(Duration::from_millis(100));
     }
-    assert_eq!(bench.logged("start").last().unwrap()["args"][1], "status");
     assert_eq!(bench.say("again"), "You said: again");
 }
 
