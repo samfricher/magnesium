@@ -204,14 +204,12 @@ export const Composer = memo(
       }
       wait(false);
       let given = draft;
-      let said: { text: string; expr: string | null } = reads && !command ? sentMaths(text) : { text, expr: null };
+      let said = reads && !command ? sentMaths(text) : text;
       if (inField) {
         given = { ...draft, field: mathsField.current?.latex() ?? draft.field };
-        const { tex, expr } = fieldMaths(given.field ?? "");
-        const before = said.text.trim();
-        said = before === "" ? { text: `$${tex}$`, expr } : { text: `${before} $${tex}$`, expr: null };
+        said = `${said.trim()} $${fieldMaths(given.field ?? "")}$`.trim();
       }
-      props.onSend({ ...sentWords({ role, ...said, files, quote, confidence, source, taskOpen, besideTask }), role, draft: given });
+      props.onSend({ ...sentWords({ role, text: said, files, quote, confidence, source, taskOpen, besideTask }), role, draft: given });
       set(NO_DRAFT);
       flushPlaces();
       setFinder(null);

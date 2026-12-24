@@ -5,14 +5,13 @@ use rusqlite::{Connection, Transaction, TransactionBehavior, params};
 use serde_json::{Value, json};
 
 use super::book::{self, Answer, Book, Rows, Task};
-use super::check::{self, Prepared};
 use super::rules::{FOREVER, Fix, Past, Verdict};
 use super::said::{Captured, Said};
 use super::schedule::{Schedule, current_target, only_test_to_come};
 use super::shape::{SAT_ON_DAY, check_shape, place_items};
 use super::store::{self, Done};
 use super::turn::*;
-use super::{adapt, facts, log, noticed, standing};
+use super::{adapt, facts, log, noticed, openings, standing};
 use crate::adapter::{host as hosts, native_capture};
 use crate::course_map::{RecordView, record_view};
 use crate::mcp::catalog::{guided_by_the_window, window_surface};
@@ -70,7 +69,6 @@ pub(crate) struct Committed {
     pub(crate) target: Option<String>,
     pub(crate) standing: Vec<String>,
     pub(crate) warnings: Vec<String>,
-    pub(crate) recheck: Option<String>,
 }
 
 pub(crate) struct Sent<'a> {
@@ -573,7 +571,6 @@ pub(crate) fn write(
     view: &RecordView,
     read: Rows,
     sent: Sent,
-    prepared: Prepared,
 ) -> Done<Committed> {
     let Sent {
         thread,
@@ -596,11 +593,7 @@ pub(crate) fn write(
     let first = book.on_thread(thread).next().is_none();
     let turn = write_call(&tx, &book, &sent)?;
     let answers = write_answers(&tx, &book, &mut past, &turn, &sent)?;
-    let recheck = prepared.judge(&tx, &answers, now_ms)?;
     let task = write_reply(&tx, &sent, turn.no)?;
-    if let Some(task) = task {
-        check::keep(&tx, ("task_no", task), prepared.task, now_ms)?;
-    }
     if !view.has_no_map() {
         noticed::mark_mapped(&tx, turn.no)?;
     }
@@ -666,7 +659,7 @@ pub(crate) fn write(
             params![turn.no, now_ms],
         )?;
     }
-    for (opening, check) in request.opening.iter().zip(prepared.openings) {
+    for opening in &request.opening {
         let Opening {
             reference,
             items,
@@ -679,9 +672,8 @@ pub(crate) fn write(
             "INSERT INTO openings(turn_no, target, ref, items_json, text, key, at_ms) VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7)",
             params![turn.no, turn.target, reference.trim(), items, text.trim(), key.trim(), now_ms],
         )?;
-        check::keep(&tx, ("opening_no", tx.last_insert_rowid()), check, now_ms)?;
     }
-    check::link(&tx, turn.no, task, now_ms)?;
+    openings::link(&tx, turn.no, task, now_ms)?;
     tx.commit()?;
     standing::finish(ended, now_ms, &mut standing, &mut warnings);
     Ok(Committed {
@@ -698,7 +690,6 @@ pub(crate) fn write(
         target: turn.target,
         standing,
         warnings,
-        recheck,
     })
 }
 
@@ -844,8 +835,6 @@ fn record(
     }
     let adds = adds_to_message(request) && !message_waits;
     let unsent = unsent_turn(&book, &thread).filter(|_| adds);
-    let until = unsent.map_or(i64::MAX, |turn| turn.no);
-    let prepared = check::prepare(&book, book.open_before(&thread, until), request)?;
     let id = crate::ids::new_id("t")?;
     let captured = match unsent.map(|turn| &turn.learner_event) {
         Some(event) => Captured {
@@ -869,7 +858,7 @@ fn record(
         adds_to: unsent.map(|turn| turn.no),
         now_ms,
     };
-    let mut committed = write(&conn, &view, rows, sent, prepared)?;
+    let mut committed = write(&conn, &view, rows, sent)?;
     let carried_on = hosts::process_host_identity()
         .filter(|found| found.stored_session_id() == host.host_thread_id)
         .filter(|found| {
@@ -894,9 +883,6 @@ fn record(
     let book = Book::of(&conn, &rows, &view, now_ms);
     let schedule = Schedule::of(&book, committed.target.as_deref());
     let mut out = facts::result(&schedule, &committed, request);
-    if let Some(recheck) = &committed.recheck {
-        out["recheck"] = json!(recheck);
-    }
     let told = carried_on.as_ref().is_some_and(|conversation| {
         hosts::still_told(workspace, conversation, committed.target.as_deref(), now_ms)
     });

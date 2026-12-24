@@ -1,4 +1,4 @@
-use crate::support::lesson::{Lesson, course, marked, with};
+use crate::support::lesson::{Lesson, course};
 use serde_json::{Value, json};
 
 const GOES_ON: &str = "This lesson goes on from an earlier conversation";
@@ -14,7 +14,7 @@ fn before_the_break() -> Lesson {
     let l = drills();
     l.says("/magnesium:learn the drills");
     let opening = json!({"ref": "Q1", "items": ["outline.d1"], "text": "Solve 2x + 1 = 7.",
-        "key": "x = 3, by taking 1 and halving", "check_expr": "3"});
+        "key": "x = 3, by taking 1 and halving"});
     let task = json!({"ref": "Q1", "items": ["outline.d1"], "posed": "as_source"});
     let reply = json!({"explained": [], "task": task});
     l.turn(json!({"message": "talk", "opening": [opening], "reply": reply}));
@@ -26,7 +26,7 @@ fn before_the_break() -> Lesson {
 }
 
 fn right() -> Value {
-    json!({"items": [{"item": "outline.d1", "mark": "right"}], "help": "none", "expr": "3"})
+    json!({"items": [{"item": "outline.d1", "mark": "right"}], "help": "none"})
 }
 
 fn in_order(told: &str, parts: &[&str]) {
@@ -56,7 +56,7 @@ fn a_new_conversation_is_handed_the_open_task_its_key_and_what_was_said_and_only
             GOES_ON,
             "The open task is Q1 (outline.d1)",
             "set yesterday",
-            "by taking 1 and halving (its check expects 3)",
+            "by taking 1 and halving",
             "Solve $2x + 1 = 7$.",
             "can I divide first?",
             "if you divide every term",
@@ -143,7 +143,7 @@ fn a_lesson_with_no_task_open_says_so_and_never_hands_over_another_lessons_task(
 }
 
 #[test]
-fn a_name_used_again_never_brings_the_key_or_the_check_of_the_question_before_it() {
+fn a_name_used_again_never_brings_the_key_of_the_question_before_it() {
     let next = |item: &str, posed: &str, key: Option<&str>| {
         let l = before_the_break();
         l.says("x = 3");
@@ -157,26 +157,20 @@ fn a_name_used_again_never_brings_the_key_or_the_check_of_the_question_before_it
         l.replies("Right. Q1. Solve $3x = 12$.");
         l.moves_to("second");
         let handed = l.says("x = 4\n\n(Study window)");
-        let told = l.turn(json!({"message": "answer", "answers": [with(right(), json!({"items": [{"item": item, "mark": "right"}], "expr": "4"}))]}));
-        let first = handed.contains("by taking 1 and halving") || handed.contains("expects 3");
         (
-            first,
+            handed.contains("by taking 1 and halving"),
             handed.contains("THE SECOND KEY"),
-            told["recheck"].is_string(),
         )
     };
     assert_eq!(
         next("outline.d2", "as_source", Some("THE SECOND KEY")),
-        (false, true, false)
+        (false, true)
     );
-    assert_eq!(next("outline.d2", "as_source", None), (false, false, false));
-    assert_eq!(
-        next("outline.d1", "new_setting", None),
-        (false, false, false)
-    );
+    assert_eq!(next("outline.d2", "as_source", None), (false, false));
+    assert_eq!(next("outline.d1", "new_setting", None), (false, false));
     assert_eq!(
         next("outline.d1", "as_source", None),
-        (true, false, true),
+        (true, false),
         "set again, it keeps its own"
     );
 }
@@ -232,13 +226,6 @@ fn a_compaction_gives_a_conversation_its_open_task_back() {
     let told = l.compacts();
     assert!(
         told.contains("load it with context") && told.contains("Solve $2x + 1 = 7$."),
-        "{told}"
-    );
-    l.says("x = 3\n\n(Study window)\nSource: closed");
-    let answer = with(marked("outline.d1", "right"), json!({"expr": "4"}));
-    let told = l.answers(answer);
-    assert!(
-        told["recheck"].as_str().unwrap().contains("expected 3"),
         "{told}"
     );
 }

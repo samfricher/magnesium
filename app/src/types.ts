@@ -30,7 +30,6 @@ export type Signals = {
   confidence?: "sure" | "unsure" | "guess" | null;
   source?: "closed" | "open" | "peeked" | null;
   dispute?: string | null;
-  expr?: string | null;
   picture?: string | null;
 };
 

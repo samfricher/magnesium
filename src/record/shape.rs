@@ -1,7 +1,6 @@
 use std::collections::BTreeSet;
 
 use super::book::Book;
-use super::check;
 use super::turn::{
     AnswerKind, AnswerRecord, Opening, PLANNER_BRIEF_BYTES, TurnRequest, day_in, kept_words,
 };
@@ -117,13 +116,21 @@ pub(super) fn check_shape(request: &TurnRequest) -> Result<(), String> {
             "turn: a task names the items it asks the learner to use",
         )?;
         ensure(!blank(&task.reference), "turn: a task has a ref")?;
+        ensure(
+            task.text
+                .as_ref()
+                .is_none_or(|text| text.len() <= TASK_BYTES),
+            format!(
+                "turn: the text of task {} is longer than a task ({TASK_BYTES} bytes)",
+                task.reference.trim()
+            ),
+        )?;
     }
     let text = request.learner_text.as_ref();
     ensure(
         text.is_none_or(|text| text.len() <= crate::message::TEXT_BYTES),
         "turn: learner_text is too long for one message",
-    )?;
-    check::shape(request)
+    )
 }
 
 fn check_opening(opening: &Opening) -> Result<(), String> {

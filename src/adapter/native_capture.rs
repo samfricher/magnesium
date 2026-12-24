@@ -124,7 +124,6 @@ fn window_block(text: &str) -> Option<WindowBlock<'_>> {
             ("Confidence", word) => said.confidence = Some(choice(word)?),
             ("Source", word) => said.source = Some(choice(word)?),
             ("Sent as", "answer") => intent = Some(MessageIntent::Answer),
-            ("Expression", typed) if !typed.is_empty() => said.expression = Some(typed.to_owned()),
             ("Mark disputed", mark) => {
                 let (answer, item) = mark.split_once(':')?;
                 let (answer, item) = (answer.trim().to_owned(), item.trim().to_owned());

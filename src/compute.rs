@@ -290,11 +290,7 @@ pub(crate) fn handle(request: ComputeRequest) -> Result<Value, String> {
     if request.code.len() > MAX_CODE_BYTES {
         return Err(format!("compute: code exceeds {MAX_CODE_BYTES} bytes"));
     }
-    run_harness(request.code)
-}
-
-pub(crate) fn run_harness(code: String) -> Result<Value, String> {
-    run(code, TIMEOUT)
+    run(request.code, TIMEOUT)
 }
 
 fn run(code: String, limit: Duration) -> Result<Value, String> {

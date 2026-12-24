@@ -112,8 +112,6 @@ pub struct Signals {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dispute: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub expr: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub picture: Option<String>,
 }
 
@@ -128,9 +126,6 @@ fn is_one_line(text: Option<&String>, limit: usize) -> bool {
 impl Signals {
     pub fn check(&self) -> AgentResult<()> {
         let refuse = |why: &str| Err(AgentError(why.into()));
-        if !is_one_line(self.expr.as_ref(), 400) {
-            return refuse("That expression cannot go with the answer: it is not one short line.");
-        }
         if !is_one_line(self.picture.as_ref(), 4000) {
             return refuse(
                 "What the picture showed cannot go with the message: it is not one short line.",
@@ -166,7 +161,6 @@ impl Signals {
             ("Confidence", confidence),
             ("Source", source),
             ("Mark disputed", self.dispute.as_deref()),
-            ("Expression", self.expr.as_deref()),
             ("Picture", self.picture.as_deref()),
         ] {
             if let Some(value) = value {

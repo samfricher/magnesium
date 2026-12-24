@@ -304,12 +304,6 @@ pub(crate) struct Opening {
     pub(crate) text: String,
     #[schemars(description = "Full answer key to mark against.")]
     pub(crate) key: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(description = "As reply.task.check_expr.")]
-    pub(crate) check_expr: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(description = "As reply.task.check_script.")]
-    pub(crate) check_script: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, JsonSchema, Serialize)]
@@ -386,11 +380,6 @@ pub(crate) struct AnswerRecord {
         description = "true for a guess asked before teaching: practice, no pass, clears none, left out of forecast and calibration. Not with kind test."
     )]
     pub(crate) guess: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(
-        description = "Learner's final answer as one expression, copied not corrected (2/4, x^2+2x+1), when the task has a check; omit for prose. You mark; if the check disagrees with your mark, the result says so in recheck."
-    )]
-    pub(crate) expr: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, JsonSchema, Serialize)]
@@ -456,16 +445,6 @@ pub(crate) struct TaskRecord {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(description = "Exact task words as posed; kept with the task.")]
     pub(crate) text: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(
-        description = "Expected final answer as one unrounded SymPy expression, run now and compared with answers.expr later: (x+1)**2, Rational(1,2), stats.t.ppf(0.975, 14). A check that fails to run refuses the turn."
-    )]
-    pub(crate) check_expr: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(
-        description = "Instead of check_expr, for sets, intervals or several parts: Python defining expected (a right answer as the learner would write it) and accept(answer) -> True/False for the answer text, raising on text it cannot read; parse(text, symbols='') and equiv(answer, key) are preloaded and raise on prose."
-    )]
-    pub(crate) check_script: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, JsonSchema, Serialize)]

@@ -3,9 +3,9 @@ mod support;
 mod asides;
 mod carried_on;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
-mod checks;
 mod closing;
 mod course_map;
+mod declared;
 mod digest;
 mod disputes;
 mod info;

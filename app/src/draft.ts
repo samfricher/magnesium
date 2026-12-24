@@ -30,7 +30,7 @@ export const sameDraft = (a: Draft, b: Draft): boolean => JSON.stringify(a) === 
 
 export function onTheLine(draft: Draft): Draft {
   if (draft.field === null) return draft;
-  const text = [draft.text.trimEnd(), `$${fieldMaths(draft.field).tex}$`].filter((each) => each !== "").join(" ");
+  const text = [draft.text.trimEnd(), `$${fieldMaths(draft.field)}$`].filter((each) => each !== "").join(" ");
   return { ...draft, text, field: null };
 }
 

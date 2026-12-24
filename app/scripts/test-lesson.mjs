@@ -34,7 +34,7 @@ const ended = { type: "turn_ended", ok: true, interrupted: false, error: null };
 {
   const typed = { text: "x = 2", files: [], quote: null, confidence: null, source: "closed" };
   const card = { ...typed, role: "answer", taskOpen: true };
-  const chat = { ...typed, role: "chat", taskOpen: false, besideTask: true, expr: "x" };
+  const chat = { ...typed, role: "chat", taskOpen: false, besideTask: true };
   const line = { ...typed, role: "line", taskOpen: true, besideTask: true };
   const photo = ["Study/working.png"];
   const beside = { source: "closed", line: true };
@@ -43,7 +43,6 @@ const ended = { type: "turn_ended", ok: true, interrupted: false, error: null };
     [{ ...card, text: "", files: photo, confidence: "sure", source: "peeked" }, "Photo of my working: Study/working.png", { answer: true, confidence: "sure", source: "peeked" }],
     [{ ...card, text: "Source: closed", confidence: "unsure", source: "open" }, "Source: closed", { answer: true, confidence: "unsure", source: "open" }],
     [{ ...card, text: "/help me" }, "/help me", { answer: true, source: "closed" }],
-    [{ ...card, expr: "2" }, "x = 2", { answer: true, source: "closed", expr: "2" }],
     [{ ...card, text: "I'm lost", help: true, confidence: "sure" }, "I'm lost", { help: true, source: "closed" }],
     [chat, "x = 2", beside],
     [{ ...chat, confidence: "guess" }, "x = 2", { ...beside, confidence: "guess" }],
@@ -51,14 +50,14 @@ const ended = { type: "turn_ended", ok: true, interrupted: false, error: null };
     [{ ...chat, text: "my work", files: photo }, "my work\n\nA file for you to read: Study/working.png. It may be my working or material I’m learning from.", beside],
     [{ ...chat, text: "why?", quote: "the error" }, "> the error\n\nwhy?", beside],
     [{ ...chat, text: "/magnesium:papers" }, "/magnesium:papers", undefined],
-    [{ ...line, confidence: "guess", expr: "2" }, "x = 2", { ...beside, confidence: "guess", expr: "2" }],
+    [{ ...line, confidence: "guess" }, "x = 2", { ...beside, confidence: "guess" }],
     [{ ...line, taskOpen: false, confidence: "guess" }, "x = 2", beside],
     [{ ...typed, role: "rest", taskOpen: false }, "x = 2", undefined],
   ];
   for (const [given, text, signals] of cases) assert.deepEqual(sentWords(given), signals ? { text, signals } : { text }, `${given.role}: ${text}`);
   assert.equal(disputeWords({ label: "variance" }), "I think this mark is wrong: variance.");
-  assert.deepEqual(splitQuote(cases[10][1]), { quote: "the error", text: "why?" });
-  assert.deepEqual(splitAttached(cases[9][1]), { text: "my work", files: photo, working: false });
+  assert.deepEqual(splitQuote(cases[9][1]), { quote: "the error", text: "why?" });
+  assert.deepEqual(splitAttached(cases[8][1]), { text: "my work", files: photo, working: false });
   assert.deepEqual(splitAttached(cases[1][1]), { text: "", files: photo, working: true });
 }
 

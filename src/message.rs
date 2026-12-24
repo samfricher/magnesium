@@ -81,8 +81,6 @@ pub(crate) struct WindowSaid {
     pub(crate) source: Option<SourceSeen>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) disputes: Vec<WindowDispute>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) expression: Option<String>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]

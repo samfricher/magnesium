@@ -80,40 +80,23 @@ struct Key {
 }
 
 fn keys(conn: &Connection, task: &Task) -> rusqlite::Result<Vec<Key>> {
-    let written = conn.rows::<(i64, String, String, Option<String>)>(
-        "SELECT o.opening_no, o.ref, o.key,
-                (SELECT c.expected FROM checks c WHERE c.opening_no = o.opening_no)
+    let written = conn.rows::<(i64, String, String)>(
+        "SELECT o.opening_no, o.ref, o.key
            FROM task_openings l JOIN openings o ON o.opening_no = l.opening_no
           WHERE l.task_no = ?1 ORDER BY o.opening_no DESC",
         [task.no],
     )?;
-    let expected =
-        conn.row::<(Option<String>,)>("SELECT expected FROM checks WHERE task_no = ?1", [task.no])?;
     let mut taken = BTreeSet::new();
     let mut found = Vec::new();
-    for (opening, reference, key, expected) in written {
+    for (opening, reference, key) in written {
         let (reference, key) = (reference.trim(), key.trim());
         if taken.insert(reference.to_lowercase()) {
-            let expected = expected.map(|value| format!(" (its check expects {value})"));
-            let expected = expected.unwrap_or_default();
             found.push(Key {
                 opening: Some(opening),
-                line: format!("- {}: {key}{expected}", start_of(reference, NAME)),
+                line: format!("- {}: {key}", start_of(reference, NAME)),
             });
         }
     }
-    found.extend(
-        expected
-            .and_then(|(expected,)| expected)
-            .map(|expected| Key {
-                opening: None,
-                line: format!(
-                    "- {}: its check expects {}",
-                    start_of(task.reference.trim(), NAME),
-                    start_of(&expected, LAST_WORDS)
-                ),
-            }),
-    );
     found.reverse();
     Ok(found)
 }

@@ -15,8 +15,8 @@ const setting = (ref, posed) => ({ reply: { explained: [], task: { ref, items: [
 const answered = (mark, ref) => ({ message: "answer", answers: [{ items: [{ item: "slope", mark }], help: "none" }], ...setting(ref, "new_setting") });
 const LESSON = [
   { when: "^/magnesium:learn", say: "A line is $y = mx + b$.\n\n**Task.** What is the slope of $y = \\frac{6}{2}x + 1$?", calls: [["turn", { message: "talk", ...setting("t1", "as_source") }]] },
-  { when: "Expression: 6/2", say: "Right, the slope is $3$.\n\n**Task.** What is the slope from $(0, 0)$ to $(2, 5)$?", calls: [["turn", answered("right", "t2")]] },
-  { when: "Expression: 2/5", say: "Not quite: that is run over rise.\n\n**Task.** What is the slope from $(0, 0)$ to $(4, 8)$?", calls: [["turn", answered("wrong", "t3")]] },
+  { when: "^\\$\\\\frac\\{6\\}", say: "Right, the slope is $3$.\n\n**Task.** What is the slope from $(0, 0)$ to $(2, 5)$?", calls: [["turn", answered("right", "t2")]] },
+  { when: "^\\$\\\\frac\\{2\\}", say: "Not quite: that is run over rise.\n\n**Task.** What is the slope from $(0, 0)$ to $(4, 8)$?", calls: [["turn", answered("wrong", "t3")]] },
   {
     when: "^Plan the midterm",
     say: "The plan is ready.",
@@ -126,7 +126,7 @@ await check("an answer reaches the tutor as typed, and the mark in the record is
   await press(by("sure-sure"));
   await page.keyboard.press("Enter");
   await said("Right, the slope is");
-  assert.equal(heard().at(-1), "$\\frac{6}{2}$\n\n(Study window)\nSent as: answer\nConfidence: sure\nSource: closed\nExpression: 6/2");
+  assert.equal(heard().at(-1), "$\\frac{6}{2}$\n\n(Study window)\nSent as: answer\nConfidence: sure\nSource: closed");
   await until("the mark is drawn", () => page.locator('.in-front [data-drive="margin-mark"]').count());
   await until("the tab no longer says the tutor is writing", async () => (await page.locator(".live-dot").count()) === 0);
   const [kept] = attempts();

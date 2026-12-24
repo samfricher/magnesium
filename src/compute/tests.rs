@@ -14,14 +14,40 @@ fn it_prints_exact_results_and_tells_each_right_typed_answer_from_a_wrong_one() 
     if !result["libraries"].to_string().contains("sympy") {
         return;
     }
-    let held = include_str!("../../tests/fixtures/typed-maths-answers.json");
-    let held: Value = serde_json::from_str(held).unwrap();
-    for answer in held["answers"].as_array().unwrap() {
-        let (typed, key, wrong) = (&answer["expr"], &answer["key"], &answer["not"]);
+    for (typed, key, wrong) in [
+        ("1/(1 + 1/x)", "x/(x + 1)", "x/(x - 1)"),
+        (
+            "Sum((x_i - xbar)**2, (i, 1, n))",
+            "Sum(x_i**2 - 2*x_i*xbar + xbar**2, (i, 1, n))",
+            "Sum((x_i + xbar)**2, (i, 1, n))",
+        ),
+        ("Integral(x*E**(-2*x), (x, 0, oo))", "1/4", "1/2"),
+        (
+            "(xbar - mu)/(sigma/sqrt(n))",
+            "sqrt(n)*(xbar - mu)/sigma",
+            "(xbar - mu)/(sigma*sqrt(n))",
+        ),
+        (
+            "Eq(betahat_1, S_xy/S_xx)",
+            "Eq(betahat_1, S_xy/S_xx)",
+            "Eq(betahat_1, S_xx/S_xy)",
+        ),
+        (
+            "P(Abs(X - mu) >= k*sigma) <= 1/k**2",
+            "P(Abs(X - mu) >= k*sigma) <= 1/k**2",
+            "P(Abs(X - mu) >= k*sigma) <= 1/k",
+        ),
+        (
+            "Matrix([[1, 2], [3, 4]])",
+            "Matrix([[1, 2], [3, 4]])",
+            "Matrix([[1, 3], [2, 4]])",
+        ),
+        ("0.0228", "228/10000", "0.228"),
+    ] {
         let result = ran(&format!(
-            "print(equiv({typed}, {key}), equiv({typed}, {wrong}))"
+            "print(equiv({typed:?}, {key:?}), equiv({typed:?}, {wrong:?}))"
         ));
-        assert_eq!(result["stdout"], "True False\n", "{answer}: {result}");
+        assert_eq!(result["stdout"], "True False\n", "{typed}: {result}");
     }
 }
 

@@ -10,18 +10,14 @@ const GREEK = table({
   lambda: "λ", mu: "μ", nu: "ν", xi: "ξ", pi: "π", rho: "ρ", sigma: "σ", tau: "τ", upsilon: "υ", phi: "φ", chi: "χ",
   psi: "ψ", omega: "ω", Gamma: "Γ", Delta: "Δ", Theta: "Θ", Lambda: "Λ", Xi: "Ξ", Pi: "Π", Sigma: "Σ", Phi: "Φ", Psi: "Ψ", Omega: "Ω",
 });
-const FUNCS = table({
-  sqrt: "sqrt", root: "sqrt", sin: "sin", cos: "cos", tan: "tan", sec: "sec", csc: "csc", cot: "cot", asin: "asin", acos: "acos", atan: "atan",
-  arcsin: "asin", arccos: "acos", arctan: "atan", sinh: "sinh", cosh: "cosh", tanh: "tanh", ln: "log", log: "log", exp: "exp", max: "Max", min: "Min",
-});
-const INVERSE = words("sin cos tan sec csc cot sinh cosh tanh");
+const ROOTS = words("sqrt root");
+const FUNCS = new Set([...ROOTS, ...words("sin cos tan sec csc cot asin acos atan arcsin arccos arctan sinh cosh tanh ln log exp max min")]);
 const BIG = words("sum prod int lim");
 const INFINITE = words("inf infinity oo");
 const KEYWORDS = new Set([...BIG, ...INFINITE, "to", "from", "choose", "given"]);
 const NAMED_FUNCS = "Pr Var Cov Corr SD SE Bias Bin Exp Poisson Geom Unif Normal Bern";
 const UPRIGHT = words(`MSE SSE SST SSR SS MS CI df ${NAMED_FUNCS}`);
 const APPLIES = words(`f g h F G P E L M N Phi phi Gamma ${NAMED_FUNCS}`);
-const NO_CLEAN_APPLY = words("E N Gamma");
 const STOP = words(
   "am an as at be by do go he if in is it me my no of ok on or so up us we hi ha oh ah um eh yo ya id ie eg vs that what chat yes idk why how the and not cm mm km kg ml hr ft lb oz",
 );
@@ -148,7 +144,7 @@ function letters(run: string, sp: boolean, alone: boolean): Tok[] | null {
   if (stopped(run)) return null;
   if (KEYWORDS.has(run)) return [{ k: "kw", v: run, sp }];
   if (GREEK[run]) return [{ k: "sym", v: run, sp, kind: "greek" }];
-  if (FUNCS[run]) return [{ k: "fn", v: run, sp }];
+  if (FUNCS.has(run)) return [{ k: "fn", v: run, sp }];
   if (UPRIGHT.has(run)) return [{ k: "sym", v: run, sp, kind: "upright" }];
   if (mark) return [{ k: "sym", v: mark.stem, sp, kind: GREEK[mark.stem] ? "greek" : "letter", accent: mark.accent }];
   if (run.length > 2 && !/^[A-Z]{3}$/.test(run)) return null;
@@ -516,7 +512,7 @@ const TEX: { [K in keyof Nodes]: (node: Nodes[K]) => string } = {
   },
   abs: ({ a }) => `\\left| ${tex(a)} \\right|`,
   fn: ({ v, args, called, base, power }) => {
-    if (FUNCS[v] === "sqrt") return `\\sqrt${base ? `[${inside(base)}]` : ""}{${args.map(inside).join(", ")}}`;
+    if (ROOTS.has(v)) return `\\sqrt${base ? `[${inside(base)}]` : ""}{${args.map(inside).join(", ")}}`;
     const head = `\\${v.replace(/^a(?=sin|cos|tan)/, "arc")}${braced("_", base)}${braced("^", power)}`;
     return called ? `${head}\\left( ${args.map(tex).join(", ")} \\right)` : `${head} ${tex(args[0])}`;
   },
@@ -528,76 +524,12 @@ const TEX: { [K in keyof Nodes]: (node: Nodes[K]) => string } = {
   },
 };
 
-const AS_TYPED = new RegExp(`\\\\(?:(?:Phi|phi|Gamma)'?(?=\\\\left)|left|right|mathrm|cdot|mid|square|%|arc|${Object.keys(FUNCS).filter((name) => FUNCS[name] !== "sqrt").join("|")})`, "g");
+const AS_TYPED = new RegExp(`\\\\(?:(?:Phi|phi|Gamma)'?(?=\\\\left)|left|right|mathrm|cdot|mid|square|%|arc|${[...FUNCS].filter((name) => !ROOTS.has(name)).join("|")})`, "g");
 const drawn = (made: string): boolean => /[\\^_]/.test(made.replace(AS_TYPED, ""));
-
-function pyName(node: N): string {
-  if (node.t === "sym") return `${node.v === "lambda" ? "lamda" : node.v}${node.accent ?? ""}`;
-  if (node.t === "num" && /^\d+$/.test(node.v)) return node.v;
-  if (node.t === "mul" && node.v === "") return pyName(node.a) + pyName(node.b);
-  if (node.t === "group" && node.a.t !== "list") return pyName(node.a);
-  return unread();
-}
-
-const isEquals = (op: string): boolean => op === "=" || op === "==";
-const py = (node: N, need = 0): string => (PY[node.t] as (node: N, need: number) => string)(node, need);
-const pyAll = (nodes: N[]): string => nodes.map((each) => py(each)).join(", ");
-const tied = (level: number, need: number, text: string): string => (level < need ? `(${text})` : text);
-
-const PY: { [K in keyof Nodes]: (node: Nodes[K], need: number) => string } = {
-  num: ({ v }) => zeroLed(v),
-  sym: (node) => (node.kind === "sign" ? unread() : node.kind === "letter" && node.v === "e" && !node.accent ? "E" : pyName({ t: "sym", ...node })),
-  inf: () => "oo",
-  hole: unread,
-  neg: ({ v, a }, need) => (v === "-" ? tied(1, need, `-${py(a, 2)}`) : unread()),
-  post: ({ v, a }) => (v === "!" ? `factorial(${py(a)})` : v === "%" ? `(${py(a, 2)}/100)` : unread()),
-  add: ({ v, a, b }, need) => (v === "+" || v === "-" ? tied(1, need, `${py(a, 1)} ${v} ${py(b, 2)}`) : unread()),
-  mul: ({ v, a, b }, need) => (v === "" && a.t === "post" && a.v === "%" ? unread() : tied(2, need, `${py(a, 2)}*${py(b, 3)}`)),
-  frac: ({ a, b }, need) => tied(2, need, `${py(a, 2)}/${py(b, 3)}`),
-  binom: ({ a, b }) => `binomial(${py(a)}, ${py(b)})`,
-  pow: ({ a, b }, need) => tied(4, need, `${py(a, 5)}**${py(b, 4)}`),
-  sub: ({ a, b }) => (a.t === "sym" && a.kind !== "upright" ? `${pyName(a)}_${pyName(b)}` : unread()),
-  given: unread,
-  group: ({ a, open, close }, need) => {
-    if (a.t !== "list") return py(a, need);
-    const half = a.items.length === 2 ? { "(]": "Interval.Lopen", "[)": "Interval.Ropen" }[open + close] : undefined;
-    return `${half ?? ""}(${pyAll(a.items)})`;
-  },
-  list: ({ items }) => `(${pyAll(items)})`,
-  matrix: ({ rows }) => `Matrix([${rows.map((cells) => `[${pyAll(cells)}]`).join(", ")}])`,
-  abs: ({ a }) => `Abs(${py(a)})`,
-  fn: ({ v, args, base, power }, need) => {
-    const root = FUNCS[v] === "sqrt";
-    if (base && (args.length !== 1 || !(root || v === "log"))) return unread();
-    const called = `${base && root ? "root" : FUNCS[v]}(${pyAll(base ? [...args, base] : args)})`;
-    const raised = power && py(bare(power), 4);
-    if (raised === "(-1)" && INVERSE.has(v)) return `a${called}`;
-    return raised ? tied(4, need, `${called}**${raised}`) : called;
-  },
-  apply: ({ f, primed, args }) => (primed || NO_CLEAN_APPLY.has(pyName(f)) ? unread() : `${pyName(f)}(${pyAll(itemsOf(args))})`),
-  rel: ({ ops, parts }, need) => {
-    if (ops.length > 1 && ops.every(isEquals)) return unread();
-    const sides = parts.map((part) => py(part, 1));
-    const pairs = ops.map((op, n) => {
-      const both = `${sides[n]}, ${sides[n + 1]}`;
-      if (isEquals(op) || op === "!=") return `${op === "!=" ? "Ne" : "Eq"}(${both})`;
-      const pair = /^[<>]=?$/.test(op) ? `${sides[n]} ${op} ${sides[n + 1]}` : unread();
-      return ops.length > 1 ? `(${pair})` : pair;
-    });
-    return tied(0.5, need, pairs.join(" & "));
-  },
-  big: ({ v, over, lo, hi, body }) => {
-    if (!over) return unread();
-    const head = `${{ sum: "Sum", prod: "Product", int: "Integral", lim: "Limit" }[v]}(${py(body)}, `;
-    if (v === "lim") return `${head}${pyName(over)}, ${py(lo!)})`;
-    if (lo && hi) return `${head}(${pyName(over)}, ${py(lo)}, ${py(hi)}))`;
-    return v === "int" && !lo && !hi ? `${head}${pyName(over)})` : unread();
-  },
-};
 
 type MathsPart = { from: number; src: string; tex: string | null };
 
-type MathsLine = { parts: MathsPart[]; any: boolean; expr: string | null };
+type MathsLine = { parts: MathsPart[]; any: boolean; whole: boolean };
 
 function trimmed(run: Placed[], first: boolean): Placed[] {
   let end = run.length;
@@ -611,7 +543,7 @@ const saysNoMaths = (run: Tok[], top: N): boolean =>
   (run[0].v === "I" && run.some((tok) => tok.k === "kw" && tok.v === "choose")) ||
   (top.t === "big" && top.v !== "int" && !top.lo && !top.hi && top.body.t === "sym" && !top.body.accent && /^[aAI]$/.test(top.body.v));
 
-function readOne(src: string, open: boolean): { parts: MathsPart[]; expr: string | null } {
+function readOne(src: string, open: boolean): { parts: MathsPart[]; whole: boolean } {
   const runs: Placed[][] = [[]];
   for (const tok of tokens(src)) {
     const run = runs[runs.length - 1];
@@ -623,45 +555,43 @@ function readOne(src: string, open: boolean): { parts: MathsPart[]; expr: string
   const end = src.trimEnd().length;
   const begins = src.length - src.trimStart().length;
   let at = 0;
-  let expr: string | null = null;
+  let whole = false;
   const text = (to: number) => {
     if (to > at) parts.push({ from: at, src: src.slice(at, to), tex: null });
     at = to;
   };
-  for (const whole of runs) {
-    const run = trimmed(whole, whole[0]?.at === begins);
+  for (const each of runs) {
+    const run = trimmed(each, each[0]?.at === begins);
     const read = run.length > 0 ? attempt(() => parse(run)) : null;
     if (!read || saysNoMaths(run, read.top)) continue;
-    if (!read.whole && !(open && whole[whole.length - 1].end >= end)) continue;
+    if (!read.whole && !(open && each[each.length - 1].end >= end)) continue;
     const from = run[0].at;
     const to = run[run.length - 1].end;
-    const { top } = read;
-    const chained = top.t === "rel" && top.ops.length > 1 && top.ops.every(isEquals);
-    if (read.whole && from <= begins && to >= end) expr = attempt(() => py(chained ? top.parts[top.parts.length - 1] : top));
-    const made = tex(top);
+    whole ||= read.whole && from <= begins && to >= end;
+    const made = tex(read.top);
     if (!drawn(made) && !run.some((tok) => tok.v === "==")) continue;
     text(from);
     parts.push({ from, src: src.slice(from, to), tex: made });
     at = to;
   }
   text(src.length);
-  return { parts, expr };
+  return { parts, whole };
 }
 
 export function readLine(src: string, open = false): MathsLine {
-  if (src.trimStart().startsWith("/")) return { parts: [{ from: 0, src, tex: null }], any: false, expr: null };
+  if (src.trimStart().startsWith("/")) return { parts: [{ from: 0, src, tex: null }], any: false, whole: false };
   const parts: MathsPart[] = [];
-  let expr: string | null = null;
+  let whole = false;
   let at = 0;
   const lines = src.split("\n");
   lines.forEach((line, n) => {
     if (n > 0) parts.push({ from: at++, src: "\n", tex: null });
     const read = readOne(line, open && n === lines.length - 1);
     for (const part of read.parts) parts.push({ ...part, from: at + part.from });
-    if (line.trim() !== "") expr = read.expr;
+    if (line.trim() !== "") whole = read.whole;
     at += line.length;
   });
-  return { parts, any: parts.some((part) => part.tex !== null), expr };
+  return { parts, any: parts.some((part) => part.tex !== null), whole };
 }
 
 type TexSpan = { from: number; to: number; tex: string; display: boolean };
@@ -672,20 +602,16 @@ export function texSpans(src: string): TexSpan[] {
   return Array.from(src.matchAll(SPAN), ({ 0: all, 1: display, 2: inline, index }) => ({ from: index, to: index + all.length, tex: (display ?? inline ?? "").trim(), display: display !== undefined })).filter((span) => span.tex !== "");
 }
 
-export function sentMaths(src: string): { text: string; expr: string | null } {
+export function sentMaths(src: string): string {
   const given = src.trimStart().startsWith("/") ? [] : texSpans(src);
-  if (given.length === 0) {
-    const { parts, expr } = readLine(src);
-    return { text: parts.map((part) => (part.tex === null ? part.src : `$${part.tex}$`)).join(""), expr };
-  }
+  if (given.length === 0) return readLine(src).parts.map((part) => (part.tex === null ? part.src : `$${part.tex}$`)).join("");
   let at = 0;
   let text = "";
   for (const span of given) {
-    text += sentMaths(src.slice(at, span.from)).text + src.slice(span.from, span.to);
+    text += sentMaths(src.slice(at, span.from)) + src.slice(span.from, span.to);
     at = span.to;
   }
-  const alone = given.length === 1 && src.trim().length === given[0].to - given[0].from;
-  return { text: text + sentMaths(src.slice(at)).text, expr: alone ? fieldMaths(given[0].tex).expr : null };
+  return text + sentMaths(src.slice(at));
 }
 
 export function largeTex(made: string): string {
@@ -694,7 +620,7 @@ export function largeTex(made: string): string {
 
 export const drawsMaths = (text: string): boolean => text.split("\n").some((line) => readLine(line, true).any);
 
-const NAMED = [...Object.keys(GREEK), ...Object.keys(FUNCS), ...KEYWORDS, ...UPRIGHT, "Sxx", "Sxy", "Syy"];
+const NAMED = [...Object.keys(GREEK), ...FUNCS, ...KEYWORDS, ...UPRIGHT, "Sxx", "Sxy", "Syy"];
 
 function mayBecomeMaths(word: string): boolean {
   const stems = [word[0], ...Object.keys(GREEK).filter((name) => word.startsWith(name))];
@@ -714,7 +640,7 @@ const TEX_ALIASES = table({
 });
 const TEX_READS = table(
   Object.fromEntries(SIGNS.map(({ tex, put }) => [tex.slice(1), STANDS.includes(put) ? ` ${put}` : ` ${put} `])),
-  Object.fromEntries([...Object.keys(GREEK), ...Object.keys(FUNCS)].map((name) => [name, ` ${name} `])),
+  Object.fromEntries([...Object.keys(GREEK), ...FUNCS].map((name) => [name, ` ${name} `])),
   {
     le: "<=", ge: ">=", ne: "!=", approx: "~~", sim: "~", to: "->", pm: "+-", cdot: "*", div: "/", infty: " inf ", lbrack: "[", rbrack: "]", vert: "|",
     lparen: "(", rparen: ")", differentialD: "d", exponentialE: "e", imaginaryI: "i", sum: " sum", prod: " prod", int: " int", lim: " lim",
@@ -787,7 +713,7 @@ function fromTex(given: string): string {
     if (["operatorname", "mathrm", "text", "mathit"].includes(name)) {
       const said = word();
       if (said === "d" || said === "e") return said;
-      return UPRIGHT.has(said) || APPLIES.has(said) || FUNCS[said] ? ` ${said}` : unread();
+      return UPRIGHT.has(said) || APPLIES.has(said) || FUNCS.has(said) ? ` ${said}` : unread();
     }
     if (name === "differentialD") eat(/ */y);
     if (name === "placeholder") eat(/(\[[^\]]*\])?\{[^}]*\}/y);
@@ -816,22 +742,20 @@ function fromTex(given: string): string {
   return read.replace(/\s+/g, " ").replace(/ (?=[\^_])/g, "").replace(/\bd ([A-Za-z])\b(?![\w(])/g, "d$1").trim();
 }
 
-export function fieldMaths(latex: string): { tex: string; expr: string | null } {
-  const shown = latex
+export function fieldMaths(latex: string): string {
+  return latex
     .replace(/\\placeholder(\[[^\]]*\])?\{[^}]*\}/g, "\\square ")
     .replace(/\\(?:differential(D)|exponential(E)|imaginary(I))(?![A-Za-z])/g, (_all, ...letter) => letter.slice(0, 3).join("").toLowerCase())
     .trim();
-  const line = attempt(() => fromTex(latex));
-  return { tex: shown, expr: line === null ? null : readLine(line).expr };
 }
 
 export function lineFromTex(latex: string): string {
-  const kept = `$${fieldMaths(latex).tex}$`;
+  const kept = `$${fieldMaths(latex)}$`;
   const line = attempt(() => fromTex(latex));
   if (!line) return kept;
   const read = readLine(line, true);
   const allMaths = read.any && read.parts.every((part) => part.tex !== null || part.src.trim() === "");
-  if (read.expr === null && !allMaths) return kept;
+  if (!read.whole && !allMaths) return kept;
   const tidy = line.replace(/([(/^_]) /g, "$1").replace(/ \)/g, ")");
   return enclosed(tidy) ? tidy.slice(1, -1) : tidy;
 }

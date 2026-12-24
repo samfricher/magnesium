@@ -219,27 +219,6 @@ CREATE TABLE task_words(
   at_ms INTEGER NOT NULL
 ) STRICT;
 
-CREATE TABLE checks(
-  check_no INTEGER PRIMARY KEY,
-  task_no INTEGER UNIQUE REFERENCES tasks(task_no),
-  opening_no INTEGER UNIQUE REFERENCES openings(opening_no),
-  kind TEXT NOT NULL CHECK (kind IN ('expr','script')),
-  source TEXT NOT NULL CHECK (length(trim(source)) > 0),
-  expected TEXT NOT NULL,
-  at_ms INTEGER NOT NULL,
-  CHECK ((task_no IS NULL) <> (opening_no IS NULL))
-) STRICT;
-
-CREATE TABLE answer_checks(
-  answer_no INTEGER PRIMARY KEY REFERENCES answers(answer_no),
-  check_no INTEGER NOT NULL REFERENCES checks(check_no),
-  given TEXT NOT NULL,
-  verdict TEXT NOT NULL CHECK (verdict IN ('pass','fail','error')),
-  expected TEXT,
-  why TEXT,
-  at_ms INTEGER NOT NULL
-) STRICT;
-
 CREATE TABLE item_moves(
   move_no INTEGER PRIMARY KEY,
   item TEXT NOT NULL CHECK (length(trim(item)) > 0),

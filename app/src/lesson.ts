@@ -284,7 +284,6 @@ export type Line = {
   quote: string | null;
   confidence: string | null;
   source: SourceState | null;
-  expr?: string | null;
   taskOpen: boolean;
   besideTask?: boolean;
   help?: boolean;
@@ -325,7 +324,6 @@ export function linksOpenBeside(state: Pick<SessionState, "task" | "taskUntold">
   return state.task === undefined ? state.taskUntold !== true : !memory;
 }
 
-const EXPR_BYTES = 400;
 const COMMAND = /^\/[a-z][\w:-]*(?:\s|$)/i;
 
 export function sentWords(line: Line): { text: string; signals?: Signals } {
@@ -340,7 +338,6 @@ export function sentWords(line: Line): { text: string; signals?: Signals } {
   if (line.help) return { text, signals: { help: true, ...signals } };
   if (line.role === "answer") signals.answer = true;
   if ((onTask || (line.role === "chat" && line.besideTask)) && line.confidence) signals.confidence = line.confidence as Signals["confidence"];
-  if (onTask && line.expr && line.files.length === 0 && new TextEncoder().encode(line.expr).length <= EXPR_BYTES) signals.expr = line.expr;
   return { text, signals };
 }
 
