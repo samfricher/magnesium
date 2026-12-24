@@ -251,7 +251,7 @@ fn bounded_lines(
         if first.end - first.start > MAX_CHUNK_BYTES {
             let mut byte = first.start;
             while byte < first.end {
-                let end = utf8_boundary_at_or_before(text, (byte + MAX_CHUNK_BYTES).min(first.end));
+                let end = text.floor_char_boundary((byte + MAX_CHUNK_BYTES).min(first.end));
                 let end =
                     end.max(byte + text[byte..].chars().next().map(char::len_utf8).unwrap_or(1));
                 chunks.push(draft(
@@ -347,16 +347,8 @@ fn line_ranges(text: &str) -> Vec<LineRange> {
         .collect()
 }
 
-fn utf8_boundary_at_or_before(text: &str, mut index: usize) -> usize {
-    while index > 0 && !text.is_char_boundary(index) {
-        index -= 1;
-    }
-    index
-}
-
 fn bounded_text(value: &str, max_bytes: usize) -> String {
-    let end = utf8_boundary_at_or_before(value, value.len().min(max_bytes));
-    value[..end].to_owned()
+    value[..value.floor_char_boundary(max_bytes)].to_owned()
 }
 
 pub(crate) mod code;

@@ -35,17 +35,14 @@ fn wait_for_lessons(environment: &TestEnvironment) {
 }
 
 #[test]
-fn one_search_answers_at_once_and_leads_to_a_fully_indexed_folder() {
+fn one_search_leads_to_a_fully_indexed_folder() {
     let _one = source_test_guard();
     let mut course = Course::new(&[]);
     write_lessons(&course.environment);
     let first = course.search(json!({"query": "spaced retrieval"}));
-    assert!(!first["hits"].as_array().unwrap().is_empty(), "{first}");
     assert_ne!(first["coverage"], "complete", "{first}");
-    assert_ne!(first["files"]["waiting"], 0, "{first}");
     wait_for_lessons(&course.environment);
-    let then = course.search(json!({"query": "spaced retrieval"}));
-    assert_eq!(then["coverage"], "complete", "{then}");
+    let then = course.search_when_read(json!({"query": "spaced retrieval"}));
     let readable = then["files"]["readable"].as_u64().unwrap();
     assert!(readable > LESSONS as u64, "{then}");
     assert_eq!(

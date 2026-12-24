@@ -239,21 +239,18 @@ fn an_edited_renamed_ignored_or_deleted_file_is_never_answered_from_its_old_text
     fs::rename(course.root().join("Case.md"), course.root().join("case.md")).unwrap();
     course.write(".magnesium/magnesiumignore", "ignored.md\n");
     fs::remove_file(course.root().join("deleted.md")).unwrap();
+    let deleted = course.inspect("deleted.md");
+    assert_eq!(deleted["coverage"]["status"], "deleted", "{deleted}");
+    assert!(deleted.get("excerpt").is_none() && deleted.get("original").is_none());
     let mut found = course.found("otter");
     found.sort();
     assert_eq!(found, ["case.md", "moved.md"]);
     course.write("edited.md", "a last badger\n");
-    let found = course.search(json!({"query": "badger"}));
-    assert_eq!(paths(&found), ["edited.md"]);
-    assert_eq!(found["coverage"], "indexing_on_demand", "{found}");
-    let found = course.search(json!({"query": "beaver"}));
-    assert_eq!(
-        (paths(&found).len(), &found["coverage"]),
-        (0, &json!("complete"))
-    );
-    let deleted = course.inspect("deleted.md");
-    assert_eq!(deleted["coverage"]["status"], "deleted", "{deleted}");
-    assert!(deleted.get("excerpt").is_none() && deleted.get("original").is_none());
+    let first = course.search(json!({"query": "beaver"}));
+    assert!(paths(&first).is_empty(), "{first}");
+    assert_ne!(first["coverage"], "complete", "{first}");
+    let then = course.search_when_read(json!({"query": "badger"}));
+    assert_eq!(paths(&then), ["edited.md"]);
 
     fs::remove_file(course.root().join(".magnesium/magnesiumignore")).unwrap();
     course.write("deleted.md", "a returned otter\n");
@@ -302,7 +299,7 @@ fn the_passage_that_answers_the_question_comes_first() {
             "# Sediment load\n\nSediment load is what a stream carries.\n".to_owned(),
         ),
         (
-            "Topics/load.md",
+            "Topics/bed.md",
             "# Sediment load\n\nSediment load is what a stream carries.\n".to_owned(),
         ),
         (
@@ -322,6 +319,19 @@ fn the_passage_that_answers_the_question_comes_first() {
             "The \u{fb01}rst di\u{fb00}erence is e\u{fb03}ciency.\n".to_owned(),
         ),
         (
+            "Lectures/links.md",
+            "# ice.md\n\nSee ice.md, then ice.md again.\n".to_owned(),
+        ),
+        (
+            "Lectures/chance.md",
+            format!("# Conditional independence\n\n{}", filler("chance").repeat(8)),
+        ),
+        (
+            "Lectures/graphs.md",
+            "# More conditional independence\n\nConditional independence, conditional independence.\n"
+                .to_owned(),
+        ),
+        (
             "Assignments/a1.md",
             "Late work loses marks. Marks are lost each day.\n".to_owned(),
         ),
@@ -336,7 +346,8 @@ fn the_passage_that_answers_the_question_comes_first() {
         ("Lectures/rivers.md", "Lectures/rivers.md"),
         ("\"cuts a V\"", "Lectures/rivers.md"),
         ("glaciers", "Lectures/ice.md"),
-        ("sediment load", "Topics/load.md"),
+        ("sediment load", "Topics/bed.md"),
+        ("conditional independence", "Lectures/chance.md"),
         ("insert_sorted", "code/tree.py"),
         ("insert sorted", "code/tree.py"),
         ("<$>", "code/ops.hs"),

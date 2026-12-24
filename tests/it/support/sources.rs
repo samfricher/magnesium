@@ -116,8 +116,17 @@ impl Course {
         self.call("search_sources", arguments).unwrap()
     }
 
+    pub fn search_when_read(&mut self, arguments: Value) -> Value {
+        let mut found = Value::Null;
+        eventually("every file is read", || {
+            found = self.search(arguments.clone());
+            found["reconciliation"].is_null() && found["files"]["waiting"] == 0
+        });
+        found
+    }
+
     pub fn found(&mut self, query: &str) -> Vec<String> {
-        paths(&self.search(json!({"query": query, "limit": 64})))
+        paths(&self.search_when_read(json!({"query": query, "limit": 64})))
     }
 
     pub fn sources(&mut self, arguments: Value) -> Value {
@@ -129,10 +138,7 @@ impl Course {
     }
 
     pub fn read_everything(&mut self) {
-        eventually("every file is read", || {
-            let found = self.search(json!({"query": "anything"}));
-            found["files"]["first_scan_done"] == true && found["files"]["waiting"] == 0
-        });
+        self.search_when_read(json!({"query": "anything"}));
     }
 
     pub fn index(&self) -> Connection {
