@@ -1,6 +1,5 @@
 import { citedIn } from "../cite";
-
-export type Cited = { path: string; text: string };
+import type { Cited } from "./DocView";
 
 export const CITED_FROM_TOP = 0.12;
 

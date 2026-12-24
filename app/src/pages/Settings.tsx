@@ -7,25 +7,16 @@ import { colourOf, comboOf, DEFAULTS, faceCss, INKS, keyName, KEYS, type KeyActi
 import { checkAgain, choosePayment, choosePermissions, prefer, signIn } from "../shell";
 import { useShell } from "../state";
 import { Line } from "../surface/Rich";
+import type { Payment, Permissions } from "../types";
 
-type Options<Value> = [value: Value, label: string][];
+type Options = Record<string, string>;
 
-const FACES: Options<string> = [
-  ["charter", "Charter"],
-  ["iowan", "Iowan Old Style"],
-  ["newyork", "New York"],
-  ["system", "System"],
-  ["mono", "Mono"],
-];
-const VOICES: Options<string> = [
-  ["system", "System"],
-  ["reading", "Same as reading"],
-  ["mono", "Mono"],
-];
+const FACES: Options = { charter: "Charter", iowan: "Iowan Old Style", newyork: "New York", system: "System", mono: "Mono" };
+const VOICES: Options = { system: "System", reading: "Same as reading", mono: "Mono" };
+const PAPER_MINUTES: Options = { 25: "25", 50: "50", 90: "90" };
 const MAC_FACES = `Athelas, Avenir Next, Baskerville, Big Caslon, Charter, Cochin, Didot, Futura, Georgia, Gill Sans, Helvetica Neue, Hoefler Text,
   Iowan Old Style, Menlo, New York, Optima, Palatino, Seravek, SF Mono, Superclarendon, Times New Roman`.split(/,\s+/);
 
-const PAPER_MINUTES = [25, 50, 90];
 const PLAIN_TEXT = { spellCheck: false, autoCorrect: "off", autoCapitalize: "none" };
 const HEX = /^#[0-9a-f]{6}$/i;
 
@@ -50,40 +41,49 @@ function Setting({ name, id, className = "", action, children }: { name: string;
   );
 }
 
-type ChoiceProps<Value> = { name: string; options: Options<Value>; value: Value; onPick: (value: Value) => void; face?: (value: Value) => string };
+type ChoiceProps = { name: string; options: Options; value: string; onPick: (value: string) => void; face?: (value: string) => string; children?: ReactNode };
 
-function Choice<Value extends string | number | boolean>({ name, options, value, onPick, face }: ChoiceProps<Value>) {
+function Choice({ name, options, value, onPick, face, children }: ChoiceProps) {
   const group = useId();
   return (
-    <span className="segments" role="radiogroup" aria-label={name}>
-      {options.map(([each, label]) => (
-        <label key={String(each)} className={`segment${each === value ? " chosen" : ""}`} style={face && { fontFamily: face(each) }}>
-          <input type="radio" className="visually-hidden" name={group} checked={each === value} onChange={() => onPick(each)} />
-          <span>{label}</span>
-        </label>
-      ))}
-    </span>
+    <Setting name={name}>
+      <span className="segments" role="radiogroup" aria-label={name}>
+        {Object.entries(options).map(([each, label]) => (
+          <label key={each} className={`segment${each === value ? " chosen" : ""}`} style={face && { fontFamily: face(each) }}>
+            <input type="radio" className="visually-hidden" name={group} checked={each === value} onChange={() => onPick(each)} />
+            <span>{label}</span>
+          </label>
+        ))}
+      </span>
+      {children}
+    </Setting>
   );
 }
 
-const Pick = <Value extends string | number | boolean>({ children, ...choice }: ChoiceProps<Value> & { children?: ReactNode }) => (
-  <Setting name={choice.name}>
-    <Choice {...choice} />
-    {children}
-  </Setting>
-);
+type PickedPref = "line" | "answer" | "maths" | "scheme";
 
-function FontField({ name, value, known, fallback, onPick }: { name: string; value: string; known: Options<string>; fallback: string; onPick: (face: string) => void }) {
-  const isKnown = known.some(([each]) => each === value.toLowerCase());
-  const [typed, setTyped] = useState(isKnown ? "" : value);
+function PrefChoice({ pref, ...choice }: { pref: PickedPref; name: string; options: Options; children?: ReactNode }) {
+  const { prefs } = useShell();
+  return <Choice {...choice} value={prefs[pref]} onPick={(value) => prefer({ [pref]: value })} />;
+}
+
+function PrefSlider({ pref, least, most, ...named }: { pref: "size" | "measure"; least: number; most: number; "aria-label"?: string; "aria-labelledby"?: string }) {
+  const { prefs } = useShell();
+  return <input type="range" min={least} max={most} step={1} value={prefs[pref]} {...named} onChange={(event) => prefer({ [pref]: Number(event.target.value) })} />;
+}
+
+function FontField({ name, pref, known, fallback }: { name: string; pref: "face" | "voice"; known: Options; fallback: string }) {
+  const { prefs } = useShell();
+  const value = prefs[pref].toLowerCase() in known ? prefs[pref].toLowerCase() : "";
+  const [typed, setTyped] = useState(value ? "" : prefs[pref]);
   const missing = typed.trim() !== "" && !installed(typed);
   const noted = useId();
   const pickKnown = (face: string) => {
     setTyped("");
-    onPick(face);
+    prefer({ [pref]: face });
   };
   return (
-    <Pick name={name} options={known} value={isKnown ? value.toLowerCase() : ""} onPick={pickKnown} face={(face) => faceCss(face, fallback)}>
+    <Choice name={name} options={known} value={value} onPick={pickKnown} face={(face) => faceCss(face, fallback)}>
       <span className="font-other">
         <input
           className="text-field"
@@ -97,7 +97,7 @@ function FontField({ name, value, known, fallback, onPick }: { name: string; val
           style={typed.trim() && !missing ? { fontFamily: faceCss(typed, fallback) } : undefined}
           onChange={({ target }) => {
             setTyped(target.value);
-            if (target.value.trim() !== "" && installed(target.value)) onPick(target.value.trim());
+            if (target.value.trim() !== "" && installed(target.value)) prefer({ [pref]: target.value.trim() });
           }}
         />
         {missing && (
@@ -106,7 +106,7 @@ function FontField({ name, value, known, fallback, onPick }: { name: string; val
           </span>
         )}
       </span>
-    </Pick>
+    </Choice>
   );
 }
 
@@ -134,7 +134,11 @@ function Swatch({ group, name, face, chosen, onPick }: { group: string; name: st
   );
 }
 
-function ColourField({ kind, name, scheme, value, onPick }: { kind: keyof typeof PALETTES; name: string; scheme: "light" | "dark"; value: string; onPick: (colour: string) => void }) {
+function ColourField({ kind, name, scheme }: { kind: keyof typeof PALETTES; name: string; scheme: "light" | "dark" }) {
+  const { prefs } = useShell();
+  const pref = scheme === "dark" ? (`${kind}Dark` as const) : kind;
+  const value = prefs[pref];
+  const onPick = (colour: string) => prefer({ [pref]: colour });
   const palette = PALETTES[kind][scheme].split(" ");
   const hex = colourOf(value, scheme === "dark") || palette[0];
   const label = `in ${scheme}`;
@@ -310,7 +314,7 @@ function GlassSetting({ level }: { level: number }) {
 function PaperTime({ front }: { front: boolean }) {
   const { spaces } = useShell();
   const [minutes, setMinutes] = useState(50);
-  const own = PAPER_MINUTES.includes(minutes) ? "" : String(minutes);
+  const own = minutes in PAPER_MINUTES ? "" : String(minutes);
   const [typed, setTyped] = useState(own);
   useEffect(() => setTyped(own), [minutes]);
   useEffect(() => {
@@ -326,7 +330,7 @@ function PaperTime({ front }: { front: boolean }) {
     else setTyped(own);
   };
   return (
-    <Pick name="A paper’s time" options={PAPER_MINUTES.map((each) => [each, String(each)])} value={minutes} onPick={choose}>
+    <Choice name="A paper’s time" options={PAPER_MINUTES} value={String(minutes)} onPick={(value) => choose(Number(value))}>
       <input
         className="text-field number"
         type="number"
@@ -339,7 +343,7 @@ function PaperTime({ front }: { front: boolean }) {
         onBlur={leave}
       />
       <span className="setting-note">minutes, when a paper names none</span>
-    </Pick>
+    </Choice>
   );
 }
 
@@ -348,32 +352,21 @@ function Lessons({ front }: { front: boolean }) {
   return (
     <Section id="lessons" head="Lessons">
       {setup && (
-        <Pick
+        <Choice
           name="Before the tutor uses a tool"
-          options={[
-            ["auto", "Claude Code decides"],
-            ["ask", "Ask me"],
-          ]}
+          options={{ auto: "Claude Code decides", ask: "Ask me" }}
           value={setup.permissions}
-          onPick={choosePermissions}
+          onPick={(permissions) => choosePermissions(permissions as Permissions)}
         >
           <span className="setting-note">
             {setup.permissions === "auto"
               ? "Claude Code’s auto mode allows safe steps and refuses risky ones. You are asked only when it cannot decide."
               : "You are asked before each step that is not already allowed."}
           </span>
-        </Pick>
+        </Choice>
       )}
       {setup ? (
-        <Pick
-          name="Paid with"
-          options={[
-            ["plan", "Your Claude plan"],
-            ["api_key", "An API key"],
-          ]}
-          value={setup.payment}
-          onPick={(payment) => void choosePayment(payment)}
-        >
+        <Choice name="Paid with" options={{ plan: "Your Claude plan", api_key: "An API key" }} value={setup.payment} onPick={(payment) => void choosePayment(payment as Payment)}>
           <span className="setting-note">
             {setup.account.problem ?? `${setup.account.name} is ${setup.account.signed_in ? "" : "not "}signed in.`}
             {!setup.account.signed_in && (
@@ -387,7 +380,7 @@ function Lessons({ front }: { front: boolean }) {
               </button>
             )}
           </span>
-        </Pick>
+        </Choice>
       ) : (
         <Setting name="Paid with">{null}</Setting>
       )}
@@ -423,10 +416,6 @@ function Section({ id, head, children }: { id: string; head: string; children: R
   );
 }
 
-function Slider({ value, least, most, onSlide, ...named }: { value: number; least: number; most: number; onSlide: (value: number) => void; "aria-label"?: string; "aria-labelledby"?: string }) {
-  return <input type="range" min={least} max={most} step={1} value={value} {...named} onChange={(event) => onSlide(Number(event.target.value))} />;
-}
-
 export function SettingsPage({ front }: { front: boolean }) {
   const { prefs, section } = useShell();
   const page = useRef<HTMLDivElement>(null);
@@ -448,10 +437,10 @@ export function SettingsPage({ front }: { front: boolean }) {
         </datalist>
 
         <Section id="reading" head="Reading">
-          <FontField name="The tutor’s words" value={prefs.face} known={FACES} fallback="charter" onPick={(face) => prefer({ face })} />
-          <FontField name="Your own words" value={prefs.voice} known={VOICES} fallback="system" onPick={(voice) => prefer({ voice })} />
+          <FontField name="The tutor’s words" pref="face" known={FACES} fallback="charter" />
+          <FontField name="Your own words" pref="voice" known={VOICES} fallback="system" />
           <Setting name="Size" id="setting-size">
-            <Slider least={12} most={28} value={prefs.size} aria-labelledby="setting-size" onSlide={(size) => prefer({ size })} />
+            <PrefSlider pref="size" least={12} most={28} aria-labelledby="setting-size" />
             <span className="setting-value">{prefs.size}</span>
             {prefs.size !== DEFAULTS.size && (
               <button className="plain" onClick={() => prefer({ size: DEFAULTS.size })}>
@@ -459,81 +448,30 @@ export function SettingsPage({ front }: { front: boolean }) {
               </button>
             )}
           </Setting>
-          <Pick
-            name="Line width"
-            options={[
-              [56, "Narrow"],
-              [66, "Medium"],
-              [78, "Wide"],
-            ]}
-            value={prefs.measure}
-            onPick={(measure) => prefer({ measure })}
-          >
-            <Slider least={40} most={110} value={prefs.measure} aria-label="Line width in characters" onSlide={(measure) => prefer({ measure })} />
+          <Choice name="Line width" options={{ 56: "Narrow", 66: "Medium", 78: "Wide" }} value={String(prefs.measure)} onPick={(measure) => prefer({ measure: Number(measure) })}>
+            <PrefSlider pref="measure" least={40} most={110} aria-label="Line width in characters" />
             <span className="setting-value">{prefs.measure} characters</span>
-          </Pick>
+          </Choice>
           <p className="sample" style={{ fontFamily: faceCss(prefs.face) }}>
             <Line text={"The line meets the y-axis at $\\frac{1}{V_{max}}$."} />
             <span className="sample-you" style={{ fontFamily: prefs.voice === "reading" ? faceCss(prefs.face) : faceCss(prefs.voice, "system") }}>
               <Line text={"$V_{max}$ = 4 µM/s"} />
             </span>
           </p>
-          <Pick
-            name="Lines that name keys"
-            options={[
-              [true, "Shown"],
-              [false, "Hidden"],
-            ]}
-            value={prefs.hints}
-            onPick={(hints) => prefer({ hints })}
-          />
-          <Pick
-            name="Your line"
-            options={[
-              ["bare", "Bare line"],
-              ["ruled", "Ruled line"],
-              ["soft", "Soft field"],
-            ]}
-            value={prefs.line}
-            onPick={(line) => prefer({ line })}
-          />
-          <Pick
-            name="Where you answer"
-            options={[
-              ["card", "On the task"],
-              ["line", "On the one line"],
-            ]}
-            value={prefs.answer}
-            onPick={(answer) => prefer({ answer })}
-          >
+          <Choice name="Lines that name keys" options={{ shown: "Shown", hidden: "Hidden" }} value={prefs.hints ? "shown" : "hidden"} onPick={(hints) => prefer({ hints: hints === "shown" })} />
+          <PrefChoice name="Your line" pref="line" options={{ bare: "Bare line", ruled: "Ruled line", soft: "Soft field" }} />
+          <PrefChoice name="Where you answer" pref="answer" options={{ card: "On the task", line: "On the one line" }}>
             <span className="setting-note">{prefs.answer === "card" ? "The task holds its own answer. The line below it is for anything else." : "One line for everything. The tutor tells an answer from a question."}</span>
-          </Pick>
-          <Pick
-            name="Typing maths"
-            options={[
-              ["built", "Built in the line"],
-              ["plain", "Symbols row"],
-            ]}
-            value={prefs.maths}
-            onPick={(maths) => prefer({ maths })}
-          />
+          </PrefChoice>
+          <PrefChoice name="Typing maths" pref="maths" options={{ built: "Built in the line", plain: "Symbols row" }} />
         </Section>
 
         <Section id="appearance" head="Appearance">
-          <Pick
-            name="Light or dark"
-            options={[
-              ["system", "Like the Mac"],
-              ["light", "Light"],
-              ["dark", "Dark"],
-            ]}
-            value={prefs.scheme}
-            onPick={(scheme) => prefer({ scheme })}
-          />
+          <PrefChoice name="Light or dark" pref="scheme" options={{ system: "Like the Mac", light: "Light", dark: "Dark" }} />
           <GlassSetting level={prefs.glass} />
           <Setting name="Ink">
-            <ColourField kind="ink" name="Ink" scheme="light" value={prefs.ink} onPick={(ink) => prefer({ ink })} />
-            <ColourField kind="ink" name="Ink" scheme="dark" value={prefs.inkDark} onPick={(inkDark) => prefer({ inkDark })} />
+            <ColourField kind="ink" name="Ink" scheme="light" />
+            <ColourField kind="ink" name="Ink" scheme="dark" />
             <span className="swatches" role="radiogroup" aria-label="Ink">
               {Object.entries(INKS).map(([name, [light, dark]]) => (
                 <Swatch
@@ -548,12 +486,12 @@ export function SettingsPage({ front }: { front: boolean }) {
             </span>
           </Setting>
           <Setting name="Ground">
-            <ColourField kind="ground" name="Ground" scheme="light" value={prefs.ground} onPick={(ground) => prefer({ ground })} />
-            <ColourField kind="ground" name="Ground" scheme="dark" value={prefs.groundDark} onPick={(groundDark) => prefer({ groundDark })} />
+            <ColourField kind="ground" name="Ground" scheme="light" />
+            <ColourField kind="ground" name="Ground" scheme="dark" />
           </Setting>
           <Setting name="Text">
-            <ColourField kind="text" name="Text" scheme="light" value={prefs.text} onPick={(text) => prefer({ text })} />
-            <ColourField kind="text" name="Text" scheme="dark" value={prefs.textDark} onPick={(textDark) => prefer({ textDark })} />
+            <ColourField kind="text" name="Text" scheme="light" />
+            <ColourField kind="text" name="Text" scheme="dark" />
           </Setting>
         </Section>
 

@@ -29,6 +29,7 @@ export function keptUnder<Value extends object>(name: string, most: number) {
     get: (key: string): Row | undefined => all()[key],
     put: (key: string, value: Value | null) => {
       const by = all();
+      if (!value && !by[key]) return;
       if (value) by[key] = { ...value, seenMs: Date.now() };
       else delete by[key];
       const oldest = Object.keys(by).sort((a, b) => by[a].seenMs - by[b].seenMs);

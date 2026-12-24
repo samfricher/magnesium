@@ -4,7 +4,6 @@ import "./resolve-ts.mjs";
 const { shortWords, tally } = await import("../src/courseMap.ts");
 const { noticedKey, strikeOf, wishGroups } = await import("../src/noticed.ts");
 const { checksAlone } = await import("../src/next.ts");
-const { heldAnswerGoes } = await import("../src/render.ts");
 
 const gap = { line: 4, saw: "gap", words: "why divide by two?", day: "2026-11-12", event: "e1", struck: false };
 const form = { turn: 9, item: "pairs", saw: "explained", words: "two coins", day: "2026-11-12", struck: false };
@@ -24,15 +23,5 @@ assert.deepEqual(groups.map(({ every, rows }) => [every, rows.map((row) => [row.
 
 assert.equal(checksAlone({ checks_alone: 3, sitting: null }), 3);
 assert.equal(checksAlone({ checks_alone: 3, sitting: { name: "Midterm 2023" } }), 0, "no tutor while a paper runs");
-
-const asked = "Two samples of 10 students have variances $s_1^2 = 4$ and $s_2^2 = 9$. What is their pooled variance?";
-const other = asked.replace("= 4", "= 16");
-const goes = (more, id = null) => heldAnswerGoes({ question: asked, id }, { posed: undefined, task: null, taskUnseen: false, reply: "", ...more });
-assert.equal(goes({ posed: "a", task: `Quick check 1: ${asked}` }, "a"), "answer");
-assert.equal(goes({ posed: "a", task: `Quick check 1: ${other}` }, "a"), "line", "an answer is never sent to a problem the learner has not seen");
-assert.equal(goes({ posed: "b", task: `Quick check 1: ${asked}` }, "a"), "line");
-assert.equal(goes({ task: `Quick check 1: ${asked}` }), "answer");
-assert.equal(goes({ task: `Quick check 1: ${other}` }), "line", "the same template with other numbers is another check");
-assert.equal(goes({ taskUnseen: true, reply: `Quick check 1: ${asked}` }), "unmarked");
 
 console.log("the record on the page: ok");

@@ -9,13 +9,13 @@ import { Line } from "../surface/Line";
 import type { CourseMap, Errors, MapItem, NotTried, NoticedBeside } from "../types";
 import { materialTitle, shortDay } from "../words";
 import { ItemMarks } from "./ItemMarks";
-import { Act, More, Part } from "./Margin";
+import { Act, More, Part, Row } from "./Margin";
 import { NoticedLines } from "./Noticed";
 
 const UNTRIED_SHOWN = 10;
 
-function UntriedName({ row }: { row: UntriedRow }) {
-  return (
+function UntriedName({ folder, row }: { folder: string; row: UntriedRow }) {
+  const words = (
     <>
       <span className="map-untried-name">
         <Line text={row.name} />
@@ -27,6 +27,13 @@ function UntriedName({ row }: { row: UntriedRow }) {
         </span>
       )}
     </>
+  );
+  const { file } = row;
+  if (!file) return words;
+  return (
+    <button type="button" className="mg-name-act" data-drive={`untried-read-${row.item}`} title="Read it beside the page" onClick={() => openBeside(folder, file, row.page)}>
+      {words}
+    </button>
   );
 }
 
@@ -47,22 +54,17 @@ function Untried({ folder, found }: { folder: string; found: NotTried }) {
           </p>
           <div role="list">
             {group.rows.map((row) => (
-              <div key={row.item} role="listitem" className="mg-row map-untried-row" data-item={row.item}>
-                <span className="mg-row-name">
-                  {row.file ? (
-                    <button type="button" className="mg-name-act" data-drive={`untried-read-${row.item}`} title="Read it beside the page" onClick={() => openBeside(folder, row.file!, row.page)}>
-                      <UntriedName row={row} />
-                    </button>
-                  ) : (
-                    <UntriedName row={row} />
-                  )}
-                </span>
-                <span className="mg-row-end">
+              <Row
+                key={row.item}
+                className=" map-untried-row"
+                data-item={row.item}
+                name={<UntriedName folder={folder} row={row} />}
+                end={
                   <Act drive={`untried-set-${row.item}`} title="Put it on the lesson’s line as the next thing to be set" onClick={() => setNext(folder, row.ask)}>
                     Set it
                   </Act>
-                </span>
-              </div>
+                }
+              />
             ))}
           </div>
         </div>
@@ -230,15 +232,6 @@ function Tests({ map, byId, onOpen }: { map: CourseMap; byId: Map<string, MapIte
   );
 }
 
-function CountRow({ drive, name, words }: { drive: string; name: string; words: string }) {
-  return (
-    <div role="listitem" className="mg-row" data-drive={drive}>
-      <span className="mg-row-name">{name}</span>
-      <span className="mg-row-end">{words}</span>
-    </div>
-  );
-}
-
 function SlipsAndGaps({ errors }: { errors: Errors }) {
   return (
     <Part head="Slips and gaps" className="map-errors">
@@ -246,7 +239,7 @@ function SlipsAndGaps({ errors }: { errors: Errors }) {
       <div role="list">
         {errorRows(errors).map((row) => (
           <Fragment key={row.key}>
-            <CountRow drive={`errors-${row.key}`} name={row.name} words={row.words} />
+            <Row data-drive={`errors-${row.key}`} name={row.name} end={row.words} />
             {row.key === "slip" && errors.latest_slips.length > 0 && (
               <div className="map-detail" data-role="slips">
                 {errors.latest_slips.map(({ item, title, note, day }, at) => (
@@ -263,9 +256,13 @@ function SlipsAndGaps({ errors }: { errors: Errors }) {
   );
 }
 
-function cutName({ title, ref }: CourseMap["cuts"][number]): ReactNode {
-  if (!title) return ref;
-  return title.includes("/") ? materialTitle(title.split("/").pop()!) : <Line text={title} />;
+function CutName({ cut: { title, ref, reason } }: { cut: CourseMap["cuts"][number] }) {
+  return (
+    <>
+      {title?.includes("/") ? materialTitle(title.split("/").pop()!) : title ? <Line text={title} /> : ref}
+      {reason && <span className="map-cut-why">{reason}</span>}
+    </>
+  );
 }
 
 function summary(map: CourseMap): string {
@@ -315,7 +312,7 @@ export function CourseMapParts({ folder, map }: { folder: string; map: CourseMap
           </p>
           <div role="list">
             {sureness.map((row) => (
-              <CountRow key={row.said} drive={`sureness-${row.said}`} {...surenessRow(row)} />
+              <Row key={row.said} data-drive={`sureness-${row.said}`} {...surenessRow(row)} />
             ))}
           </div>
         </Part>
@@ -325,13 +322,7 @@ export function CourseMapParts({ folder, map }: { folder: string; map: CourseMap
         <Part head="Cut" className="map-cuts">
           <div role="list">
             {map.cuts.map((cut) => (
-              <div key={cut.ref} role="listitem" className="mg-row map-cut">
-                <span className="mg-row-name">
-                  {cutName(cut)}
-                  {cut.reason && <span className="map-cut-why">{cut.reason}</span>}
-                </span>
-                <span className="mg-row-end">{cut.agreed ? "agreed" : "not agreed yet"}</span>
-              </div>
+              <Row key={cut.ref} className=" map-cut" name={<CutName cut={cut} />} end={cut.agreed ? "agreed" : "not agreed yet"} />
             ))}
           </div>
         </Part>

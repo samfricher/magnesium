@@ -122,9 +122,9 @@ export function fileStatus(map: CourseMap | null, path: string): string | null {
 
 const SAID = { sure: "Sure", unsure: "Unsure", guess: "Guess" };
 
-export function surenessRow(row: Sureness): { name: string; words: string } {
+export function surenessRow(row: Sureness): { name: string; end: string } {
   const later = row.asked_later > 0 ? `${row.held} of ${row.asked_later} held on a later day` : "none asked again yet";
-  return { name: SAID[row.said], words: `${row.right} of ${row.parts} right then; ${later}` };
+  return { name: SAID[row.said], end: `${row.right} of ${row.parts} right then; ${later}` };
 }
 
 export function sureLaterWords(later: SureLater | null | undefined): string | null {

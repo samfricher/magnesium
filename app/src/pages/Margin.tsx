@@ -1,4 +1,4 @@
-import { useId, useState, type FocusEvent, type KeyboardEvent, type ReactNode, type RefObject } from "react";
+import { useId, useState, type FocusEvent, type HTMLAttributes, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 
 import { useHangs } from "../hangs";
 
@@ -41,6 +41,17 @@ export function Part({ head, group, className, label, children }: { head?: strin
       </div>
       <div className="mg-body">{children}</div>
     </section>
+  );
+}
+
+type RowProps = HTMLAttributes<HTMLDivElement> & { name: ReactNode; end?: ReactNode; [data: `data-${string}`]: string | undefined };
+
+export function Row({ name, end, className = "", ...more }: RowProps) {
+  return (
+    <div role="listitem" className={`mg-row${className}`} {...more}>
+      <span className="mg-row-name">{name}</span>
+      <span className="mg-row-end">{end}</span>
+    </div>
   );
 }
 

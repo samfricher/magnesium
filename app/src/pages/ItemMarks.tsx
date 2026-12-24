@@ -5,26 +5,25 @@ import { answerOf, marksOn, onStruck, tellStruck, withOthers, type ItemMark } fr
 import { attempt } from "../state";
 import type { Mark } from "../types";
 import { markWords, shortDay } from "../words";
-import { Act, More, useFirst } from "./Margin";
+import { Act, More, Row, useFirst } from "./Margin";
 
 const MARKS_SHOWN = 3;
 
 function MarkRow({ mark, others, onStrike }: ItemMark & { onStrike: (mark: Mark) => void }) {
   const beside = withOthers(others);
   const title = mark.struck ? "Count the mark again" : "Take the mark out of your record. You can put it back";
-  return (
-    <div role="listitem" className={`mg-row map-mark${mark.struck ? " struck" : ""}`} data-role="item-mark">
-      <span className="mg-row-name">
-        <span className="map-mark-words">{markWords(mark)}</span> <span className="map-mark-day">{shortDay(mark.at)}</span>
-        {mark.struck && <span className="map-mark-said"> Not an answer</span>}
-      </span>
-      <span className="mg-row-end">
-        <Act drive={mark.struck ? "item-put-back" : "item-not-answer"} title={beside ? `${title}, ${beside}` : title} onClick={() => onStrike(mark)}>
-          {mark.struck ? "Put it back" : "Not an answer"}
-        </Act>
-      </span>
-    </div>
+  const name = (
+    <>
+      <span className="map-mark-words">{markWords(mark)}</span> <span className="map-mark-day">{shortDay(mark.at)}</span>
+      {mark.struck && <span className="map-mark-said"> Not an answer</span>}
+    </>
   );
+  const end = (
+    <Act drive={mark.struck ? "item-put-back" : "item-not-answer"} title={beside ? `${title}, ${beside}` : title} onClick={() => onStrike(mark)}>
+      {mark.struck ? "Put it back" : "Not an answer"}
+    </Act>
+  );
+  return <Row className={` map-mark${mark.struck ? " struck" : ""}`} data-role="item-mark" name={name} end={end} />;
 }
 
 export function ItemMarks({ folder, item }: { folder: string; item: string }) {

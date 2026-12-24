@@ -4,7 +4,8 @@ import { citedIn } from "../cite";
 import type { OpenDoc } from "../docs";
 import { pageSizes, paintPages, widen, wordsOn, type Across, type PageSize, type Pdf } from "../pdf";
 import { useTimer } from "../timer";
-import { CITED_FROM_TOP, citedRange, shownOnce, type Cited } from "./cited";
+import { CITED_FROM_TOP, citedRange, shownOnce } from "./cited";
+import type { Cited } from "./DocView";
 
 const CSS_PER_POINT = 96 / 72;
 const PAD = 16;

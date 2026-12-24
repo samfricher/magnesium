@@ -8,31 +8,28 @@ export function selecting(): boolean {
   return selection !== null && !selection.isCollapsed && selection.toString().trim() !== "";
 }
 
+const holderOf = ({ commonAncestorContainer: common }: Range) => (common instanceof Element ? common : common.parentElement);
+const rootOf = (range: Range): Node => holderOf(range)?.closest(".formula") ?? range.commonAncestorContainer;
+const texOf = (node: Element) => (node.classList.contains("formula") ? node.getAttribute("data-tex") : null);
+
+function pickedOf(range: Range, node: Node): string {
+  const text = node.textContent ?? "";
+  return text.slice(node === range.startContainer ? range.startOffset : 0, node === range.endContainer ? range.endOffset : text.length);
+}
+
 export function selectedWords(range: Range): string {
   const out: string[] = [];
   const walk = (node: Node) => {
     if (!range.intersectsNode(node)) return;
-    if (node.nodeType === Node.TEXT_NODE) {
-      const text = node.textContent ?? "";
-      out.push(text.slice(node === range.startContainer ? range.startOffset : 0, node === range.endContainer ? range.endOffset : text.length));
-      return;
-    }
+    if (node.nodeType === Node.TEXT_NODE) return void out.push(pickedOf(range, node));
     if (!(node instanceof Element)) return;
-    if (node.classList.contains("visual")) {
-      out.push(` ${node.querySelector(".vis-title")?.textContent ?? ""} `);
-      return;
-    }
-    const tex = node.classList.contains("formula") ? node.getAttribute("data-tex") : null;
-    if (tex) {
-      out.push(node.closest(".formula-display") ? ` $$${tex}$$ ` : `$${tex}$`);
-      return;
-    }
+    if (node.classList.contains("visual")) return void out.push(` ${node.querySelector(".vis-title")?.textContent ?? ""} `);
+    const tex = texOf(node);
+    if (tex) return void out.push(node.closest(".formula-display") ? ` $$${tex}$$ ` : `$${tex}$`);
     if (BLOCK.test(node.tagName)) out.push(" ");
     node.childNodes.forEach(walk);
   };
-  const common = range.commonAncestorContainer;
-  const holder = common instanceof Element ? common : common.parentElement;
-  walk(holder?.closest(".formula") ?? common);
+  walk(rootOf(range));
   return out.join("").replace(/\s+/g, " ").trim();
 }
 
@@ -43,7 +40,7 @@ export function quotable(selected: string): string {
   return `${withoutOpenMath(cut.slice(0, Math.max(cut.lastIndexOf(" "), QUOTE_MAX - 40))).trimEnd()}…`;
 }
 
-export type Copied = { kind: "words" | "kept" | "maths" | "display" | "line" | "cell" | "block"; text?: string };
+type Copied = { kind: "words" | "kept" | "maths" | "display" | "line" | "cell" | "block"; text?: string };
 
 export function joinCopied(pieces: Copied[]): string {
   let out = "";
@@ -79,19 +76,14 @@ export function joinCopied(pieces: Copied[]): string {
 const PARAGRAPH = /^(P|H[1-6]|BLOCKQUOTE|PRE|TABLE|UL|OL|DIV|FIGURE|ARTICLE|SECTION)$/;
 const UNSEEN = "button, .visually-hidden, [aria-hidden='true'], [data-lifted]";
 
-export function copiedWords(range: Range): string | null {
+function copiedWords(range: Range): string | null {
   const out: Copied[] = [];
   let maths = false;
   const walk = (node: Node, kept: boolean) => {
     if (!range.intersectsNode(node)) return;
-    if (node.nodeType === Node.TEXT_NODE) {
-      const text = node.textContent ?? "";
-      const shown = text.slice(node === range.startContainer ? range.startOffset : 0, node === range.endContainer ? range.endOffset : text.length);
-      out.push({ kind: kept ? "kept" : "words", text: shown });
-      return;
-    }
+    if (node.nodeType === Node.TEXT_NODE) return void out.push({ kind: kept ? "kept" : "words", text: pickedOf(range, node) });
     if (!(node instanceof Element)) return;
-    const tex = node.classList.contains("formula") ? node.getAttribute("data-tex") : null;
+    const tex = texOf(node);
     if (tex !== null) {
       maths = true;
       out.push({ kind: node.closest(".formula-display") ? "display" : "maths", text: tex });
@@ -107,9 +99,7 @@ export function copiedWords(range: Range): string | null {
     node.childNodes.forEach((child) => walk(child, kept || tag === "PRE"));
     if (around && around !== "cell") out.push({ kind: around });
   };
-  const common = range.commonAncestorContainer;
-  const holder = common instanceof Element ? common : common.parentElement;
-  walk(holder?.closest(".formula") ?? common, holder?.closest("pre") != null);
+  walk(rootOf(range), holderOf(range)?.closest("pre") != null);
   return maths ? joinCopied(out) : null;
 }
 

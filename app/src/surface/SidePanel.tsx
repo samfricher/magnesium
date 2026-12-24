@@ -5,17 +5,14 @@ import { docTitle, PANEL_MIN, stepZoom, withClosed, withOpened, withPlace, type 
 import { sourceRef } from "../sources";
 import { pictureAt } from "../visual/store";
 import { materialKind, materialTitle } from "../words";
-import type { Cited } from "./cited";
 import { MemorySwitch, type MemoryControl } from "./Composer";
-import { DocView, type DocState } from "./DocView";
+import { DocView, type Cited, type DocHandle, type DocState } from "./DocView";
 import { Layer, type Row } from "./Layer";
 
 const Visual = lazy(() => import("../visual/Visual"));
 
 const MATERIAL = "Study/materials/";
 const USUAL_WIDTH = PANEL_MIN + 28;
-
-export type DocHandle = { zoom: (by: 1 | -1 | 0) => void; focus: () => void };
 
 type Openable = { path: string; title: string; kind: string };
 

@@ -11,8 +11,8 @@ import { addMaterial, folderName, forgetFolder, goWorkspace, handedIn, handles, 
 import { sourceRef } from "../sources";
 import { docsBeside, keepKnown, knownOf, onPanelWidth, openBeside, readHome, readMap, readMapAgain, readMaterials, readSessions, setDocsBeside, widenPanel } from "../space";
 import { attempt, change, note, useShell } from "../state";
+import type { DocHandle } from "../surface/DocView";
 import { Line } from "../surface/Line";
-import type { DocHandle } from "../surface/SidePanel";
 import type { Materials, Paper } from "../types";
 import { materialKind, materialTitle, openedDay, withoutPaths } from "../words";
 import { Beside, CourseMapParts } from "./CourseMap";

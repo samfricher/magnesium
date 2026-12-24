@@ -6,12 +6,14 @@ import { openPdf, type Pdf } from "../pdf";
 import { renderMarkdown } from "../render";
 import { useTimer } from "../timer";
 import type { Source } from "../types";
-import { CITED_FROM_TOP, citedRange, shownOnce, type Cited } from "./cited";
+import { CITED_FROM_TOP, citedRange, shownOnce } from "./cited";
 import { PdfDoc } from "./PdfDoc";
 
 const CITED_NAME = "doc-cited";
 const SAVE_MS = 200;
 
+export type Cited = { path: string; text: string };
+export type DocHandle = { zoom: (by: 1 | -1 | 0) => void; focus: () => void };
 export type DocState = { zoom: number | null; refused: boolean };
 
 function onLink(event: React.MouseEvent) {
