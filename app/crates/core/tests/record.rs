@@ -141,6 +141,7 @@ fn every_turn_keeps_its_own_marks_and_task_through_a_torn_file_and_a_restart() {
     manager.send("third").unwrap();
     course.marks(&["a-1", "a-2", "a-3"].map(row));
     assert_eq!(events.marked(), ["a-2", "a-3"]);
+    std::thread::sleep(Duration::from_millis(700));
     manager.shut_down();
 
     let session = manager.store().folder(&course.folder).session_id.unwrap();
