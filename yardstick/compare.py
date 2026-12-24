@@ -133,7 +133,9 @@ def lesson_text(folder: Path) -> str:
 
 
 def lesson_side(name: str, folder: Path) -> Side:
-    return Side(name, lesson_text(folder), tuple(folder / row["picture"] for row in load(folder / "lesson.json") if row.get("picture")))
+    text = lesson_text(folder)
+    (folder / "lesson.md").write_text(text, encoding="utf-8")
+    return Side(name, text, tuple(folder / row["picture"] for row in load(folder / "lesson.json") if row.get("picture")))
 
 
 def play_all(jobs: list[tuple], out: Path, args) -> list[str]:
@@ -157,6 +159,7 @@ def lessons(args) -> int:
     runs = {name: args.runs or RUNS[case["group"]] for name, case in cases.items()}
     out = begin(args, "lessons", {"old": named(sides[0]), "new": named(sides[1]), "course": args.course, "situations": cases, "runs": runs, "tutor": args.tutor, "effort": args.effort, "learner": args.learner})
     print(f"{2 * sum(runs.values())} lessons, about {2 * sum(runs[n] * (c['turns'] + 1) for n, c in cases.items())} tutor turns. Everything is kept in {out}", flush=True)
+    too_few(runs)
     failed = play_all([(version, case, run) for name, case in cases.items() for run in range(1, runs[name] + 1) for version in sides], out, args)
     return review_lessons(out, failed)
 
@@ -168,6 +171,12 @@ def review_lessons(out: Path, failed: list[str]) -> int:
         rows[name] = judged("lesson", reviewer.LESSON.format(story=case["story"]), reviewer.pairs_of(have["old"], have["new"], turn), out, rule["judge"])
         told[name] = reviewer.settle(rows[name])
     return tell(out, rule, told, rows, {name: case["group"] for name, case in rule["situations"].items()}, failed)
+
+
+def too_few(runs: dict[str, int]) -> None:
+    short = [name for name, count in runs.items() if count < reviewer.FEWEST]
+    if short:
+        print(f"Fewer than {reviewer.FEWEST} runs a side cannot settle anything, only show what to look at: {', '.join(short)}", flush=True)
 
 
 def judged(kind: str, case: str, pairs: list[reviewer.Pair], out: Path, judge: str) -> list[dict]:
@@ -238,6 +247,7 @@ def plans(args) -> int:
         found, given = {}, {"old": named(sides["old"]), "new": named(sides["new"]), "planner": args.planner, "effort": args.effort, "builds": args.builds}
     out = begin(args, "plans", {**given, "fixtures": [str(f.path) for f in fixtures]})
     print(f"Everything is kept in {out}", flush=True)
+    too_few({name: args.builds if sides else min(map(len, folders.values())) for name, folders in (dict.fromkeys((f.name for f in fixtures), {}) if sides else found).items()})
     failed = []
     if sides:
         found, failed = build_plans(fixtures, sides, out, args)
@@ -291,10 +301,22 @@ def build_plans(fixtures: list[Fixture], sides: dict[str, Version], out: Path, a
     return found, failed
 
 
-SHOWS = {-2: "old, a lot", -1: "old, a little", 0: "neither", 1: "new, a little", 2: "new, a lot"}
+SHOWS = {-2: "old, a lot", -1: "old, a little", 0: "no difference", 1: "new, a little", 2: "new, a lot"}
 
 
-def report(rule: dict, told: dict, rows: dict, groups: dict[str, str], failed: list[str]) -> str:
+def counted(out: Path, rule: dict) -> str:
+    lines = []
+    for name in rule.get("situations", {}):
+        for side in ("old", "new"):
+            facts = [load(path) for path in sorted((out / "runs" / name).glob(f"{side}-*/facts.json"))]
+            if facts:
+                waits = sorted(f["median_wait_s"] for f in facts if f["median_wait_s"] is not None)
+                faults = [sum(len(f[key]) for f in facts) for key in ("formulas_not_drawn", "pictures_failed", "wider_than_the_page", "window_errors")]
+                lines.append(f"| {name} | {side} | {len(facts)} | {waits[len(waits) // 2] if waits else 'none'} | {max(f['longest_wait_s'] or 0 for f in facts)} | {sum(f['failed_replies'] for f in facts)} | {' | '.join(map(str, faults))} |")
+    return "\n".join(["Counted, not judged:\n", "| Case | Version | Lessons | Usual wait, s | Longest wait, s | Failed replies | Formulas not drawn | Pictures failed | Too wide | Window errors |", "|---|---|---|---|---|---|---|---|---|---|", *lines]) if lines else ""
+
+
+def report(rule: dict, told: dict, rows: dict, groups: dict[str, str], failed: list[str], facts: str = "") -> str:
     main = {name: value for name, value in told.items() if groups[name] == "main"}
     lines = [f"# Old and new, {rule['kind']}", f"**All together: {reviewer.overall(main)}.**", f"Written down before the run, {rule['written']}: {rule['better_means']}"]
     lines.append("| Case | Group | Verdict | Old against new | One version against itself |\n|---|---|---|---|---|\n" + "\n".join(
@@ -302,16 +324,20 @@ def report(rule: dict, told: dict, rows: dict, groups: dict[str, str], failed: l
         for name, value in told.items()))
     fell_out = [f"- {name}: {', '.join(value.out)}" for name, value in told.items() if value.out]
     if fell_out:
-        lines.append("Lessons left out, because most reviews say the learner fell out of the part:\n" + "\n".join(fell_out))
+        lines.append("Lessons left out, because most reviews say the learner fell out of the part:\n\n" + "\n".join(fell_out))
+    elif rule["kind"] == "lessons":
+        lines.append("No lesson was left out for a learner who fell out of the part.")
+    if facts:
+        lines.append(facts)
     if failed:
-        lines.append("Runs that failed and are not counted:\n" + "\n".join(f"- {why}" for why in failed))
+        lines.append("Runs that failed and are not counted:\n\n" + "\n".join(f"- {why}" for why in failed))
     for name, found in rows.items():
         lines.append(f"## {name}")
         for row in found:
             better = "neither is better" if row["better"] == "neither" else f"{row['first' if row['better'] == 'A' else 'second']} is better, {row['by']}"
             notes = ["the two sides are the same version"] * row["same"] + ["not counted: a learner fell out of the part"] * bool({row["first"], row["second"]} & set(told[name].out)) + ["not counted as a difference: no quote that was found backs it"] * row["unbacked"]
             lines.append(f"### {row['first']} and {row['second']}: {better}" + (f" ({'; '.join(notes)})" if notes else ""))
-            lines.append(row["because"])
+            lines.append(f"A is {row['first']} and B is {row['second']}. {row['because']}")
             lines.append("\n".join(f"- {row['first' if p['side'] == 'A' else 'second']}, {'for' if p['helps'] else 'against'}: \"{' '.join(p['quote'].split())}\" {'' if p['found'] else '(**this quote was not found**) '}{p['why']}" for p in row["points"]))
     return "\n\n".join([*lines, "## What this cannot tell you", LIMITS]) + "\n"
 
@@ -328,10 +354,10 @@ def word_for(told: reviewer.Told, group: str) -> str:
 
 def tell(out: Path, rule: dict, told: dict, rows: dict, groups: dict[str, str], failed: list[str]) -> int:
     save(out / "reviews.json", rows)
-    text = report(rule, told, rows, groups, failed)
+    text = report(rule, told, rows, groups, failed, counted(out, rule))
     (out / "report.md").write_text(text, encoding="utf-8")
     print("\n" + text.split("\n## ")[0])
-    print(f"\n{LIMITS}\n\nThe reasons and quotes: {out / 'report.md'}\nLearner and reviewer: {model.SPENT['calls']} calls, ${model.SPENT['usd']:.2f} at list prices.")
+    print(f"\n{LIMITS}\n\nThe reasons and quotes: {out / 'report.md'}\nModels that played, read and reviewed: {model.SPENT['calls']} calls, ${model.SPENT['usd']:.2f} at list prices. The tutor and the planner are not in that.")
     return 1 if failed else 0
 
 

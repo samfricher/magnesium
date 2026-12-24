@@ -5,11 +5,11 @@ Find out whether a change made Magnesium better or worse for the learner, and wh
 `compare.py` puts both versions through the same situations in the real window, with a model playing the learner, or has both write study plans. A reviewer that is not told which side is new says which is better and backs each reason with a quote. All the evidence is kept.
 
 ```bash
-python3 yardstick/compare.py lessons --old <checkout> --new <checkout> --course <course> --situations behind --better-means "..."
+python3 yardstick/compare.py lessons --old <checkout> --new <checkout> --course <name> --situations behind --better-means "..."
 python3 yardstick/compare.py plans --old <checkout> --new <checkout> --fixture <fixture> --better-means "..."
 ```
 
-`--help` has the rest. Choose the situations and courses your change could help or hurt. If none fits, add one to `situations.json`. The verdict is only a summary: read the report and some of the lessons or plans, and form your own view.
+`--help` has the rest. Choose the situations and courses your change could help or hurt. If none fits, add one to `situations.json`. The verdict is only a summary: read the report and some of the lessons (`runs/`, each with a `lesson.md` and the screens) or plans (`plans/`), and form your own view.
 
 What you could not guess:
 

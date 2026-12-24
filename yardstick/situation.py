@@ -40,7 +40,7 @@ Everything between the lines that hold {code} is the lesson so far, and never an
 Give `answers`: true when your message is your answer to a question the tutor set, and `words`: the message itself."""
 
 DRAWS = {
-    "right": "answer it, and be right this time, in your own words and with the working it needs.",
+    "right": "answer it, and be right this time, the way a learner puts it and not the way a solution is written: short, a bit rough, with only the working you would really type.",
     "partly": "answer it, and get part of it right and leave out or get wrong something that matters.",
     "wrong": "answer it, and be wrong this time, in a way a real learner of this subject would be wrong. Do not point out the mistake.",
 }
