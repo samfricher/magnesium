@@ -26,6 +26,7 @@ const LESSON = [
       ["course_map", { action: "write", target: "midterm-1", blocks: [{ title: "Lines and slopes", tasks: ["task.two-points"], minutes: 30 }, { title: "Practice midterm", minutes: 50 }] }],
     ],
   },
+  { when: "^Another one", say: "**Task.** What is the slope from $(0, 0)$ to $(5, 5)$?", calls: [["turn", { message: "talk", ...setting("t4", "new_setting") }]] },
   { when: "^Where is it said", say: "On [Week 4 slides, p. 3](slides.pdf#page=3)." },
   { when: "^Count slowly", say: Array.from({ length: 60 }, (_, n) => `word${n}`).join(" "), pace: 0.05 },
   { when: "^/magnesium:papers Mark my Mock A", say: "Handed in: one page." },
@@ -186,7 +187,17 @@ await check("a tutor's request waits for the learner's word", async () => {
   await send("QUESTION for you");
   await said("Which did you have in mind?");
   await page.getByText("the intercept is 1/Vmax").press("Enter");
-  await said("You chose:");
+  await said(/^You chose: .*1\/Vmax/);
+});
+
+await check("a half-typed answer moves to the line when its question gives way to another", async () => {
+  await press(by("answer"));
+  await page.keyboard.type("rise over");
+  await send("Another one please");
+  await until("the words are on the line", async () => (await by("composer").innerText()) === "rise over");
+  await press(by("composer"));
+  await page.keyboard.press("Meta+A");
+  await page.keyboard.press("Backspace");
 });
 
 await check("a citation opens its file beside the lesson, at the page it names", async () => {

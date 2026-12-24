@@ -196,8 +196,6 @@ pub struct Question {
     pub header: Option<String>,
     #[serde(default)]
     pub options: Vec<Choice>,
-    #[serde(default, rename(deserialize = "multiSelect"))]
-    pub multi: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
