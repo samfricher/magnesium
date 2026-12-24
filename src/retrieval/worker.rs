@@ -234,10 +234,10 @@ fn watch(root: &Path, shared: &Arc<Shared>) -> notify::Result<RecommendedWatcher
 fn matters(root: &Path, event: &Event) -> bool {
     event.need_rescan()
         || !matches!(event.kind, EventKind::Access(_))
-            && event.paths.iter().any(|path| {
-                path.strip_prefix(root)
-                    .is_ok_and(|relative| can_change_what_is_read(relative))
-            })
+            && event
+                .paths
+                .iter()
+                .any(|path| path.strip_prefix(root).is_ok_and(can_change_what_is_read))
 }
 
 fn can_change_what_is_read(relative: &Path) -> bool {

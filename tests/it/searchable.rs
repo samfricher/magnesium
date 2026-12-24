@@ -1,47 +1,7 @@
+use crate::support::sources::{pdf, write_source};
 use crate::support::{TestEnvironment, v2};
-use pdf_extract::{Document, Object, Stream, content::Content, content::Operation, dictionary};
 use serde_json::Value;
 use std::fs;
-
-fn pdf(text: Option<&str>) -> Vec<u8> {
-    let mut document = Document::with_version("1.5");
-    let pages_id = document.new_object_id();
-    let font_id = document.add_object(dictionary! {
-        "Type" => "Font", "Subtype" => "Type1", "BaseFont" => "Helvetica",
-    });
-    let resources_id =
-        document.add_object(dictionary! { "Font" => dictionary! { "F1" => font_id } });
-    let operations = match text {
-        Some(text) => vec![
-            Operation::new("BT", vec![]),
-            Operation::new("Tf", vec![Object::Name(b"F1".to_vec()), 18.into()]),
-            Operation::new("Td", vec![72.into(), 720.into()]),
-            Operation::new("Tj", vec![Object::string_literal(text)]),
-            Operation::new("ET", vec![]),
-        ],
-        None => vec![],
-    };
-    let content_id = document.add_object(Stream::new(
-        dictionary! {},
-        Content { operations }.encode().expect("encode PDF content"),
-    ));
-    let page_id = document.add_object(dictionary! {
-        "Type" => "Page", "Parent" => pages_id, "Contents" => content_id,
-        "Resources" => resources_id,
-        "MediaBox" => vec![0.into(), 0.into(), 612.into(), 792.into()],
-    });
-    document.objects.insert(
-        pages_id,
-        Object::Dictionary(dictionary! {
-            "Type" => "Pages", "Kids" => vec![Object::Reference(page_id)], "Count" => 1,
-        }),
-    );
-    let catalog_id = document.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages_id });
-    document.trailer.set("Root", catalog_id);
-    let mut bytes = Vec::new();
-    document.save_to(&mut bytes).expect("serialize PDF");
-    bytes
-}
 
 fn searchable(e: &TestEnvironment, paths: &[&str]) -> Vec<Value> {
     let output = e
@@ -57,21 +17,19 @@ fn searchable(e: &TestEnvironment, paths: &[&str]) -> Vec<Value> {
 }
 
 fn add(e: &TestEnvironment, name: &str, bytes: &[u8]) {
-    let path = e.workspace.join(name);
-    fs::create_dir_all(path.parent().unwrap()).unwrap();
-    fs::write(path, bytes).unwrap();
+    write_source(&e.workspace, name, bytes);
 }
 
 #[test]
 fn a_pdf_with_text_is_read_whatever_its_name_and_a_scan_is_not() {
     let e = TestEnvironment::from_fixture("basic").unwrap();
     v2::init(&e);
-    add(&e, "Study/stats/week4.pdf", &pdf(Some("Bayes rule prior")));
-    add(&e, "Study/stats/scan.pdf", &pdf(None));
+    add(&e, "Study/stats/week4.pdf", &pdf(&["Bayes rule prior"]));
+    add(&e, "Study/stats/scan.pdf", &pdf(&[""]));
     add(
         &e,
         "Study/stats/answer-key.pdf",
-        &pdf(Some("Bayes rule prior")),
+        &pdf(&["Bayes rule prior"]),
     );
     add(&e, "Study/stats/notes.txt", b"posterior");
     add(&e, "Study/stats/slides.pptx", b"x");
@@ -140,7 +98,7 @@ fn a_word_in_the_name_leaves_a_text_file_out() {
 fn it_changes_nothing_in_the_study_folder() {
     let e = TestEnvironment::from_fixture("basic").unwrap();
     v2::init(&e);
-    add(&e, "Study/stats/week4.pdf", &pdf(Some("Bayes rule prior")));
+    add(&e, "Study/stats/week4.pdf", &pdf(&["Bayes rule prior"]));
     let listing = |e: &TestEnvironment| {
         let mut names = Vec::new();
         let mut stack = vec![e.workspace.clone()];
@@ -167,7 +125,7 @@ fn it_changes_nothing_in_the_study_folder() {
 fn text_form_says_what_search_cannot_read() {
     let e = TestEnvironment::from_fixture("basic").unwrap();
     v2::init(&e);
-    add(&e, "Study/stats/scan.pdf", &pdf(None));
+    add(&e, "Study/stats/scan.pdf", &pdf(&[""]));
     let output = e
         .command()
         .args(["searchable", "Study/stats/scan.pdf"])
@@ -185,7 +143,7 @@ fn a_folder_not_set_up_yet_is_judged_by_the_rules_it_will_have() {
     let e = TestEnvironment::from_fixture("basic").unwrap();
     let bare = e.root.join("bare");
     fs::create_dir_all(bare.join("Study/materials")).unwrap();
-    fs::write(bare.join("Study/materials/scan.pdf"), pdf(None)).unwrap();
+    fs::write(bare.join("Study/materials/scan.pdf"), pdf(&[""])).unwrap();
     fs::write(bare.join("Study/materials/notes.md"), "Bayes").unwrap();
     fs::write(bare.join("Study/materials/key ideas.md"), "Bayes").unwrap();
     fs::write(bare.join("Study/materials/api token.md"), "Bayes").unwrap();

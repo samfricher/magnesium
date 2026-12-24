@@ -93,12 +93,12 @@ impl Course {
         }
     }
 
-    pub fn root(&self) -> &Path {
+    pub fn folder(&self) -> &Path {
         &self.environment.workspace
     }
 
     pub fn write(&self, path: &str, bytes: impl AsRef<[u8]>) {
-        write_source(self.root(), path, bytes);
+        write_source(self.folder(), path, bytes);
     }
 
     pub fn call(&mut self, tool: &str, arguments: Value) -> Result<Value, String> {

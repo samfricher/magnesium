@@ -27,7 +27,7 @@ fn file_states(course: &Course) -> Vec<(String, String, Option<String>)> {
 }
 
 fn private_files_hold(course: &Course, secret: &str) -> bool {
-    let mut folders = vec![course.root().join(CONTROL_DIR)];
+    let mut folders = vec![course.folder().join(CONTROL_DIR)];
     while let Some(folder) = folders.pop() {
         for entry in fs::read_dir(folder).unwrap() {
             let path = entry.unwrap().path();
@@ -101,7 +101,7 @@ fn course_files_are_read_and_private_generated_and_foreign_ones_are_left_out() {
         ".magnesium/magnesiumignore",
         "# not course text\ndrafts/\n*.log\n!kept.log\ndeep/**/last.md\n/top.md\n",
     );
-    let huge = fs::File::create(course.root().join("huge.txt")).unwrap();
+    let huge = fs::File::create(course.folder().join("huge.txt")).unwrap();
     huge.set_len(16 * 1024 * 1024 + 1).unwrap();
     course.read_everything();
 
@@ -141,8 +141,8 @@ fn links_and_paths_never_lead_out_of_the_folder() {
     let mut course = Course::new(&[("notes.md", b"inside words\n")]);
     let outside = course.environment.root.join("outside");
     write_source(&outside, "diary.md", "outside words\n");
-    symlink(outside.join("diary.md"), course.root().join("link.md")).unwrap();
-    symlink(&outside, course.root().join("linked")).unwrap();
+    symlink(outside.join("diary.md"), course.folder().join("link.md")).unwrap();
+    symlink(&outside, course.folder().join("linked")).unwrap();
     course.read_everything();
     assert_eq!(course.found("words"), ["notes.md"]);
     for path in ["link.md", "linked/diary.md"] {
@@ -232,13 +232,17 @@ fn an_edited_renamed_ignored_or_deleted_file_is_never_answered_from_its_old_text
 
     course.write("edited.md", "a later beaver\n");
     fs::rename(
-        course.root().join("renamed.md"),
-        course.root().join("moved.md"),
+        course.folder().join("renamed.md"),
+        course.folder().join("moved.md"),
     )
     .unwrap();
-    fs::rename(course.root().join("Case.md"), course.root().join("case.md")).unwrap();
+    fs::rename(
+        course.folder().join("Case.md"),
+        course.folder().join("case.md"),
+    )
+    .unwrap();
     course.write(".magnesium/magnesiumignore", "ignored.md\n");
-    fs::remove_file(course.root().join("deleted.md")).unwrap();
+    fs::remove_file(course.folder().join("deleted.md")).unwrap();
     let mut found = course.found("otter");
     found.sort();
     assert_eq!(found, ["case.md", "moved.md"]);
@@ -249,7 +253,7 @@ fn an_edited_renamed_ignored_or_deleted_file_is_never_answered_from_its_old_text
     let then = course.search_when_read(json!({"query": "badger"}));
     assert_eq!(paths(&then), ["edited.md"]);
 
-    fs::remove_file(course.root().join(".magnesium/magnesiumignore")).unwrap();
+    fs::remove_file(course.folder().join(".magnesium/magnesiumignore")).unwrap();
     course.write("deleted.md", "a returned otter\n");
     let mut found = course.found("otter");
     found.sort();

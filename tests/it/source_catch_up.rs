@@ -92,7 +92,7 @@ fn a_running_server_keeps_up_with_the_folder_without_a_search() {
             .unwrap();
         body == "edited afterwards\n"
     });
-    std::fs::remove_file(course.root().join("notes/early.md")).unwrap();
+    std::fs::remove_file(course.folder().join("notes/early.md")).unwrap();
     eventually("the deleted file is gone", || {
         indexed(&course.environment, "notes/early.md") == 0
     });

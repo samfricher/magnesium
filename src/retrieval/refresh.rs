@@ -62,7 +62,7 @@ struct Look<'a> {
 
 impl<'a> Look<'a> {
     fn new(policy: &'a Policy, index: &Index, only: Option<&[u8]>) -> rusqlite::Result<Self> {
-        let rows: Vec<(Vec<u8>, i64, i64, i64, Option<String>)> = index.rows(
+        let rows = index.rows::<(Vec<u8>, i64, i64, i64, Option<String>)>(
             "SELECT path_key, manifest_id, file_size, modified_unix_ns, exclusion_reason
              FROM source_manifest WHERE present = 1 AND (?1 IS NULL OR path_key = ?1)",
             [only],
@@ -106,13 +106,11 @@ impl<'a> Look<'a> {
                 };
                 let relative = folder.join(child.file_name());
                 match child.metadata() {
-                    Ok(metadata) if metadata.is_dir() => {
-                        if self.policy.folder_exclusion(&relative).is_none() {
-                            folders.push(relative);
-                        }
-                    }
-                    Ok(metadata) if !metadata.is_symlink() => self.note(&relative, &metadata),
-                    _ => {}
+                    Err(_) => {}
+                    Ok(metadata) if metadata.is_symlink() => {}
+                    Ok(metadata) if !metadata.is_dir() => self.note(&relative, &metadata),
+                    Ok(_) if self.policy.folder_exclusion(&relative).is_some() => {}
+                    Ok(_) => folders.push(relative),
                 }
             }
         }

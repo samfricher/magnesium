@@ -34,7 +34,7 @@ fn an_inspected_passage_comes_with_its_place_its_original_and_what_is_missing() 
     let _one = source_test_guard();
     let mut course = Course::new(&[("notes/two.txt", TWO_LINES.as_bytes())]);
     let hash = fixture_hash(TWO_LINES);
-    let store = course.root().join(CONTROL_DIR).join("record.sqlite");
+    let store = course.folder().join(CONTROL_DIR).join("record.sqlite");
     let record = DatabaseSnapshot::capture(&store, RECORD_TABLES).unwrap();
     let request = json!({"action": "inspect", "path": "notes/two.txt", "content_sha256": hash,
         "anchor_kind": "line", "anchor_start": 2, "anchor_end": 4});
@@ -182,7 +182,7 @@ fn a_citation_of_a_changed_or_deleted_file_shows_nothing() {
     assert_eq!(stale["current_content_sha256"], fixture_hash(changed));
     let fresh = course.inspect("two.txt");
     assert_eq!(fresh["original"]["text"], "First line\nlast line");
-    std::fs::remove_file(course.root().join("two.txt")).unwrap();
+    std::fs::remove_file(course.folder().join("two.txt")).unwrap();
     let deleted = course.inspect("two.txt");
     assert_eq!(status(&deleted), "deleted", "{deleted}");
     assert!(shows_nothing(&deleted), "{deleted}");
