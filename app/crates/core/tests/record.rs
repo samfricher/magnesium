@@ -266,3 +266,21 @@ fn a_course_opened_at_an_inner_folder_offers_its_papers_unsat_first_and_no_key()
         ]
     );
 }
+
+#[test]
+fn the_window_keeps_its_courses_when_a_setting_was_saved_empty_and_sets_an_unreadable_state_aside()
+{
+    let course = Course::new();
+    let root = course.dir.path().join("window");
+    fs::create_dir_all(&root).unwrap();
+    let file = root.join("state.json");
+    let saved = json!({"recent": [course.folder], "payment": null, "engine": "plugin", "days": {}});
+    fs::write(&file, saved.to_string()).unwrap();
+    assert_eq!(course.store().recent().len(), 1);
+
+    fs::write(&file, "{\"recent\": [").unwrap();
+    course.store().opened(&course.folder);
+    let kept = fs::read_to_string(root.join("state.unreadable.json")).unwrap();
+    assert_eq!(kept, "{\"recent\": [");
+    assert_eq!(course.store().recent().len(), 1);
+}

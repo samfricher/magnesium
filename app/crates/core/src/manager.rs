@@ -600,7 +600,7 @@ impl Manager {
             && !kept.failed
             && kept.at_ms.is_some_and(|at| now_ms() - at < 30_000);
         if !fresh {
-            let listed = self.harness.models(self.store().settings().payment);
+            let listed = self.harness.models(self.payment());
             self.store().received_models(listed);
         }
         self.models()
@@ -882,17 +882,21 @@ impl Manager {
         Setup {
             runtime: install::check(),
             account: self.account(),
-            payment: self.store().settings().payment,
+            payment: self.payment(),
             permissions: self.store().settings().permissions,
         }
     }
 
+    fn payment(&self) -> Payment {
+        self.store().settings().payment.unwrap_or_default()
+    }
+
     pub fn account(&self) -> Account {
-        self.harness.account(self.store().settings().payment)
+        self.harness.account(self.payment())
     }
 
     pub fn set_payment(&self, payment: Payment) -> Account {
-        self.store().set(|all| all.payment = payment);
+        self.store().set(|all| all.payment = Some(payment));
         self.harness.account(payment)
     }
 
@@ -905,7 +909,7 @@ impl Manager {
     }
 
     pub fn sign_in(&self) -> AgentResult<()> {
-        self.harness.sign_in(self.store().settings().payment)
+        self.harness.sign_in(self.payment())
     }
 
     pub fn open_session(&self, resume: bool) -> AgentResult<()> {
@@ -1012,7 +1016,7 @@ impl Manager {
             lesson,
             resume,
             allowed,
-            payment: self.store().settings().payment,
+            payment: self.payment(),
             model,
             effort,
             permissions: self.store().settings().permissions,

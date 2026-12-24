@@ -93,7 +93,7 @@ struct Data {
 #[serde(default)]
 pub struct Settings {
     pub block_minutes: Option<u32>,
-    pub payment: Payment,
+    pub payment: Option<Payment>,
     pub permissions: Permissions,
     pub pick: Option<Pick>,
     pub window: Option<Value>,
@@ -208,10 +208,16 @@ impl Store {
     }
 
     pub fn at(root: PathBuf) -> Self {
-        let data = fs::read_to_string(root.join("state.json"))
-            .ok()
-            .and_then(|text| serde_json::from_str(&text).ok())
-            .unwrap_or_default();
+        let file = root.join("state.json");
+        let data = match fs::read_to_string(&file).map(|text| serde_json::from_str(&text)) {
+            Ok(Ok(data)) => data,
+            Ok(Err(error)) => {
+                eprintln!("the window's state could not be read and was set aside: {error}");
+                let _ = fs::rename(&file, root.join("state.unreadable.json"));
+                Data::default()
+            }
+            Err(_) => Data::default(),
+        };
         Self {
             root,
             data: Mutex::new(data),
