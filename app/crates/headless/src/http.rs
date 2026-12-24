@@ -56,6 +56,5 @@ pub fn respond(
         head.push_str(&format!("{name}: {value}\r\n"));
     }
     head.push_str("\r\n");
-    stream.write_all(head.as_bytes())?;
-    stream.write_all(body)
+    stream.write_all(&[head.as_bytes(), body].concat())
 }
