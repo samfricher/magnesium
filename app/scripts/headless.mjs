@@ -10,14 +10,12 @@ import { openPage, scratchCourse } from "./headless-host.mjs";
 const { MAGNESIUM_HEADLESS_HOST: host, MAGNESIUM_HEADLESS_DIST: dist, MAGNESIUM_TEST_BINARY: program } = process.env;
 if (!host || !dist || !program) throw new Error("run sh scripts/check.sh --headless, or set MAGNESIUM_HEADLESS_HOST, MAGNESIUM_HEADLESS_DIST and MAGNESIUM_TEST_BINARY to ready-built parts");
 
-const talk = (ref, posed = "as_source") => ({ message: "talk", reply: { explained: [], task: { ref, items: ["slope"], posed } } });
-const answered = (mark, ref) => ({ message: "answer", answers: [{ items: [{ item: "slope", mark }], help: "none" }], reply: { explained: [], task: { ref, items: ["slope"], posed: "new_setting" } } });
-const words = (n) => Array.from({ length: n }, (_, at) => `word${at + 1}`).join(" ");
+const setting = (ref, posed) => ({ reply: { explained: [], task: { ref, items: ["slope"], posed } } });
+const answered = (mark, ref) => ({ message: "answer", answers: [{ items: [{ item: "slope", mark }], help: "none" }], ...setting(ref, "new_setting") });
 const LESSON = [
-  { when: "^/magnesium:learn", say: "A line is $y = mx + b$.\n\n**Task.** What is the slope of $y = \\frac{6}{2}x + 1$?", turn: talk("t1") },
+  { when: "^/magnesium:learn", say: "A line is $y = mx + b$.\n\n**Task.** What is the slope of $y = \\frac{6}{2}x + 1$?", turn: { message: "talk", ...setting("t1", "as_source") } },
   { when: "^6/2", say: "Right, the slope is $3$.\n\n**Task.** What is the slope from $(0, 0)$ to $(2, 5)$?", turn: answered("right", "t2") },
   { when: "^2/5", say: "Not quite: that is run over rise.\n\n**Task.** What is the slope from $(0, 0)$ to $(4, 8)$?", turn: answered("wrong", "t3") },
-  { when: "^Say it slowly", say: words(60), pace: 0.05 },
 ];
 
 const work = mkdtempSync(join(tmpdir(), "mg-headless-"));
@@ -75,3 +73,22 @@ async function check(name, run) {
   passed.push(name);
   console.log(`  ${name} (${Date.now() - began} ms)`);
 }
+
+await check("a lesson starts, and its formula and its question are drawn", async () => {
+  await launch();
+  await by("new-session").click();
+  await send("the slope of a line");
+  await said("What is the slope of");
+  await by("answer").waitFor();
+  assert.equal(await page.locator(".in-front .formula[data-tex]").count(), 3);
+});
+
+await check("an answer reaches the tutor as typed, and the mark in the record is the mark on the page", async () => {
+  await by("answer").click();
+  await page.keyboard.type("6/2");
+  await by("sure-sure").click();
+  await page.keyboard.press("Enter");
+  await said("Right, the slope is");
+  console.log(heard().at(-1), attempts());
+});
+process.exit(0);

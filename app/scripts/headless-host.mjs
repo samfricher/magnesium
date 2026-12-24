@@ -44,7 +44,7 @@ export function scratchCourse(work, program, script = []) {
     env: {
       ...env,
       MAGNESIUM_APP_HOME: join(work, "window"),
-      MAGNESIUM_APP_BUNDLED: magnesium,
+      MAGNESIUM_APP_RUNTIME: magnesium,
       MAGNESIUM_APP_AGENT: tutor,
       MAGNESIUM_APP_FOLDER: course,
       STAND_IN_STATE: state,
