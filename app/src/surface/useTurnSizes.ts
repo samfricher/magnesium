@@ -17,10 +17,10 @@ function sizeBefore(turns: HTMLElement[], end: number, room: number): void {
   if (sized.length > 0) requestAnimationFrame(() => requestAnimationFrame(() => sized.forEach((turn) => delete turn.dataset.sizing)));
 }
 
-type Shown = { inLesson: boolean; active: boolean; folded: boolean; drawn: boolean; unloaded: number };
+type Shown = { inLesson: boolean; active: boolean; folded: boolean; drawn: boolean };
 
 export function useTurnSizes(view: RefObject<HTMLElement>, section: RefObject<HTMLElement>, shown: Shown): void {
-  const { inLesson, active, folded, drawn, unloaded } = shown;
+  const { inLesson, active, folded, drawn } = shown;
   const now = useLatest(shown);
 
   const firstMs = useRef<string | null>(null);
@@ -39,7 +39,6 @@ export function useTurnSizes(view: RefObject<HTMLElement>, section: RefObject<HT
   });
 
   const wake = useRef(() => {});
-  const sizeAgain = useRef(() => {});
   useEffect(() => {
     const page = section.current;
     if (!page) return;
@@ -118,10 +117,6 @@ export function useTurnSizes(view: RefObject<HTMLElement>, section: RefObject<HT
       else if (frame !== 0) owed = true;
       measure();
     };
-    sizeAgain.current = () => {
-      owed = true;
-      measure();
-    };
     const sized = new ResizeObserver(check);
     sized.observe(page);
     const styled = new MutationObserver(check);
@@ -131,17 +126,11 @@ export function useTurnSizes(view: RefObject<HTMLElement>, section: RefObject<HT
       halt();
       sized.disconnect();
       styled.disconnect();
-      wake.current = sizeAgain.current = () => {};
+      wake.current = () => {};
     };
   }, [drawn]);
 
   useEffect(() => {
     if (active || folded) wake.current();
   }, [active, folded]);
-
-  const unloadedWas = useRef(0);
-  useEffect(() => {
-    if (unloaded < unloadedWas.current) sizeAgain.current();
-    unloadedWas.current = unloaded;
-  }, [unloaded]);
 }

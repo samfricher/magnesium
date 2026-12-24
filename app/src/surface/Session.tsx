@@ -229,7 +229,7 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
   });
   const picker = useModelPicker({ api, at: { folder, session: tab.session, live: props.live }, onClose: toWords });
   const togglePicker = useStable(() => picker.toggle());
-  useTurnSizes(view, section, { inLesson, active, folded, drawn: turns.length > 0, unloaded: kept.unloaded });
+  useTurnSizes(view, section, { inLesson, active, folded, drawn: turns.length > 0 });
 
   const refreshHome = async (): Promise<Home | null> => {
     try {
