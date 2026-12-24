@@ -54,6 +54,21 @@ fn the_line_opens_every_topic_before_it_repeats_one_and_brings_a_miss_back_ahead
             "new outline.a2"
         ]
     );
+    let map = l.read(&["map", "--target", "m"]);
+    let on_the_map = |item: &str, facts: [&str; 3]| {
+        let mut rows = map["items"].as_array().unwrap().iter();
+        let row = rows.find(|row| row["id"] == item).unwrap();
+        facts.map(|fact| row["evidence"][fact].clone())
+    };
+    let facts = ["passes", "missed", "due"];
+    assert_eq!(
+        on_the_map("outline.b1", facts),
+        [json!(0), json!(1), json!(true)]
+    );
+    assert_eq!(
+        on_the_map("outline.a1", facts),
+        [json!(1), json!(0), json!(false)]
+    );
     let told = l.teaches(json!({"explained": []}))["state"].to_string();
     assert!(told.contains("(2) again: outline.b1 (B1)"), "{told}");
 }

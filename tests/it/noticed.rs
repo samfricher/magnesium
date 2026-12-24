@@ -75,11 +75,16 @@ fn a_step_done_right_inside_a_larger_answer_counts_only_when_that_answer_was_the
             credit,
             "{how}: {told}"
         );
-        let held = l.plan("outline.pairs")["pass_days"]
-            .as_array()
-            .unwrap()
-            .len();
-        assert_eq!(held, usize::from(credit == "pass"), "{how}");
+        let held = || {
+            l.plan("outline.pairs")["pass_days"]
+                .as_array()
+                .unwrap()
+                .len()
+        };
+        assert_eq!(held(), usize::from(credit == "pass"), "{how}");
+        let line = format!("--line={}", lines(&l, "outline.pairs")[0]["line"]);
+        l.prints(&["_internal", "strike", &line]);
+        assert_eq!(held(), 0, "struck out on the page: {how}");
     }
 }
 

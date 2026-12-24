@@ -152,11 +152,6 @@ impl Record {
             Some(kept.swap_remove(at))
         })
     }
-
-    fn reading_only(self, only: bool) -> Done<Self> {
-        self.pragma_update(None, "query_only", only)?;
-        Ok(self)
-    }
 }
 
 impl Deref for Record {
@@ -195,7 +190,7 @@ impl Drop for Record {
 pub(crate) fn open(workspace: &Workspace) -> Done<Record> {
     let path = path(workspace);
     if let Some(record) = Record::kept_open(&path) {
-        return record.reading_only(false);
+        return Ok(record);
     }
     unlinked(workspace, &path)?;
     create_private(&path)?;
@@ -250,7 +245,7 @@ pub(crate) fn open_read(workspace: &Workspace) -> Done<Option<Record>> {
     if !path(workspace).try_exists().map_err(fail)? {
         return Ok(None);
     }
-    open(workspace)?.reading_only(true).map(Some)
+    open(workspace).map(Some)
 }
 
 pub(crate) fn in_memory() -> Done<Connection> {

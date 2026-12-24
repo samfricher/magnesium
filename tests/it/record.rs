@@ -195,4 +195,10 @@ fn a_program_that_replies_before_it_records_is_given_the_sittings_facts_with_the
         !told.contains("Target: Midterm"),
         "the short notice: {told}"
     );
+    l.days(1);
+    let told = l.says_to_the_windows_engine("hello again");
+    assert!(
+        told.contains("Target: Midterm (m)") && told.contains("Do it."),
+        "a new sitting, with its open task: {told}"
+    );
 }
