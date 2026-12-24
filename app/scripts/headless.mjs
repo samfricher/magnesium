@@ -143,6 +143,13 @@ await check("a mark struck as not an answer is struck in the record, and can be 
   assert.deepEqual(attempts().map((each) => each.mark).sort(), ["right", "wrong"]);
 });
 
+await check("a mark the learner disagrees with reaches the tutor by its own id", async () => {
+  await press(page.locator('.in-front [data-drive="margin-mark"]').last());
+  await press(by("dispute").last());
+  await until("the tutor hears which mark", () => /^I think this mark is wrong: .+\n\n\(Study window\)\nMark disputed: \S+:\S/.test(heard().at(-1)));
+  await until("the reply is over", async () => (await page.locator(".live-dot").count()) === 0);
+});
+
 await check("words typed while a reply is written stay, and Escape stops only the reply", async () => {
   await send("Say it SLOW");
   await said("word3");
@@ -169,7 +176,7 @@ await check("after the app dies and starts again, the same conversation goes on"
   await until("the words are back", async () => (await by("composer").innerText()) === "half a thought");
   await page.keyboard.press("Meta+A");
   await send("HISTORY");
-  await said("This is turn 5 of");
+  await said("This is turn 6 of");
 });
 
 await check("a tutor that dies in the middle of a reply loses no words, and the next message starts it again", async () => {
@@ -177,7 +184,7 @@ await check("a tutor that dies in the middle of a reply loses no words, and the 
   await said("The first words of a reply");
   await said("Send your message again");
   await send("HISTORY again");
-  await said("This is turn 7 of");
+  await said("This is turn 8 of");
 });
 
 await check("a tutor's request waits for the learner's word", async () => {
