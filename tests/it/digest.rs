@@ -47,7 +47,6 @@ fn the_digest_tells_of_each_target_what_is_planned_today_and_what_is_due() {
 
     let digest = e.json(&["digest"]);
 
-    assert_eq!(digest["window_features"], 9);
     assert_eq!(digest["problems"]["count"], 1);
     assert_eq!(
         digest["files"],
@@ -98,7 +97,7 @@ fn the_digest_of_an_empty_folder_is_empty_and_of_any_other_folder_says_so() {
     let e = TestEnvironment::from_fixture("basic").unwrap();
     assert_eq!(
         e.json(&["digest"]),
-        json!({"active": false, "reason": "workspace_not_initialized", "window_features": 9})
+        json!({"active": false, "reason": "workspace_not_initialized"})
     );
     assert!(!e.control("").exists());
     v2::init(&e);

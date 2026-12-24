@@ -15,14 +15,9 @@ const MAX_SCANNED_ENTRIES: usize = 2000;
 const MAX_TEXT_CHARS: usize = 300;
 const MAX_RECENT_SESSIONS: usize = 3;
 const SKIPPED_NAMES: [&str; 2] = ["AGENTS.md", "CLAUDE.md"];
-const WINDOW_FEATURES: u64 = 9;
 
 pub(crate) fn print_digest() -> ExitCode {
-    let found = digest_here().map(|mut digest| {
-        digest["window_features"] = json!(WINDOW_FEATURES);
-        digest
-    });
-    crate::cli::show(found, true, |_| String::new())
+    crate::cli::show(digest_here(), true, |_| String::new())
 }
 
 fn digest_here() -> Result<Value, String> {

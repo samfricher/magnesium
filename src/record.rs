@@ -372,7 +372,6 @@ fn lesson_in(book: &Book, thread: Option<&str>) -> Option<Value> {
         "days_ago": last_day.map(|day| (book.today - day).num_days()),
         "status": "active",
         "learning_on": true,
-        "steps": [],
         "open_task": open_task,
         "answers_only": facts::answers_only(book),
     }))
