@@ -96,7 +96,6 @@ const said = { session: "pictures", ms: Date.now(), learner: "Show me", tutor: O
 writeFileSync(join(home, "transcripts", `${basename(course)}-${hash.toString(16).padStart(16, "0")}.jsonl`), `${JSON.stringify(said)}\n`);
 
 let memory = () => 100;
-let say = null;
 let hear = null;
 const heard = new Promise((done) => (hear = done));
 const played = {
@@ -106,14 +105,13 @@ const played = {
 };
 const { page } = await openPage(host, { env, log: createWriteStream(join(work, "host.log")) });
 await page.setViewportSize({ width: 1180, height: 900 });
-await page.routeWebSocket(/__ipc/, (socket) => {
-  const core = socket.connectToServer();
-  say = (payload) => socket.send(JSON.stringify({ event: "agent", payload }));
-  socket.onMessage((message) => {
-    const { id, cmd, args } = JSON.parse(message);
-    if (cmd in played) socket.send(JSON.stringify({ id, ok: true, value: played[cmd](args) }));
-    else core.send(message);
-  });
+const tell = (said) => page.evaluate((data) => window.__TAURI_INTERNALS__.events.dispatchEvent(new MessageEvent("message", { data })), JSON.stringify(said));
+const say = (payload) => tell({ event: "agent", payload });
+await page.route("**/__headless/ask", async (route) => {
+  const { id, cmd, args } = route.request().postDataJSON();
+  if (!(cmd in played)) return route.continue();
+  await route.fulfill({ body: "" });
+  await tell({ id, value: played[cmd](args) });
 });
 
 const lesson = page.locator(".session.in-front");

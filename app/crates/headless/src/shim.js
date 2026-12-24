@@ -32,6 +32,7 @@
 
   window.__TAURI_INTERNALS__ = {
     invoke,
+    events,
     transformCallback: (callback) => callbacks.push(callback) - 1,
     metadata: { currentWindow: { label: "main" }, currentWebview: { label: "main" } },
   };
