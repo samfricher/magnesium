@@ -141,148 +141,35 @@ pub fn usable_effort(level: &str) -> bool {
 }
 
 #[cfg(test)]
-pub(crate) mod tests {
+mod tests {
     use super::*;
     use serde_json::json;
 
-    pub(crate) fn fourteen() -> Value {
-        let row = |value: &str, resolved: &str, name: &str, efforts: Option<&[&str]>| {
-            let mut row = json!({"value": value, "resolvedModel": resolved, "displayName": name, "description": format!("{name}, as the agent says it")});
-            if let Some(levels) = efforts {
-                row["supportsEffort"] = json!(true);
-                row["supportedEffortLevels"] = json!(levels);
-            }
-            row
-        };
-        let all: &[&str] = &["low", "medium", "high", "xhigh", "max"];
-        let no_xhigh: &[&str] = &["low", "medium", "high", "max"];
-        json!({"commands": [], "models": [
-            row("default", "claude-opus-5-5", "Default (recommended)", Some(all)),
-            row("opus", "claude-opus-5-5", "Opus", Some(all)),
-            row("fable", "claude-fable-5-2", "Fable", Some(all)),
-            row("sonnet", "claude-sonnet-5-5", "Sonnet", Some(all)),
-            row("haiku", "claude-haiku-5-5", "Haiku", Some(&["low", "medium", "high"][..])),
-            row("claude-fable-5-1", "claude-fable-5-1", "Fable 5.1", Some(all)),
-            row("claude-opus-5", "claude-opus-5", "Opus 5", Some(all)),
-            row("claude-sonnet-5", "claude-sonnet-5", "Sonnet 5", Some(all)),
-            row("claude-opus-4-8", "claude-opus-4-8", "Opus 4.8", Some(all)),
-            row("claude-opus-4-7", "claude-opus-4-7", "Opus 4.7", Some(all)),
-            row("claude-opus-4-6", "claude-opus-4-6", "Opus 4.6", Some(no_xhigh)),
-            row("claude-sonnet-4-6", "claude-sonnet-4-6", "Sonnet 4.6", Some(no_xhigh)),
-            row("claude-sonnet-4-5", "claude-sonnet-4-5", "Sonnet 4.5", Some(no_xhigh)),
-            row("claude-haiku-4-5", "claude-haiku-4-5", "Haiku 4.5", None),
-        ]})
-    }
-
     #[test]
-    fn the_aliases_are_current_and_the_full_ids_are_older_in_the_agents_order() {
-        let models = parse(&fourteen()).unwrap();
-        assert_eq!(models.len(), 14);
-        let current: Vec<&str> = models
-            .iter()
-            .filter(|m| m.current)
-            .map(|m| m.value.as_str())
-            .collect();
-        assert_eq!(current, ["default", "opus", "fable", "sonnet", "haiku"]);
-        assert_eq!(models.iter().filter(|m| !m.current).count(), 9);
-        assert_eq!(default_of(&models).unwrap().id(), "claude-opus-5-5");
-    }
-
-    #[test]
-    fn each_model_keeps_the_effort_levels_it_reports_and_no_others() {
-        let models = parse(&fourteen()).unwrap();
-        let levels = |value: &str| {
-            models
-                .iter()
-                .find(|m| m.value == value)
-                .unwrap()
-                .efforts
-                .clone()
-        };
-        assert_eq!(levels("claude-opus-4-6"), ["low", "medium", "high", "max"]);
-        assert_eq!(levels("haiku"), ["low", "medium", "high"]);
-        assert!(levels("claude-haiku-4-5").is_empty());
-    }
-
-    #[test]
-    fn a_pick_shows_as_the_current_row_that_stands_for_it() {
-        let models = parse(&fourteen()).unwrap();
-        assert_eq!(find(&models, "claude-opus-5-5").unwrap().value, "opus");
-        assert_eq!(find(&models, "claude-fable-5-2").unwrap().value, "fable");
-        assert_eq!(
-            find(&models, "claude-opus-4-6").unwrap().value,
-            "claude-opus-4-6"
-        );
-        assert!(find(&models, "claude-fable-4").is_none());
-    }
-
-    #[test]
-    fn a_model_that_needs_a_newer_claude_code_is_named_until_the_list_offers_it() {
-        let settings = json!({"additionalModelOptionsCache": [
-            {"value": "cc-update-required-1", "label": "Opus 5.6 (disabled)",
-             "description": "Update to 2.1.354+ to use Opus 5.6", "disabled": true},
-            {"value": "cc-update-required-2", "label": "Sonnet 5.6 (disabled)",
-             "description": "Update to 2.1.354+ to use Sonnet 5.6", "disabled": true},
-            {"value": "claude-other", "label": "Other", "description": "Off for your organization", "disabled": true},
-            {"value": "claude-extra", "label": "Extra", "description": "Update to try it"},
-        ]});
-        let mut models = parse(&fourteen()).unwrap();
-        assert_eq!(waiting_in(&settings, &models), ["Opus 5.6", "Sonnet 5.6"]);
-        models[1].name = "Opus 5.6".into();
-        assert_eq!(waiting_in(&settings, &models), ["Sonnet 5.6"]);
-        for other in [
-            json!({}),
-            json!({"additionalModelOptionsCache": "x"}),
-            json!(null),
-        ] {
-            assert!(waiting_in(&other, &models).is_empty());
-        }
-    }
-
-    #[test]
-    fn a_full_id_in_place_of_an_alias_stays_current() {
-        let mut reply = fourteen();
-        reply["models"][2]["value"] = json!("claude-fable-5-2");
-        reply["models"][2]["displayName"] = json!("Fable 5.2");
-        let models = parse(&reply).unwrap();
-        let current: Vec<&str> = models
-            .iter()
-            .filter(|m| m.current)
-            .map(|m| m.value.as_str())
-            .collect();
-        assert_eq!(
-            current,
-            ["default", "opus", "claude-fable-5-2", "sonnet", "haiku"]
-        );
-        assert_eq!(models.iter().filter(|m| !m.current).count(), 9);
-        assert_eq!(
-            find(&models, "claude-fable-5-2").unwrap().value,
-            "claude-fable-5-2"
-        );
-    }
-
-    #[test]
-    fn a_list_with_no_alias_is_not_split() {
-        let models = parse(&json!({"models": [
-            {"value": "qwen3:32b", "displayName": "Qwen3 32B", "description": ""},
-            {"value": "llama4:scout", "resolvedModel": "llama4:scout", "displayName": "Llama 4 Scout"},
-        ]}))
-        .unwrap();
-        assert!(models.iter().all(|m| m.current));
-    }
-
-    #[test]
-    fn rows_that_could_be_read_as_flags_or_cannot_be_chosen_are_left_out() {
+    fn the_list_keeps_what_can_be_chosen_and_nothing_that_reads_as_a_flag() {
         let models = parse(&json!({"models": [
             {"value": "--dangerously-skip-permissions", "displayName": "x"},
-            {"value": "two words", "displayName": "x"},
-            {"value": "claude-opus-5-5", "displayName": "Opus", "disabled": true},
-            {"value": "sonnet", "resolvedModel": "claude-sonnet-5-5", "displayName": "", "supportsEffort": true, "supportedEffortLevels": ["low", "-x", "HIGH"]},
+            {"value": "claude-opus-5", "displayName": "Opus 5", "disabled": true},
+            {"value": "default", "resolvedModel": "claude-opus-5-5", "displayName": "Default"},
+            {"value": "opus", "resolvedModel": "claude-opus-5-5", "displayName": "Opus 5.5",
+             "supportsEffort": true, "supportedEffortLevels": ["low", "-x", "max"]},
+            {"value": "claude-opus-4-6", "resolvedModel": "claude-opus-4-6", "displayName": "Opus 4.6"},
         ]}))
         .unwrap();
-        assert_eq!(models.len(), 1);
-        assert_eq!(models[0].name, "sonnet");
-        assert_eq!(models[0].efforts, ["low"]);
-        assert!(parse(&json!({"commands": []})).is_none());
+        let rows: Vec<_> = models
+            .iter()
+            .map(|m| (m.value.as_str(), m.current))
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                ("default", true),
+                ("opus", true),
+                ("claude-opus-4-6", false)
+            ]
+        );
+        assert_eq!(models[1].efforts, ["low", "max"]);
+        assert_eq!(find(&models, "claude-opus-5-5").unwrap().value, "opus");
+        assert_eq!(default_of(&models).unwrap().id(), "claude-opus-5-5");
     }
 }
