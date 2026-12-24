@@ -1,4 +1,4 @@
-import { api, core, isDemo } from "./bridge";
+import { api } from "./bridge";
 import { wantGlass } from "./glass";
 import { putOnLine } from "./lineWords";
 import { checksAlone } from "./next";
@@ -385,7 +385,7 @@ export function saveOpen(): void {
 
 async function closeWindow(): Promise<void> {
   leaving = true;
-  if (!isDemo) await api.setWindowState({ tabs: [], active: 0, panel: state.panel, seen_ms: Date.now() }).catch(() => {});
+  await api.setWindowState({ tabs: [], active: 0, panel: state.panel, seen_ms: Date.now() }).catch(() => {});
   await api.closeWindow().catch(() => (leaving = false));
 }
 
@@ -414,7 +414,6 @@ function restore(saved: Saved, asked: string | null): void {
 
 export async function start(): Promise<void> {
   applyPrefs(state.prefs);
-  await core();
   wantGlass(state.prefs.glass);
   setupWait = api.setup();
   void api.about().then((about) => change({ about }), () => {});

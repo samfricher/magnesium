@@ -1,4 +1,4 @@
-import { core } from "../bridge";
+import { api } from "../bridge";
 import kit from "./kit.js?raw";
 import { wholeTex } from "./tex";
 
@@ -68,10 +68,9 @@ export function stop(key: string, why: Answer = { error: "stopped" }): void {
 }
 
 async function watch(key: string, one: Running): Promise<void> {
-  const { visualMemory } = await core();
   if (performance.now() - one.looked < QUICK_MS) await pause(LOOK_MS);
   while (one.end) {
-    const now = await visualMemory();
+    const now = await api.visualMemory();
     if (now === null) return;
     one.looked = performance.now();
     one.least = Math.min(one.least, now);

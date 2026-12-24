@@ -1,6 +1,6 @@
 import { useEffect } from "react";
 
-import { api, isDemo } from "./bridge";
+import { api } from "./bridge";
 import { fitPanelWidth } from "./docs";
 import { loadSession, loadSettings, useKit } from "./later";
 import { docsInFront, keepWindowTold, onKey } from "./menu";
@@ -23,10 +23,6 @@ async function reveal() {
   void api.showWindow().catch(() => {});
   change({ drawn: true });
   window.setTimeout(() => change({ idle: true }), SETTINGS_AFTER_MS);
-  if (!isDemo) return;
-  await shell.setupWait;
-  await (await import("./demo")).startFromAddress();
-  document.documentElement.dataset.shot = "ready";
 }
 
 const redraw = () => change();

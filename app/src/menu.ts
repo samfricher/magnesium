@@ -1,4 +1,4 @@
-import { api, isDemo } from "./bridge";
+import { api } from "./bridge";
 import { docCommandsOff, type Docs } from "./docs";
 import { checksAlone } from "./next";
 import { actionOf, type KeyAction } from "./prefs";
@@ -68,7 +68,6 @@ function tellWindow(): void {
 }
 
 export function keepWindowTold(): () => void {
-  if (isDemo) return () => {};
   const soon = () => {
     window.clearTimeout(timer);
     timer = window.setTimeout(tellWindow, 100);

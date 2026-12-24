@@ -54,6 +54,22 @@ export function scratchCourse(work, program, script = []) {
   };
 }
 
+export async function play(page, answers) {
+  const tell = (said) => page.evaluate((data) => window.__TAURI_INTERNALS__.events.dispatchEvent(new MessageEvent("message", { data })), JSON.stringify(said)).catch(() => {});
+  await page.route("**/__headless/ask", async (route) => {
+    const { id, cmd, args } = route.request().postDataJSON();
+    if (!(cmd in answers)) return route.fallback();
+    await route.fulfill({ body: "" });
+    try {
+      const value = await answers[cmd](args);
+      await tell(Buffer.isBuffer(value) ? { id, bytes: value.toString("base64") } : { id, value: value ?? null });
+    } catch (error) {
+      await tell({ id, error: String(error) });
+    }
+  });
+  return { tell };
+}
+
 export async function openPage(host, { env, log, port = 0, storageState, before }) {
   const child = spawn(host, ["--dist", process.env.MAGNESIUM_HEADLESS_DIST, "--port", String(port)], { env, stdio: ["ignore", "pipe", "pipe"] });
   hosts.add(child);

@@ -10,10 +10,9 @@ const heard =
   (handler: (said: Said) => void) =>
     listen<Said>(event, (each) => handler(each.payload));
 
-export const isDemo = !("__TAURI_INTERNALS__" in window);
 const WORK = [{ name: "Photos and PDFs", extensions: ["jpg", "jpeg", "png", "heic", "heif", "tif", "tiff", "webp", "bmp", "pdf"] }];
 
-const windowCore = {
+export const api = {
   initialFolder: () => invoke<string | null>("initial_folder"),
   workspaces: () => invoke<T.Workspace[]>("workspaces"),
   forgetFolder: (path: string) => invoke<void>("forget_folder", { path }),
@@ -95,13 +94,4 @@ const windowCore = {
   setGlass: (material: T.GlassMaterial | null, dark: boolean | null) => invoke<void>("set_glass", { material, dark }),
 };
 
-export type Core = typeof windowCore;
-
-export let api: Core;
-
-const ready = isDemo ? import("./demo").then((demo) => demo.demoCore()) : Promise.resolve(windowCore);
-
-export async function core(): Promise<Core> {
-  api = await ready;
-  return api;
-}
+export type Core = typeof api;

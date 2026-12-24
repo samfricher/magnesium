@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import "temml/dist/Temml-Local.css";
 
 import { drawBlocks } from "../blocks";
-import { core } from "../bridge";
+import { api } from "../bridge";
 import { useFullInline } from "../inline";
 import { holdBack, renderInline, renderMarkdown, setSourcesApart } from "../render";
 import { drawTaskRule } from "../taskRule";
@@ -112,7 +112,7 @@ async function pictureAt(src: string, final: boolean): Promise<string> {
   if (src.startsWith("data:image/")) return src;
   if (/^(?!file:)[a-z][a-z0-9+.-]*:/i.test(src)) throw "images from the web are not loaded";
   const path = decodeURI(src.replace(/^file:\/\//, ""));
-  const picture = (final ? undefined : pictures.get(path)) ?? core().then((api) => api.image(path));
+  const picture = (final ? undefined : pictures.get(path)) ?? api.image(path);
   if (final) pictures.delete(path);
   else pictures.set(path, picture);
   picture.catch(() => pictures.delete(path));
@@ -251,7 +251,6 @@ export const Rich = memo(function Rich({ text, final, onNote, linksOpen = true, 
       return;
     }
     try {
-      const api = await core();
       if (/^https?:\/\//i.test(href)) await api.openUrl(href);
       else if (isLocalHref(href)) await api.openFile(decodeURI(href.replace(/^file:\/\//, "")));
     } catch (error) {
