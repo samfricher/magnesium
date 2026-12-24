@@ -2,7 +2,7 @@ import type { Actions } from "./App";
 import { demoAfterTurn, demoBaseReply, demoChangePlan, demoMarked, demoMayMark, demoPlan } from "./demoBase";
 import { tinyPdf } from "./demoPdf";
 import { CHECKS_WORDS, STUCK } from "./lesson";
-import type { Account, Added, AgentEvent, Card, Core, Home, LessonInfo, Mark, ModelAt, ModelChoice, ModelOption, Opened, Paper, PaperSitting, Payment, Permissions, Pick, RuntimeSetup, Setup, Signals, Source, StandingChange, StandingWish, Turn, Workspace } from "./types";
+import type { Account, Added, AgentEvent, Core, Home, LessonInfo, Mark, ModelAt, ModelChoice, ModelOption, Opened, Paper, PaperSitting, Payment, Permissions, Pick, RuntimeSetup, Setup, Signals, Source, StandingChange, StandingWish, Turn, Workspace } from "./types";
 import { boxOf } from "./lineBox";
 import { pageOf } from "./ahead";
 
@@ -208,28 +208,6 @@ function home(folder: string | null = open): Home {
     sitting,
     block_minutes: 50,
   };
-}
-
-const card = (folder: string, more: Partial<Card>): Card => ({
-  folder,
-  name: folder.split("/").pop() ?? folder,
-  state: "ready",
-  exam: null,
-  goal: null,
-  days_ago: null,
-  due: 0,
-  sitting: null,
-  ...more,
-});
-
-function library(): Card[] {
-  return folders.map((folder) =>
-    folder === FOLDER
-      ? card(folder, { goal: GOAL, days_ago: 2, sitting })
-      : folder.endsWith("Linear-Algebra")
-        ? card(folder, { goal: "Diagonalising a matrix with a repeated eigenvalue", days_ago: 1 })
-        : card(folder, { state: "empty" }),
-  );
 }
 
 function runtime(): RuntimeSetup {
@@ -455,7 +433,7 @@ export function demoCore(): Core {
   const plan = (folder?: string) => {
     if ((folder ?? open) !== FOLDER) return { target: null, title: null, exam_date: null, goal: null, steps: [], items: [], text: null, path: null, changed_ms: null };
     const kept = demoPlan();
-    const steps = task === "km" ? kept.steps.map((step, at) => ({ ...step, status: at < 3 ? "done" : at === 3 ? "doing" : "todo" })) : kept.steps;
+    const steps = task === "km" ? kept.steps?.map((step, at) => ({ ...step, status: at < 3 ? "done" : at === 3 ? "doing" : "todo" })) : kept.steps;
     return { ...kept, goal: GOAL, steps };
   };
   const workspaces = (): Workspace[] =>
@@ -464,23 +442,15 @@ export function demoCore(): Core {
       .sort((a, b) => (b.opened_ms ?? 0) - (a.opened_ms ?? 0));
   return {
     initialFolder: async () => null,
-    recent: async () => [...folders],
-    library: async () => library(),
     workspaces: async () => workspaces(),
     forgetFolder: async (path) => {
       folders = folders.filter((folder) => folder !== path);
     },
     findFolders: async () => 0,
-    activity: async () => ({ today: "2026-11-12", days: [], run: 0, studied_today: false }),
     pickFolder: async () => FOLDER,
     pickFiles: async () => ["/Users/you/Desktop/working.jpg"],
     pickMaterial: async () => ["/Users/you/Downloads/Week 5 slides.pdf"],
     pickNewFolder: async () => null,
-    openFolder: async (path) => {
-      open = path;
-      if (!folders.includes(path)) folders = [path, ...folders];
-      return home();
-    },
     visitFolder: async (path) => {
       if (!folders.includes(path)) folders = [path, ...folders];
       return home(path);
@@ -535,7 +505,6 @@ export function demoCore(): Core {
     firstFrame: async () => {},
     closeWindow: async () => {},
     visualMemory: async () => null,
-    turns: async () => savedTurns(),
     lessons: async (folder) => sessionsOf(folder),
     lessonPage: async (folder, session, before, limit) => pageOf(savedTurns(folder, session), before, limit),
     touchSession: async () => {},

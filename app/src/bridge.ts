@@ -10,12 +10,9 @@ async function tauriCore(): Promise<Core> {
     picked === null ? [] : Array.isArray(picked) ? picked : [picked];
   return {
     initialFolder: () => invoke("initial_folder"),
-    recent: () => invoke("recent"),
-    library: () => invoke("library"),
     workspaces: () => invoke("workspaces"),
     forgetFolder: (path) => invoke("forget_folder", { path }),
     findFolders: () => invoke("find_folders"),
-    activity: () => invoke("activity"),
     pickFolder: async () => list(await dialog.open({ directory: true, title: "Open a folder" }))[0] ?? null,
     pickFiles: async () =>
       list(
@@ -29,7 +26,6 @@ async function tauriCore(): Promise<Core> {
       ),
     pickMaterial: async () => list(await dialog.open({ multiple: true, title: "Add material" })),
     pickNewFolder: async () => (await dialog.save({ title: "Make a new folder", defaultPath: "My space" })) ?? null,
-    openFolder: (path) => invoke("open_folder", { path }),
     visitFolder: (path) => invoke("visit_folder", { path }),
     newFolder: (path) => invoke("new_folder", { path }),
     home: (folder) => invoke("home", { folder: folder ?? null }),
@@ -49,7 +45,6 @@ async function tauriCore(): Promise<Core> {
     firstFrame: () => invoke("first_frame"),
     closeWindow: () => invoke("close_window"),
     visualMemory: () => invoke("visual_memory"),
-    turns: () => invoke("turns"),
     lessons: (folder) => invoke("lessons", { folder }),
     lessonPage: (folder, session, before, limit) => invoke("lesson_page", { folder, session, before, limit }),
     touchSession: (folder, session) => invoke("touch_session", { folder, session }),

@@ -1,20 +1,19 @@
 use std::collections::HashSet;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use serde::{Deserialize, Serialize};
 
-use crate::plan::PlanPart;
+use crate::models::ModelOption;
 use crate::runtime::Mark;
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum AgentEvent {
     Ready {
         session_id: String,
         problems: Vec<String>,
         plugin_missing: bool,
-        #[serde(default)]
         model: Option<String>,
     },
     TurnStarted,
@@ -31,10 +30,10 @@ pub enum AgentEvent {
         id: String,
         title: String,
         detail: String,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[serde(skip_serializing_if = "Option::is_none")]
         exact: Option<String>,
         can_always: bool,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[serde(skip_serializing_if = "Option::is_none")]
         always: Option<String>,
     },
     Question {
@@ -57,20 +56,16 @@ pub enum AgentEvent {
         expected: bool,
         detail: Option<String>,
     },
-    PlanChanged {
-        what: Vec<PlanPart>,
-    },
+    PlanChanged,
     Marked {
         mark: Mark,
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
         quiet: bool,
     },
     OpenTask {
         task: Option<String>,
         posed: bool,
-        #[serde(default)]
         fallback: bool,
-        #[serde(default)]
         check: bool,
     },
     AnswersOnly {
@@ -79,18 +74,10 @@ pub enum AgentEvent {
     Closing {
         lines: Vec<String>,
     },
-    StepBegun {
-        n: usize,
-        of: usize,
-        name: String,
-    },
-    QueuedDropped {
-        count: u64,
-    },
     SittingEnded,
     Settled,
     Models {
-        models: Option<Vec<crate::models::ModelOption>>,
+        models: Option<Vec<ModelOption>>,
     },
 }
 
@@ -130,87 +117,67 @@ pub struct Signals {
     pub picture: Option<String>,
 }
 
-const EXPR_LIMIT: usize = 400;
-const PICTURE_LIMIT: usize = 4000;
-
 pub const WINDOW_SAYS: &str = "(Study window)";
+
+fn is_one_line(text: Option<&String>, limit: usize) -> bool {
+    text.is_none_or(|text| {
+        !text.trim().is_empty() && text.len() <= limit && !text.contains(char::is_control)
+    })
+}
 
 impl Signals {
     pub fn check(&self) -> AgentResult<()> {
-        if let Some(expr) = &self.expr
-            && (expr.trim().is_empty()
-                || expr.len() > EXPR_LIMIT
-                || expr.contains(char::is_control))
-        {
-            return Err(AgentError(
-                "That expression cannot go with the answer: it is not one short line.".into(),
-            ));
+        let refuse = |why: &str| Err(AgentError(why.into()));
+        if !is_one_line(self.expr.as_ref(), 400) {
+            return refuse("That expression cannot go with the answer: it is not one short line.");
         }
-        if let Some(picture) = &self.picture
-            && (picture.trim().is_empty()
-                || picture.len() > PICTURE_LIMIT
-                || picture.contains(char::is_control))
-        {
-            return Err(AgentError(
-                "What the picture showed cannot go with the message: it is not one short line."
-                    .into(),
-            ));
+        if !is_one_line(self.picture.as_ref(), 4000) {
+            return refuse(
+                "What the picture showed cannot go with the message: it is not one short line.",
+            );
         }
-        match self.dispute.as_deref().map(|mark| mark.split_once(':')) {
-            None => Ok(()),
-            Some(Some((answer, item)))
-                if !answer.trim().is_empty()
-                    && !item.trim().is_empty()
-                    && !answer.contains(char::is_control)
-                    && !item.contains(char::is_control) =>
-            {
-                Ok(())
-            }
-            Some(_) => Err(AgentError(
-                "That mark cannot be disputed: it has no id.".into(),
-            )),
+        let names_a_mark = |mark: &String| {
+            !mark.contains(char::is_control)
+                && mark.split_once(':').is_some_and(|(answer, item)| {
+                    !answer.trim().is_empty() && !item.trim().is_empty()
+                })
+        };
+        if !self.dispute.as_ref().is_none_or(names_a_mark) {
+            return refuse("That mark cannot be disputed: it has no id.");
         }
+        Ok(())
     }
 
     pub fn after(&self, words: &str) -> String {
+        let confidence = self.confidence.map(|sure| match sure {
+            Sureness::Sure => "sure",
+            Sureness::Unsure => "unsure",
+            Sureness::Guess => "guess",
+        });
+        let source = self.source.map(|seen| match seen {
+            SourceSeen::Closed => "closed",
+            SourceSeen::Open => "open",
+            SourceSeen::Peeked => "peeked",
+        });
         let mut sent = format!("{}\n\n{WINDOW_SAYS}", words.trim_end());
-        if self.answer {
-            sent.push_str("\nSent as: answer");
-        }
-        if self.line {
-            sent.push_str("\nSent from: the line");
-        }
-        if let Some(sure) = self.confidence {
-            sent.push_str(match sure {
-                Sureness::Sure => "\nConfidence: sure",
-                Sureness::Unsure => "\nConfidence: unsure",
-                Sureness::Guess => "\nConfidence: guess",
-            });
-        }
-        if let Some(seen) = self.source {
-            sent.push_str(match seen {
-                SourceSeen::Closed => "\nSource: closed",
-                SourceSeen::Open => "\nSource: open",
-                SourceSeen::Peeked => "\nSource: peeked",
-            });
-        }
-        if let Some(mark) = &self.dispute {
-            sent.push_str("\nMark disputed: ");
-            sent.push_str(mark.trim());
-        }
-        if let Some(expr) = &self.expr {
-            sent.push_str("\nExpression: ");
-            sent.push_str(expr.trim());
-        }
-        if let Some(picture) = &self.picture {
-            sent.push_str("\nPicture: ");
-            sent.push_str(picture.trim());
+        for (name, value) in [
+            ("Sent as", self.answer.then_some("answer")),
+            ("Sent from", self.line.then_some("the line")),
+            ("Confidence", confidence),
+            ("Source", source),
+            ("Mark disputed", self.dispute.as_deref()),
+            ("Expression", self.expr.as_deref()),
+            ("Picture", self.picture.as_deref()),
+        ] {
+            if let Some(value) = value {
+                sent.push_str(&format!("\n{name}: {}", value.trim()));
+            }
         }
         sent
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum NoticeKind {
     UsageLimit,
@@ -227,7 +194,9 @@ pub enum NoticeKind {
 pub struct Question {
     pub question: String,
     pub header: Option<String>,
+    #[serde(default)]
     pub options: Vec<Choice>,
+    #[serde(default, rename(deserialize = "multiSelect"))]
     pub multi: bool,
 }
 
@@ -298,8 +267,6 @@ pub struct Applied {
 
 pub type EventSink = Arc<dyn Fn(AgentEvent) + Send + Sync>;
 
-pub type SavedWaiter = Arc<dyn Fn(std::time::Duration) -> bool + Send + Sync>;
-
 #[derive(Debug)]
 pub struct AgentError(pub String);
 
@@ -309,53 +276,19 @@ impl std::fmt::Display for AgentError {
     }
 }
 
-impl std::error::Error for AgentError {}
-
 pub type AgentResult<T> = Result<T, AgentError>;
 
-pub trait Harness: Send + Sync {
-    fn locate(&self) -> AgentResult<PathBuf>;
-    fn start(&self, options: StartOptions, sink: EventSink) -> AgentResult<Box<dyn Conversation>>;
-    fn new_lesson(&self, goal: &str) -> String;
-    fn papers(&self, request: &str) -> String;
-    fn account(&self, payment: Payment) -> Account;
-    fn sign_in(&self, payment: Payment) -> AgentResult<()>;
-    fn models(&self, _payment: Payment) -> AgentResult<Option<Vec<crate::models::ModelOption>>> {
-        Err(AgentError("This agent does not list its models.".into()))
-    }
+pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-pub trait Conversation: Send {
-    fn send(&mut self, text: &str) -> AgentResult<()>;
-    fn interrupt(&mut self) -> AgentResult<()>;
-    fn decide(&mut self, id: &str, decision: Decision) -> AgentResult<()>;
-    fn answer(&mut self, id: &str, answers: &[Answer]) -> AgentResult<()>;
-    fn change_model(&mut self, model: &str, effort: Option<&str>) -> AgentResult<Applied> {
-        let _ = (model, effort);
-        Err(AgentError(
-            "This tutor cannot change its model while it runs.".into(),
-        ))
+pub(crate) fn clip(text: &str, chars: usize) -> String {
+    let text = text.trim();
+    if text.chars().count() <= chars {
+        return text.to_owned();
     }
-    fn set_permissions(&mut self, permissions: Permissions) -> AgentResult<()> {
-        let _ = permissions;
-        Ok(())
-    }
-    fn applied(&mut self) -> AgentResult<Applied> {
-        Err(AgentError(
-            "This tutor does not say which model it runs on.".into(),
-        ))
-    }
-    fn at_work(&self) -> bool {
-        false
-    }
-    fn allowed(&self) -> HashSet<String> {
-        HashSet::new()
-    }
-    fn close(&mut self);
-    fn wait_saved(&self, _limit: std::time::Duration) -> bool {
-        true
-    }
-    fn saved_waiter(&self) -> Option<SavedWaiter> {
-        None
-    }
+    let kept: String = text.chars().take(chars - 1).collect();
+    format!("{kept}…")
 }

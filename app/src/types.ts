@@ -43,19 +43,6 @@ export type Home = {
   block_minutes: number;
 };
 
-export type Card = {
-  folder: string;
-  name: string;
-  state: HomeState;
-  exam: Exam | null;
-  goal: string | null;
-  days_ago: number | null;
-  due: number;
-  sitting: PaperSitting | null;
-};
-
-export type Activity = { today: string; days: string[]; run: number; studied_today: boolean };
-
 export type Signals = {
   answer?: boolean;
   line?: boolean;
@@ -147,7 +134,7 @@ export type Plan = {
   title: string | null;
   exam_date: string | null;
   goal: string | null;
-  steps: Step[];
+  steps?: Step[];
   items: PlanItem[];
   text: string | null;
   path: string | null;
@@ -252,17 +239,13 @@ export type About = { version: string; commit: string | null };
 
 export interface Core {
   initialFolder(): Promise<string | null>;
-  recent(): Promise<string[]>;
-  library(): Promise<Card[]>;
   workspaces(): Promise<Workspace[]>;
   forgetFolder(path: string): Promise<void>;
   findFolders(): Promise<number>;
-  activity(): Promise<Activity>;
   pickFolder(): Promise<string | null>;
   pickFiles(): Promise<string[]>;
   pickMaterial(): Promise<string[]>;
   pickNewFolder(): Promise<string | null>;
-  openFolder(path: string): Promise<Home>;
   visitFolder(path: string): Promise<Home>;
   newFolder(path: string): Promise<Home>;
   home(folder?: string): Promise<Home>;
@@ -282,7 +265,6 @@ export interface Core {
   firstFrame(): Promise<void>;
   closeWindow(): Promise<void>;
   visualMemory(): Promise<number | null>;
-  turns(): Promise<Turn[]>;
   lessons(folder: string): Promise<LessonInfo[]>;
   lessonPage(folder: string, session: string, before: number | null, limit: number): Promise<LessonPage>;
   touchSession(folder: string, session: string): Promise<void>;

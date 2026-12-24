@@ -1,14 +1,14 @@
-pub mod activity;
+mod account;
 pub mod agent;
-pub mod asks;
+mod asks;
 pub mod claude;
 pub mod clock;
 pub mod commands;
 pub mod files;
 pub mod find;
-pub mod gaplog;
-pub mod helpers;
+mod helpers;
 pub mod install;
+pub mod keys;
 pub mod manager;
 pub mod material;
 pub mod models;
@@ -20,6 +20,6 @@ pub mod study;
 pub mod visual;
 pub mod workspace;
 
-pub use agent::{Account, AgentEvent, Answer, Decision, EventSink, Harness, Payment};
+pub use agent::{Account, AgentEvent, Answer, Decision, EventSink, Payment};
 pub use manager::Manager;
 pub use store::Store;

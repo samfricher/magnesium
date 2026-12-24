@@ -1,12 +1,12 @@
 import { memo, type ReactNode } from "react";
 
-import type { Plan } from "../types";
+import type { Plan, Step } from "../types";
 import { shortDay, type PlanDiff } from "../words";
 import { Line } from "./Rich";
 
 const MOVED_WORDS: Record<string, string> = { up: "moved up", down: "moved down", new: "new", day: "day moved" };
 
-function Steps({ steps }: { steps: Plan["steps"] }) {
+function Steps({ steps }: { steps: Step[] }) {
   return (
     <ol className="panel-items steps" aria-label="This session's steps">
       {steps.map((step, at) => (
@@ -25,7 +25,7 @@ function Steps({ steps }: { steps: Plan["steps"] }) {
 
 export const PlanPanel = memo(function PlanPanel({ plan, changed, children }: { plan: Plan | null; changed: PlanDiff | null; children?: ReactNode }) {
   const current = plan ? (plan.items.find((item) => item.status === "doing")?.id ?? plan.items.find((item) => item.status !== "done")?.id) : undefined;
-  const steps = plan?.goal && plan.steps.length > 0 ? plan.steps : [];
+  const steps = (plan?.goal && plan.steps) || [];
   const empty = plan !== null && plan.items.length === 0 && !plan.exam_date && steps.length === 0;
   return (
     <div className="plan-view" aria-label="The plan" data-role="plan-panel">

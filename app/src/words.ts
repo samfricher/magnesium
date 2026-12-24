@@ -161,8 +161,8 @@ export function planDiff(before: Plan | null, after: Plan): PlanDiff {
   }
   for (const item of before.items) if (!now.has(item.id)) changes.push({ what: item.title, detail: "taken off" });
   if ((before.goal ?? "") !== (after.goal ?? "") && after.goal) changes.push({ what: "The goal", detail: after.goal, route: true });
-  const route = (plan: Plan) => plan.steps.map((step) => step.step).join("\n");
-  if (route(before) !== route(after) && after.steps.length > 0) changes.push({ what: "The route", detail: `${after.steps.length} steps`, route: true });
+  const route = (plan: Plan) => (plan.steps ?? []).map((step) => step.step).join("\n");
+  if (route(before) !== route(after) && after.steps?.length) changes.push({ what: "The route", detail: `${after.steps.length} steps`, route: true });
   if (changes.length === 0 && (before.text ?? "") !== (after.text ?? "")) changes.push({ what: "The plan file", detail: "rewritten" });
   return { changes, moved, examFrom };
 }
