@@ -2,7 +2,7 @@ import { memo, useEffect, useMemo, useState } from "react";
 
 import { inlineHtml, loadFullInline, waitsForFull } from "../inline";
 
-export const Line = memo(function Line({ text, className }: { text: string; className?: string }) {
+export const Line = memo(function Line({ text }: { text: string }) {
   const [drawn, setDrawn] = useState(0);
   const waits = waitsForFull(text);
   useEffect(() => {
@@ -14,5 +14,5 @@ export const Line = memo(function Line({ text, className }: { text: string; clas
     };
   }, [waits, text]);
   const html = useMemo(() => inlineHtml(text), [text, drawn, waits]);
-  return <span className={className ? `line ${className}` : "line"} dangerouslySetInnerHTML={{ __html: html }} />;
+  return <span className="line" dangerouslySetInnerHTML={{ __html: html }} />;
 });

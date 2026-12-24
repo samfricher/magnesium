@@ -127,7 +127,7 @@ const ended = { type: "turn_ended", ok: true, interrupted: false, error: null };
     [answer, draft({ text: "and then", files: ["a.png", "b.png"] }), draft({ text: "the mean is $\\frac{1}{2}$\nand then", files: ["a.png", "b.png"], confidence: "unsure" })],
     [draft({ text: "first" }), draft({ field: "x^2", confidence: "sure" }), draft({ text: "first", field: "x^2", confidence: "sure" })],
     [draft({ text: "why?", quote: "one" }), draft({ text: "and this?", quote: "two" }), draft({ text: "why?\n\n> two\n\nand this?", quote: "one" })],
-    [draft({ text: "a", asTyped: true }), draft({ text: "b" }), draft({ text: "a\nb", asTyped: true })],
+    [draft({ text: "a", asTyped: true, files: ["a.png"] }), draft({ text: "b" }), draft({ text: "a\nb", asTyped: true, files: ["a.png"] })],
   ];
   for (const [older, newer, both] of joined) assert.deepEqual(together(older, newer), both, `${older.text} + ${newer.text}`);
 
