@@ -1,8 +1,8 @@
-import { createWriteStream, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { createWriteStream, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { join, resolve } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 
-import { drive } from "./drive.mjs";
 import { clean, openPage } from "./headless-host.mjs";
 
 const [host, root] = process.argv.slice(2).map((path) => resolve(path));
@@ -13,9 +13,14 @@ if (!host || !root || !process.env.MAGNESIUM_HEADLESS_DIST) {
 const given = JSON.parse(readFileSync(join(root, "window.json"), "utf8"));
 const log = createWriteStream(join(root, "window.log"), { flags: "a" });
 const ahead = () => Number(readFileSync(given.ahead, "utf8"));
-const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
-const kept = { port: 0, state: undefined, opened: 0 };
+const env = { ...clean(process.env), ...given.env };
+
 let open = null;
+let page = null;
+let kept = {};
+let transcript = [];
+let errors = [];
+let settled = true;
 
 const shiftDates = (first) => {
   window.__ahead = first;
@@ -32,40 +37,81 @@ const shiftDates = (first) => {
   };
 };
 
+let blocks = [];
+const HEARD = {
+  turn_started: () => {
+    blocks = [];
+    settled = false;
+  },
+  text_done: ({ text }) => blocks.push(text),
+  turn_ended: ({ ok, interrupted, error }) => transcript.push({ kind: "reply", text: blocks.join("\n\n"), ok, interrupted, error }),
+  marked: ({ mark }) => transcript.push({ kind: "marked", mark }),
+  notice: ({ text }) => transcript.push({ kind: "notice", text }),
+  settled: () => (settled = true),
+  exited: () => (settled = true),
+};
+
+async function idle(limit) {
+  for (const began = Date.now(); Date.now() - began < limit; await sleep(100)) if (settled && !(await page.locator('.in-front [data-drive="stop"]').count())) return { ok: true };
+  return { ok: false, error: `the tutor was still busy after ${limit} ms` };
+}
+
 async function launch() {
-  const driveDir = join(root, "drive", String(++kept.opened));
-  mkdirSync(driveDir, { recursive: true });
-  const env = { ...clean(process.env), ...given.env, MAGNESIUM_APP_DRIVE: driveDir };
-  const { child, exited, url, context, page } = await openPage(host, { env, log, port: kept.port, storageState: kept.state, before: { script: shiftDates, arg: ahead() } });
-  kept.port = Number(new URL(url).port);
-  open = { child, exited, context, page, driveDir };
-  for (const began = Date.now(); ; await sleep(200)) {
-    const answer = await drive(driveDir, { op: "ready" }, { timeoutMs: 5_000 });
-    if (answer.ok && answer.ready) break;
-    if (Date.now() - began > 60_000) throw new Error("the window never became ready");
-  }
-  return drive(driveDir, { op: "wait_idle", timeout_ms: 60_000 });
+  transcript = [];
+  errors = [];
+  open = await openPage(host, { env, log, ...kept, before: { script: shiftDates, arg: ahead() } });
+  page = open.page;
+  page.on("pageerror", ({ message }) => errors.push(message));
+  await page.exposeFunction("told", (data) => {
+    const { event, payload } = JSON.parse(data);
+    if (event === "agent") HEARD[payload.type]?.(payload);
+  });
+  await page.evaluate(() => window.__TAURI_INTERNALS__.events.addEventListener("message", ({ data }) => window.told(data)));
+  await page.locator(".in-front").waitFor();
+  return idle(60_000);
 }
 
 async function close() {
-  if (!open) return;
-  const { child, exited, context, driveDir } = open;
+  if (!open) return { ok: true };
+  kept = { port: Number(new URL(open.url).port), storageState: await open.context.storageState() };
+  page.removeAllListeners("pageerror");
+  await page.evaluate(() => void window.__TAURI_INTERNALS__.invoke("close_window"));
+  if ((await Promise.race([open.exited, sleep(15_000).then(() => "late")])) === "late") open.child.kill("SIGKILL");
+  await open.context.close();
   open = null;
-  await drive(driveDir, { op: "quit" }, { timeoutMs: 10_000 });
-  kept.state = await context.storageState().catch(() => kept.state);
-  if ((await Promise.race([exited, sleep(15_000).then(() => "late")])) === "late") child.kill("SIGKILL");
-  await context.close().catch(() => {});
+  return { ok: true };
 }
 
-const moves = {
-  op: ({ op }) => drive(open.driveDir, op),
-  photo: async ({ path }) => {
-    await open.page.screenshot({ path });
-    return { ok: true, path };
+async function named({ target, by }) {
+  const drive = page.locator(`[data-drive="${target}"]`);
+  const places = by === "drive" ? [drive] : [drive, page.getByText(target, { exact: true }), page.getByText(target), page.getByLabel(target)];
+  for (const place of places) {
+    const shown = place.filter({ visible: true }).first();
+    if (await shown.count()) return shown;
+  }
+  throw `nothing visible is named ${target}`;
+}
+
+const OPS = {
+  transcript: () => ({ transcript }),
+  errors: () => ({ errors }),
+  text: async () => ({ text: await page.locator("body").innerText() }),
+  wait: ({ ms }) => sleep(ms),
+  wait_idle: ({ timeout_ms }) => idle(timeout_ms),
+  click: async (op) => (await named(op)).click(),
+  focus: async (op) => (await named(op)).focus(),
+  type: async ({ text, replace }) => {
+    if (replace) await page.keyboard.press("ControlOrMeta+A");
+    await page.keyboard.type(text);
   },
-  drawn: async () => ({
-    ok: true,
-    ...(await open.page.evaluate(() => {
+  key: ({ key }) => page.keyboard.press(key),
+};
+
+const MOVES = {
+  op: ({ op }) => OPS[op.op](op),
+  photo: ({ path }) => page.screenshot({ path }).then(() => ({ path })),
+  drawn: () =>
+    page.evaluate(() => {
       const words = (each) => (each.textContent ?? "").trim().slice(0, 120);
       const all = (what) => Array.from(document.querySelectorAll(what)).filter((each) => each.checkVisibility());
       return {
@@ -74,34 +120,24 @@ const moves = {
         failed: all('[data-role="visual"][data-failed]').map((each) => each.dataset.failed || words(each)),
         wide: document.documentElement.scrollWidth > window.innerWidth + 1 ? [document.title || "the window"] : [],
       };
-    })),
-  }),
-  clock: async () => {
-    await open.page.evaluate((now) => (window.__ahead = now), ahead());
-    return { ok: true };
-  },
-  close: async () => {
-    await close();
-    return { ok: true };
-  },
+    }),
+  clock: () => page.evaluate((now) => void (window.__ahead = now), ahead()),
+  close,
   open: launch,
+  stop: () => close().then(() => void setTimeout(() => process.exit(0), 100)),
 };
 
 const server = createServer(async (request, response) => {
   let text = "";
   for await (const chunk of request) text += chunk;
-  let answer;
-  let ending = false;
-  try {
-    const asked = JSON.parse(text);
-    ending = asked.move === "stop";
-    if (ending) await close();
-    answer = ending ? { ok: true } : await moves[asked.move](asked);
-  } catch (error) {
-    answer = { ok: false, error: String(error) };
-  }
+  const asked = JSON.parse(text);
+  const answer = await Promise.resolve()
+    .then(() => MOVES[asked.move](asked))
+    .then(
+      (said) => ({ ok: true, ...said }),
+      (error) => ({ ok: false, error: String(error) }),
+    );
   response.end(JSON.stringify(answer));
-  if (ending) setTimeout(() => process.exit(0), 100);
 });
 
 for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => close().finally(() => process.exit(130)));

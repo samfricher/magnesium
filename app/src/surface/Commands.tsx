@@ -1,49 +1,38 @@
 import { useState } from "react";
 
-import type { Workspace } from "../types";
+import { keyName, type KeyAction } from "../prefs";
+import { frontTab, run } from "../shell";
+import { change, useShell } from "../state";
 import { displayName } from "../words";
 import { Layer, type Row } from "./Layer";
 
-type Props = {
-  workspaces: Workspace[];
-  keys: { home: string; newTab: string; newSession: string; closeSession: string; settings: string; plan: string; openWorkspace: string; model: string };
-  inSession: boolean;
-  planShown: boolean;
-  onClose: () => void;
-  run: (command: string, arg?: string) => void;
-};
-
-export function Commands(props: Props) {
+export function Commands() {
+  const { prefs, spaces, panel } = useShell();
   const [switching, setSwitching] = useState(false);
+  const close = () => change({ overlay: null });
   const act = (command: string, arg?: string) => () => {
-    props.onClose();
-    props.run(command, arg);
+    close();
+    run(command, arg);
   };
+  const row = (command: KeyAction, label: string, text: string, drive?: string): Row => ({ id: command, label, text, hint: keyName(prefs.keys[command]), drive, run: act(command) });
   if (switching) {
-    const rows: Row[] = props.workspaces.map((workspace) => ({
-      id: workspace.folder,
-      kind: "thing",
-      label: displayName(workspace.name),
-      text: `${workspace.name} ${displayName(workspace.name)}`,
-      drive: `switch-${displayName(workspace.name)}`,
-      run: act("go", workspace.folder),
-    }));
-    rows.push({ id: "open", label: "Open a folder…", text: "open folder choose another", hint: props.keys.openWorkspace, run: act("open-workspace") });
-    return <Layer key="switch" name="Switch space" mode="filter" placeholder="A space" rows={rows} keys="" onClose={props.onClose} />;
+    const rows = spaces.map((space): Row => {
+      const name = displayName(space.name);
+      return { id: space.folder, thing: true, label: name, text: `${space.name} ${name}`, drive: `switch-${name}`, run: act("go", space.folder) };
+    });
+    rows.push(row("open-workspace", "Open a folder…", "open folder choose another"));
+    return <Layer key="switch" name="Switch space" placeholder="A space" rows={rows} onClose={close} />;
   }
-  const rows: Row[] = [
-    { id: "home", label: "Home", text: "home start spaces workspaces library", hint: props.keys.home, drive: "command-home", run: act("home") },
+  const inSession = frontTab().kind === "session";
+  const rows = [
+    row("home", "Home", "home start spaces workspaces library", "command-home"),
     { id: "switch", label: "Switch space…", text: "switch space workspace course folder open another go", drive: "command-switch", run: () => setSwitching(true) },
-    { id: "tab", label: "New tab", text: "new tab home", hint: props.keys.newTab, drive: "command-new-tab", run: act("new-tab") },
-    { id: "new", label: "New session", text: "new session lesson start", hint: props.keys.newSession, drive: "command-new-session", run: act("new-session") },
-    ...(props.inSession
-      ? [{ id: "model", label: "Model and effort…", text: "model effort opus sonnet haiku fable claude change switch", hint: props.keys.model, drive: "command-model", run: act("model") }]
-      : []),
-    ...(props.inSession ? [{ id: "close", label: "Close session", text: "close session stop end tab", hint: props.keys.closeSession, drive: "command-close-session", run: act("close-session") }] : []),
-    { id: "settings", label: "Settings", text: "settings preferences font size colour keys engine", hint: props.keys.settings, drive: "command-settings", run: act("settings") },
-    ...(props.inSession
-      ? [{ id: "plan", label: props.planShown ? "Hide plan" : "Show plan", text: "plan show hide panel tasks documents", hint: props.keys.plan, drive: "command-plan", run: act("plan") }]
-      : []),
+    row("new-tab", "New tab", "new tab home", "command-new-tab"),
+    row("new-session", "New session", "new session lesson start", "command-new-session"),
+    inSession && row("model", "Model and effort…", "model effort opus sonnet haiku fable claude change switch", "command-model"),
+    inSession && row("close-session", "Close session", "close session stop end tab", "command-close-session"),
+    row("settings", "Settings", "settings preferences font size colour keys", "command-settings"),
+    inSession && row("plan", panel ? "Hide plan" : "Show plan", "plan show hide panel tasks documents", "command-plan"),
   ];
-  return <Layer key="commands" name="Commands" mode="filter" placeholder="A command" rows={rows} keys="" onClose={props.onClose} />;
+  return <Layer key="commands" name="Commands" placeholder="A command" rows={rows.filter((each) => each !== false)} onClose={close} />;
 }

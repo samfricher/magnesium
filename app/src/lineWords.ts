@@ -4,7 +4,7 @@ const lines = new Map<string, Line>();
 const waiting = new Map<string, string>();
 const lastPut = new Map<string, string>();
 
-export function withWords(line: string, words: string, before: string | undefined): string {
+function withWords(line: string, words: string, before: string | undefined): string {
   const kept = line.trimEnd();
   const own = before !== undefined && kept.endsWith(before) ? kept.slice(0, kept.length - before.length).trimEnd() : kept;
   return own === "" ? words : `${own}\n${words}`;

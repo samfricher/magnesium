@@ -1,49 +1,38 @@
-export type Look = { label?: string; tone?: string; on?: boolean; dashed?: boolean; note?: string };
-export type Layer = Look & { layer: string; points?: (number | string | null)[][]; x?: number; y?: number };
-export type PlotPiece = { kind: "plot"; x: [number, number]; y: [number, number]; xlabel?: string; ylabel?: string; height?: number; ticks?: (number | [number, string])[]; layers: Layer[] };
-export type GraphNode = Look & { id: string; label: string; at?: [number, number]; accept?: boolean; start?: boolean };
-export type GraphEdge = Look & { from: string; to: string };
-export type GraphPiece = { kind: "graph"; nodes: GraphNode[]; edges: GraphEdge[]; directed?: boolean; layout?: string; height?: number };
-export type Branch = Look & { label: string; children: Branch[] };
-export type TreePiece = { kind: "tree"; root: Branch };
-export type TapePiece = { kind: "tape"; cells: string[]; head?: number; state?: string; label?: string; on?: number | number[] };
-export type CodePiece = { kind: "code"; text: string; line?: number; mark?: string | string[]; label?: string; numbers?: boolean };
-export type TablePiece = { kind: "table"; rows: (string | { text?: string; on?: boolean; tone?: string })[][]; head?: string[]; on?: number | number[]; label?: string };
-export type StackPiece = { kind: "stack"; items: string[]; label?: string };
-export type Piece =
-  | PlotPiece
-  | GraphPiece
-  | TreePiece
-  | TapePiece
-  | CodePiece
-  | TablePiece
-  | StackPiece
-  | { kind: "box"; title: string; pieces: Piece[] }
-  | { kind: "row" | "column"; pieces: Piece[] }
-  | { kind: "text" | "markup"; text: string };
+import type { Branch, GraphPiece, Layer } from "./read";
 
-export type Control = { key: string; label?: string } & (
-  | { kind: "slider"; min: number; max: number; step: number; value: number }
-  | { kind: "choice"; options: string[]; value: string }
-  | { kind: "switch"; value: boolean }
-  | { kind: "button"; value: number }
-);
-export type About = { title: string; predict: string; controls: Control[] };
-export type Values = Record<string, number | string | boolean>;
-export type Drawing = { pieces: Piece[]; steps: number; step: number };
-
-export const TONES = ["main", "second", "third", "quiet", "right", "wrong"] as const;
-const ALIASES: Record<string, string> = {
-  ink: "main", blue: "main", primary: "main", accent: "main", first: "main", active: "main",
-  orange: "second", red: "second", warm: "second", amber: "second", secondary: "second",
-  green: "third", teal: "third",
-  gray: "quiet", grey: "quiet", muted: "quiet", faint: "quiet",
+const TONES = {
+  main: "main ink blue primary accent first active",
+  second: "second orange red warm amber secondary",
+  third: "third green teal",
+  quiet: "quiet gray grey muted faint",
+  right: "right",
+  wrong: "wrong",
 };
+const toneNamed = new Map<unknown, string>(Object.entries(TONES).flatMap(([tone, names]) => names.split(" ").map((name) => [name, tone] as const)));
+export const toneOf = (given: unknown): string => toneNamed.get(given) ?? "";
 
-export function toneOf(given: unknown, at = -1): string {
-  const named = typeof given === "string" ? (ALIASES[given] ?? given) : "";
-  if ((TONES as readonly string[]).includes(named)) return named;
-  return at < 0 ? "" : (["main", "second", "third"][at] ?? "quiet");
+export type Series = Layer & { tone: string };
+
+export function toned(layers: Layer[]): Series[] {
+  const isLine = ({ layer }: Layer) => ["curve", "path", "bars"].includes(layer);
+  const crowded = layers.filter((each) => isLine(each) && !each.tone && !each.label).length > 3;
+  const rest = layers.some((each) => isLine(each) && each.label) ? "quiet" : "main";
+  const given = new Map<string, string>();
+  const lines = layers.map((each, n) => {
+    if (!isLine(each)) return "";
+    if (each.tone) return toneOf(each.tone) || "main";
+    if (!each.label && crowded) return rest;
+    const key = each.label || String(n);
+    if (!given.has(key)) given.set(key, ["main", "second", "third"][given.size] ?? "quiet");
+    return given.get(key)!;
+  });
+  const curves = lines.filter((_, n) => layers[n].layer === "curve");
+  let last = "main";
+  return layers.map((each, n) => {
+    last = lines[n] || last;
+    const beside = each.layer === "area" ? (curves[each.under ?? -1] ?? last) : each.layer === "point" ? last : "line";
+    return { ...each, tone: lines[n] || toneOf(each.tone) || beside };
+  });
 }
 
 export function ticksOf(low: number, high: number, most: number): number[] {
@@ -51,29 +40,11 @@ export function ticksOf(low: number, high: number, most: number): number[] {
   if (!(raw > 0) || !Number.isFinite(raw)) return [];
   const size = 10 ** Math.floor(Math.log10(raw));
   const steps = [0.2, 0.25, 0.5, 1, 2, 2.5, 5, 10].map((each) => each * size);
-  let at = steps.findIndex((each) => each >= raw - 1e-12 * size);
   const ends = (step: number) => [Math.ceil(low / step - 1e-9), Math.floor(high / step + 1e-9)];
+  let at = steps.findIndex((each) => each >= raw - 1e-12 * size);
   while (at > 0 && ends(steps[at])[1] <= ends(steps[at])[0]) at -= 1;
   const [first, last] = ends(steps[at]);
   return Array.from({ length: Math.min(50, last - first + 1) }, (_, n) => Number(((first + n) * steps[at]).toPrecision(12)));
-}
-
-export type Patch = { left: number; top: number; wide: number; tall: number };
-export type Tag = Patch & { led: boolean };
-
-export function placeTags(points: { x: number; y: number; wide: number }[], taken: Patch[], canvas: { width: number; top: number; foot: number }, tall: number): Tag[] {
-  const held = [...taken, ...points.map(({ x, y }) => ({ left: x - 5, top: y - 5, wide: 10, tall: 10 }))];
-  const meets = (a: Patch) => held.some((b) => a.left < b.left + b.wide && b.left < a.left + a.wide && a.top < b.top + b.tall && b.top < a.top + a.tall);
-  return points.map(({ x, y, wide }) => {
-    const sides = x + wide + 7 > canvas.width ? [x - wide - 7, x + 7] : [x + 7, x - wide - 7];
-    const tries: Tag[] = [];
-    for (let row = 0; row < 7; row++) for (const left of sides) tries.push({ left, top: y - tall - 4 - row * tall, wide, tall, led: row > 0 });
-    for (const left of sides) tries.push({ left, top: y + 5, wide, tall, led: false });
-    const fits = tries.filter((each) => each.left >= 0 && each.left + wide <= canvas.width && each.top >= canvas.top - tall && each.top + tall <= canvas.foot + 2);
-    const chosen = fits.find((each) => !meets(each)) ?? fits[0] ?? tries[0];
-    held.push(chosen);
-    return chosen;
-  });
 }
 
 export function tickWords(ticks: number[]): string[] {
@@ -88,150 +59,133 @@ export function letters(text: string): number {
     .replace(/[\\${}^_]/g, "").length;
 }
 
+export type Patch = { left: number; top: number; wide: number; tall: number };
+export type Tag = Patch & { led: boolean };
+
+export function placeTags(points: { x: number; y: number; wide: number }[], taken: Patch[], canvas: { width: number; top: number; foot: number }, tall: number): Tag[] {
+  const held = [...taken, ...points.map(({ x, y }) => ({ left: x - 5, top: y - 5, wide: 10, tall: 10 }))];
+  const meets = (a: Patch) => held.some((b) => a.left < b.left + b.wide && b.left < a.left + a.wide && a.top < b.top + b.tall && b.top < a.top + a.tall);
+  return points.map(({ x, y, wide }) => {
+    const sides = x + wide + 7 > canvas.width ? [x - wide - 7, x + 7] : [x + 7, x - wide - 7];
+    const tops = [0, 1, 2, 3, 4, 5, 6].map((row) => ({ top: y - tall - 4 - row * tall, led: row > 0 }));
+    const tries = [...tops, { top: y + 5, led: false }].flatMap((each) => sides.map((left) => ({ ...each, left, wide, tall })));
+    const fits = tries.filter((each) => each.left >= 0 && each.left + wide <= canvas.width && each.top >= canvas.top - tall && each.top + tall <= canvas.foot + 2);
+    const chosen = fits.find((each) => !meets(each)) ?? fits[0] ?? tries[0];
+    held.push(chosen);
+    return chosen;
+  });
+}
+
+export function apart(wanted: { at: number; wide: number }[], gap: number): number[] {
+  const ends: number[] = [];
+  return wanted.map(({ at, wide }) => {
+    const free = ends.findIndex((end) => end + gap <= at);
+    const row = free === -1 ? ends.length : free;
+    ends[row] = at + wide;
+    return row;
+  });
+}
+
 export type Scale = (value: number) => number;
 export const scaled = (low: number, high: number, from: number, to: number): Scale => (value) => from + ((value - low) / (high - low || 1)) * (to - from);
 
 const at = (x: number, y: number) => `${x.toFixed(2)} ${y.toFixed(2)}`;
 
-export function linePath(points: (number | string | null)[][], x: Scale, y: Scale, floor: number, ceiling: number): string {
-  let out = "";
-  let pen = false;
-  const held = (value: number) => Math.min(floor + 4000, Math.max(ceiling - 4000, value));
-  for (const [px, py] of points) {
-    if (typeof px !== "number" || typeof py !== "number") {
-      pen = false;
-      continue;
-    }
-    out += `${pen ? "L" : "M"}${at(x(px), held(y(py)))}`;
-    pen = true;
-  }
-  return out;
+export function linePath(points: (number | null)[][], x: Scale, y: Scale, floor: number, ceiling: number): string {
+  let pen = "M";
+  return points
+    .map(([px, py]) => {
+      const drawn = typeof px === "number" && typeof py === "number" ? `${pen}${at(x(px), Math.min(floor + 4000, Math.max(ceiling - 4000, y(py))))}` : "";
+      pen = drawn ? "L" : "M";
+      return drawn;
+    })
+    .join("");
 }
 
-export function areaPath(points: (number | string | null)[][], x: Scale, y: Scale): string {
+export function areaPath(points: (number | null)[][], x: Scale, y: Scale): string {
   const whole = points.filter((point): point is number[] => point.every((each) => typeof each === "number"));
   if (whole.length < 2) return "";
-  return `M${whole.map((point) => at(x(point[0]), y(point[1]))).join("L")}L${whole.reverse().map((point) => at(x(point[0]), y(point[2] ?? 0))).join("L")}Z`;
+  const edge = (side: number) => whole.map((point) => at(x(point[0]), y(point[side])));
+  return `M${[...edge(1), ...edge(2).reverse()].join("L")}Z`;
 }
 
 export function barGap(layers: Layer[], [low, high]: [number, number]): number {
-  const at = layers.flatMap((each) => (each.layer === "bars" ? (each.points ?? []).map(([x]) => x) : [])).filter((x): x is number => typeof x === "number").sort((a, b) => a - b);
-  const least = (high - low) * 1e-6;
-  const gap = at.reduce((most, x, n) => (n > 0 && x - at[n - 1] > least ? Math.min(most, x - at[n - 1]) : most), Infinity);
-  return Number.isFinite(gap) ? gap : Math.max(1, (high - low) / 12);
+  const places = layers.flatMap((each) => (each.layer === "bars" ? each.points!.map(([x]) => Number(x)) : [])).sort((a, b) => a - b);
+  const gaps = places.slice(1).map((x, n) => x - places[n]).filter((gap) => gap > (high - low) * 1e-6);
+  return gaps.length > 0 ? Math.min(...gaps) : Math.max(1, (high - low) / 12);
 }
 
 export type Place = { x: number; y: number };
 
-export function placeNodes(graph: GraphPiece): Map<string, Place> {
-  const placed = new Map<string, Place>();
-  const { nodes, edges } = graph;
-  if (nodes.length > 0 && nodes.every((node) => Array.isArray(node.at) && node.at.every((each) => typeof each === "number" && Number.isFinite(each)))) {
-    for (const node of nodes) placed.set(node.id, { x: node.at![0], y: node.at![1] });
-    return placed;
-  }
-  if (graph.directed === false || graph.layout === "circle") {
-    const turn = (2 * Math.PI) / Math.max(1, nodes.length);
-    const size = nodes.length <= 2 ? 1 : 0.62 / Math.sin(turn / 2);
-    nodes.forEach((node, n) => placed.set(node.id, nodes.length <= 2 ? { x: n * 1.6, y: 0 } : { x: size * Math.sin(n * turn), y: -size * Math.cos(n * turn) }));
-    return placed;
+export function placeNodes({ nodes, edges, directed, layout }: GraphPiece): Map<string, Place> {
+  if (nodes.every(({ at }) => Array.isArray(at) && at.every(Number.isFinite))) return new Map(nodes.map(({ id, at }) => [id, { x: at![0], y: at![1] }]));
+  if (directed === false || layout === "circle") {
+    const turn = (2 * Math.PI) / nodes.length;
+    const size = 0.62 / Math.sin(turn / 2);
+    return new Map(nodes.map(({ id }, n) => [id, nodes.length <= 2 ? { x: n * 1.6, y: 0 } : { x: size * Math.sin(n * turn), y: -size * Math.cos(n * turn) }]));
   }
   const begin = nodes.filter((node) => node.start);
-  const entered = new Set(edges.filter((edge) => edge.from !== edge.to).map((edge) => edge.to));
-  const roots = begin.length > 0 ? begin : nodes.filter((node) => !entered.has(node.id));
-  const layer = new Map<string, number>();
-  const queue = (roots.length > 0 ? roots : nodes.slice(0, 1)).map((node) => node.id);
-  queue.forEach((id) => layer.set(id, 0));
-  for (let n = 0; n < queue.length; n++) for (const edge of edges) {
-    if (edge.from !== queue[n] || layer.has(edge.to)) continue;
-    layer.set(edge.to, (layer.get(edge.from) ?? 0) + 1);
-    queue.push(edge.to);
-  }
-  const deepest = Math.max(0, ...layer.values());
-  for (const node of nodes) if (!layer.has(node.id)) layer.set(node.id, deepest + 1);
-  const columns = new Map<number, string[]>();
-  for (const id of [...queue, ...nodes.map((node) => node.id).filter((id) => !queue.includes(id))]) columns.set(layer.get(id)!, [...(columns.get(layer.get(id)!) ?? []), id]);
-  for (const [column, ids] of columns) ids.forEach((id, n) => placed.set(id, { x: column * 1.5, y: n - (ids.length - 1) / 2 }));
-  return placed;
+  const roots = begin.length > 0 ? begin : nodes.filter(({ id }) => !edges.some(({ from, to }) => to === id && from !== id));
+  const column = new Map((roots.length > 0 ? roots : nodes.slice(0, 1)).map(({ id }) => [id, 0]));
+  for (const [id, n] of column) for (const { from, to } of edges) if (from === id && !column.has(to)) column.set(to, n + 1);
+  const spare = Math.max(...column.values()) + 1;
+  for (const { id } of nodes) if (!column.has(id)) column.set(id, spare);
+  const inColumn = (n: number) => [...column.keys()].filter((id) => column.get(id) === n);
+  return new Map([...column].map(([id, n]) => [id, { x: n * 1.5, y: inColumn(n).indexOf(id) - (inColumn(n).length - 1) / 2 }]));
 }
 
-export type DrawnEdge = { path: string; words: Place; tip: { x: number; y: number; turn: number } };
+export type DrawnEdge = { path: string; words: Place; tip: string };
+
+const tipAt = (end: Place, from: Place) => `translate(${at(end.x, end.y)}) rotate(${((Math.atan2(end.y - from.y, end.x - from.x) * 180) / Math.PI).toFixed(1)})`;
 
 export function drawEdge(from: Place, to: Place, near: number, far: number, bend: number): DrawnEdge {
-  const dx = to.x - from.x;
-  const dy = to.y - from.y;
-  const long = Math.hypot(dx, dy) || 1;
-  const across = { x: -dy / long, y: dx / long };
-  const middle = { x: (from.x + to.x) / 2 + across.x * bend * 2, y: (from.y + to.y) / 2 + across.y * bend * 2 };
+  const long = Math.hypot(to.x - from.x, to.y - from.y) || 1;
+  const middle = { x: (from.x + to.x) / 2 - ((to.y - from.y) / long) * bend * 2, y: (from.y + to.y) / 2 + ((to.x - from.x) / long) * bend * 2 };
   const toward = (end: Place, by: number): Place => {
     const size = Math.hypot(middle.x - end.x, middle.y - end.y) || 1;
     return { x: end.x + ((middle.x - end.x) / size) * by, y: end.y + ((middle.y - end.y) / size) * by };
   };
   const begins = toward(from, near);
   const ends = toward(to, far);
-  const turn = (Math.atan2(ends.y - middle.y, ends.x - middle.x) * 180) / Math.PI;
-  const half = { x: (begins.x + 2 * middle.x + ends.x) / 4, y: (begins.y + 2 * middle.y + ends.y) / 4 };
-  return { path: `M${at(begins.x, begins.y)}Q${at(middle.x, middle.y)} ${at(ends.x, ends.y)}`, words: half, tip: { x: ends.x, y: ends.y, turn } };
+  const words = { x: (begins.x + 2 * middle.x + ends.x) / 4, y: (begins.y + 2 * middle.y + ends.y) / 4 };
+  return { path: `M${at(begins.x, begins.y)}Q${at(middle.x, middle.y)} ${at(ends.x, ends.y)}`, words, tip: tipAt(ends, middle) };
 }
 
-export function drawLoop(node: Place, radius: number, up: number): DrawnEdge {
-  const spread = 0.42;
-  const edge = (side: number, by: number): Place => ({ x: node.x + Math.sin(side * spread) * by, y: node.y - up * Math.cos(side * spread) * by });
-  const begins = edge(-1, radius);
-  const ends = edge(1, radius);
-  const reach = radius + 30;
-  const left = { x: node.x - 24, y: node.y - up * (reach + 6) };
-  const right = { x: node.x + 24, y: node.y - up * (reach + 6) };
-  const turn = (Math.atan2(ends.y - right.y, ends.x - right.x) * 180) / Math.PI;
-  return { path: `M${at(begins.x, begins.y)}C${at(left.x, left.y)} ${at(right.x, right.y)} ${at(ends.x, ends.y)}`, words: { x: node.x, y: node.y - up * (reach + 10) }, tip: { x: ends.x, y: ends.y, turn } };
+export function drawLoop({ x, y }: Place, radius: number, up: number): DrawnEdge {
+  const aside = Math.sin(0.42) * radius;
+  const end = y - up * Math.cos(0.42) * radius;
+  const top = y - up * (radius + 36);
+  return { path: `M${at(x - aside, end)}C${at(x - 24, top)} ${at(x + 24, top)} ${at(x + aside, end)}`, words: { x, y: y - up * (radius + 40) }, tip: tipAt({ x: x + aside, y: end }, { x: x + 24, y: top }) };
 }
 
-export type Leaf = { branch: Branch; x: number; y: number; parent: number; wide: number };
+export type Leaf = { branch: Branch; x: number; y: number; wide: number; parent: Leaf | null };
 
 const LEAF_GAP = 14;
 export const TREE_LETTER = 8.4;
-export const TREE_ROW = 46;
 
-export function placeTree(root: Branch): { leaves: Leaf[]; width: number; depth: number } {
+export function placeTree(root: Branch): { leaves: Leaf[]; width: number } {
   const leaves: Leaf[] = [];
-  let depth = 0;
-  const wide = (branch: Branch) => Math.max(26, Math.max(letters(branch.label), letters(branch.note ?? "") * 0.82) * TREE_LETTER + 14);
-  const layOut = (branch: Branch, level: number, parent: number): { at: number; left: number[]; right: number[] } => {
-    const n = leaves.push({ branch, x: 0, y: level, parent, wide: wide(branch) }) - 1;
-    depth = Math.max(depth, level);
-    const half = leaves[n].wide / 2;
-    let left: number[] = [];
-    let right: number[] = [];
-    const placed: { n: number; by: number }[] = [];
-    for (const child of branch.children) {
+  const layOut = (branch: Branch, y: number, parent: Leaf | null): [number, number][] => {
+    const wide = Math.max(26, Math.max(letters(branch.label), letters(branch.note ?? "") * 0.82) * TREE_LETTER + 14);
+    const leaf: Leaf = { branch, x: 0, y, wide, parent };
+    leaves.push(leaf);
+    let edges: [number, number][] = [];
+    const children = branch.children.map((child) => {
       const first = leaves.length;
-      const made = layOut(child, level + 1, n);
-      let by = 0;
-      for (let deep = 0; deep < Math.min(right.length, made.left.length); deep++) by = Math.max(by, right[deep] - made.left[deep] + LEAF_GAP);
-      for (let each = first; each < leaves.length; each++) leaves[each].x += by;
-      placed.push({ n: first, by: leaves[first].x });
-      left = made.left.map((edge, deep) => (deep < left.length ? Math.min(left[deep], edge + by) : edge + by)).concat(left.slice(made.left.length));
-      right = made.right.map((edge, deep) => (deep < right.length ? Math.max(right[deep], edge + by) : edge + by)).concat(right.slice(made.right.length));
-    }
-    const at = placed.length > 0 ? (placed[0].by + placed[placed.length - 1].by) / 2 : 0;
-    leaves[n].x = at;
-    return { at, left: [at - half, ...left], right: [at + half, ...right] };
+      const added = layOut(child, y + 1, leaf);
+      const by = Math.max(0, ...added.slice(0, edges.length).map(([left], deep) => edges[deep][1] - left + LEAF_GAP));
+      for (const each of leaves.slice(first)) each.x += by;
+      const moved = added.map(([left, right], deep): [number, number] => [Math.min(edges[deep]?.[0] ?? Infinity, left + by), Math.max(edges[deep]?.[1] ?? -Infinity, right + by)]);
+      edges = [...moved, ...edges.slice(moved.length)];
+      return leaves[first];
+    });
+    if (children.length > 0) leaf.x = (children[0].x + children[children.length - 1].x) / 2;
+    return [[leaf.x - wide / 2, leaf.x + wide / 2], ...edges];
   };
-  layOut(root, 0, -1);
-  const low = Math.min(...leaves.map((leaf) => leaf.x - leaf.wide / 2));
-  const high = Math.max(...leaves.map((leaf) => leaf.x + leaf.wide / 2));
+  const edges = layOut(root, 0, null);
+  const low = Math.min(...edges.map(([left]) => left));
   for (const leaf of leaves) leaf.x -= low;
-  return { leaves, width: high - low, depth };
-}
-
-export function apart(wanted: { at: number; wide: number }[], gap: number): number[] {
-  const rows: number[] = [];
-  return wanted.map(({ at, wide }) => {
-    let row = rows.findIndex((end) => end + gap <= at);
-    if (row === -1) row = rows.length;
-    rows[row] = at + wide;
-    return row;
-  });
+  return { leaves, width: Math.max(...edges.map(([, right]) => right)) - low };
 }
 
 export function cellsShown(count: number, head: number | undefined, room: number): [number, number] {
@@ -239,115 +193,4 @@ export function cellsShown(count: number, head: number | undefined, room: number
   const middle = Math.min(count - 1, Math.max(0, head ?? 0));
   const first = Math.min(count - room, Math.max(0, middle - Math.floor(room / 2)));
   return [first, first + room];
-}
-
-const list = (given: unknown): unknown[] => (Array.isArray(given) ? given : []);
-const named = (given: unknown): Record<string, unknown> => (typeof given === "object" && given !== null ? (given as Record<string, unknown>) : {});
-const PIECES_AT_MOST = 60;
-const PIECE_MARKS = 20;
-const MARKS_AT_MOST = 5000;
-const VALUES_AT_MOST = 150_000;
-const DRAWN_AT_MOST = 200_000;
-const READ_AT_MOST = 40_000;
-const DEEP_AT_MOST = 60;
-export const TOO_MANY = "the drawing has too many marks to show";
-
-function weigh(given: unknown): void {
-  let values = 0;
-  let marks = 0;
-  let drawn = 0;
-  let read = 0;
-  const count = (words: string) => {
-    for (const each of words.match(/[\n<$]/g) ?? []) marks += each === "$" ? 0.5 : 1;
-  };
-  const check = (deep: number) => {
-    if (marks > MARKS_AT_MOST || values > VALUES_AT_MOST || drawn > DRAWN_AT_MOST || read > READ_AT_MOST || deep > DEEP_AT_MOST) throw new Error(TOO_MANY);
-  };
-  const walk = (each: unknown, deep: number) => {
-    values += 1;
-    if (typeof each === "string") {
-      read += each.length;
-      count(each);
-    }
-    check(deep);
-    if (Array.isArray(each)) {
-      marks += each.length;
-      for (const one of each) walk(one, deep + 1);
-    } else if (typeof each === "object" && each !== null) {
-      const { kind, layer } = each as Record<string, unknown>;
-      if (kind !== undefined) marks += PIECE_MARKS;
-      for (const [name, one] of Object.entries(each)) {
-        if (name === "points" && layer !== "bars") for (const point of list(one)) for (const part of list(point)) walk(part, deep + 3);
-        else if (name === "text" && kind === "markup" && typeof one === "string") {
-          drawn += one.length;
-          if (drawn <= DRAWN_AT_MOST) count(one);
-        } else walk(one, deep + 1);
-      }
-    }
-  };
-  walk(given, 0);
-  check(0);
-}
-
-const LABEL_AT_MOST = 300;
-const CONTROLS_AT_MOST = 12;
-const OPTIONS_AT_MOST = 60;
-
-const label = (given: unknown): string => (typeof given === "string" ? given.slice(0, LABEL_AT_MOST) : "");
-
-function readControl(given: unknown): Control {
-  const raw = named(given);
-  const key = raw.key;
-  if (typeof key !== "string" || key === "" || key.length > 60 || key in {}) throw new Error(`a control cannot be called ${String(key).slice(0, 60)}`);
-  const about = { key, ...(typeof raw.label === "string" ? { label: label(raw.label) } : {}) };
-  if (raw.kind === "switch" && typeof raw.value === "boolean") return { ...about, kind: "switch", value: raw.value };
-  if (raw.kind === "button" && raw.value === 0) return { ...about, kind: "button", value: 0 };
-  if (raw.kind === "choice") {
-    const offered = list(raw.options).slice(0, OPTIONS_AT_MOST + 1);
-    const options = [...new Set(offered.filter((each): each is string => typeof each === "string" && each.length <= LABEL_AT_MOST))];
-    const first = options.find((each) => each === raw.value) ?? options[0];
-    if (first !== undefined && offered.length <= OPTIONS_AT_MOST) return { ...about, kind: "choice", options, value: first };
-  }
-  if (raw.kind === "slider") {
-    const [min, max, step, value] = [raw.min, raw.max, raw.step, raw.value].map((each) => (typeof each === "number" && Number.isFinite(each) ? each : NaN));
-    if (min < max && Number.isFinite(max - min) && step > 0 && value >= min && value <= max) return { ...about, kind: "slider", min, max, step, value };
-  }
-  throw new Error(`the control ${key} is not one the window can show`);
-}
-
-export function readAbout(given: unknown): About {
-  const raw = named(given);
-  const controls = list(raw.controls).slice(0, CONTROLS_AT_MOST).map(readControl);
-  if (new Set(controls.map((each) => each.key)).size < controls.length) throw new Error("two controls have one name");
-  return { title: label(raw.title), predict: typeof raw.predict === "string" ? raw.predict.slice(0, 2000) : "", controls };
-}
-
-export const asLine = (words: string): string =>
-  words
-    .replace(/[\s\p{Cc}]+/gu, " ")
-    .slice(0, LABEL_AT_MOST)
-    .replace(/\p{Cs}/gu, "");
-
-export function readDrawing(given: unknown): Drawing {
-  const raw = named(given);
-  weigh(raw.pieces);
-  const read = (piece: unknown): Piece | null => {
-    if (typeof piece !== "object" || piece === null) return null;
-    const each = piece as Record<string, unknown>;
-    if (["row", "column", "box"].includes(String(each.kind))) return { ...each, title: String(each.title ?? ""), pieces: list(each.pieces).map(read).filter((one) => one !== null) } as Piece;
-    return each as Piece;
-  };
-  const pieces = list(raw.pieces).slice(0, PIECES_AT_MOST).map(read).filter((one): one is Piece => one !== null);
-  return { pieces, steps: Math.max(0, Number(raw.steps) || 0), step: Math.max(0, Number(raw.step) || 0) };
-}
-
-export function blank(drawing: Drawing): boolean {
-  const empty = (piece: Piece): boolean => {
-    if (piece.kind === "row" || piece.kind === "column" || piece.kind === "box") return piece.pieces.every(empty);
-    if (piece.kind === "text" || piece.kind === "markup") return piece.text.trim() === "";
-    if (piece.kind === "plot") return piece.layers.length === 0;
-    if (piece.kind === "graph") return piece.nodes.length === 0;
-    return false;
-  };
-  return drawing.pieces.every(empty);
 }

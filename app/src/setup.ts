@@ -1,8 +1,5 @@
-import type { RuntimeState, Setup } from "./types";
-
-const LESSONS_RUN: readonly RuntimeState[] = ["ready", "kept", "different"];
+import type { Setup } from "./types";
 
 export function setupReady(setup: Setup | null): boolean {
-  if (!setup) return false;
-  return LESSONS_RUN.includes(setup.runtime.state) && setup.account.installed && setup.account.signed_in;
+  return setup !== null && setup.runtime.state === "ready" && setup.account.installed && setup.account.signed_in;
 }

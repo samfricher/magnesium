@@ -1,5 +1,5 @@
 import { opening, saidByTheWindow } from "./lesson";
-import type { Mark, Plan, PlanItem } from "./types";
+import type { Mark, Plan } from "./types";
 
 export function displayName(name: string): string {
   return name.replace(/[-_]+/g, " ").trim() || name;
@@ -7,10 +7,8 @@ export function displayName(name: string): string {
 
 const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const LONG_DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
-const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-const LONG_MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
-
-function dateOf(day: string): Date | null {
+export const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+export function dateOf(day: string): Date | null {
   const found = /^(\d{4})-(\d{2})-(\d{2})/.exec(day);
   return found ? new Date(Number(found[1]), Number(found[2]) - 1, Number(found[3]), 12) : null;
 }
@@ -20,11 +18,6 @@ export function shortDay(day: string): string {
   return date ? `${DAYS[date.getDay()]} ${date.getDate()} ${MONTHS[date.getMonth()]}` : day;
 }
 
-export function longDay(day: string): string {
-  const date = dateOf(day);
-  return date ? `${LONG_DAYS[date.getDay()]} ${date.getDate()} ${LONG_MONTHS[date.getMonth()]}` : day;
-}
-
 const HELP_WORDS: Record<string, string> = {
   hint: "with a hint",
   step: "with a step shown",
@@ -32,14 +25,13 @@ const HELP_WORDS: Record<string, string> = {
 };
 
 export function markWords(mark: Mark): string {
-  const help = HELP_WORDS[mark.help] ?? null;
   const on = mark.paper ? ` on ${mark.paper}` : "";
+  const help = mark.help in HELP_WORDS ? `, ${HELP_WORDS[mark.help]}` : "";
   switch (mark.mark) {
     case "right":
-      if (help) return `Marked right${on}, ${help}.`;
-      return mark.cold ? `Marked right${on}, on your own.` : `Marked right${on}.`;
+      return `Marked right${on}${help || (mark.cold ? ", on your own" : "")}.`;
     case "partly":
-      return help ? `Marked partly right${on}, ${help}.` : `Marked partly right${on}.`;
+      return `Marked partly right${on}${help}.`;
     case "wrong":
       return `Not right yet${on}.`;
     case "declined":
@@ -50,11 +42,10 @@ export function markWords(mark: Mark): string {
 }
 
 const ORDINALS = ["First", "Second", "Third"];
-const COUNTS: Record<number, string> = { 2: "two", 3: "three" };
 
-const isoDay = (date: Date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+export const isoDay = (date: Date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
 
-export function fromToday(day: string, now = new Date()): "past" | "tomorrow" | "later" {
+function fromToday(day: string, now = new Date()): "past" | "tomorrow" | "later" {
   if (day <= isoDay(now)) return "past";
   return day === isoDay(new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1)) ? "tomorrow" : "later";
 }
@@ -70,7 +61,7 @@ export function passDaysNeeded(mark: Mark): number {
 function dayWords(mark: Mark, pass: number): string {
   if (mark.settled) return "Settled.";
   const needed = passDaysNeeded(mark);
-  return pass <= needed ? `${ORDINALS[pass - 1]} of ${COUNTS[needed]} days.` : `Pass day ${pass}.`;
+  return pass <= needed ? `${ORDINALS[pass - 1]} of ${needed === 2 ? "two" : "three"} days.` : `Pass day ${pass}.`;
 }
 
 export function passWords(mark: Mark, now = new Date()): string | null {
@@ -91,80 +82,40 @@ function slipWords(mark: Mark): string | null {
   return mark.error === "slip" && mark.help === "none" && (mark.mark === "wrong" || mark.mark === "partly") ? "A slip, not a gap: it clears no days." : null;
 }
 
-export function markShort(mark: Mark): string {
-  const help = HELP_WORDS[mark.help] ?? null;
-  switch (mark.mark) {
-    case "right":
-      return help ? `right, ${help}` : mark.cold ? "right, on your own" : "right";
-    case "partly":
-      return help ? `partly right, ${help}` : "partly right";
-    case "wrong":
-      return "not right yet";
-    case "declined":
-      return "left for later";
-    default:
-      return mark.mark;
-  }
-}
-
-export type Change = { what: string; detail: string; route?: boolean };
-
-export type Moved = "up" | "down" | "new" | "day";
+type Change = { what: string; detail: string };
 
 export type PlanDiff = {
   changes: Change[];
-  moved: Record<string, Moved>;
+  moved: Record<string, "up" | "down" | "new">;
   examFrom: string | null;
 };
 
-const order = (items: PlanItem[]) => new Map(items.map((item, at) => [item.id, at]));
-
 export function planDiff(before: Plan | null, after: Plan): PlanDiff {
   const changes: Change[] = [];
-  const moved: Record<string, Moved> = {};
-  let examFrom: string | null = null;
-  if (!before) return { changes, moved, examFrom };
-  const title = after.title ?? before.title ?? "The exam";
-  if (before.exam_date !== after.exam_date) {
-    if (before.exam_date && after.exam_date) {
-      examFrom = before.exam_date;
-      changes.push({ what: title, detail: `${shortDay(before.exam_date)} → ${shortDay(after.exam_date)}` });
-    } else if (after.exam_date) changes.push({ what: title, detail: `now on ${shortDay(after.exam_date)}` });
-    else changes.push({ what: title, detail: "no date now" });
+  const moved: PlanDiff["moved"] = {};
+  if (!before) return { changes, moved, examFrom: null };
+  const [from, to] = [before.exam_date, after.exam_date];
+  if (from !== to) {
+    const detail = from && to ? `${shortDay(from)} → ${shortDay(to)}` : to ? `now on ${shortDay(to)}` : "no date now";
+    changes.push({ what: after.title ?? before.title ?? "The exam", detail });
   }
-  const was = order(before.items);
-  const now = order(after.items);
+  const was = new Set(before.items.map((item) => item.id));
+  const is = new Set(after.items.map((item) => item.id));
   const kept = after.items.filter((item) => was.has(item.id));
-  const keptBefore = [...kept].sort((a, b) => (was.get(a.id) ?? 0) - (was.get(b.id) ?? 0));
+  const keptBefore = before.items.filter((item) => is.has(item.id));
   kept.forEach((item, at) => {
-    const from = keptBefore.findIndex((other) => other.id === item.id);
-    if (from > at) moved[item.id] = "up";
-    else if (from < at) moved[item.id] = "down";
+    const old = keptBefore.findIndex((other) => other.id === item.id);
+    if (old !== at) moved[item.id] = old > at ? "up" : "down";
+    if (old > at) changes.push({ what: item.title, detail: kept[at + 1] ? `now before ${kept[at + 1].title}` : "moved up" });
   });
-  for (const item of kept) {
-    if (moved[item.id] !== "up") continue;
-    const next = kept[kept.indexOf(item) + 1];
-    changes.push({ what: item.title, detail: next ? `now before ${next.title}` : "moved up" });
-  }
-  const redayed = kept.filter((item) => {
-    const old = before.items.find((each) => each.id === item.id);
-    return old && (old.day ?? "") !== (item.day ?? "") && item.day;
-  });
-  for (const item of redayed) if (!moved[item.id]) moved[item.id] = "day";
-  if (redayed.length >= 3) changes.push({ what: "The blocks", detail: `re-spaced from ${shortDay(redayed[0].day!)}` });
-  else for (const item of redayed) changes.push({ what: item.title, detail: `now on ${shortDay(item.day!)}` });
   for (const item of after.items) {
-    if (!was.has(item.id)) {
-      moved[item.id] = "new";
-      changes.push({ what: item.title, detail: "added" });
-    }
+    if (was.has(item.id)) continue;
+    moved[item.id] = "new";
+    changes.push({ what: item.title, detail: "added" });
   }
-  for (const item of before.items) if (!now.has(item.id)) changes.push({ what: item.title, detail: "taken off" });
-  if ((before.goal ?? "") !== (after.goal ?? "") && after.goal) changes.push({ what: "The goal", detail: after.goal, route: true });
-  const route = (plan: Plan) => plan.steps.map((step) => step.step).join("\n");
-  if (route(before) !== route(after) && after.steps.length > 0) changes.push({ what: "The route", detail: `${after.steps.length} steps`, route: true });
-  if (changes.length === 0 && (before.text ?? "") !== (after.text ?? "")) changes.push({ what: "The plan file", detail: "rewritten" });
-  return { changes, moved, examFrom };
+  for (const item of before.items) if (!is.has(item.id)) changes.push({ what: item.title, detail: "taken off" });
+  if (changes.length === 0 && before.text !== after.text) changes.push({ what: "The plan file", detail: "rewritten" });
+  return { changes, moved, examFrom: from && to && from !== to ? from : null };
 }
 
 export function firstWords(text: string, limit = 90): string {
@@ -182,21 +133,14 @@ export function firstWords(text: string, limit = 90): string {
   return `${cut.trimEnd()}…`;
 }
 
-export function stoppedWords(line: string): string {
-  const text = line.trim();
-  return /[.?!]$/.test(text) ? `You stopped at: ${text}` : `You stopped at ${text}.`;
-}
-
-export function whenOpened(ms: number | null | undefined, now = new Date()): string {
+export function openedDay(ms: number, now = new Date()): string {
   if (!ms) return "";
   const then = new Date(ms);
-  const day = (date: Date) => new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
-  const days = Math.round((day(now) - day(then)) / 86_400_000);
-  const time = `${String(then.getHours()).padStart(2, "0")}:${String(then.getMinutes()).padStart(2, "0")}`;
-  if (days <= 0) return `today, ${time}`;
+  const days = Math.round((new Date(now).setHours(0, 0, 0, 0) - new Date(ms).setHours(0, 0, 0, 0)) / 86_400_000);
+  if (days <= 0) return "today";
   if (days === 1) return "yesterday";
   if (days < 7) return LONG_DAYS[then.getDay()];
-  const short = `${DAYS[then.getDay()]} ${then.getDate()} ${MONTHS[then.getMonth()]}`;
+  const short = shortDay(isoDay(then));
   return then.getFullYear() === now.getFullYear() ? short : `${short} ${then.getFullYear()}`;
 }
 
@@ -207,21 +151,6 @@ export function sessionName(info: { title: string | null; opening: string }, fal
   const plain = info.opening.trim();
   if (plain && !saidByTheWindow(plain)) return firstWords(plain, 80);
   return fallback ?? "A session";
-}
-
-export function namedByItsWords(info: { title: string | null; opening: string }): boolean {
-  const said = info.opening.trim();
-  if (said === "" || saidByTheWindow(said)) return false;
-  const name = info.title?.trim() ?? "";
-  return name === "" || name === said || name === firstWords(said, 80);
-}
-
-export function goalName(goal: string | null | undefined, said = ""): string | null {
-  const name = firstWords(withoutPaths(goal ?? ""), 80);
-  if (name === "") return null;
-  const plain = (text: string) => text.replace(/\s+/g, " ").trim().toLowerCase();
-  const words = plain(said);
-  return words !== "" && (plain(name) === words || words.startsWith(plain(name))) ? null : name;
 }
 
 const SEGMENT = String.raw`[^\s/"'“”,;:()<>]+`;
