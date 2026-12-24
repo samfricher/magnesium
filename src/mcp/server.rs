@@ -110,14 +110,15 @@ fn answer(name: &str, arguments: Value, cancellation: &OperationCancellation) ->
             ));
         }
     };
-    if name != "context" && adapter::helpers::resolve_workspace(&cwd).is_err() {
+    if name != "context"
+        && let Err(why) = adapter::helpers::resolve_workspace(&cwd)
+    {
         let unusable = json!({
             "active": false,
             "outcome": "inactive",
             "reason": "workspace_route_invalid",
             "retryable": false,
-            "message": "The study folder's record could not be opened",
-            "recovery": "Inspect the initialized workspace and its record",
+            "message": why,
         });
         return failed(unusable.to_string());
     }

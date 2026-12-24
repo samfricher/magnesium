@@ -3,12 +3,20 @@ use std::collections::{BTreeMap, BTreeSet};
 use rusqlite::{Connection, params};
 use serde_json::{Value, json};
 
-use super::store::MapStore;
+use crate::sql::Sql;
 use crate::workspace::Workspace;
 
 const SHOWN: usize = 5;
 const WORDS: usize = 16;
-const CONSIDERED: i64 = 40;
+const CONSIDERED: usize = 40;
+
+const COMMON: &[&str] = &[
+    "a", "about", "an", "and", "are", "as", "at", "be", "but", "by", "can", "did", "do", "does",
+    "for", "from", "had", "has", "have", "how", "i", "if", "in", "into", "is", "it", "its", "me",
+    "my", "no", "not", "of", "on", "or", "such", "that", "the", "their", "then", "there", "these",
+    "they", "this", "to", "was", "we", "were", "what", "when", "where", "which", "who", "why",
+    "will", "with", "you", "your",
+];
 
 pub(crate) fn kept_private(reason: Option<&str>) -> bool {
     matches!(
@@ -24,26 +32,6 @@ pub(crate) fn kept_private(reason: Option<&str>) -> bool {
     )
 }
 
-const COMMON: &[&str] = &[
-    "a", "about", "an", "and", "are", "as", "at", "be", "but", "by", "can", "did", "do", "does",
-    "for", "from", "had", "has", "have", "how", "i", "if", "in", "into", "is", "it", "its", "me",
-    "my", "no", "not", "of", "on", "or", "such", "that", "the", "their", "then", "there", "these",
-    "they", "this", "to", "was", "we", "were", "what", "when", "where", "which", "who", "why",
-    "will", "with", "you", "your",
-];
-
-fn telling(words: &[String]) -> Vec<&String> {
-    let kept: Vec<&String> = words
-        .iter()
-        .filter(|word| !COMMON.contains(&word.as_str()))
-        .collect();
-    if kept.is_empty() {
-        words.iter().collect()
-    } else {
-        kept
-    }
-}
-
 fn words_of(query: &str) -> Vec<String> {
     let mut seen = BTreeSet::new();
     query
@@ -55,172 +43,121 @@ fn words_of(query: &str) -> Vec<String> {
         .collect()
 }
 
-struct Row {
-    id: String,
-    kind: String,
-    title: String,
-    note: Option<String>,
-    known: Option<String>,
-    start: Option<i64>,
-    end: Option<i64>,
-    path: String,
-    anchor: Option<String>,
+fn any_of<'a>(words: impl IntoIterator<Item = &'a String>) -> String {
+    let quoted = words.into_iter().map(|word| format!("\"{word}\""));
+    quoted.collect::<Vec<_>>().join(" OR ")
 }
 
-fn rows(conn: &Connection, prefix: &str) -> rusqlite::Result<Vec<Row>> {
-    conn.prepare(
-        "SELECT i.id, i.kind, i.title, i.note, i.knowledge_type, i.anchor_start, i.anchor_end,
-                f.path, f.anchor_kind
-           FROM items i JOIN files f ON f.code = i.file
-          WHERE ?1 = '' OR f.path = ?1 OR substr(f.path, 1, length(?1) + 1) = ?1 || '/'
-          ORDER BY f.path, i.position, i.id",
-    )?
-    .query_map([prefix], |r| {
-        Ok(Row {
-            id: r.get(0)?,
-            kind: r.get(1)?,
-            title: r.get(2)?,
-            note: r.get(3)?,
-            known: r.get(4)?,
-            start: r.get(5)?,
-            end: r.get(6)?,
-            path: r.get(7)?,
-            anchor: r.get(8)?,
-        })
-    })?
-    .collect()
-}
-
-fn ranked(rows: &[Row], words: &[String]) -> rusqlite::Result<Vec<usize>> {
+fn index_of<'a>(
+    rows: impl IntoIterator<Item = (&'a str, &'a str)>,
+) -> rusqlite::Result<Connection> {
     let index = Connection::open_in_memory()?;
     index.execute_batch(
-        "CREATE VIRTUAL TABLE said USING fts5(title, note, tokenize = 'porter unicode61');",
+        "CREATE VIRTUAL TABLE said USING fts5(title, more, tokenize = 'porter unicode61');",
     )?;
-    {
-        let mut add = index.prepare("INSERT INTO said(rowid, title, note) VALUES (?1, ?2, ?3)")?;
-        for (at, row) in rows.iter().enumerate() {
-            add.execute(params![
-                at as i64,
-                row.title,
-                row.note.as_deref().unwrap_or("")
-            ])?;
-        }
+    let mut add = index.prepare("INSERT INTO said(rowid, title, more) VALUES (?1, ?2, ?3)")?;
+    for (at, (title, more)) in rows.into_iter().enumerate() {
+        add.execute(params![at as i64, title, more])?;
     }
-    let quoted = |word: &String| format!("\"{word}\"");
-    let telling = telling(words);
+    drop(add);
+    Ok(index)
+}
+
+fn ranked(rows: &[(&str, &str)], words: &[String]) -> rusqlite::Result<Vec<usize>> {
+    let index = index_of(rows.iter().copied())?;
+    let common = |word: &&String| COMMON.contains(&word.as_str());
+    let mut telling = words.iter().filter(|w| !common(w)).collect::<Vec<_>>();
+    if telling.is_empty() {
+        telling = words.iter().collect();
+    }
     let mut held: BTreeMap<i64, usize> = BTreeMap::new();
-    {
-        let mut with = index.prepare("SELECT rowid FROM said WHERE said MATCH ?1")?;
-        for word in &telling {
-            for at in with.query_map([quoted(word)], |r| r.get::<_, i64>(0))? {
-                *held.entry(at?).or_insert(0) += 1;
-            }
+    for word in &telling {
+        let with = "SELECT rowid FROM said WHERE said MATCH ?1";
+        for at in index.values(with, [any_of([*word])])? {
+            *held.entry(at).or_insert(0) += 1;
         }
     }
-    let any = words.iter().map(quoted).collect::<Vec<_>>().join(" OR ");
-    let needed = telling.len() / 2 + 1;
-    let found = index
-        .prepare("SELECT rowid FROM said WHERE said MATCH ?1 ORDER BY bm25(said, 4.0, 2.0), rowid LIMIT ?2")?
-        .query_map(params![any, CONSIDERED], |r| r.get::<_, i64>(0))?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let mut found: Vec<i64> = index.values(
+        "SELECT rowid FROM said WHERE said MATCH ?1 ORDER BY bm25(said, 4.0, 2.0), rowid LIMIT ?2",
+        params![any_of(words), CONSIDERED as i64],
+    )?;
+    found.retain(|at| held.get(at).is_some_and(|held| *held > telling.len() / 2));
     Ok(found
         .into_iter()
-        .filter(|at| held.get(at).copied().unwrap_or(0) >= needed)
         .take(SHOWN)
         .map(|at| at as usize)
         .collect())
 }
 
-pub(crate) fn found_in(
-    conn: &Connection,
+pub(crate) fn found_on_the_map(
+    workspace: &Workspace,
     query: &str,
-    prefix: &str,
-    open: &BTreeSet<String>,
+    path_prefix: Option<&str>,
 ) -> Vec<Value> {
     let words = words_of(query);
-    if words.is_empty() {
-        return Vec::new();
-    }
-    let Ok(mut all) = rows(conn, prefix) else {
-        return Vec::new();
-    };
-    all.retain(|row| open.contains(&row.path));
-    let Ok(order) = ranked(&all, &words) else {
-        return Vec::new();
-    };
-    order
-        .into_iter()
-        .map(|at| {
-            let row = &all[at];
-            let mut hit =
-                json!({"item": row.id, "kind": row.kind, "title": row.title, "path": row.path});
-            for (key, value) in [
-                ("note", &row.note),
-                ("knowledge_type", &row.known),
-                ("anchor_kind", &row.anchor),
-            ] {
-                if let Some(value) = value {
-                    hit[key] = json!(value);
-                }
-            }
-            for (key, value) in [("anchor_start", row.start), ("anchor_end", row.end)] {
-                if let Some(value) = value {
-                    hit[key] = json!(value);
-                }
-            }
-            hit
-        })
-        .collect()
-}
-
-pub(crate) fn found(workspace: &Workspace, query: &str, prefix: Option<&str>) -> Vec<Value> {
-    let Ok(Some(store)) = MapStore::open_existing(workspace) else {
-        return Vec::new();
-    };
     let index = crate::workspace::source_index_path(workspace.root());
-    let Ok(files) = crate::retrieval::indexed_files(&index) else {
+    let (false, Ok(Some((_, map))), Ok(files)) = (
+        words.is_empty(),
+        super::store::load(workspace),
+        crate::retrieval::indexed_files(&index),
+    ) else {
         return Vec::new();
     };
-    let open = files
+    let open: BTreeSet<String> = files
         .into_iter()
         .filter(|file| !kept_private(file.exclusion_reason.as_deref()))
         .map(|file| file.path)
         .collect();
-    found_in(
-        &store.conn,
-        query,
-        prefix.unwrap_or("").trim_end_matches('/'),
-        &open,
-    )
+    let prefix = path_prefix.unwrap_or("").trim_end_matches('/');
+    let inside = |path: &str| {
+        let rest = path.strip_prefix(prefix);
+        prefix.is_empty() || rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+    };
+    let items = map
+        .items
+        .iter()
+        .filter_map(|item| Some((item, map.file_of(item)?)))
+        .filter(|(_, file)| open.contains(&file.path) && inside(&file.path))
+        .collect::<Vec<_>>();
+    let said = items
+        .iter()
+        .map(|(item, _)| (&*item.title, item.note.as_deref().unwrap_or("")))
+        .collect::<Vec<_>>();
+    let order = ranked(&said, &words).unwrap_or_default().into_iter();
+    let told = order.map(|at| {
+        let (item, file) = items[at];
+        super::without_nulls(json!({
+            "item": item.id,
+            "kind": item.kind,
+            "title": item.title,
+            "path": file.path,
+            "note": item.note,
+            "knowledge_type": item.knowledge_type,
+            "anchor_kind": file.anchor_kind,
+            "anchor_start": item.anchor_start,
+            "anchor_end": item.anchor_end,
+        }))
+    });
+    told.collect()
 }
 
-pub(crate) fn nearest(items: &BTreeMap<String, String>, name: &str, at_most: usize) -> Vec<String> {
+pub(crate) fn nearest_items(
+    items: &BTreeMap<String, String>,
+    name: &str,
+    at_most: usize,
+) -> Vec<String> {
     let words = words_of(name);
     if words.is_empty() {
         return Vec::new();
     }
-    let ranked = || -> rusqlite::Result<Vec<String>> {
-        let index = Connection::open_in_memory()?;
-        index.execute_batch(
-            "CREATE VIRTUAL TABLE named USING fts5(id UNINDEXED, title, last, tokenize = 'porter unicode61');",
-        )?;
-        {
-            let mut add =
-                index.prepare("INSERT INTO named(id, title, last) VALUES (?1, ?2, ?3)")?;
-            for (id, title) in items {
-                let last = id.rsplit('.').next().unwrap_or(id);
-                add.execute(params![id, title, last])?;
-            }
-        }
-        let any = words
-            .iter()
-            .map(|word| format!("\"{word}\""))
-            .collect::<Vec<_>>()
-            .join(" OR ");
-        index
-            .prepare("SELECT id FROM named WHERE named MATCH ?1 ORDER BY bm25(named), id LIMIT ?2")?
-            .query_map(params![any, at_most as i64], |r| r.get(0))?
-            .collect()
-    };
-    ranked().unwrap_or_default()
+    let last = |id: &'_ str| id.rfind('.').map_or(0, |dot| dot + 1);
+    let named = items
+        .iter()
+        .map(|(id, title)| (title.as_str(), &id[last(id)..]));
+    let sql = "SELECT rowid FROM said WHERE said MATCH ?1 ORDER BY bm25(said), rowid LIMIT ?2";
+    let found: Vec<i64> = index_of(named)
+        .and_then(|index| index.values(sql, params![any_of(&words), at_most as i64]))
+        .unwrap_or_default();
+    let ids = items.keys().collect::<Vec<_>>();
+    found.iter().map(|at| ids[*at as usize].clone()).collect()
 }
