@@ -18,7 +18,7 @@ export type PaperSitting = {
   started_ms: number;
 };
 
-export type HomeState = "ready" | "empty" | "not_set_up" | "no_runtime" | "needs_upgrade" | "unreadable";
+export type HomeState = "ready" | "empty" | "not_set_up" | "no_runtime" | "unreadable";
 
 export type Home = {
   folder: string;
@@ -120,10 +120,6 @@ export type MenuChoice = { command: string; arg: string | null };
 
 export type Where = { folder?: string; session?: string | null; title?: string | null };
 
-export type Engine = "plugin" | "direct";
-
-export type EngineChoice = { chosen: Engine; conversation: Engine | null };
-
 export type ModelOption = { value: string; resolved?: string; name: string; description: string; efforts?: string[]; current: boolean };
 
 export type Pick = { model: string; name?: string; effort?: string };
@@ -134,7 +130,7 @@ export type On = { model: string; effort?: string | null; live: boolean };
 
 export type ModelAt = { folder: string; session: string | null; live: boolean };
 
-export type Opened = { resumed: boolean; turns: Turn[]; engine: Engine };
+export type Opened = { resumed: boolean; turns: Turn[] };
 
 export type Step = { step: string; status: "todo" | "doing" | "done" | string };
 
@@ -239,15 +235,12 @@ export type Account = {
   install_page: string | null;
 };
 
-export type Program = { shown_path: string; version: string };
-
-export type RuntimeState = "ready" | "missing" | "different" | "kept" | "too_old" | "failed";
+export type RuntimeState = "ready" | "missing" | "failed";
 
 export type RuntimeSetup = {
   state: RuntimeState;
-  installed: Program | null;
-  bundled: Program | null;
-  installed_now: boolean;
+  version: string | null;
+  shown_path: string | null;
   message: string | null;
 };
 
@@ -274,15 +267,10 @@ export interface Core {
   newFolder(path: string): Promise<Home>;
   home(folder?: string): Promise<Home>;
   setUp(folder?: string): Promise<Home>;
-  upgradeFolder(folder?: string): Promise<Home>;
   setup(): Promise<Setup>;
-  replaceRuntime(): Promise<RuntimeSetup>;
-  keepRuntime(): Promise<RuntimeSetup>;
   account(): Promise<Account>;
   setPayment(payment: Payment): Promise<Account>;
   setPermissions(permissions: Permissions): Promise<void>;
-  engine(): Promise<EngineChoice>;
-  setEngine(engine: Engine): Promise<EngineChoice>;
   models(): Promise<ModelChoice>;
   askModels(): Promise<ModelChoice>;
   setPick(model: string, effort: string | null): Promise<ModelChoice>;
@@ -367,7 +355,6 @@ export type MapEvidence = {
   note?: string | null;
   noticed?: NoticedLine[] | null;
   due: boolean;
-  earlier?: MapEarlier | null;
 };
 
 export type NoticedLine = {
@@ -393,8 +380,6 @@ export type StandingWish = { id: string; words: string; every_course: boolean; a
 export type StandingChange = { add?: string; end?: string; move?: string; every_course?: boolean };
 
 export type LoggedMessage = { speaker: string; text: string };
-
-export type MapEarlier = { answers: number; right_unaided_cold: number; last_day: string; last_mark: string; by_model: number; worked_on_earlier: boolean };
 
 export type MapItem = {
   id: string;
@@ -445,16 +430,11 @@ export type CourseMap = {
   not_tried?: NotTried | null;
   noticed_beside?: NoticedBeside[] | null;
   errors?: Errors | null;
-  earlier?: Earlier | null;
 };
 
 export type SlipRow = { item: string; title: string | null; note: string | null; day: string };
 
 export type Errors = { slips: number; gaps: number; unsaid: number; latest_slips: SlipRow[] };
-
-export type EarlierRow = { question: string; label: string; mark: string; at: string; paper: string | null; paper_question: string | null };
-
-export type Earlier = { total: number; placed: number; by_model?: number; by_name?: number; unsorted: EarlierRow[] };
 
 export type SureLater = { asked: number; held: number };
 export type Carrying = { task: string; title: string; carries: { item: string; title: string }[] };

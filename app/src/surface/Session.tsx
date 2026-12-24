@@ -88,7 +88,6 @@ type Props = {
   onTitle: (key: string, title: string) => void;
   onBusy: (key: string, busy: boolean) => void;
   onAsking: (key: string, asking: boolean) => void;
-  onEngine: () => void;
   onSignIn: () => void;
   onTaskChange: (key: string, open: boolean) => void;
   onAnswerPage: (key: string, page: AnswerPage) => void;
@@ -600,7 +599,6 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
       heard.current = false;
       dispatch({ type: "sent", shown, now: sent?.ms ?? Date.now(), ...(said ? { said } : {}) });
       await send(api);
-      props.onEngine();
       return true;
     } catch (problem) {
       if (from !== "rest" || resume) {
@@ -669,7 +667,6 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
         props.claim(props.tab.key);
         await api.openSession(true, { folder, session: props.tab.session });
         dispatch({ type: "reopened" });
-        props.onEngine();
       }
       spot.follow();
       heard.current = false;
@@ -1468,7 +1465,6 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
         where: `Started at ${clock(startedAt)}, for ${home.sitting.minutes} minutes, until ${clock(ends)}. Write ? where you are stuck, and S, U or G after each answer for sure, unsure or a guess. Hand it in from the space’s page.`,
       };
     }
-    if (home.state === "needs_upgrade") return { ...base, next: "This space needs an upgrade", where: withoutPaths(`${home.message ?? ""} Its page on Home has the upgrade.`.trim()) };
     if (home.state === "no_runtime" || home.state === "unreadable") {
       return { ...base, next: displayName(home.name), where: home.message ? withoutPaths(home.message) : null, choices: [{ label: "Check again", run: () => void refreshHome() }], keys: "" };
     }

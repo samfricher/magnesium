@@ -4,9 +4,7 @@ import { useGlassState } from "../glass";
 import { Line } from "../surface/Rich";
 import { DEFAULTS, FACES, INKS, KEY_ACTIONS, MEASURES, SCHEMES, VOICES, comboOf, faceCss, keyName, type KeyAction, type Prefs } from "../prefs";
 import { fixedKeys } from "../fixedKeys";
-import type { About, Engine, EngineChoice, Payment, Permissions, Setup } from "../types";
-
-const ENGINE_NAMES: Record<Engine, string> = { plugin: "Claude Code", direct: "Magnesium" };
+import type { About, Payment, Permissions, Setup } from "../types";
 
 const MAC_FACES = [
   "Athelas",
@@ -276,19 +274,15 @@ type Props = {
   prefs: Prefs;
   change: (change: Partial<Prefs>) => void;
   setup: Setup | null;
-  engine: EngineChoice | null;
   about: About | null;
-  lessonOpen: boolean;
   blockMinutes: number;
   section: string | null;
   sectionAsked: number;
-  onEngine: (engine: Engine) => void;
   onPayment: (payment: Payment) => void;
   onPermissions: (permissions: Permissions) => void;
   onBlock: (minutes: number) => void;
   onSignIn: () => void;
   onCheckAgain: () => void;
-  onReplaceRuntime: () => void;
 };
 
 export function SettingsPage(props: Props) {
@@ -490,18 +484,6 @@ export function SettingsPage(props: Props) {
           <h2 className="section-head" id="h-lessons">
             Lessons
           </h2>
-          <Setting name="Lessons run on">
-            {props.engine ? (
-              <Choice name="Lessons run on" options={(["plugin", "direct"] as Engine[]).map((value) => [value, ENGINE_NAMES[value]] as [Engine, string])} value={props.engine.chosen} onPick={props.onEngine} disabled={props.lessonOpen} />
-            ) : (
-              <span className="setting-note">Open a space to choose.</span>
-            )}
-            <span className="setting-note">
-              {props.lessonOpen
-                ? "A running lesson keeps its engine; close it to change."
-                : "Claude Code runs a lesson as in a terminal. Magnesium runs it in the window, with Claude Code as the model. The next session uses it."}
-            </span>
-          </Setting>
           {props.setup && (
             <Setting name="Before the tutor uses a tool">
               <Choice
@@ -514,11 +496,9 @@ export function SettingsPage(props: Props) {
                 onPick={props.onPermissions}
               />
               <span className="setting-note">
-                {props.engine?.chosen === "direct"
-                  ? "Magnesium’s engine never asks: it uses only its own tools."
-                  : props.setup.permissions === "auto"
-                    ? "Claude Code’s auto mode allows safe steps and refuses risky ones. You are asked only when it cannot decide."
-                    : "You are asked before each step that is not already allowed."}
+                {props.setup.permissions === "auto"
+                  ? "Claude Code’s auto mode allows safe steps and refuses risky ones. You are asked only when it cannot decide."
+                  : "You are asked before each step that is not already allowed."}
               </span>
             </Setting>
           )}
@@ -574,14 +554,6 @@ export function SettingsPage(props: Props) {
             />
             <span className="setting-note">minutes, when a paper names none</span>
           </Setting>
-          {runtime?.state === "kept" && runtime.bundled && (
-            <Setting name="The magnesium program">
-              <span className="setting-note">{runtime.installed ? `${runtime.installed.version.split("+")[0]}, kept over this app’s copy` : "Kept over this app’s copy"}</span>
-              <button className="plain" onClick={props.onReplaceRuntime}>
-                use this app’s {runtime.bundled.version.split("+")[0]}
-              </button>
-            </Setting>
-          )}
         </section>
 
         <section id="settings-about" aria-labelledby="h-about">
@@ -590,7 +562,7 @@ export function SettingsPage(props: Props) {
           </h2>
           <p className="setting-note wide" data-role="version">
             Magnesium {built}
-            {runtime?.installed ? `. Lessons use the magnesium program ${runtime.installed.version.split("+")[0]}.` : runtime ? ". The magnesium program is not found." : ""}
+            {runtime?.version ? `. Lessons use the magnesium program ${runtime.version.split("+")[0]}.` : runtime ? ". The magnesium program is not found." : ""}
           </p>
           <p className="setting-note wide">Your spaces stay on this Mac. The window makes no network request, and lessons use your own Claude Code.</p>
         </section>

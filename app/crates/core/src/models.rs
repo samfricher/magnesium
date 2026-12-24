@@ -11,8 +11,6 @@ use serde_json::{Value, json};
 
 use crate::agent::{AgentError, AgentResult, Applied};
 
-pub const EARLIER: &str = "claude-fable-5-2";
-pub const EARLIER_NAME: &str = "Fable 5.2";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ModelOption {
@@ -45,16 +43,6 @@ pub struct Pick {
     pub name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effort: Option<String>,
-}
-
-impl Pick {
-    pub fn earlier() -> Self {
-        Self {
-            model: EARLIER.into(),
-            name: Some(EARLIER_NAME.into()),
-            effort: None,
-        }
-    }
 }
 
 pub fn parse(reply: &Value) -> Option<Vec<ModelOption>> {
@@ -404,7 +392,7 @@ pub(crate) mod tests {
     fn a_pick_shows_as_the_current_row_that_stands_for_it() {
         let models = parse(&fourteen()).unwrap();
         assert_eq!(find(&models, "claude-opus-5-5").unwrap().value, "opus");
-        assert_eq!(find(&models, EARLIER).unwrap().value, "fable");
+        assert_eq!(find(&models, "claude-fable-5-2").unwrap().value, "fable");
         assert_eq!(
             find(&models, "claude-opus-4-6").unwrap().value,
             "claude-opus-4-6"
@@ -455,7 +443,7 @@ pub(crate) mod tests {
             ["default", "opus", "claude-fable-5-2", "sonnet", "haiku"]
         );
         assert_eq!(models.iter().filter(|m| !m.current).count(), 9);
-        assert_eq!(find(&models, EARLIER).unwrap().value, "claude-fable-5-2");
+        assert_eq!(find(&models, "claude-fable-5-2").unwrap().value, "claude-fable-5-2");
     }
 
     #[test]

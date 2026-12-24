@@ -43,8 +43,15 @@ pub enum HomeState {
     Empty,
     NotSetUp,
     NoRuntime,
-    NeedsUpgrade,
     Unreadable,
+}
+
+pub fn enclosing_root(folder: &Path) -> PathBuf {
+    folder
+        .ancestors()
+        .find(|dir| dir.join(".magnesium").is_dir())
+        .unwrap_or(folder)
+        .to_path_buf()
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -119,14 +126,6 @@ pub(crate) fn root_of(digest: &Value, folder: &Path) -> PathBuf {
         .map(PathBuf::from)
         .filter(|root| root.is_dir())
         .unwrap_or_else(|| folder.to_path_buf())
-}
-
-fn upgrade_needed(digest: &Value) -> bool {
-    digest["upgrade_needed"].as_bool() == Some(true)
-}
-
-pub fn needs_upgrade(folder: &Path) -> bool {
-    runtime::digest(folder).is_ok_and(|digest| upgrade_needed(&digest))
 }
 
 pub fn root(folder: &Path) -> PathBuf {
@@ -401,14 +400,6 @@ fn fill_home(home: &mut Home, folder: &Path, store: &Store) {
         home.state = HomeState::NotSetUp;
         home.message = Some(
             "This space isn’t set up for Magnesium yet. Setting it up adds a hidden folder for the record of your answers and leaves your own files as they are."
-                .into(),
-        );
-        return;
-    }
-    if upgrade_needed(&digest) {
-        home.state = HomeState::NeedsUpgrade;
-        home.message = Some(
-            "This space was set up by an earlier version of Magnesium. Upgrade it to study here. Your whole record is kept."
                 .into(),
         );
         return;

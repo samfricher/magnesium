@@ -62,8 +62,7 @@ pub fn read(folder: &Path) -> Plan {
     let Ok(digest) = runtime::digest(folder) else {
         return Plan::default();
     };
-    if digest["active"].as_bool() != Some(true) || digest["upgrade_needed"].as_bool() == Some(true)
-    {
+    if digest["active"].as_bool() != Some(true) {
         return Plan::default();
     }
     let root = study::root_of(&digest, folder);

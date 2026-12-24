@@ -2,7 +2,7 @@ import type { Actions } from "./App";
 import { demoAfterTurn, demoBaseReply, demoChangePlan, demoMarked, demoMayMark, demoPlan } from "./demoBase";
 import { tinyPdf } from "./demoPdf";
 import { CHECKS_WORDS, STUCK } from "./lesson";
-import type { Account, Added, AgentEvent, Card, Core, Engine, Home, LessonInfo, Mark, ModelAt, ModelChoice, ModelOption, Opened, Paper, PaperSitting, Payment, Permissions, Pick, RuntimeSetup, Setup, Signals, Source, StandingChange, StandingWish, Turn, Workspace } from "./types";
+import type { Account, Added, AgentEvent, Card, Core, Home, LessonInfo, Mark, ModelAt, ModelChoice, ModelOption, Opened, Paper, PaperSitting, Payment, Permissions, Pick, RuntimeSetup, Setup, Signals, Source, StandingChange, StandingWish, Turn, Workspace } from "./types";
 import { boxOf } from "./lineBox";
 import { pageOf } from "./ahead";
 
@@ -24,7 +24,6 @@ const firstOpen = has("s1-cold-first");
 let signedIn = !has("setup-signed-out");
 let payment: Payment = "plan";
 let permissions: Permissions = "auto";
-let engineChosen: Engine = "direct";
 const ALL_EFFORTS = ["low", "medium", "high", "xhigh", "max"];
 const MODEL_LIST: ModelOption[] = [
   { value: "default", resolved: "claude-opus-5-5", name: "Default (recommended)", description: "Use the default model (currently Opus 5.5)", efforts: ALL_EFFORTS, current: true },
@@ -82,7 +81,6 @@ let sitting: PaperSitting | null =
         started_ms: Date.now() - sittingAgo[state] * 60_000,
       }
     : null;
-let upgraded = !has("upgrade");
 let notSetUp = has("not-set-up");
 let folders = firstOpen ? [] : [FOLDER, "/Users/you/Study/Linear-Algebra", "/Users/you/Study/Statistics"];
 let open: string | null = FOLDER;
@@ -192,14 +190,12 @@ function home(folder: string | null = open): Home {
   return {
     folder: FOLDER,
     name: "Biochemistry",
-    state: !upgraded ? "needs_upgrade" : notSetUp ? "not_set_up" : "ready",
-    message: !upgraded
-      ? "This space was set up by an earlier version of Magnesium. Upgrade it to study here. Your whole record is kept."
-      : notSetUp
-        ? "This space isn’t set up for Magnesium yet. Setting it up adds a hidden folder for the record of your answers and leaves your own files as they are."
-        : null,
+    state: notSetUp ? "not_set_up" : "ready",
+    message: notSetUp
+      ? "This space isn’t set up for Magnesium yet. Setting it up adds a hidden folder for the record of your answers and leaves your own files as they are."
+      : null,
     exam: plan.exam_date ? { target: "midterm-1", title: "Midterm 1", date: plan.exam_date, day: day(plan.exam_date), days_left: 5 } : null,
-    last: upgraded ? { days_ago: week ? 7 : has("reopen") ? 0 : 2, goal: GOAL, stopped_at: stoppedAt, next_action: "Find $V_{max}$ from the intercept 0.25." } : null,
+    last: { days_ago: week ? 7 : has("reopen") ? 0 : 2, goal: GOAL, stopped_at: stoppedAt, next_action: "Find $V_{max}$ from the intercept 0.25." },
     checks_due: week ? 1 : 0,
     checks_alone: week ? 1 : 0,
     opening: week ? { checks: 1 } : null,
@@ -237,20 +233,7 @@ function library(): Card[] {
 }
 
 function runtime(): RuntimeSetup {
-  const program = (version: string) => ({ shown_path: "~/.local/bin/magnesium", version });
-  const bundled = program("0.3.0+4f1c2ad9e0b7");
-  if (has("setup-replace")) return { state: "different", installed: program("0.2.0"), bundled, installed_now: false, message: null };
-  if (has("setup-replace-newer")) return { state: "different", installed: program("0.4.1"), bundled, installed_now: false, message: null };
-  if (has("setup-too-old")) {
-    return {
-      state: "too_old",
-      installed: program("0.2.0"),
-      bundled,
-      installed_now: false,
-      message: "The magnesium program on this Mac, version 0.2.0, is older than this window needs. Replace it with the copy inside this app, version 0.3.0. Until then no lesson starts.",
-    };
-  }
-  return { state: "ready", installed: bundled, bundled, installed_now: firstOpen, message: null };
+  return { state: "ready", version: "0.3.0+4f1c2ad9e0b7", shown_path: "~/.local/bin/magnesium", message: null };
 }
 
 function account(): Account {
@@ -511,13 +494,7 @@ export function demoCore(): Core {
       notSetUp = false;
       return home(folder ?? open);
     },
-    upgradeFolder: async (folder) => {
-      upgraded = true;
-      return home(folder ?? open);
-    },
     setup: async () => setup(),
-    replaceRuntime: async () => runtime(),
-    keepRuntime: async () => runtime(),
     account: async () => account(),
     setPayment: async (chosen) => {
       payment = chosen;
@@ -526,7 +503,6 @@ export function demoCore(): Core {
     setPermissions: async (chosen) => {
       permissions = chosen;
     },
-    engine: async () => ({ chosen: engineChosen, conversation: engineChosen }),
     models: async () => modelChoice(),
     askModels: async () => {
       await wait(has("model-asking") ? 600_000 : 400);
@@ -551,10 +527,6 @@ export function demoCore(): Core {
       if (key) sessionsOn[key] = { model: pick.model, ...(effort ? { effort } : {}) };
       return sessionChoice(at);
     },
-    setEngine: async (chosen) => {
-      engineChosen = chosen;
-      return { chosen, conversation: null };
-    },
     signIn: async () => {
       signedIn = true;
     },
@@ -573,7 +545,7 @@ export function demoCore(): Core {
     },
     openSession: async (resume, where): Promise<Opened> => {
       if (where?.folder) open = where.folder;
-      return { resumed: resume, turns: resume ? savedTurns(open, where?.session ?? "demo") : [], engine: engineChosen };
+      return { resumed: resume, turns: resume ? savedTurns(open, where?.session ?? "demo") : [] };
     },
     send: async (text, signals) => {
       void respond(text, signals);
@@ -826,8 +798,6 @@ export async function startFromAddress(actions: Actions): Promise<void> {
     case "paper-hours":
     case "paper-days":
     case "paper-long":
-      return actions.goWorkspace(FOLDER);
-    case "upgrade":
       return actions.goWorkspace(FOLDER);
     case "session-earlier":
     case "answers-only":

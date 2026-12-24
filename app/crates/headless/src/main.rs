@@ -13,7 +13,6 @@ use std::time::Duration;
 use mg_core::agent::AgentEvent;
 use mg_core::claude::ClaudeCode;
 use mg_core::commands::Out;
-use mg_core::direct::DirectTutor;
 use mg_core::{Manager, Store, drive, visual};
 use serde_json::{Value, json};
 
@@ -90,8 +89,7 @@ fn main() {
         Arc::new(move |event: AgentEvent| {
             broadcast("agent", serde_json::to_value(event).unwrap_or(Value::Null));
         }),
-    )
-    .with_direct(Arc::new(DirectTutor::new()));
+    );
     if HOST.set(Host::new(manager)).is_err() {
         unreachable!();
     }

@@ -31,7 +31,6 @@ pub(crate) const SURFACE: &str = "window";
 pub const LESSON_ENV: &str = "MAGNESIUM_LESSON";
 pub const GUIDANCE_ENV: &str = "MAGNESIUM_GUIDANCE";
 const IN_THE_SYSTEM_PROMPT: &str = "system";
-const GUIDANCE_STAGE: &str = "window";
 pub const DRAWS: &str = "This lesson is shown in Magnesium's study window, which draws your replies as Markdown and draws mathematics with KaTeX. Write every formula in TeX, even a short one inside a sentence: inline as `$\\frac{1}{1+e^{-s}}$` (no space after the opening dollar), display as `$$...$$` on its own lines. Maths written as plain text, such as 1/(1 + e^(−s)), is shown as typed, never as a formula. A diagram is a fenced `mermaid` block.";
 
 pub const CONNECTORS_ENV: &str = "ENABLE_CLAUDEAI_MCP_SERVERS";
@@ -100,7 +99,7 @@ pub fn lesson_args(
     {
         folders.push(real);
     }
-    let root = crate::direct::study_root(folder);
+    let root = crate::study::enclosing_root(folder);
     let mut roots = vec![root.clone()];
     if let Ok(real) = std::fs::canonicalize(&root)
         && real != root
@@ -117,7 +116,9 @@ pub fn lesson_args(
         .collect();
     let allow: Vec<String> = roots
         .iter()
-        .flat_map(|root| crate::direct::plan_rules(root))
+        .flat_map(|root| {
+            ["Edit", "Write"].map(|tool| format!("{tool}(/{}/Study/*/plan.md)", root.display()))
+        })
         .collect();
     let settings = json!({
         "sandbox": {
@@ -256,19 +257,10 @@ impl Harness for ClaudeCode {
 
     fn start(&self, options: StartOptions, sink: EventSink) -> AgentResult<Box<dyn Conversation>> {
         let program = self.locate()?;
-        let runtime = crate::runtime::program().and_then(|runtime| {
-            let version = crate::direct::runtime_version(&runtime)?;
-            let version = version.split('+').next().unwrap_or_default().to_owned();
-            Some((runtime, version))
-        });
-        let guidance = runtime.as_ref().and_then(|(runtime, version)| {
-            let host = crate::host_client::HostClient::new(
-                runtime.clone(),
-                options.folder.clone(),
-                crate::direct::new_session_id(),
-                version.clone(),
-            );
-            crate::direct::instructions(&host, GUIDANCE_STAGE).ok()
+        let runtime = crate::runtime::program()
+            .and_then(|runtime| Some((crate::runtime::version_of(&runtime)?, runtime)));
+        let guidance = runtime.as_ref().and_then(|(version, runtime)| {
+            crate::runtime::teaching(runtime, version, &options.folder)
         });
         let mut command = paths::command(&program);
         apply_payment(&mut command, options.payment);
@@ -322,7 +314,7 @@ impl Harness for ClaudeCode {
         let stderr = child.stderr.take();
         let started = Instant::now();
         let trace_path = env::var_os(TRACE_ENV).filter(|path| !path.is_empty());
-        let helpers = runtime.map(|(runtime, version)| {
+        let helpers = runtime.map(|(version, runtime)| {
             let note = trace_path.clone().and_then(|path| {
                 std::fs::OpenOptions::new()
                     .create(true)
@@ -336,7 +328,7 @@ impl Harness for ClaudeCode {
                 runtime,
                 version,
                 folder: options.folder.clone(),
-                root: crate::direct::study_root(&options.folder),
+                root: crate::study::enclosing_root(&options.folder),
                 payment: options.payment,
                 pick: crate::helpers::picked(options.model.clone(), options.effort.clone()),
                 planning: Arc::default(),
@@ -948,7 +940,7 @@ fn init_problems(value: &Value) -> Vec<String> {
     let can_tell = value.get("plugins").is_some() || !commands.is_empty();
     if can_tell && !has_plugin {
         problems.push(
-            "The Magnesium plugin did not load, so this would be a plain chat with no teaching rules. In a terminal, run: magnesium update"
+            "The Magnesium plugin did not load, so this would be a plain chat with no teaching rules. In a terminal, in this folder, run: magnesium init"
                 .to_owned(),
         );
     }

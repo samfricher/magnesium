@@ -7,57 +7,22 @@ import type { Core, Setup, Workspace } from "../types";
 import { displayName } from "../words";
 import { usePlacesFocus } from "./places";
 
-export function later(a: string, b: string): number {
-  const parts = (version: string) => (version.split("+")[0] ?? "").split(".").map((part) => Number.parseInt(part, 10));
-  const [x, y] = [parts(a), parts(b)];
-  if ([...x, ...y].some((n) => Number.isNaN(n))) return 0;
-  for (let at = 0; at < Math.max(x.length, y.length); at++) {
-    const [p, q] = [x[at] ?? 0, y[at] ?? 0];
-    if (p !== q) return p > q ? 1 : -1;
-  }
-  return 0;
-}
-
 export type Step = { next: string; where: string | null; choices: { label: string; run: () => void }[]; status?: string | null };
-
-export type Note = { text: string; choices: { label: string; run: () => void }[] };
-
-export function programNote(setup: Setup | null, act: { replace: () => void; keep: () => void }): Note | null {
-  const runtime = setup?.runtime;
-  if (runtime?.state !== "different" || !runtime.installed || !runtime.bundled) return null;
-  const keep = { label: "Keep the one on this Mac", run: act.keep };
-  const newer = later(runtime.bundled.version, runtime.installed.version);
-  if (newer > 0)
-    return {
-      text: "Lessons use the version of Magnesium already on this Mac. This app comes with a newer one, which updates each space’s record the first time it opens it, after keeping a copy.",
-      choices: [{ label: "Use the newer version", run: act.replace }, keep],
-    };
-  if (newer < 0)
-    return {
-      text: "Lessons use the version of Magnesium already on this Mac, which is newer than the one this app comes with. Switching would put the older one in its place for every space.",
-      choices: [keep, { label: "Use this app’s older version", run: act.replace }],
-    };
-  return {
-    text: "Lessons use the version of Magnesium already on this Mac. This app comes with another build of the same version, the one it was made with.",
-    choices: [{ label: "Use this app’s build", run: act.replace }, keep],
-  };
-}
 
 export function setupStep(
   setup: Setup | null,
   signingIn: boolean,
-  act: { replace: () => void; checkAgain: () => void; openUrl: (url: string) => void; signIn: () => void },
+  act: { checkAgain: () => void; openUrl: (url: string) => void; signIn: () => void },
 ): Step | null {
   if (!setup) return null;
   const { runtime, account } = setup;
-  if (runtime.state === "too_old" || runtime.state === "missing" || runtime.state === "failed") {
+  if (runtime.state !== "ready") {
     const guide = "https://github.com/samfricher/magnesium/blob/main/docs/install.md";
     return {
-      next: runtime.state === "too_old" ? "The magnesium program on this Mac is too old for this window" : "The magnesium program could not be set up",
-      where: runtime.state === "too_old" ? "Lessons need a newer magnesium program." : "Lessons need the magnesium program, which this window could not put in place.",
+      next: "The magnesium program could not be set up",
+      where: "Lessons need the magnesium program, which this window could not put in place.",
       choices: [
-        ...(runtime.bundled && runtime.state === "too_old" ? [{ label: "Replace it with this app’s copy", run: act.replace }] : []),
-        ...(!runtime.bundled ? [{ label: "Open the install guide", run: () => act.openUrl(guide) }] : []),
+        ...(runtime.state === "missing" ? [{ label: "Open the install guide", run: () => act.openUrl(guide) }] : []),
         { label: "Check again", run: act.checkAgain },
       ],
     };
@@ -89,7 +54,6 @@ type Props = {
   api: Core | null;
   workspaces: Workspace[] | null;
   step: Step | null;
-  note: Note | null;
   focus: boolean;
   front: boolean;
   notes: string[];
@@ -108,21 +72,6 @@ export function mostRecent(workspaces: Workspace[]): Workspace | null {
 
 export function leadOf(workspaces: Workspace[]): Workspace | null {
   return mostRecent(workspaces) ?? workspaces[0] ?? null;
-}
-
-function NoteBlock({ note }: { note: Note }) {
-  return (
-    <div className="home-note" role="group" aria-label="Which Magnesium lessons use">
-      <p className="page-note">{note.text}</p>
-      <p className="page-acts">
-        {note.choices.map((choice, at) => (
-          <button key={choice.label} className={at === 0 ? "quiet-act strong" : "quiet-act"} onClick={choice.run}>
-            {choice.label}
-          </button>
-        ))}
-      </p>
-    </div>
-  );
 }
 
 function AddSpace(props: { open: boolean; onOpen: (open: boolean) => void; onPickFolder: () => void; onNewFolder: () => void; onFindFolders: () => void; first?: boolean }) {
@@ -274,7 +223,6 @@ export function HomePage(props: Props) {
             {!props.step && add(false)}
           </Part>
         )}
-        {props.note && <NoteBlock note={props.note} />}
         {props.notes.length > 0 && (
           <div className="notices home-notices">
             {props.notes.map((text) => (

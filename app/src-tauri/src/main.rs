@@ -6,7 +6,6 @@ use std::sync::Arc;
 use mg_core::agent::AgentEvent;
 use mg_core::claude::ClaudeCode;
 use mg_core::commands::{self, Out};
-use mg_core::direct::DirectTutor;
 use mg_core::{Manager, Store};
 use serde::Serialize;
 use serde_json::Value;
@@ -164,8 +163,7 @@ fn main() {
                 Arc::new(move |event: AgentEvent| {
                     let _ = handle.emit("agent", event);
                 }),
-            )
-            .with_direct(Arc::new(DirectTutor::new()));
+            );
             app.manage(Shell { manager });
             let asker = app.handle().clone();
             std::thread::spawn(move || asker.state::<Shell>().manager.ask_models());

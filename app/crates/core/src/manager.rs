@@ -23,7 +23,7 @@ use crate::paths;
 use crate::plan::{self, Plan, PlanPart};
 use crate::runtime;
 use crate::store::{
-    Engine, FolderState, LessonPage, NotedTask, PaperSitting, SessionNote, StepBegun, Store, Turn,
+    FolderState, LessonPage, NotedTask, PaperSitting, SessionNote, StepBegun, Store, Turn,
 };
 use crate::study::{self, Card, Home, Paper};
 use crate::workspace::{self, LessonInfo, Workspace};
@@ -52,7 +52,6 @@ struct Inner {
     folder: Option<PathBuf>,
     conversation: Option<Box<dyn Conversation>>,
     buffer: Arc<Mutex<Buffer>>,
-    engine: Engine,
 }
 
 struct Sent {
@@ -159,7 +158,6 @@ pub struct Struck {
 pub struct Manager {
     store: Arc<Store>,
     harness: Arc<dyn Harness>,
-    direct: Option<Arc<dyn Harness>>,
     sink: EventSink,
     inner: Arc<Mutex<Inner>>,
     earlier: Arc<Mutex<Option<Earlier>>>,
@@ -182,7 +180,6 @@ pub struct Setup {
 pub struct Opened {
     pub resumed: bool,
     pub turns: Vec<Turn>,
-    pub engine: Engine,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -202,12 +199,6 @@ pub struct On {
     pub live: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize)]
-pub struct EngineChoice {
-    pub chosen: Engine,
-    pub conversation: Option<Engine>,
-}
-
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|p| p.into_inner())
 }
@@ -221,13 +212,11 @@ impl Manager {
         Self {
             store,
             harness,
-            direct: None,
             sink,
             inner: Arc::new(Mutex::new(Inner {
                 folder: None,
                 conversation: None,
                 buffer: Arc::new(Mutex::new(Buffer::default())),
-                engine: Engine::Plugin,
             })),
             earlier: Arc::new(Mutex::new(None)),
             current: Arc::new(Mutex::new(0)),
@@ -249,47 +238,6 @@ impl Manager {
     pub fn with_quiet(mut self, quiet: Duration) -> Self {
         self.quiet = quiet;
         self
-    }
-
-    pub fn with_direct(mut self, direct: Arc<dyn Harness>) -> Self {
-        self.direct = Some(direct);
-        self
-    }
-
-    fn harness_for(&self, engine: Engine) -> &Arc<dyn Harness> {
-        match (engine, &self.direct) {
-            (Engine::Direct, Some(direct)) => direct,
-            _ => &self.harness,
-        }
-    }
-
-    fn chosen(&self) -> Engine {
-        match self.direct {
-            Some(_) => self.store.engine(),
-            None => Engine::Plugin,
-        }
-    }
-
-    pub fn engine(&self) -> EngineChoice {
-        let inner = lock(&self.inner);
-        let running = inner.conversation.is_some() && !lock(&inner.buffer).ended;
-        let conversation = if running {
-            Some(inner.engine)
-        } else {
-            inner.folder.as_ref().and_then(|folder| {
-                let state = self.store.folder(folder);
-                state.session_id.map(|_| state.engine.unwrap_or_default())
-            })
-        };
-        EngineChoice {
-            chosen: self.chosen(),
-            conversation,
-        }
-    }
-
-    pub fn set_engine(&self, engine: Engine) -> EngineChoice {
-        self.store.set_engine(engine);
-        self.engine()
     }
 
     pub fn models(&self) -> ModelChoice {
@@ -317,7 +265,7 @@ impl Manager {
                 .at_ms
                 .is_some_and(|at| crate::clock::now_ms() - at < 30_000);
         if !fresh {
-            let listed = self.harness_for(self.chosen()).models(self.store.payment());
+            let listed = self.harness.models(self.store.payment());
             self.store.received_models(listed.ok().flatten());
         }
         self.models()
@@ -411,13 +359,13 @@ impl Manager {
         }
         if let Some(id) = session {
             let saved = self.store.folder(&folder);
-            if let Some(note) = saved.sessions.get(id) {
-                choice.on = Some(On {
-                    model: note.model.clone().unwrap_or_else(|| models::EARLIER.into()),
+            choice.on = saved.sessions.get(id).and_then(|note| {
+                Some(On {
+                    model: note.model.clone()?,
                     effort: note.effort.clone(),
                     live: false,
-                });
-            }
+                })
+            });
         }
         choice
     }
@@ -514,10 +462,9 @@ impl Manager {
     ) -> (Option<String>, Option<String>) {
         if let Some(id) = remembered {
             let note = saved.sessions.get(id);
-            let model = note
-                .and_then(|note| note.model.clone())
-                .unwrap_or_else(|| models::EARLIER.into());
-            return (Some(model), note.and_then(|note| note.effort.clone()));
+            return note
+                .map(|note| (note.model.clone(), note.effort.clone()))
+                .unwrap_or_default();
         }
         let Some(pick) = self.store.pick() else {
             return (None, None);
@@ -600,16 +547,11 @@ impl Manager {
     pub fn lessons(&self, folder: Option<&Path>) -> AgentResult<Vec<LessonInfo>> {
         let folder = self.at(folder)?;
         let state = self.store.folder(&folder);
-        let mut listed = workspace::sessions(
+        Ok(workspace::sessions(
             &self.store.turn_heads(&folder),
             state.session_id.as_deref(),
             &state.sessions,
-        );
-        let root = study::root(&folder);
-        for lesson in &mut listed {
-            lesson.goal = crate::peek::goal_of_conversation(&root, &lesson.session);
-        }
-        Ok(listed)
+        ))
     }
 
     pub fn lesson_turns(&self, folder: Option<&Path>, session: &str) -> AgentResult<Vec<Turn>> {
@@ -833,17 +775,6 @@ impl Manager {
         Ok(study::home(&folder, &self.store))
     }
 
-    pub fn upgrade_folder(&self) -> AgentResult<Home> {
-        self.upgrade_folder_at(None)
-    }
-
-    pub fn upgrade_folder_at(&self, folder: Option<&Path>) -> AgentResult<Home> {
-        let folder = self.at(folder)?;
-        runtime::upgrade(&study::root(&folder))
-            .map_err(|e| AgentError(format!("Magnesium could not upgrade this space: {e}.")))?;
-        Ok(study::home(&folder, &self.store))
-    }
-
     pub fn new_folder(&self, path: &Path) -> AgentResult<Home> {
         if path.exists() {
             return Err(AgentError(
@@ -858,19 +789,11 @@ impl Manager {
     pub fn setup(&self) -> Setup {
         let payment = self.store.payment();
         Setup {
-            runtime: install::check(&self.store),
+            runtime: install::check(),
             account: self.harness.account(payment),
             payment,
             permissions: self.store.permissions(),
         }
-    }
-
-    pub fn replace_runtime(&self) -> RuntimeSetup {
-        install::replace(&self.store)
-    }
-
-    pub fn keep_runtime(&self) -> RuntimeSetup {
-        install::keep(&self.store)
     }
 
     pub fn account(&self) -> Account {
@@ -901,7 +824,6 @@ impl Manager {
         folder: PathBuf,
         buffer: Arc<Mutex<Buffer>>,
         generation: u64,
-        engine: Engine,
         waiter: Arc<Mutex<Option<SavedWaiter>>>,
     ) -> EventSink {
         let store = Arc::clone(&self.store);
@@ -963,14 +885,12 @@ impl Manager {
                     if live {
                         store.update(&folder, |state| {
                             state.session_id = Some(lesson.clone());
-                            state.engine = Some(engine);
                         });
                         let title = buffer.title.clone();
                         let (model, effort) = (buffer.model.clone(), buffer.effort.clone());
                         let now = crate::clock::now_ms();
                         store.note_session(&folder, &lesson, |note| {
                             note.began(&lesson, &conversation, now);
-                            note.engine = Some(engine);
                             note.opened_ms = Some(now);
                             if note.title.is_none() {
                                 note.title = title;
@@ -1132,17 +1052,6 @@ impl Manager {
         }
         self.store.opened(&folder);
         if let Some(id) = session.filter(|id| resume && !id.is_empty()) {
-            let state = self.store.folder(&folder);
-            let known = state
-                .sessions
-                .get(id)
-                .and_then(|note| note.engine)
-                .or_else(|| {
-                    (state.session_id.as_deref() == Some(id))
-                        .then_some(state.engine)
-                        .flatten()
-                });
-            let engine = known.unwrap_or_else(|| self.chosen());
             let now = crate::clock::now_ms();
             self.store.update(&folder, |state| {
                 if state.session_id.as_deref() != Some(id) {
@@ -1150,7 +1059,6 @@ impl Manager {
                     state.stopped_ms = None;
                 }
                 state.session_id = Some(id.to_owned());
-                state.engine = Some(engine);
             });
             self.store.note_session(&folder, id, |note| {
                 note.opened_ms = Some(now);
@@ -1167,6 +1075,21 @@ impl Manager {
         )
     }
 
+    fn prepare(&self, folder: &Path) {
+        let root = study::enclosing_root(folder);
+        let version = runtime::version();
+        if version.is_none()
+            || !root.join(".magnesium").is_dir()
+            || self.store.folder(folder).prepared_by == version
+        {
+            return;
+        }
+        if runtime::init(&root).is_ok() {
+            self.store
+                .update(folder, |state| state.prepared_by = version);
+        }
+    }
+
     fn open_session_in(
         &self,
         folder: &Path,
@@ -1175,23 +1098,12 @@ impl Manager {
         title: Option<String>,
     ) -> AgentResult<Opened> {
         let folder = folder.to_path_buf();
-        if study::needs_upgrade(&folder) {
-            return Err(AgentError(
-                "An earlier Magnesium set this space up. Upgrade it from the space’s page first."
-                    .into(),
-            ));
-        }
+        self.prepare(&folder);
         let mut inner = lock(&self.inner);
         let saved_state = self.store.folder(&folder);
-        let engine = if let Some(engine) = session.and(saved_state.engine) {
-            engine
-        } else {
-            self.chosen()
-        };
         let running_session = lock(&inner.buffer).session.clone();
         let running = inner.conversation.is_some()
             && !lock(&inner.buffer).ended
-            && inner.engine == engine
             && session.is_none_or(|id| running_session.as_deref() == Some(id));
         if running && resume {
             let session = lock(&inner.buffer).session.clone();
@@ -1201,13 +1113,12 @@ impl Manager {
             return Ok(Opened {
                 resumed: true,
                 turns,
-                engine,
             });
         }
         let lesson = saved_state
             .session_id
             .clone()
-            .filter(|_| resume && saved_state.engine.unwrap_or_default() == engine);
+            .filter(|_| resume);
         if !resume {
             self.store.update(&folder, |state| {
                 state.session_id = None;
@@ -1223,7 +1134,6 @@ impl Manager {
             });
         }
         self.close_conversation(&mut inner);
-        inner.engine = engine;
         inner.buffer = Arc::new(Mutex::new(Buffer {
             session: lesson.clone(),
             title: title.clone(),
@@ -1233,7 +1143,6 @@ impl Manager {
         self.start_in(
             &mut inner,
             &folder,
-            engine,
             lesson.as_deref(),
             title,
             HashSet::new(),
@@ -1245,7 +1154,6 @@ impl Manager {
         Ok(Opened {
             resumed: lesson.is_some(),
             turns,
-            engine,
         })
     }
 
@@ -1262,7 +1170,6 @@ impl Manager {
         &self,
         inner: &mut Inner,
         folder: &Path,
-        engine: Engine,
         lesson: Option<&str>,
         title: Option<String>,
         allowed: HashSet<String>,
@@ -1288,7 +1195,7 @@ impl Manager {
             stale.conversation.close();
         }
         let (generation, before) = self.make_current();
-        let started = self.harness_for(engine).start(
+        let started = self.harness.start(
             StartOptions {
                 folder: folder.to_path_buf(),
                 lesson: lesson.map(str::to_owned),
@@ -1303,7 +1210,6 @@ impl Manager {
                 folder.to_path_buf(),
                 Arc::clone(&buffer),
                 generation,
-                engine,
                 Arc::clone(&waiter),
             ),
         );
@@ -1320,7 +1226,6 @@ impl Manager {
         }
         self.settling.turn_running.store(false, Ordering::SeqCst);
         inner.buffer = buffer;
-        inner.engine = engine;
         Ok(())
     }
 
@@ -1345,12 +1250,11 @@ impl Manager {
             Some(conversation) if !conversation.at_work() => conversation.allowed(),
             _ => return,
         };
-        let engine = inner.engine;
         let generation = *lock(&self.current);
         let buffer = Arc::clone(&inner.buffer);
         let kept = inner.conversation.take();
         if self
-            .start_in(inner, &folder, engine, Some(&lesson), title, allowed)
+            .start_in(inner, &folder, Some(&lesson), title, allowed)
             .is_err()
         {
             inner.conversation = kept;
@@ -1387,8 +1291,7 @@ impl Manager {
         let (Some(folder), Some(lesson)) = (inner.folder.clone(), lesson) else {
             return Ok(());
         };
-        let engine = inner.engine;
-        self.start_in(inner, &folder, engine, Some(&lesson), title, HashSet::new())
+        self.start_in(inner, &folder, Some(&lesson), title, HashSet::new())
     }
 
     fn with_conversation<T>(
@@ -1516,10 +1419,9 @@ impl Manager {
         if goal.is_empty() {
             return Ok(());
         }
-        let engine = lock(&self.inner).engine;
         self.send_as(
             goal,
-            &self.harness_for(engine).new_lesson(goal),
+            &self.harness.new_lesson(goal),
             false,
             None,
         )
@@ -1729,7 +1631,7 @@ impl Manager {
             source: Some(SourceSeen::Closed),
             ..Signals::default()
         }
-        .after(&self.harness_for(self.chosen()).papers(&words));
+        .after(&self.harness.papers(&words));
         Ok(Some((words, papers)))
     }
 

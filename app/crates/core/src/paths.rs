@@ -76,6 +76,7 @@ pub fn child_path() -> OsString {
                 folders.push(folder);
             }
         };
+        embedded_folder().into_iter().for_each(&mut add);
         env::split_paths(&current).for_each(&mut add);
         if !looks_like_a_terminal_path(&current)
             && let Some(from_shell) = shell_path()
@@ -88,11 +89,18 @@ pub fn child_path() -> OsString {
     .clone()
 }
 
+fn embedded_folder() -> Option<PathBuf> {
+    Some(crate::runtime::embedded()?.parent()?.to_path_buf())
+}
+
 fn quick_path() -> OsString {
     static PATH: OnceLock<OsString> = OnceLock::new();
     PATH.get_or_init(|| {
         let current = env::var("PATH").unwrap_or_default();
-        let mut folders: Vec<PathBuf> = env::split_paths(&current).collect();
+        let mut folders: Vec<PathBuf> = embedded_folder()
+            .into_iter()
+            .chain(env::split_paths(&current))
+            .collect();
         for folder in usual_folders() {
             if !folders.contains(&folder) {
                 folders.push(folder);
@@ -156,11 +164,27 @@ pub fn run(command: Command, limit: Duration) -> Result<String, String> {
 }
 
 pub fn run_to_end(
+    command: Command,
+    limit: Duration,
+) -> Result<(ExitStatus, String, String), String> {
+    run_told(command, None, limit)
+}
+
+pub fn run_with(command: Command, told: &str, limit: Duration) -> Result<String, String> {
+    run_told(command, Some(told.to_owned()), limit).map(|(_, out, _)| out)
+}
+
+fn run_told(
     mut command: Command,
+    told: Option<String>,
     limit: Duration,
 ) -> Result<(ExitStatus, String, String), String> {
     command
-        .stdin(Stdio::null())
+        .stdin(if told.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     let started = Instant::now();
@@ -174,6 +198,9 @@ pub fn run_to_end(
             spawned => break spawned.map_err(|e| e.to_string())?,
         }
     };
+    if let (Some(told), Some(mut stdin)) = (told, child.stdin.take()) {
+        std::thread::spawn(move || std::io::Write::write_all(&mut stdin, told.as_bytes()));
+    }
     let mut stdout = child.stdout.take().ok_or("no output pipe")?;
     let mut stderr = child.stderr.take().ok_or("no error pipe")?;
     let out = std::thread::spawn(move || {

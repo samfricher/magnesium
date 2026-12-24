@@ -3,7 +3,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { core, isDemo } from "./bridge";
 import { harnessOn, mark, ready, setProbe } from "./boot";
 import { whenBuilt, whenDrawn } from "./reveal";
-import { HomePage, mostRecent, programNote, setupStep } from "./pages/Home";
+import { HomePage, mostRecent, setupStep } from "./pages/Home";
 import { putOnLine } from "./lineWords";
 import { checksAlone } from "./next";
 import { TabPage } from "./pages/TabPage";
@@ -18,7 +18,7 @@ import { loadSession, loadSettings, type SessionKit, type SettingsKit } from "./
 import { setupReady } from "./setup";
 import type { AnswerPage, Pending, SessionHandle, SessionTab } from "./surface/Session";
 import { PasteSheet } from "./surface/Sheets";
-import type { About, AgentEvent, Core, Engine, EngineChoice, MenuChoice, MenuSpec, Payment, Permissions, Setup, Workspace } from "./types";
+import type { About, AgentEvent, Core, MenuChoice, MenuSpec, Payment, Permissions, Setup, Workspace } from "./types";
 import { displayName, withoutPaths } from "./words";
 
 type HomeTab = { key: string; kind: "home"; folder: string | null };
@@ -71,7 +71,6 @@ export function App() {
   const [api, setApi] = useState<Core | null>(null);
   const [setup, setSetup] = useState<Setup | null>(null);
   const [about, setAbout] = useState<About | null>(null);
-  const [engine, setEngine] = useState<EngineChoice | null>(null);
   const [prefs, setPrefs] = useState<Prefs>(() => loadPrefs());
   const [workspaces, setWorkspaces] = useState<Workspace[] | null>(null);
   const [tabs, setTabs] = useState<Tab[]>([HOME]);
@@ -137,15 +136,6 @@ export function App() {
   const loadWorkspaces = useCallback(async () => {
     const found = await now.current.api?.workspaces().catch(() => null);
     if (found) setWorkspaces(found);
-  }, []);
-
-  const loadEngine = useCallback(async () => {
-    try {
-      const fresh = await now.current.api?.engine();
-      if (fresh) setEngine(fresh);
-    } catch {
-      setEngine(null);
-    }
   }, []);
 
   const lastHome = useRef("home");
@@ -498,7 +488,6 @@ export function App() {
       const fresh = await looking;
       now.current.setup = fresh;
       setSetup(fresh);
-      void loadEngine();
       if (isDemo) {
         await (await import("./demo")).startFromAddress(actions);
         document.documentElement.dataset.shot = "ready";
@@ -581,12 +570,6 @@ export function App() {
     }
   };
 
-  const answerRuntime = async (work: (api: Core) => Promise<Setup["runtime"]>) => {
-    const { api, setup } = now.current;
-    if (!api || !setup) return;
-    setSetup({ ...setup, runtime: await work(api) });
-  };
-
   const choosePayment = async (payment: Payment) => {
     const { api, setup } = now.current;
     if (!api || !setup) return;
@@ -600,20 +583,6 @@ export function App() {
     if (!api || !setup) return;
     setSetup({ ...setup, permissions });
     await api.setPermissions(permissions).catch(() => undefined);
-  };
-
-  const lessonOpen = () => Object.values(handles.current).some((handle) => handle.state().open);
-
-  const chooseEngine = async (chosen: Engine) => {
-    const { api } = now.current;
-    if (!api || !engine || lessonOpen() || engine.chosen === chosen) return;
-    setEngine({ ...engine, chosen });
-    try {
-      setEngine(await api.setEngine(chosen));
-    } catch (problem) {
-      setEngine(engine);
-      note(String(problem));
-    }
   };
 
   const chooseBlock = (minutes: number) => {
@@ -729,7 +698,6 @@ export function App() {
       return wide;
     });
   }, []);
-  const onEngine = useCallback(() => void loadEngine(), [loadEngine]);
   const onSignIn = useCallback(() => {
     void now.current.api?.signIn().then(
       () => setSigningIn(true),
@@ -948,14 +916,9 @@ export function App() {
   };
 
   const step_ = setupStep(setup, signingIn, {
-    replace: () => void answerRuntime((api) => api.replaceRuntime()),
     checkAgain: () => void checkAgain(),
     openUrl: (url) => void api?.openUrl(url),
     signIn: () => void signIn(),
-  });
-  const note_ = programNote(setup, {
-    replace: () => void answerRuntime((api) => api.replaceRuntime()),
-    keep: () => void answerRuntime((api) => api.keepRuntime()),
   });
 
   const commandKeys = new Set(Object.values(prefs.keys));
@@ -1065,7 +1028,6 @@ export function App() {
                 api={api}
                 workspaces={workspaces}
                 step={step_}
-                note={note_}
                 focus={!covered && restored && front}
                 notes={notes}
                 front={front}
@@ -1097,19 +1059,15 @@ export function App() {
               prefs={prefs}
               change={changePrefs}
               setup={setup}
-              engine={engine}
               about={about}
-              lessonOpen={lessonOpen()}
               blockMinutes={blockMinutes}
               section={settingsSection.name}
               sectionAsked={settingsSection.asked}
-              onEngine={(chosen) => void chooseEngine(chosen)}
               onPayment={(payment) => void choosePayment(payment)}
               onPermissions={(permissions) => void choosePermissions(permissions)}
               onBlock={chooseBlock}
               onSignIn={() => void signIn()}
               onCheckAgain={() => void checkAgain()}
-              onReplaceRuntime={() => void answerRuntime((api) => api.replaceRuntime())}
             />
           </TabPage>
         )}
@@ -1135,7 +1093,6 @@ export function App() {
                 onTitle={onTitle}
                 onBusy={onBusy}
                 onAsking={onAsking}
-                onEngine={onEngine}
                 onSignIn={onSignIn}
                 panelWidth={panelWidth}
                 onPanelWidth={onPanelWidth}

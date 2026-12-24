@@ -5,7 +5,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-use chrono::{Local, NaiveDate};
+use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
 
 use crate::activity;
@@ -30,8 +30,6 @@ pub struct PaperSitting {
 pub struct FolderState {
     #[serde(default)]
     pub session_id: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub engine: Option<Engine>,
     #[serde(default)]
     pub stopped_at: Option<String>,
     #[serde(default)]
@@ -39,13 +37,11 @@ pub struct FolderState {
     #[serde(default)]
     pub paper: Option<PaperSitting>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub direct: Option<serde_json::Value>,
+    pub prepared_by: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub opened_ms: Option<i64>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub sessions: BTreeMap<String, SessionNote>,
-    #[serde(flatten)]
-    pub other: BTreeMap<String, serde_json::Value>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -54,8 +50,6 @@ pub struct SessionNote {
     pub title: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub opened_ms: Option<i64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub engine: Option<Engine>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -112,27 +106,15 @@ struct Data {
     #[serde(default)]
     days: BTreeMap<String, u32>,
     #[serde(default)]
-    days_filled: bool,
-    #[serde(default)]
     payment: Option<Payment>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     permissions: Option<Permissions>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    engine: Option<Engine>,
-    #[serde(default = "earlier_pick")]
+    #[serde(default)]
     pick: Option<Pick>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     models: Option<ModelList>,
-    #[serde(default)]
-    kept_runtime: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     window: Option<serde_json::Value>,
-    #[serde(flatten)]
-    other: BTreeMap<String, serde_json::Value>,
-}
-
-fn earlier_pick() -> Option<Pick> {
-    Some(Pick::earlier())
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -305,14 +287,6 @@ struct MarksNote {
     ms: i64,
     #[serde(default)]
     ids: Vec<String>,
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Engine {
-    #[default]
-    Plugin,
-    Direct,
 }
 
 pub struct Store {
@@ -494,47 +468,17 @@ impl Store {
 
     pub fn count_turn(&self, day: NaiveDate) {
         let mut data = self.lock();
-        self.fill_days(&mut data);
         *data.days.entry(activity::key(day)).or_default() += 1;
         self.save(&data);
     }
 
     pub fn days(&self) -> BTreeSet<NaiveDate> {
-        let mut data = self.lock();
-        if !data.days_filled {
-            self.fill_days(&mut data);
-            self.save(&data);
-        }
-        data.days
+        self.lock()
+            .days
             .iter()
             .filter(|(_, answers)| **answers > 0)
             .filter_map(|(day, _)| activity::parse(day))
             .collect()
-    }
-
-    fn fill_days(&self, data: &mut Data) {
-        if data.days_filled {
-            return;
-        }
-        data.days_filled = true;
-        let Ok(files) = fs::read_dir(self.root.join("transcripts")) else {
-            return;
-        };
-        for file in files.filter_map(Result::ok) {
-            let Ok(text) = fs::read_to_string(file.path()) else {
-                continue;
-            };
-            for turn in text
-                .lines()
-                .filter_map(|line| serde_json::from_str::<Turn>(line).ok())
-                .filter(|turn| !turn.learner.trim().is_empty())
-            {
-                if let Some(time) = chrono::DateTime::from_timestamp_millis(turn.ms) {
-                    let day = time.with_timezone(&Local).date_naive();
-                    *data.days.entry(activity::key(day)).or_default() += 1;
-                }
-            }
-        }
     }
 
     pub fn payment(&self) -> Payment {
@@ -554,16 +498,6 @@ impl Store {
     pub fn set_permissions(&self, permissions: Permissions) {
         let mut data = self.lock();
         data.permissions = Some(permissions);
-        self.save(&data);
-    }
-
-    pub fn engine(&self) -> Engine {
-        self.lock().engine.unwrap_or_default()
-    }
-
-    pub fn set_engine(&self, engine: Engine) {
-        let mut data = self.lock();
-        data.engine = Some(engine);
         self.save(&data);
     }
 
@@ -605,16 +539,6 @@ impl Store {
             None => kept.failed = true,
         }
         data.models = Some(kept);
-        self.save(&data);
-    }
-
-    pub fn kept_runtime(&self) -> Option<String> {
-        self.lock().kept_runtime.clone()
-    }
-
-    pub fn set_kept_runtime(&self, version: Option<&str>) {
-        let mut data = self.lock();
-        data.kept_runtime = version.map(str::to_owned);
         self.save(&data);
     }
 
@@ -892,7 +816,7 @@ fn append_line(path: &Path, value: &impl Serialize) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::models::{EARLIER, ModelOption};
+    use crate::models::ModelOption;
 
     fn listed(value: &str, resolved: &str, name: &str) -> ModelOption {
         ModelOption {
@@ -903,24 +827,6 @@ mod tests {
             efforts: Vec::new(),
             current: true,
         }
-    }
-
-    #[test]
-    fn a_window_that_kept_state_before_the_pick_keeps_the_model_it_ran_on() {
-        let home = tempfile::tempdir().unwrap();
-        fs::write(
-            home.path().join("state.json"),
-            r#"{"recent": [], "engine": "direct"}"#,
-        )
-        .unwrap();
-        let store = Store::at(home.path().to_path_buf());
-        assert_eq!(store.pick().unwrap().model, EARLIER);
-        store.received_models(Some(vec![listed(
-            "default",
-            "claude-opus-5-5",
-            "Default (recommended)",
-        )]));
-        assert_eq!(store.pick().unwrap().model, EARLIER);
     }
 
     #[test]
@@ -951,33 +857,6 @@ mod tests {
         again.received_models(None);
         let kept = again.models();
         assert!(kept.failed && kept.models.len() == 1);
-    }
-
-    #[test]
-    fn a_folder_kept_with_recording_off_by_an_older_window_still_loads() {
-        let home = tempfile::tempdir().unwrap();
-        let folder = tempfile::tempdir().unwrap();
-        let state = serde_json::json!({
-            "recent": [key(folder.path())],
-            "folders": {key(folder.path()): {"session_id": "abc", "recording_off": true}},
-        });
-        fs::write(home.path().join("state.json"), state.to_string()).unwrap();
-        let store = Store::at(home.path().to_path_buf());
-        assert_eq!(
-            store.folder(folder.path()).session_id.as_deref(),
-            Some("abc")
-        );
-        store.update(folder.path(), |state| {
-            state.stopped_at = Some("step 2".into())
-        });
-        let again = Store::at(home.path().to_path_buf());
-        let kept = again.folder(folder.path());
-        assert_eq!(kept.session_id.as_deref(), Some("abc"));
-        assert_eq!(kept.stopped_at.as_deref(), Some("step 2"));
-        assert_eq!(
-            kept.other.get("recording_off"),
-            Some(&serde_json::json!(true))
-        );
     }
 
     #[test]
@@ -1227,95 +1106,6 @@ mod tests {
             store.folder(first.path()).session_id.as_deref(),
             Some("abc")
         );
-    }
-
-    #[test]
-    fn studied_days_are_counted_and_earlier_turns_are_counted_once() {
-        let home = tempfile::tempdir().unwrap();
-        let folder = tempfile::tempdir().unwrap();
-        let day = |text: &str| NaiveDate::parse_from_str(text, "%Y-%m-%d").unwrap();
-        let at_noon = |text: &str| {
-            day(text)
-                .and_hms_opt(12, 0, 0)
-                .unwrap()
-                .and_local_timezone(Local)
-                .unwrap()
-                .timestamp_millis()
-        };
-        let turn = |ms: i64, learner: &str| Turn {
-            session: "abc".into(),
-            ms,
-            learner: learner.into(),
-            tutor: "…".into(),
-            ..Turn::default()
-        };
-        let before = Store::at(home.path().to_path_buf());
-        before.append_turn(folder.path(), &turn(at_noon("2026-11-08"), "an answer"));
-        before.append_turn(folder.path(), &turn(at_noon("2026-11-09"), "another"));
-        before.append_turn(folder.path(), &turn(at_noon("2026-11-05"), " "));
-
-        let store = Store::at(home.path().to_path_buf());
-        store.count_turn(day("2026-11-10"));
-        let days = store.days();
-        assert_eq!(
-            days.into_iter().collect::<Vec<_>>(),
-            [day("2026-11-08"), day("2026-11-09"), day("2026-11-10")]
-        );
-        let activity = activity::summarize(&store.days(), day("2026-11-10"));
-        assert_eq!(activity.run, 3);
-        assert!(activity.studied_today);
-
-        let again = Store::at(home.path().to_path_buf());
-        again.count_turn(day("2026-11-10"));
-        assert_eq!(again.lock().days["2026-11-08"], 1);
-        assert_eq!(again.lock().days["2026-11-10"], 2);
-    }
-
-    #[test]
-    fn new_fields_are_additive_and_unknown_ones_are_kept() {
-        let home = tempfile::tempdir().unwrap();
-        let folder = tempfile::tempdir().unwrap();
-        let folder_key = key(folder.path());
-        let older = serde_json::json!({
-            "recent": [folder_key],
-            "folders": { folder_key.clone(): { "session_id": "abc", "stopped_at": null, "stopped_ms": null, "paper": null, "later": 7 } },
-            "block_minutes": 50,
-            "someday": { "x": 1 }
-        });
-        fs::write(home.path().join("state.json"), older.to_string()).unwrap();
-        let store = Store::at(home.path().to_path_buf());
-        store.opened(folder.path());
-        store.note_session(folder.path(), "abc", |note| {
-            note.title = Some("Sampling".into())
-        });
-        store.set_window(serde_json::json!({ "tabs": [] }));
-
-        let text = fs::read_to_string(home.path().join("state.json")).unwrap();
-        let saved: serde_json::Value = serde_json::from_str(&text).unwrap();
-        assert_eq!(saved["someday"]["x"], 1);
-        assert_eq!(saved["folders"][&folder_key]["later"], 7);
-        assert_eq!(saved["folders"][&folder_key]["session_id"], "abc");
-        assert_eq!(
-            saved["folders"][&folder_key]["sessions"]["abc"]["title"],
-            "Sampling"
-        );
-        assert!(saved["folders"][&folder_key]["opened_ms"].is_i64());
-        assert_eq!(saved["window"]["tabs"], serde_json::json!([]));
-
-        #[derive(serde::Deserialize)]
-        struct OldFolder {
-            session_id: Option<String>,
-        }
-        #[derive(serde::Deserialize)]
-        struct Old {
-            recent: Vec<String>,
-            folders: BTreeMap<String, OldFolder>,
-            block_minutes: Option<u32>,
-        }
-        let old: Old = serde_json::from_str(&text).unwrap();
-        assert_eq!(old.recent, vec![folder_key.clone()]);
-        assert_eq!(old.folders[&folder_key].session_id.as_deref(), Some("abc"));
-        assert_eq!(old.block_minutes, Some(50));
     }
 
     #[test]

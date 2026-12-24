@@ -26,7 +26,7 @@ enum Place {
 }
 
 fn roots(folder: &Path) -> Vec<PathBuf> {
-    let mut all = vec![crate::direct::study_root(folder), folder.to_path_buf()];
+    let mut all = vec![crate::study::enclosing_root(folder), folder.to_path_buf()];
     for each in all.clone() {
         if let Ok(real) = std::fs::canonicalize(&each) {
             all.push(real);
@@ -60,7 +60,7 @@ fn inside(path: &Path, folder: &Path) -> Option<PathBuf> {
         return None;
     }
     let real = resolve(&path)?;
-    let root = crate::direct::study_root(folder);
+    let root = crate::study::enclosing_root(folder);
     let real_root = std::fs::canonicalize(&root).ok()?;
     real.strip_prefix(&real_root).ok().map(Path::to_path_buf)
 }

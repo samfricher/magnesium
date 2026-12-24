@@ -4,9 +4,6 @@ import {
   carriedBy,
   carryingWords,
   detailLines,
-  earlierGroups,
-  earlierGroupWords,
-  earlierWords,
   errorRows,
   groupsOf,
   itemName,
@@ -234,7 +231,6 @@ export function Beside({ items, head, cue, acts }: { items: NoticedBeside[]; hea
 export function CourseMapParts({ map, onTarget, onRead, onSet, acts }: Props) {
   const [open, setOpen] = useState<string | null>(null);
   const [testOpen, setTestOpen] = useState<string | null>(null);
-  const [earlierOpen, setEarlierOpen] = useState(false);
   const byId = useMemo(() => new Map(map.items.map((item) => [item.id, item])), [map]);
   const groups = useMemo(() => groupsOf(map), [map]);
   const counts = useMemo(() => tally(map), [map]);
@@ -249,7 +245,6 @@ export function CourseMapParts({ map, onTarget, onRead, onSet, acts }: Props) {
           {`${name}: ${counts.items} ${counts.items === 1 ? "idea or problem" : "ideas and problems"} in the material for it. `}
           {counts.passed > 0 ? `${counts.passed} passed from a blank page` : "None passed from a blank page yet"}
           {counts.practised > 0 ? `, ${counts.practised} practised but not yet passed` : ""}
-          {counts.workedEarlier > 0 ? `, ${counts.workedEarlier} worked on earlier` : ""}
           {counts.due > 0 ? `, ${counts.due} due today` : ""}
           {counts.untouched > 0 ? `, ${counts.untouched} not started.` : "."}
         </p>
@@ -341,29 +336,6 @@ export function CourseMapParts({ map, onTarget, onRead, onSet, acts }: Props) {
               </Fragment>
             ))}
           </div>
-        </Part>
-      )}
-      {map.earlier && map.earlier.total > 0 && (
-        <Part head="Earlier answers" className="map-earlier">
-          <p className="mg-cue">{earlierWords(map.earlier)}</p>
-          {map.earlier.unsorted.length > 0 && (
-            <div role="list">
-              <button className="mg-row mg-hit" data-drive="map-earlier" aria-expanded={earlierOpen} onClick={() => setEarlierOpen((open) => !open)}>
-                <span className="mg-row-name">Not sorted onto the map</span>
-                <span className="mg-row-end">{map.earlier.unsorted.length}</span>
-              </button>
-              {earlierOpen && (
-                <div className="map-detail">
-                  {earlierGroups(map.earlier.unsorted).map((group) => (
-                    <p key={group.label} className="map-fact">
-                      <Line text={group.last.paper ? `${group.last.paper}${group.last.paper_question ? ` Q${group.last.paper_question}` : ""}: ${group.last.question}` : group.last.question} />
-                      <span className="map-cut-why">{earlierGroupWords(group)}</span>
-                    </p>
-                  ))}
-                </div>
-              )}
-            </div>
-          )}
         </Part>
       )}
       {map.cuts.length > 0 && (

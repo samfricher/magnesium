@@ -9,7 +9,6 @@ use crate::Manager;
 use crate::agent::{Answer, Decision, Payment, Permissions, Signals};
 use crate::drive;
 use crate::runtime::{LineStruck, StandingChange};
-use crate::store::Engine;
 use crate::study::Paper;
 
 #[derive(Debug)]
@@ -129,17 +128,12 @@ pub static SHARED: &[(&str, Handler)] = commands![manager;
         json(())
     };
     set_up(folder: Option<String>) => plain(manager.set_up_at(named(&folder)));
-    upgrade_folder(folder: Option<String>) => plain(manager.upgrade_folder_at(named(&folder)));
     new_folder(path: String) => plain(manager.new_folder(Path::new(&path)));
     setup() => json(manager.setup());
-    replace_runtime() => json(manager.replace_runtime());
-    keep_runtime() => json(manager.keep_runtime());
     account() => json(manager.account());
     set_payment(payment: Payment) => json(manager.set_payment(payment));
     set_permissions(permissions: Permissions) => plain(manager.set_permissions(permissions));
     sign_in() => plain(manager.sign_in());
-    engine() => json(manager.engine());
-    set_engine(engine: Engine) => json(manager.set_engine(engine));
     models() => json(manager.models());
     ask_models() => json(manager.ask_models());
     set_pick(model: String, effort: Option<String>) =>

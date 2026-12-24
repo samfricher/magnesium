@@ -32,6 +32,12 @@ const ONLY_OUR_AGENTS: [(&str, &str); 2] = [
     ("CLAUDE_AGENT_SDK_DISABLE_BUILTIN_AGENTS", "1"),
     ("CLAUDE_CODE_DISABLE_BACKGROUND_TASKS", "1"),
 ];
+const ISOLATION: [(&str, &str); 3] = [
+    ("CLAUDE_CODE_DISABLE_CLAUDE_MDS", "1"),
+    ("CLAUDE_CODE_DISABLE_AUTO_MEMORY", "1"),
+    (claude::CONNECTORS_ENV, "false"),
+];
+const REFUSED_TOOL: &str = "mcp__magnesium__turn";
 const PLAN_LIMIT: Duration = Duration::from_secs(60 * 60);
 const PLAN_WARN_BEFORE: Duration = Duration::from_secs(10 * 60);
 const AFTER_RESULT: Duration = Duration::from_secs(30);
@@ -155,8 +161,7 @@ pub fn helper_args(
     let agents = agents.to_string();
     let server = json!({"mcpServers": {"magnesium": {
         "command": helpers.runtime,
-        "args": ["_internal", "mcp-server", "--plugin-version", helpers.version,
-                 "--adapter-protocol-version", "2", "--host-kind", "claude"],
+        "args": crate::runtime::tool_server_args(&helpers.version),
         "env": {
             crate::runtime::SESSION_ON_ENV: crate::runtime::SESSION_ON,
             claude::SURFACE_ENV: claude::SURFACE,
@@ -167,11 +172,7 @@ pub fn helper_args(
     let deny = ["Edit", "Write"]
         .iter()
         .map(|tool| format!("{tool}(/{}/.magnesium/**)", helpers.root.display()))
-        .chain(
-            crate::direct::REFUSED_TOOLS
-                .iter()
-                .map(|tool| (*tool).to_owned()),
-        )
+        .chain([REFUSED_TOOL.to_owned()])
         .collect::<Vec<_>>()
         .join(",");
     args.extend(
@@ -292,7 +293,7 @@ fn run(
         .env("PWD", &helpers.folder)
         .env_remove("CLAUDE_CODE_SESSION_ID")
         .env(crate::runtime::SESSION_ON_ENV, crate::runtime::SESSION_ON)
-        .envs(crate::direct::ISOLATION)
+        .envs(ISOLATION)
         .envs(ONLY_OUR_AGENTS)
         .args(args)
         .stdin(Stdio::piped())
@@ -749,7 +750,7 @@ mod tests {
     fn a_helper_run_is_refused_the_recording_tools_and_the_runtimes_own_files() {
         let args = planner_args(&helpers("/study", "/study/stats"), "test-2");
         let refused = after(&args, "--disallowedTools");
-        for tool in crate::direct::REFUSED_TOOLS {
+        for tool in [REFUSED_TOOL] {
             assert!(refused.contains(tool), "{tool}: {refused}");
         }
         assert!(refused.contains("Write(//study/.magnesium/**)"));

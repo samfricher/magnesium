@@ -467,11 +467,6 @@ export function WorkspacePage(props: Props) {
       await readHome(api, folder, false);
     }
   };
-  const upgrade = () =>
-    act(async () => {
-      put(folder, { home: await api.upgradeFolder(folder) });
-      props.onNote("This space is upgraded. Magnesium kept a copy of its record from before.");
-    });
   const setUp = () => act(async () => put(folder, { home: await api.setUp(folder) }));
 
   const name = home ? displayName(home.name) : displayName(folder.split("/").pop() ?? "");
@@ -504,7 +499,7 @@ export function WorkspacePage(props: Props) {
   useEffect(() => {
     if (readingNotes) tellLooked(folder);
   }, [readingNotes, reading, folder]);
-  const blocked = home !== null && ["not_set_up", "needs_upgrade", "no_runtime", "unreadable"].includes(home.state);
+  const blocked = home !== null && ["not_set_up", "no_runtime", "unreadable"].includes(home.state);
   const [chosen, setChosen] = useState<string>("new");
 
   const onKeyDown = (event: React.KeyboardEvent) => {
@@ -544,11 +539,6 @@ export function WorkspacePage(props: Props) {
                 {home!.state === "not_set_up" && (
                   <button className="mg-start" autoFocus={props.focus} disabled={busy} onClick={() => void setUp()}>
                     Set it up for Magnesium <span className="keys">↩</span>
-                  </button>
-                )}
-                {home!.state === "needs_upgrade" && (
-                  <button className="mg-start" autoFocus={props.focus} disabled={busy} onClick={() => void upgrade()}>
-                    Upgrade it <span className="keys">↩</span>
                   </button>
                 )}
                 {(home!.state === "no_runtime" || home!.state === "unreadable") && (

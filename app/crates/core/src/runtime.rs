@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 use crate::paths;
 
 pub const PROGRAM_ENV: &str = "MAGNESIUM_APP_RUNTIME";
+pub const EMBEDDED_ENV: &str = "MAGNESIUM_APP_BUNDLED";
 pub const SESSION_ON_ENV: &str = "MAGNESIUM_SESSION";
 pub const SESSION_ON: &str = "on";
 
@@ -18,12 +19,21 @@ pub fn command(program: &Path) -> Command {
     command
 }
 
+pub fn embedded() -> Option<PathBuf> {
+    let named = env::var_os(EMBEDDED_ENV).filter(|v| !v.is_empty());
+    let path = match named {
+        Some(named) => PathBuf::from(named),
+        None => env::current_exe().ok()?.with_file_name("magnesium"),
+    };
+    path.is_file().then_some(path)
+}
+
 pub fn program() -> Option<PathBuf> {
     if let Some(named) = env::var_os(PROGRAM_ENV).filter(|v| !v.is_empty()) {
         let named = PathBuf::from(named);
         return named.is_file().then_some(named);
     }
-    paths::find_program("magnesium")
+    embedded().or_else(|| paths::find_program("magnesium"))
 }
 
 fn run(folder: &Path, args: &[&str], limit: Duration) -> Result<String, String> {
@@ -428,35 +438,65 @@ pub fn init(folder: &Path) -> Result<(), String> {
     run(folder, &["init", "--json"], Duration::from_secs(30)).map(|_| ())
 }
 
-pub fn upgrade(root: &Path) -> Result<(), String> {
-    run(
-        root,
-        &["init", "--upgrade-instructions", "--json"],
-        Duration::from_secs(180),
-    )
-    .map(|_| ())
-}
-
-pub const WINDOW_FEATURES_NEEDED: u64 = 9;
-
-pub fn window_features(program: &Path) -> Option<u64> {
-    let mut command = command(program);
-    command.current_dir("/").arg("digest");
+pub fn version_of(program: &Path) -> Option<String> {
+    let mut command = paths::light_command(program);
+    command.arg("--version");
     let out = paths::run(command, Duration::from_secs(10)).ok()?;
-    let value: Value = serde_json::from_str(&out).ok()?;
-    value["window_features"].as_u64()
-}
-
-pub fn fits_window(program: &Path) -> bool {
-    window_features(program).is_some_and(|number| number >= WINDOW_FEATURES_NEEDED)
+    let version = out.trim().strip_prefix("magnesium ")?;
+    Some(version.to_owned())
 }
 
 pub fn version() -> Option<String> {
-    let program = program()?;
-    let mut command = paths::light_command(&program);
-    command.arg("--version");
-    let out = paths::run(command, Duration::from_secs(5)).ok()?;
-    out.split_whitespace().last().map(str::to_owned)
+    version_of(&program()?)
+}
+
+fn release(version: &str) -> &str {
+    version.split('+').next().unwrap_or(version)
+}
+
+pub fn tool_server_args(version: &str) -> [String; 8] {
+    [
+        "_internal",
+        "mcp-server",
+        "--plugin-version",
+        release(version),
+        "--adapter-protocol-version",
+        "2",
+        "--host-kind",
+        "claude",
+    ]
+    .map(str::to_owned)
+}
+
+pub fn teaching(program: &Path, version: &str, folder: &Path) -> Option<String> {
+    let asked = [
+        json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+            "protocolVersion": "2025-06-18",
+            "capabilities": {},
+            "clientInfo": {"name": "magnesium-window", "version": env!("CARGO_PKG_VERSION")},
+        }}),
+        json!({"jsonrpc": "2.0", "method": "notifications/initialized"}),
+        json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {
+            "name": "context",
+            "arguments": {"action": "instructions", "host": "claude", "stage": "window"},
+        }}),
+    ]
+    .map(|line| format!("{line}\n"))
+    .concat();
+    let mut command = command(program);
+    command
+        .current_dir(folder)
+        .env(crate::claude::SURFACE_ENV, crate::claude::SURFACE)
+        .args(tool_server_args(version));
+    let out = paths::run_with(command, &asked, Duration::from_secs(8)).ok()?;
+    let answer = out
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .find(|answer| answer["id"] == 2)?;
+    let served: Value =
+        serde_json::from_str(answer["result"]["content"][0]["text"].as_str()?).ok()?;
+    let text = served["text"].as_str()?.trim();
+    (!text.is_empty()).then(|| text.to_owned())
 }
 
 pub fn searchable(folder: &Path, paths: &[String]) -> Option<Vec<Value>> {

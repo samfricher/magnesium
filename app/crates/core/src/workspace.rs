@@ -15,7 +15,6 @@ pub struct LessonInfo {
     pub current: bool,
     pub title: Option<String>,
     pub opened_ms: i64,
-    pub goal: Option<String>,
 }
 
 pub fn lessons(turns: &[TurnHead], current: Option<&str>) -> Vec<LessonInfo> {
@@ -35,7 +34,6 @@ pub fn lessons(turns: &[TurnHead], current: Option<&str>) -> Vec<LessonInfo> {
                 current: current == Some(turn.session.as_str()),
                 title: None,
                 opened_ms: turn.ms,
-                goal: None,
             });
         entry.first_ms = entry.first_ms.min(turn.ms);
         entry.last_ms = entry.last_ms.max(turn.ms);
@@ -78,7 +76,6 @@ pub fn sessions(
             current: current == Some(id.as_str()),
             title: note.title.clone().filter(|t| !t.trim().is_empty()),
             opened_ms: opened,
-            goal: None,
         });
     }
     out.sort_by_key(|lesson| std::cmp::Reverse(lesson.opened_ms));
