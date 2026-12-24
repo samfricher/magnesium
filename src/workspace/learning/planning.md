@@ -29,7 +29,6 @@ Read the target first. Write in large batches; scan headings before full text.
 
 ## Other runs
 
-- **Earlier answers:** place them with `earlier` and `place` before writing blocks; check an idea worked on earlier before teaching it.
 - **Re-plan:** use the measured pace and what broke; leave out tasks skipped on evidence; send `base_revision`. Place or cut everything in `left_out`. If the runtime started the run, the learner agreed to nothing: write your new order with every cut unconfirmed. Report changes in 120 words.
 - **Removing items:** `remove_items` takes everything inside too; answers stay on the record. `move_items: {"<old id>": "<item id>"}` makes them count for another item, also when given before the map existed.
 - **When Magnesium fails you** (a tool errors or returns nothing, a file cannot be read): send one line in `problem` with your next `course_map` call, and name the file in your report.

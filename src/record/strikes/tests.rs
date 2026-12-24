@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 
 use super::super::tests::{DAY, MINUTE, noon};
 use super::super::turn::{self, Committed, Row, TurnRequest};
-use super::super::{adapt, evidence, facts, metrics, noticed, schedule, state, store};
+use super::super::{adapt, evidence, facts, noticed, schedule, state, store};
 use super::{leave_out, news, strike};
 
 const THREADS: [&str; 2] = ["claude:one", "claude:two"];
@@ -148,7 +148,6 @@ fn derived(conn: &Connection, now: i64) -> Vec<(String, String)> {
         "the schedule",
         schedule::to_json(conn, None, None, now).to_string(),
     );
-    say("the numbers", metrics::read(conn, None, now).to_string());
     say("the errors", evidence::errors(conn, None).to_string());
     say(
         "the plan's evidence",

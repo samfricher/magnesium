@@ -15,9 +15,6 @@ pub const RECORD_TABLES: &[&str] = &[
     "exposures",
     "standing",
     "observations",
-    "earlier_answers",
-    "earlier_lessons",
-    "earlier_stores",
 ];
 
 #[derive(Debug, Eq, PartialEq)]

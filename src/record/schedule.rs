@@ -8,8 +8,6 @@ use crate::course_map::{RecordTarget, RecordView};
 
 const SETTLED_NEVER_MISSED: usize = 2;
 const SETTLED_AFTER_A_MISS: usize = 3;
-#[cfg(test)]
-const GAPS: [i64; 5] = [1, 3, 7, 16, 35];
 const LAST_DAYS: i64 = 3;
 const RETENTION_FOR_A_TEST: f64 = 0.90;
 const RETENTION_WITH_NO_TEST: f64 = 0.85;
@@ -35,31 +33,11 @@ const IN_LINE: usize = 2;
 const NOTE_CHARS: usize = 120;
 const RECHECK: &str = "asked again today because the test is close: a right answer now is practice, not a pass, and it is not asked again today";
 
+use super::memory::{Memory, Rating, recall_after, stability_after};
 use super::queue::{self, Costs, Entry, Why};
 pub(crate) use super::state::Last;
-use super::state::{ItemState, Kind, Memory, Model, Rating};
+use super::state::{ItemState, Kind};
 use super::untried::{self, Untried};
-
-#[cfg(test)]
-thread_local! {
-    static FIXED_GAPS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-}
-
-#[cfg(test)]
-pub(crate) fn space_by_fixed_gaps(on: bool) {
-    FIXED_GAPS.with(|fixed| fixed.set(on));
-}
-
-fn fixed_gaps() -> bool {
-    #[cfg(test)]
-    {
-        FIXED_GAPS.with(std::cell::Cell::get)
-    }
-    #[cfg(not(test))]
-    {
-        false
-    }
-}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Certainty {
@@ -86,30 +64,23 @@ pub(crate) struct Forecast {
     pub(crate) gain: f64,
 }
 
-fn forecast(model: &Model, memory: Option<&Memory>, today: NaiveDate, then: NaiveDate) -> Forecast {
+fn forecast(memory: Option<&Memory>, today: NaiveDate, then: NaiveDate) -> Forecast {
     let ahead = (then - today).num_days().max(0);
+    let elapsed = memory.map_or(0, |memory| (today - memory.day).num_days());
+    let after = |rating| recall_after(stability_after(memory, elapsed, rating), ahead);
     let Some(memory) = memory else {
         return Forecast {
-            gain: model
-                .after(None, 0, Rating::Good)
-                .map_or(0.0, |stability| model.recall_of(stability, ahead)),
+            gain: after(Rating::Good),
             ..Forecast::default()
         };
     };
-    let elapsed = (today - memory.day).num_days().max(0);
-    let now = model.recall(memory, today);
-    let without = model.recall(memory, then.max(today));
-    let good = model
-        .after(Some(memory), elapsed, Rating::Good)
-        .map_or(without, |stability| model.recall_of(stability, ahead));
-    let again = model
-        .after(Some(memory), elapsed, Rating::Again)
-        .map_or(0.0, |stability| model.recall_of(stability, ahead));
+    let now = memory.recall(today);
+    let without = memory.recall(then.max(today));
     Forecast {
         stability: Some(f64::from(memory.stability)),
         today: Some(now),
         then: Some(without),
-        gain: (now * good + (1.0 - now) * again - without).max(0.0),
+        gain: (now * after(Rating::Good) + (1.0 - now) * after(Rating::Again) - without).max(0.0),
     }
 }
 
@@ -188,7 +159,7 @@ pub(crate) fn unsure_under_now(
     items: &[String],
     now_ms: i64,
 ) -> Vec<Unsure> {
-    let states = states_with_earlier(conn, view, &super::state::Moves::load(conn), now_ms);
+    let states = super::state::states(conn, now_ms);
     let mut named = BTreeSet::new();
     items
         .iter()
@@ -227,7 +198,6 @@ pub(crate) struct ItemPlan {
     pub(crate) foundation_risk: Vec<Unsure>,
     pub(crate) gap: Option<NaiveDate>,
     pub(crate) confusable: Vec<String>,
-    pub(crate) answered_here: bool,
     pub(crate) missed_days: usize,
 }
 
@@ -305,7 +275,6 @@ pub(crate) struct Sitting {
 }
 
 pub(crate) struct Schedule {
-    pub(crate) personal: bool,
     pub(crate) today: NaiveDate,
     pub(crate) test_day: Option<NaiveDate>,
     pub(crate) items: BTreeMap<String, ItemPlan>,
@@ -325,11 +294,6 @@ fn day_of(text: &str) -> Option<NaiveDate> {
 fn time_of(text: &str) -> Option<NaiveTime> {
     let rest = text.get(10..)?.trim_start_matches(['T', ' ']);
     NaiveTime::parse_from_str(rest.get(..5)?, "%H:%M").ok()
-}
-
-#[cfg(test)]
-fn gap(passes: usize) -> i64 {
-    GAPS[passes.clamp(1, GAPS.len()) - 1]
 }
 
 fn item_paces(conn: &Connection, now_ms: i64) -> BTreeMap<String, f64> {
@@ -366,38 +330,6 @@ fn item_paces(conn: &Connection, now_ms: i64) -> BTreeMap<String, f64> {
             (item, median)
         })
         .collect()
-}
-
-fn states_with_earlier(
-    conn: &Connection,
-    view: Option<&RecordView>,
-    moves: &super::state::Moves,
-    now_ms: i64,
-) -> BTreeMap<String, ItemState> {
-    let mut states = super::state::states(conn, now_ms);
-    for (item, missed) in view.into_iter().flat_map(|view| &view.missed_before) {
-        let state = states.entry(moves.home(item)).or_default();
-        if state.last.is_some() || !state.passes.is_empty() {
-            continue;
-        }
-        let day = crate::sittings::local_day(missed.at_ms);
-        state.last = Some(Last {
-            day,
-            mark: missed.mark.clone(),
-            help: missed.help.clone(),
-            sure: missed.sure.clone(),
-            slip: false,
-            looked: false,
-            at: missed.at_ms,
-        });
-        state.reset = true;
-        state.anchor = Some(day);
-        state.last_gap_at = Some(missed.at_ms);
-        state.missed_since = true;
-        state.sure_wrong = missed.sure.as_deref() == Some("sure") && missed.mark != "right";
-        state.unaided_right = (missed.help == "none").then_some(false);
-    }
-    states
 }
 
 fn covers(target: &RecordTarget, item: &str, on_map: bool, in_hand: bool) -> bool {
@@ -780,10 +712,7 @@ pub(crate) fn compute_in(
 ) -> Schedule {
     let today = crate::sittings::local_day(now_ms);
     let test = test_day(target, now_ms);
-    let last_day = test.is_some_and(|test| {
-        (test - today).num_days() <= if fixed_gaps() { 1 } else { TRIAGE_DAYS }
-    });
-    let model = Model::load(conn);
+    let last_day = test.is_some_and(|test| (test - today).num_days() <= TRIAGE_DAYS);
     let rollover = crate::study_day::Rollover::current();
     let usual_minutes = pace(conn, now_ms).unwrap_or(NO_PACE_MINUTES);
     let own_minutes = item_paces(conn, now_ms);
@@ -803,7 +732,7 @@ pub(crate) fn compute_in(
         BTreeMap::new()
     };
     let mut items = BTreeMap::new();
-    let states = states_with_earlier(conn, view, &moves, now_ms);
+    let states = super::state::states(conn, now_ms);
     let notes = notes_on_misses(conn, &moves, now_ms);
     let misses = days_of_misses(conn, &moves, now_ms);
     let no_map = view.is_none_or(|v| v.items.is_empty());
@@ -865,25 +794,21 @@ pub(crate) fn compute_in(
         let credit = state
             .memory
             .as_ref()
-            .filter(|_| !passes.is_empty() && !sure_wrong && !fixed_gaps())
+            .filter(|_| !passes.is_empty() && !sure_wrong)
             .and_then(|memory| credit_of(view, &states, &item, memory));
         let held = state.memory.map(|memory| Memory {
             day: memory.day + Duration::days(credit.as_ref().map_or(0, |credit| credit.days)),
             ..memory
         });
         let memory = held.as_ref();
-        let forecast = forecast(&model, memory, today, then);
+        let forecast = forecast(memory, today, then);
         let foundation_risk = unsure_under(view, &states, &item);
         let confusable = view
             .and_then(|v| v.confusable.get(&item))
             .cloned()
             .unwrap_or_default();
         let mut due = match (last_pass, memory) {
-            #[cfg(test)]
-            (Some(day), _) if fixed_gaps() => day + Duration::days(gap(k)),
-            (Some(_), Some(memory)) => {
-                memory.day + Duration::days(model.days_until(memory, retention))
-            }
+            (Some(_), Some(memory)) => memory.day + Duration::days(memory.days_until(retention)),
             (Some(day), None) => day + Duration::days(1),
             (None, _) => anchor.unwrap_or(today) + Duration::days(1),
         }
@@ -969,11 +894,7 @@ pub(crate) fn compute_in(
                     && !aside
                     && shown_gap.is_none()
                     && state.rights as usize >= A_REPEAT,
-                broke: notes.get(&(item.clone(), last_at)).cloned().or_else(|| {
-                    let missed = view?.missed_before.get(&item)?;
-                    let asked = clipped(&missed.question)?;
-                    (missed.at_ms == last_at).then(|| format!("it was asked “{asked}”"))
-                }),
+                broke: notes.get(&(item.clone(), last_at)).cloned(),
                 form_of: view.and_then(|view| untried::idea_of(view, &item)),
                 sure_wrong,
                 unaided_right,
@@ -991,9 +912,6 @@ pub(crate) fn compute_in(
                 foundation_risk,
                 gap: shown_gap.map(|(_, day)| day),
                 confusable,
-                answered_here: view
-                    .and_then(|view| view.missed_before.get(&item))
-                    .is_none_or(|missed| missed.at_ms != last_at),
                 missed_days: misses
                     .get(&item)
                     .into_iter()
@@ -1022,7 +940,6 @@ pub(crate) fn compute_in(
             .map(|(item, _)| item.clone()),
     );
     let mut schedule = Schedule {
-        personal: model.personal(),
         today,
         test_day: test,
         items,
@@ -1118,7 +1035,7 @@ impl Schedule {
         for topic in homes(&|plan| done(plan) && !whole(plan)).into_keys() {
             held.entry(topic).or_insert(1);
         }
-        let opened: BTreeSet<String> = homes(&|plan| plan.answered_here).into_keys().collect();
+        let opened: BTreeSet<String> = homes(&|_| true).into_keys().collect();
         let has_untried_form = |idea: &str| {
             self.untried
                 .iter()
@@ -2011,8 +1928,6 @@ pub(crate) fn to_json(
         "test_day": schedule.test_day.map(|d| d.to_string()),
         "spacing": {
             "model": "FSRS-6",
-            "weights": if schedule.personal { "fitted to this record" } else { "standard" },
-            "fit": super::fit::last(conn).map(|fit| fit.to_json()),
             "retention_for_a_test": RETENTION_FOR_A_TEST,
             "retention_with_no_test": RETENTION_WITH_NO_TEST,
         },

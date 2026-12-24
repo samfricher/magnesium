@@ -1,4 +1,3 @@
-mod earlier;
 mod facts;
 mod find;
 mod headings;
@@ -20,7 +19,6 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::workspace::{Workspace, reject_symlink_components, source_index_path};
-pub(crate) use earlier::{MissedBefore, Placing};
 pub(crate) use facts::Slot;
 use facts::{Counts, Evidence, Map, days_left, planned, reach_of};
 pub(crate) use request::CourseMapRequest;
@@ -132,7 +130,7 @@ fn write_pages(
         let Some(target) = map.target(slug) else {
             continue;
         };
-        let evidence = &evidence_for(workspace, store, map, Some(slug));
+        let evidence = &record_evidence(workspace, map, Some(slug));
         for (name, text) in [
             ("map.md", render::map_page(map, evidence, target, today())),
             ("plan.md", render::plan_page(map, evidence, target, today())),
@@ -264,29 +262,6 @@ fn record_evidence(workspace: &Workspace, map: &Map, target: Option<&str>) -> Ev
     evidence
 }
 
-fn evidence_for(
-    workspace: &Workspace,
-    store: &MapStore,
-    map: &Map,
-    target: Option<&str>,
-) -> Evidence {
-    let mut evidence = record_evidence(workspace, map, target);
-    evidence.earlier = earlier::Earlier::read(workspace, &store.conn);
-    evidence
-}
-
-pub(crate) fn placing(workspace: &Workspace) -> Option<Placing> {
-    let store = MapStore::open_existing(workspace).ok()??;
-    Placing::load(&store.conn).ok()
-}
-
-fn store_for_placing(workspace: &Workspace) -> Result<MapStore, String> {
-    MapStore::open_existing(workspace)?.ok_or_else(|| {
-        "no course map yet: an earlier answer is placed on one of its items, so build the map first"
-            .to_owned()
-    })
-}
-
 pub(crate) fn handle(cwd: &Path, mut request: CourseMapRequest) -> Result<Value, String> {
     let workspace = workspace_at(cwd)?;
     let noted = crate::problems::note(
@@ -367,7 +342,7 @@ fn act(workspace: &Workspace, request: CourseMapRequest) -> Result<Value, String
                 );
             }
             let written = report.targets.iter().next();
-            let evidence = evidence_for(workspace, &store, &map, written.map(|slug| &**slug));
+            let evidence = record_evidence(workspace, &map, written.map(|slug| &**slug));
             if let Some(slug) = written {
                 value["coverage"] = target_counts(&map, &evidence, slug);
                 if report.blocks.is_some() {
@@ -391,15 +366,6 @@ fn act(workspace: &Workspace, request: CourseMapRequest) -> Result<Value, String
                         value["left_out"] = left;
                     }
                 }
-                if report.blocks.is_some()
-                    && let Some(worked) = earlier::worked(&map, &evidence, slug)
-                    && worked.get("taught_first").is_some()
-                {
-                    value["worked_on_earlier"] = worked;
-                }
-            }
-            if let Some(waiting) = evidence.earlier.waiting() {
-                value["earlier_answers"] = waiting;
             }
             if !problems.is_empty() {
                 value["page_warnings"] = json!(problems);
@@ -412,14 +378,12 @@ fn act(workspace: &Workspace, request: CourseMapRequest) -> Result<Value, String
         }
         MapAction::Read => {
             let Some(store) = MapStore::open_existing(workspace)? else {
-                let mut value = json!({"map": "none", "note": "No course map yet. A planning run builds it: inventory the folder, add the files in scope, then write items, links, scope and the schedule."});
-                if let Some(fact) = earlier::before_a_map(workspace) {
-                    value["earlier_answers"] = fact;
-                }
-                return Ok(value);
+                return Ok(
+                    json!({"map": "none", "note": "No course map yet. A planning run builds it: inventory the folder, add the files in scope, then write items, links, scope and the schedule."}),
+                );
             };
             let map = Map::load(&store.conn)?;
-            let evidence = evidence_for(workspace, &store, &map, request.target.as_deref());
+            let evidence = record_evidence(workspace, &map, request.target.as_deref());
             if let Some(item) = request.item.as_deref() {
                 return item_view(&map, &evidence, item, request.target.as_deref());
             }
@@ -436,52 +400,13 @@ fn act(workspace: &Workspace, request: CourseMapRequest) -> Result<Value, String
                 return Err("no course map yet".into());
             };
             let map = Map::load(&store.conn)?;
-            let evidence = evidence_for(workspace, &store, &map, request.target.as_deref());
+            let evidence = record_evidence(workspace, &map, request.target.as_deref());
             reach(
                 &map,
                 &evidence,
                 request.target.as_deref(),
                 &request.candidates,
             )
-        }
-        MapAction::Earlier => {
-            let store = store_for_placing(workspace)?;
-            let map = Map::load(&store.conn)?;
-            let found = earlier::Earlier::read(workspace, &store.conn);
-            earlier::list(&map, &found, request.items_page)
-        }
-        MapAction::Place => {
-            let mut store = store_for_placing(workspace)?;
-            let map = Map::load(&store.conn)?;
-            let found = earlier::Earlier::read(workspace, &store.conn);
-            let tx = store.write()?;
-            let mut value = earlier::place(&tx, &map, &found, &request.placements, now_ms())?;
-            tx.commit().map_err(store::fail)?;
-            let evidence = evidence_for(workspace, &store, &map, None);
-            value["earlier_answers"] = evidence.earlier.counts();
-            let slugs = map
-                .targets
-                .iter()
-                .map(|t| t.slug.clone())
-                .collect::<Vec<_>>();
-            if evidence.earlier.waiting().is_none() {
-                let worked = slugs
-                    .iter()
-                    .filter_map(|slug| {
-                        let mut fact = earlier::worked(&map, &evidence, slug)?;
-                        fact["target"] = json!(slug);
-                        Some(fact)
-                    })
-                    .collect::<Vec<_>>();
-                if !worked.is_empty() {
-                    value["worked_on_earlier"] = json!(worked);
-                }
-            }
-            let (_, problems) = write_pages(workspace, &store, &map, &slugs);
-            if !problems.is_empty() {
-                value["page_warnings"] = json!(problems);
-            }
-            Ok(value)
         }
     }
 }
@@ -726,14 +651,6 @@ fn cuts_to_agree(map: &Map, scoped: &facts::Scoped) -> Vec<Value> {
 }
 
 fn overview(map: &Map, evidence: &Evidence) -> Value {
-    let mut value = overview_counts(map, evidence);
-    if let Some(fact) = evidence.earlier.fact() {
-        value["earlier_answers"] = fact;
-    }
-    value
-}
-
-fn overview_counts(map: &Map, evidence: &Evidence) -> Value {
     json!({
         "revision": map.revision,
         "files_on_map": map.files.len(),
@@ -915,11 +832,9 @@ fn target_view(
     full: bool,
 ) -> Result<Value, String> {
     let Some(target) = map.target(slug) else {
-        let mut value = json!({"target": slug, "map": "none", "note": format!("No target {slug} on the map yet. Write its facts and scope first.")});
-        if let Some(fact) = evidence.earlier.fact() {
-            value["earlier_answers"] = fact;
-        }
-        return Ok(value);
+        return Ok(
+            json!({"target": slug, "map": "none", "note": format!("No target {slug} on the map yet. Write its facts and scope first.")}),
+        );
     };
     let scoped = map.in_scope(slug);
     let in_scope: BTreeSet<&String> = scoped.items.iter().collect();
@@ -1197,12 +1112,6 @@ fn target_view(
             value["pace"] = json!({"minutes_per_answer": null, "note": "too few marked answers in the record to know this learner's pace yet"});
         }
     }
-    if let Some(fact) = evidence.earlier.fact() {
-        value["earlier_answers"] = fact;
-    }
-    if let Some(worked) = earlier::worked(map, evidence, slug) {
-        value["worked_on_earlier"] = worked;
-    }
     let listed = if full { usize::MAX } else { LISTED };
     value["never_asked"] = json!(
         never
@@ -1262,12 +1171,8 @@ fn target_view(
                 .map(|t| json!({"question": t.question, "source": t.source, "changed": t.changed}))
                 .collect::<Vec<_>>()
         );
-        value["not_tried"] = crate::record::not_tried(
-            workspace,
-            &view_now(workspace, map, evidence.earlier.items()),
-            slug,
-            now_ms(),
-        );
+        value["not_tried"] =
+            crate::record::not_tried(workspace, &view_now(workspace, map), slug, now_ms());
         value["sureness"] = crate::record::sureness(workspace);
         value["sure_later"] = crate::record::sure_later(&value["sureness"]);
         value["carrying"] = json!(
@@ -1286,7 +1191,6 @@ fn target_view(
                 .collect::<Vec<_>>()
         );
         value["errors"] = crate::record::errors(workspace, Some(&view_of(map)));
-        value["earlier"] = evidence.earlier.full();
         let index = source_index_path(workspace.root());
         if let Ok(files) = crate::retrieval::indexed_files(&index) {
             let on_map = map
@@ -1403,9 +1307,6 @@ fn item_view(
         .collect::<Vec<_>>();
     if !traced.is_empty() {
         value["traces"] = json!(traced);
-    }
-    if let Some(earlier) = evidence.earlier.on_item(&id) {
-        value["earlier"] = earlier;
     }
     Ok(value)
 }
@@ -1645,25 +1546,6 @@ pub(crate) fn notice_clause(workspace: &Workspace) -> Option<String> {
     ))
 }
 
-pub(crate) fn scoped_leaf_ids(root: &Path, slug: &str) -> std::collections::BTreeSet<String> {
-    let Ok(Some(workspace)) = Workspace::discover(root) else {
-        return Default::default();
-    };
-    let Ok(Some(store)) = MapStore::open_existing(&workspace) else {
-        return Default::default();
-    };
-    let Ok(map) = Map::load(&store.conn) else {
-        return Default::default();
-    };
-    let marks = crate::record::plan_evidence(&workspace).unwrap_or_default();
-    let tried = |id: &str| map.is_form(id) && !facts::tried_by(&map, &marks, id).is_empty();
-    map.in_scope(slug)
-        .items
-        .into_iter()
-        .filter(|id| map.counted(id) && !tried(id))
-        .collect()
-}
-
 fn facts_as_of(store: &MapStore, target: Option<&str>, text: &str) -> Result<Value, String> {
     let at = chrono::DateTime::parse_from_rfc3339(text)
         .map_err(|e| format!("--as-of {text}: {e}"))?
@@ -1730,7 +1612,7 @@ pub(crate) fn print_map(
             return facts_as_of(&store, target, text);
         }
         let map = Map::load(&store.conn)?;
-        let evidence = evidence_for(&workspace, &store, &map, target);
+        let evidence = record_evidence(&workspace, &map, target);
         if rewrite {
             let slugs = map
                 .targets
@@ -1821,46 +1703,7 @@ fn text_view(value: &Value) -> String {
             file["never_asked"]
         ));
     }
-    let earlier = &value["earlier"];
-    if let Some(total) = earlier["total"].as_u64() {
-        text.push_str(&format!(
-            "Earlier answers: {total} from before this record, {} placed on items ({} by a model), {} not sorted onto the map. Items worked on earlier: {}.\n",
-            earlier["placed"],
-            earlier["by_model"],
-            earlier["unsorted"].as_array().map_or(0, Vec::len),
-            value["worked_on_earlier"]["count"].as_u64().unwrap_or(0)
-        ));
-    }
     text
-}
-
-pub(crate) fn exported<T>(
-    workspace: &Workspace,
-    read: impl FnOnce(&rusqlite::Connection) -> Result<T, String>,
-) -> Result<Option<T>, String> {
-    let Some(store) = MapStore::open_existing(workspace)? else {
-        return Ok(None);
-    };
-    let snapshot = store.conn.unchecked_transaction().map_err(store::fail)?;
-    read(&snapshot).map(Some)
-}
-
-#[cfg(test)]
-pub(crate) fn name_files(
-    workspace: &Workspace,
-    files: &[(&str, Option<&str>)],
-) -> Result<(), String> {
-    let store = MapStore::open(workspace)?;
-    for (at, (path, sha)) in files.iter().enumerate() {
-        store
-            .conn
-            .execute(
-                "INSERT INTO files(code, path, content_sha256, readable, added_ms) VALUES (?1, ?2, ?3, 1, 0)",
-                rusqlite::params![format!("f{at}"), path, sha],
-            )
-            .map_err(store::fail)?;
-    }
-    Ok(())
 }
 
 pub(crate) struct RecordTarget {
@@ -1892,8 +1735,6 @@ pub(crate) struct RecordView {
     pub(crate) places: BTreeMap<String, Place>,
     pub(crate) course: BTreeMap<String, Vec<String>>,
     pub(crate) ahead: BTreeMap<String, Vec<BlockAhead>>,
-    pub(crate) tried_before: BTreeSet<String>,
-    pub(crate) missed_before: BTreeMap<String, MissedBefore>,
     pub(crate) takes: BTreeMap<String, f64>,
 }
 
@@ -1956,15 +1797,11 @@ pub(crate) fn names_items(workspace: &Workspace) -> bool {
 pub(crate) fn record_view(workspace: &Workspace) -> Option<RecordView> {
     let store = MapStore::open_existing(workspace).ok()??;
     let map = Map::load(&store.conn).ok()?;
-    let earlier = earlier::Earlier::read(workspace, &store.conn);
-    let mut view = view_now(workspace, &map, earlier.items());
-    view.missed_before = earlier.missed();
-    Some(view)
+    Some(view_now(workspace, &map))
 }
 
-fn view_now(workspace: &Workspace, map: &Map, tried_before: BTreeSet<String>) -> RecordView {
+fn view_now(workspace: &Workspace, map: &Map) -> RecordView {
     let mut view = view_of(map);
-    view.tried_before = tried_before;
     if let Some(marks) = crate::record::plan_evidence(workspace) {
         for target in &mut view.targets {
             let ahead = facts::ahead(map, &target.slug, &marks);
@@ -2277,8 +2114,6 @@ fn view_of(map: &Map) -> RecordView {
                 (slug.clone(), ahead)
             })
             .collect(),
-        tried_before: BTreeSet::new(),
-        missed_before: BTreeMap::new(),
         takes: map
             .takes
             .iter()

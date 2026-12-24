@@ -1,6 +1,7 @@
-use std::collections::{BTreeMap, BTreeSet, btree_map::Entry};
+use std::collections::{BTreeMap, BTreeSet, VecDeque, btree_map::Entry};
 
 use serde::Deserialize;
+use serde_json::Value;
 
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 
@@ -9,6 +10,7 @@ use super::turn::{
     self, AnswerKind, AnswerRecord, ErrorKind, Help, Mark, OpenTask, Posed, Posing, SourceState,
     unwire, wire,
 };
+use crate::sql::Sql;
 use crate::study_day::{Rollover, pass_wait};
 
 type Struck = BTreeSet<i64>;
@@ -282,7 +284,7 @@ impl Log {
                 }
             }
         }
-        let called = super::metrics::called_slips(conn);
+        let called = called_slips(conn)?;
         let mut answers: BTreeMap<i64, Given> = BTreeMap::new();
         for (given, kind, posed, help, source) in rows(
             conn,
@@ -796,7 +798,7 @@ struct Shadow {
     by_answer: bool,
 }
 
-const SHADOWS: [Shadow; 9] = [
+const SHADOWS: [Shadow; 8] = [
     Shadow {
         table: "answers",
         settled: Some((
@@ -850,11 +852,6 @@ const SHADOWS: [Shadow; 9] = [
     },
     Shadow {
         table: "answer_checks",
-        settled: None,
-        by_answer: true,
-    },
-    Shadow {
-        table: "second_opinions",
         settled: None,
         by_answer: true,
     },
@@ -1189,6 +1186,50 @@ pub(super) fn news(conn: &Connection, thread: &str) -> Option<String> {
         said.push_str(&format!(" The learner put these marks back: {back}."));
     }
     (!said.is_empty()).then_some(said)
+}
+
+fn called_slips(conn: &Connection) -> Result<BTreeSet<Marked>, String> {
+    let mut answers: BTreeMap<i64, VecDeque<i64>> = BTreeMap::new();
+    for (turn, answer) in conn
+        .rows::<(i64, i64)>(
+            "SELECT turn_no, answer_no FROM main.answers ORDER BY answer_no",
+            [],
+        )
+        .map_err(fail)?
+    {
+        answers.entry(turn).or_default().push_back(answer);
+    }
+    let said = conn
+        .rows::<(i64, String)>(
+            "SELECT turn_no, record_json FROM (
+               SELECT turn_no, 0 AS nth, record_json FROM turns
+               UNION ALL SELECT turn_no, amendment_no, record_json FROM amendments)
+              WHERE turn_no IN (SELECT turn_no FROM main.answers)
+              ORDER BY turn_no, nth",
+            [],
+        )
+        .map_err(fail)?;
+    let mut called = BTreeSet::new();
+    for (turn, text) in said {
+        let record: Value = serde_json::from_str(&text).unwrap_or_default();
+        for answer in record["answers"].as_array().into_iter().flatten() {
+            let Some(answer_no) = answers.get_mut(&turn).and_then(VecDeque::pop_front) else {
+                break;
+            };
+            if answer["help"].as_str().is_some_and(|help| help != "none") {
+                continue;
+            }
+            for part in answer["items"].as_array().into_iter().flatten() {
+                if part["error"] == "slip"
+                    && part["mark"] != "right"
+                    && let Some(item) = part["item"].as_str()
+                {
+                    called.insert((answer_no, item.trim().to_owned()));
+                }
+            }
+        }
+    }
+    Ok(called)
 }
 
 #[cfg(test)]

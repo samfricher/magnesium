@@ -1,4 +1,4 @@
-use crate::support::{TestEnvironment, old_store, v2};
+use crate::support::{TestEnvironment, v2};
 use serde_json::{Value, json};
 use std::fs;
 use std::path::Path;
@@ -7,11 +7,6 @@ fn digest(e: &TestEnvironment) -> Value {
     let output = e.command().arg("digest").output().unwrap();
     assert!(output.status.success(), "{output:?}");
     serde_json::from_slice(&output.stdout).unwrap()
-}
-
-fn seed_lesson(e: &TestEnvironment) {
-    old_store::message(e, "o1", "learner", "what is b?");
-    old_store::answer(e, "o2", "sign of b", "What is b?", "wrong", false);
 }
 
 fn write_plan(root: &Path) {
@@ -53,10 +48,9 @@ fn tree(root: &Path) -> Vec<(String, Vec<u8>)> {
 }
 
 #[test]
-fn digest_reports_files_and_plans_and_nothing_an_earlier_version_kept_without_writing() {
+fn digest_reports_files_and_plans_without_writing() {
     let e = TestEnvironment::from_fixture("basic").unwrap();
     v2::init(&e);
-    seed_lesson(&e);
     write_plan(&e.workspace);
     fs::write(e.workspace.join("AGENTS.md"), "setup text").unwrap();
     digest(&e);
@@ -228,31 +222,6 @@ fn digest_of_a_new_study_folder_is_empty_and_outside_one_is_inactive() {
     assert_eq!(value["record"]["sessions"], json!([]));
     assert_eq!(value["record"]["checks"], json!({"due": 0, "first": null}));
     assert_eq!(value["files"]["listed"], json!(["lesson.md"]));
-}
-
-#[test]
-fn digest_of_a_folder_an_earlier_version_set_up_asks_for_an_upgrade_and_changes_nothing() {
-    let e = TestEnvironment::from_fixture("basic").unwrap();
-    v2::init(&e);
-    let control = e.workspace.join(crate::support::CONTROL_DIR);
-    let pointer = control.join("instructions/active.json");
-    let current = fs::read(&pointer).unwrap();
-    fs::write(
-        &pointer,
-        format!(
-            "{{\"bundle_version\":2,\"bundle_hash\":\"{}\"}}",
-            "a".repeat(64)
-        ),
-    )
-    .unwrap();
-    let before = tree(&e.workspace);
-    let value = digest(&e);
-    assert_eq!(value["active"], true, "{value}");
-    assert_eq!(value["upgrade_needed"], true, "{value}");
-    assert!(value.get("plans").is_none(), "{value}");
-    assert_eq!(tree(&e.workspace), before);
-    fs::write(&pointer, current).unwrap();
-    assert!(digest(&e).get("upgrade_needed").is_none());
 }
 
 #[test]

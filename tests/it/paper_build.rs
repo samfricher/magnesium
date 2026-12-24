@@ -2,9 +2,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-use serde_json::json;
-
-use crate::support::{TestEnvironment, repo_root, v2};
+use crate::support::{TestEnvironment, repo_root};
 
 const TEMPLATES: &str = "claude-plugin/skills/papers/templates";
 
@@ -187,31 +185,4 @@ fn the_paper_build_withholds_a_paper_with_a_line_off_the_page_and_says_where_eac
         );
     }
     assert_eq!(stdout.matches("wide line in").count(), 6, "{report}");
-}
-
-#[test]
-fn the_papers_stage_and_skill_send_the_tutor_back_to_a_cut_line() {
-    let environment = TestEnvironment::from_fixture("basic").unwrap();
-    v2::init(&environment);
-    let served = v2::tool(
-        &environment,
-        "claude",
-        "cut-lines",
-        "context",
-        json!({"action":"instructions","host":"claude","stage":"papers"}),
-    );
-    let text = served["text"].as_str().unwrap();
-    assert!(
-        text.contains("inspect rendered pages and figures for clipping"),
-        "the lesson guidance lacks clipping inspection: {text}"
-    );
-    let skill = include_str!("../../claude-plugin/skills/papers/SKILL.md");
-    let script = include_str!("../../claude-plugin/skills/papers/templates/build.sh");
-    assert!(
-        skill.contains("CUT LINE")
-            && skill.contains("rebuild until clean")
-            && skill.contains("Refresh old `build.sh` copies"),
-        "{skill}"
-    );
-    assert!(script.contains("\"CUT LINE in %s: "), "{script}");
 }

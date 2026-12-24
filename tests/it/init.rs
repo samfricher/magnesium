@@ -28,16 +28,12 @@ fn fresh_init_is_private_empty_non_destructive_and_idempotent() {
     }
     for file in [
         "config.toml",
-        "INSTRUCTIONS.md",
         "record.sqlite",
         "magnesiumignore",
         "index/source-search.sqlite",
     ] {
         assert!(control.join(file).is_file(), "missing {file}");
     }
-    let instructions = fs::read_to_string(control.join("INSTRUCTIONS.md")).unwrap();
-    assert!(instructions.contains("Magnesium Workspace Instructions"));
-    assert!(instructions.len() < 16 * 1024);
     assert_empty_learner_state(&control.join("record.sqlite"));
     assert_info_matches_state(&environment, &control.join("record.sqlite"));
     assert_valid_empty_source_cache(&control.join("index/source-search.sqlite"));
@@ -62,7 +58,6 @@ fn fresh_init_is_private_empty_non_destructive_and_idempotent() {
     let reported_paths = [
         control.clone(),
         control.join("config.toml"),
-        control.join("INSTRUCTIONS.md"),
         control.join("record.sqlite"),
         control.join("magnesiumignore"),
         control.join("index/source-search.sqlite"),
@@ -428,7 +423,6 @@ fn assert_private_permissions(control: &Path) {
     }
     for file in [
         "config.toml",
-        "INSTRUCTIONS.md",
         "record.sqlite",
         "magnesiumignore",
         "index/source-search.sqlite",
@@ -442,34 +436,6 @@ fn assert_private_permissions(control: &Path) {
             0o600
         );
     }
-}
-
-#[test]
-fn init_rewrites_tampered_instructions() {
-    let environment = TestEnvironment::from_fixture("basic").expect("create test environment");
-    let init1 = environment
-        .command()
-        .arg("init")
-        .output()
-        .expect("run init");
-    assert_success(&init1);
-    let instructions_path = environment
-        .workspace
-        .join(crate::support::CONTROL_DIR)
-        .join("INSTRUCTIONS.md");
-    assert!(instructions_path.is_file());
-
-    fs::write(&instructions_path, b"outdated instructions\n").unwrap();
-
-    let init2 = environment
-        .command()
-        .arg("init")
-        .output()
-        .expect("rerun init");
-    assert_success(&init2);
-    let refreshed = fs::read_to_string(&instructions_path).unwrap();
-    assert!(refreshed.contains("Magnesium Workspace Instructions"));
-    assert!(refreshed.len() < 16 * 1024);
 }
 
 #[test]

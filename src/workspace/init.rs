@@ -17,8 +17,8 @@ use super::{
 
 const CONTROL_DIRS: &[&str] = &["index", "cache", "scratch", "backups"];
 
-pub(crate) fn run_init(requested_path: Option<&Path>, upgrade_instructions: bool) -> ExitCode {
-    match initialize(requested_path, upgrade_instructions) {
+pub(crate) fn run_init(requested_path: Option<&Path>) -> ExitCode {
+    match initialize(requested_path) {
         Ok(report) => {
             let root = report.root.clone();
             report.print();
@@ -35,8 +35,8 @@ pub(crate) fn run_init(requested_path: Option<&Path>, upgrade_instructions: bool
     }
 }
 
-pub(crate) fn run_init_json(requested_path: Option<&Path>, upgrade_instructions: bool) -> ExitCode {
-    match init_report_json(requested_path, upgrade_instructions) {
+pub(crate) fn run_init_json(requested_path: Option<&Path>) -> ExitCode {
+    match init_report_json(requested_path) {
         Ok(mut value) => {
             value["ok"] = json!(true);
             if let Some(root) = value["root"].as_str().map(PathBuf::from) {
@@ -57,19 +57,13 @@ pub(crate) fn run_init_json(requested_path: Option<&Path>, upgrade_instructions:
     }
 }
 
-pub(crate) fn init_report_json(
-    requested_path: Option<&Path>,
-    upgrade_instructions: bool,
-) -> Result<Value, String> {
-    initialize(requested_path, upgrade_instructions)
+pub(crate) fn init_report_json(requested_path: Option<&Path>) -> Result<Value, String> {
+    initialize(requested_path)
         .map(|report| report.to_json())
         .map_err(|error| error.to_string())
 }
 
-fn initialize(
-    requested_path: Option<&Path>,
-    upgrade_instructions: bool,
-) -> Result<InitReport, InitError> {
+fn initialize(requested_path: Option<&Path>) -> Result<InitReport, InitError> {
     let supplied = requested_path.unwrap_or_else(|| Path::new("."));
     let root = fs::canonicalize(supplied).map_err(|source| InitError::Io {
         action: "resolve workspace path",
@@ -119,23 +113,18 @@ fn initialize(
         path: record_path.clone(),
         source,
     })?;
-    let begun = crate::record::set_up(&folder).map_err(InitError::Invalid)?;
+    let any_lesson = crate::record::any_lesson(&folder).map_err(InitError::Invalid)?;
     if record_existed {
         report.verified(&record_path);
     } else {
         report.created(&record_path);
         report_sqlite_sidecars(&record_path, &mut report)?;
     }
-    report.learner_state = if record_existed || begun.any_lesson {
+    report.learner_state = if record_existed || any_lesson {
         LearnerState::Preserved
     } else {
         LearnerState::Empty
     };
-    if let Some(why) = begun.earlier_waits {
-        report.warnings.push(format!(
-            "warning: the history an earlier version of Magnesium kept here is not in the record yet: {why}. Nothing is lost, and Magnesium tries again each time it opens this folder."
-        ));
-    }
 
     crate::adapter::native_capture::initialize(&folder).map_err(|message| {
         InitError::Invalid(format!("native capture initialization: {message}"))
@@ -161,71 +150,6 @@ fn initialize(
             source,
         })?;
         report.created(&magnesiumignore_path);
-    }
-
-    let instruction_bundle_dir = control.join("instructions/v2");
-    let bundle_existed = instruction_bundle_dir
-        .try_exists()
-        .map_err(|source| InitError::Io {
-            action: "inspect stage-specific instruction bundle",
-            path: instruction_bundle_dir.clone(),
-            source,
-        })?;
-    let installed = if upgrade_instructions {
-        crate::workspace::instruction_bundle::upgrade(&control)
-    } else {
-        crate::workspace::instruction_bundle::install(&control)
-    }
-    .map_err(|message| {
-        InitError::Invalid(format!("stage-specific instruction bundle: {message}"))
-    })?;
-    if let crate::workspace::instruction_bundle::InstallDisposition::Upgraded { previous } =
-        installed
-    {
-        report.instructions_upgraded_from = Some(previous);
-    }
-    if bundle_existed {
-        report.verified(&instruction_bundle_dir);
-    } else {
-        report.created(&instruction_bundle_dir);
-    }
-
-    let instructions_path = control.join(crate::adapter::INSTRUCTIONS_FILENAME);
-    let instructions_bytes = crate::adapter::HARNESS_INSTRUCTIONS.as_bytes();
-    if instructions_path
-        .try_exists()
-        .map_err(|source| InitError::Io {
-            action: "inspect instructions",
-            path: instructions_path.clone(),
-            source,
-        })?
-    {
-        let existing = fs::read(&instructions_path).map_err(|source| InitError::Io {
-            action: "read instructions",
-            path: instructions_path.clone(),
-            source,
-        })?;
-        if existing == instructions_bytes {
-            report.verified(&instructions_path);
-        } else {
-            write_private_atomic(&instructions_path, instructions_bytes).map_err(|source| {
-                InitError::Io {
-                    action: "update instructions",
-                    path: instructions_path.clone(),
-                    source,
-                }
-            })?;
-            report.modified(&instructions_path);
-        }
-    } else {
-        write_private_atomic(&instructions_path, instructions_bytes).map_err(|source| {
-            InitError::Io {
-                action: "create instructions",
-                path: instructions_path.clone(),
-                source,
-            }
-        })?;
-        report.created(&instructions_path);
     }
 
     if let Some(exclude_path) = add_git_exclusion(&root)? {
@@ -294,13 +218,9 @@ fn ensure_private_dir(path: &Path, report: &mut InitReport) -> Result<(), InitEr
 fn reject_managed_file_symlinks(control: &Path) -> Result<(), InitError> {
     for relative in [
         "config.toml",
-        "INSTRUCTIONS.md",
         "record.sqlite",
         "record.sqlite-wal",
         "record.sqlite-shm",
-        "state.sqlite",
-        "state.sqlite-wal",
-        "state.sqlite-shm",
         "index/source-search.sqlite",
         "magnesiumignore",
     ] {
@@ -1014,13 +934,6 @@ fn write_claude_plugin_files(plugin_dir: &Path) -> Result<(), String> {
     Ok(())
 }
 
-pub(crate) fn refresh_claude_plugin(plugin_dir: &Path) -> Result<bool, String> {
-    if !plugin_dir.exists() {
-        return Ok(false);
-    }
-    write_claude_plugin_files(plugin_dir).map(|()| true)
-}
-
 fn validate_claude_plugin_paths(plugin_dir: &Path) -> Result<(), String> {
     let refuse = |path: &Path, problem: &str| {
         format!(
@@ -1175,7 +1088,6 @@ struct InitReport {
     modified: Vec<PathBuf>,
     verified: Vec<PathBuf>,
     claude: Option<ClaudePluginStatus>,
-    instructions_upgraded_from: Option<String>,
     learner_state: LearnerState,
 }
 
@@ -1188,7 +1100,6 @@ impl InitReport {
             modified: Vec::new(),
             verified: Vec::new(),
             claude: None,
-            instructions_upgraded_from: None,
             learner_state: LearnerState::Empty,
         }
     }
@@ -1220,11 +1131,6 @@ impl InitReport {
         if let Some(claude) = &self.claude {
             claude.print();
         }
-        if let Some(previous) = &self.instructions_upgraded_from {
-            println!(
-                "instructions: upgraded to this version's teaching instructions (earlier bundle {previous} kept unchanged)"
-            );
-        }
         println!(
             "sessions: off until you type /magnesium:learn, /magnesium:papers or /magnesium:checks"
         );
@@ -1255,9 +1161,6 @@ impl InitReport {
         });
         if let Some(claude) = &self.claude {
             value["claude"] = claude.to_json();
-        }
-        if let Some(previous) = &self.instructions_upgraded_from {
-            value["instructions"] = json!({"status": "upgraded", "previous_bundle_hash": previous});
         }
         value
     }

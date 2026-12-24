@@ -23,7 +23,7 @@ clap = { version = "=4.6.6", default-features = false, features = ["help", "std"
 directories = "=6.0.0"
 pdf-extract = "=0.12.0"
 rmcp = { version = "=3.1.4", default-features = false, features = ["server"] }
-rusqlite = { version = "=0.40.2", default-features = false, features = ["backup", "bundled", "hooks"] }
+rusqlite = { version = "=0.40.2", default-features = false, features = ["backup", "bundled", "cache", "hooks"] }
 same-file = "=1.0.6"
 schemars = { version = "=1.2.2", default-features = false, features = ["derive", "std"] }
 serde = { version = "=1.0.229", features = ["derive"] }
@@ -36,7 +36,6 @@ toml_edit = "=0.25.13"
 unicode-normalization = "=0.1.25"
 unicode-segmentation = "=1.13.3"
 getrandom = { version = "=0.2.17", default-features = false }
-fsrs = { version = "=7.0.0", default-features = false }
 pulldown-cmark = { version = "=0.13.6", default-features = false }
 notify = { version = "=9.0.0", default-features = false, features = ["macos_fsevent"] }
 
@@ -56,10 +55,6 @@ windows-permissions = "=0.2.4"
 proptest = { version = "=1.12.0", default-features = false, features = ["std"] }
 proptest-state-machine = "=0.9.0"
 rusqlite = { version = "=0.40.2", default-features = false, features = ["trace"] }
-
-[build-dependencies]
-serde_json = "=1.0.151"
-sha2 = "=0.11.0"
 
 [profile.dev]
 debug = "line-tables-only"

@@ -58,14 +58,6 @@ fn digest(workspace: &Workspace, now_ms: i64) -> Result<Value, String> {
 
 fn read_digest(workspace: &Workspace, now_ms: i64) -> Result<Value, String> {
     let today = local_date(now_ms).ok_or("the clock is out of range")?;
-    if workspace.upgrade_needed() {
-        return Ok(json!({
-            "active": true,
-            "upgrade_needed": true,
-            "today": today.to_string(),
-            "study_folder": workspace.root().to_string_lossy(),
-        }));
-    }
     let view = crate::course_map::record_view(workspace);
     let sessions = sessions(workspace, view.as_ref(), today)?;
     let mut plans = plans(workspace.root(), today, &sessions);

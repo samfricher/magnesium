@@ -1,4 +1,4 @@
-use crate::support::{TestEnvironment, lessons, run_hook_with_host_flag, v2};
+use crate::support::{TestEnvironment, run_hook_with_host_flag, v2};
 use rusqlite::Connection;
 use serde_json::json;
 
@@ -59,23 +59,4 @@ fn served_instructions_open_each_sitting_with_what_is_due_and_let_the_learner_st
         assert!(lesson.contains(text), "{text}");
     }
     assert!(!lesson.contains("An overdue item is a suggestion, not an obligation."));
-}
-
-#[test]
-fn what_an_earlier_version_had_due_is_posed_by_nothing_now() {
-    let e = TestEnvironment::from_fixture("basic").unwrap();
-    v2::init(&e);
-    crate::support::old_store::answer(
-        &e,
-        "o1",
-        "sign of b",
-        "Solve x² − 7x + 10 = 0",
-        "wrong",
-        false,
-    );
-    let notice = lessons::prompt(&e, "p-1", "/magnesium:learn carry on");
-    assert!(notice.contains("call turn"), "{notice}");
-    let turned = lessons::turn(&e, json!({"message": "talk"}));
-    assert!(!turned.to_string().contains("sign of b"), "{turned}");
-    assert_eq!(v2::count(&e, "earlier_answers"), 1);
 }

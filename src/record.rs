@@ -1,14 +1,11 @@
 mod adapt;
 mod carried;
 mod check;
-mod earlier;
 mod evidence;
 mod facts;
-mod fit;
 pub(crate) mod log;
-mod metrics;
+mod memory;
 mod noticed;
-mod old_store;
 mod queue;
 mod schedule;
 mod search;
@@ -26,13 +23,9 @@ mod log_tests;
 #[cfg(test)]
 mod machine_tests;
 #[cfg(test)]
-mod metrics_tests;
-#[cfg(test)]
 mod noticed_tests;
 #[cfg(test)]
 mod queue_tests;
-#[cfg(test)]
-mod replay_tests;
 #[cfg(test)]
 mod rules_tests;
 #[cfg(test)]
@@ -50,6 +43,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Value, json};
 
 use crate::message::HostContext;
+use crate::sql::Sql;
 use crate::workspace::Workspace;
 
 pub(crate) use adapt::PlanEvidence;
@@ -388,18 +382,13 @@ pub(crate) fn lesson_value(
     let found: Option<String> = match thread {
         Some(thread) => conn.query_row(
             "SELECT thread FROM threads WHERE thread = ?1
-             UNION SELECT thread FROM turns WHERE thread = ?1
-             UNION SELECT thread FROM earlier_lessons WHERE thread = ?1 LIMIT 1",
+             UNION SELECT thread FROM turns WHERE thread = ?1 LIMIT 1",
             [thread],
             |r| r.get(0),
         ),
         None => conn.query_row(
-            &format!(
-                "SELECT coalesce((SELECT thread FROM turns ORDER BY turn_no DESC LIMIT 1),
-                                 (SELECT thread FROM {} ORDER BY {} LIMIT 1))",
-                log::IN_PLACE,
-                log::NEWEST_FIRST
-            ),
+            "SELECT coalesce((SELECT thread FROM turns ORDER BY turn_no DESC LIMIT 1),
+                             (SELECT thread FROM messages ORDER BY message_no DESC LIMIT 1))",
             [],
             |r| r.get(0),
         ),
@@ -413,15 +402,6 @@ pub(crate) fn lesson_value(
     let target: Option<String> = conn
         .query_row(
             "SELECT target FROM turns WHERE thread = ?1 AND target IS NOT NULL ORDER BY turn_no DESC LIMIT 1",
-            [&thread],
-            |r| r.get(0),
-        )
-        .optional()
-        .ok()
-        .flatten();
-    let earlier_goal: Option<String> = conn
-        .query_row(
-            "SELECT goal FROM earlier_lessons WHERE thread = ?1 AND trim(goal) <> ''",
             [&thread],
             |r| r.get(0),
         )
@@ -465,7 +445,7 @@ pub(crate) fn lesson_value(
         .map(|day| (crate::sittings::local_day(now_ms) - day).num_days());
     Ok(Some(json!({
         "thread": thread,
-        "goal": target.or(earlier_goal).unwrap_or_else(|| "Lesson".to_owned()),
+        "goal": target.unwrap_or_else(|| "Lesson".to_owned()),
         "last_day": last_day,
         "days_ago": days_ago,
         "status": "active",
@@ -536,7 +516,7 @@ pub(crate) use store::{OpenedOnce, path};
 pub(crate) const SCHEMA: &str = "magnesium-record/1";
 
 pub(crate) fn info(workspace: &Workspace) -> Result<Value, String> {
-    let (conn, earlier_waits) = store::open_and_say(workspace)?;
+    let conn = store::open(workspace)?;
     let count = |table: &str| -> Result<i64, String> {
         conn.query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get(0))
             .map_err(store::fail)
@@ -546,9 +526,6 @@ pub(crate) fn info(workspace: &Workspace) -> Result<Value, String> {
         "messages": count("messages")?,
         "turns": count("turns")?,
         "answers": count("answers")?,
-        "earlier_answers": count("earlier_answers")?,
-        "earlier_stores": old_store::brought_in(&conn)?,
-        "earlier_store_waits": earlier_waits,
     }))
 }
 
@@ -556,24 +533,13 @@ pub(crate) fn check_owner(workspace: &Workspace) -> Result<(), String> {
     store::open_read(workspace).map(|_| ())
 }
 
-pub(crate) struct Begun {
-    pub(crate) any_lesson: bool,
-    pub(crate) earlier_waits: Option<String>,
-}
-
-pub(crate) fn set_up(workspace: &Workspace) -> Result<Begun, String> {
-    let (conn, earlier_waits) = store::open_and_say(workspace)?;
-    Ok(Begun {
-        any_lesson: conn
-            .query_row(
-                "SELECT EXISTS(SELECT 1 FROM threads) OR EXISTS(SELECT 1 FROM messages)
-                     OR EXISTS(SELECT 1 FROM earlier_lessons)",
-                [],
-                |r| r.get(0),
-            )
-            .map_err(store::fail)?,
-        earlier_waits,
-    })
+pub(crate) fn any_lesson(workspace: &Workspace) -> Result<bool, String> {
+    store::open(workspace)?
+        .value(
+            "SELECT EXISTS(SELECT 1 FROM threads) OR EXISTS(SELECT 1 FROM messages)",
+            [],
+        )
+        .map_err(store::fail)
 }
 
 pub(crate) fn keep_prompt(
@@ -769,7 +735,6 @@ pub(crate) fn print_schedule(
     target: Option<&str>,
     as_of: Option<&str>,
     as_json: bool,
-    fit_first: bool,
 ) -> std::process::ExitCode {
     let result = (|| -> Result<Value, String> {
         let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
@@ -780,9 +745,6 @@ pub(crate) fn print_schedule(
                 .timestamp_millis(),
             None => crate::study_day::now_ms(),
         };
-        if fit_first && store::open_read(&workspace)?.is_some() {
-            fit::run(&mut *store::open(&workspace)?, now_ms)?;
-        }
         Ok(schedule_value(&workspace, target, now_ms)?
             .unwrap_or_else(|| serde_json::json!({"record": "none"})))
     })();
@@ -803,20 +765,6 @@ pub(crate) fn print_schedule(
             std::process::ExitCode::FAILURE
         }
     }
-}
-
-pub(crate) fn metrics_value(workspace: &Workspace, now_ms: i64) -> Result<Value, String> {
-    let Some(conn) = store::open_read(workspace)? else {
-        return Ok(serde_json::json!({"record": "none"}));
-    };
-    let empty: bool = conn
-        .query_row("SELECT NOT EXISTS(SELECT 1 FROM turns)", [], |r| r.get(0))
-        .map_err(store::fail)?;
-    if empty {
-        return Ok(serde_json::json!({"record": "none"}));
-    }
-    let view = crate::course_map::record_view(workspace);
-    Ok(metrics::read(&conn, view.as_ref(), now_ms))
 }
 
 pub(crate) fn by_hand(
@@ -888,30 +836,6 @@ pub(crate) fn standing_by_hand(
     tx.commit().map_err(store::fail)?;
     ending.finish(now_ms)?;
     Ok(json!({"standing": standing::to_json(Some(&conn))}))
-}
-
-pub(crate) fn print_metrics(as_json: bool) -> std::process::ExitCode {
-    let result = (|| -> Result<Value, String> {
-        let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
-        metrics_value(&workspace_at(&cwd)?, crate::study_day::now_ms())
-    })();
-    match result {
-        Ok(value) if as_json => {
-            println!(
-                "{}",
-                serde_json::to_string_pretty(&value).unwrap_or_default()
-            );
-            std::process::ExitCode::SUCCESS
-        }
-        Ok(value) => {
-            println!("{}", metrics::text(&value));
-            std::process::ExitCode::SUCCESS
-        }
-        Err(error) => {
-            eprintln!("magnesium metrics: {error}");
-            std::process::ExitCode::FAILURE
-        }
-    }
 }
 
 pub(crate) fn answer_rows(
@@ -1200,10 +1124,6 @@ pub(crate) fn print_strike(answer: &str, struck: bool) -> std::process::ExitCode
     }
 }
 
-pub(crate) fn earlier_answers(workspace: &Workspace) -> Result<Vec<Value>, String> {
-    earlier::rows(workspace)
-}
-
 pub(crate) struct Conversation {
     pub(crate) target: Option<String>,
     pub(crate) last_ms: i64,
@@ -1254,15 +1174,4 @@ pub(crate) fn schedule_value(
         target.as_deref(),
         now_ms,
     )))
-}
-
-pub(crate) fn exported<T>(
-    workspace: &Workspace,
-    read: impl FnOnce(&Connection) -> Result<T, String>,
-) -> Result<Option<T>, String> {
-    let Some(conn) = store::open_read(workspace)? else {
-        return Ok(None);
-    };
-    let snapshot = conn.unchecked_transaction().map_err(store::fail)?;
-    read(&snapshot).map(Some)
 }

@@ -1,14 +1,13 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use chrono::NaiveDate;
-use fsrs::{FSRS, FSRS6_DEFAULT_PARAMETERS, FSRSItem, MemoryState};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
+use super::memory::{Memory, Rating};
 use super::store::fail;
 
 pub(crate) const PROJECTION_VERSION: &str = "3";
-const WEIGHTS_KEY: &str = "fsrs_weights";
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Kind {
@@ -33,13 +32,6 @@ pub(crate) struct Event {
     pub(crate) slip: bool,
     pub(crate) looked: bool,
     pub(crate) step: bool,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Rating {
-    Again = 1,
-    Hard = 2,
-    Good = 3,
 }
 
 impl Event {
@@ -74,26 +66,6 @@ pub(crate) struct Last {
     pub(crate) at: i64,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-pub(crate) struct Memory {
-    pub(crate) stability: f32,
-    pub(crate) difficulty: f32,
-    pub(crate) day: NaiveDate,
-    pub(crate) at: i64,
-    pub(crate) reviews: u32,
-    pub(crate) lapses: u32,
-}
-
-impl Memory {
-    pub(crate) fn state(&self) -> MemoryState {
-        MemoryState {
-            stability: self.stability,
-            difficulty: self.difficulty,
-            stability_fast: self.stability,
-        }
-    }
-}
-
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub(crate) struct ItemState {
     pub(crate) answers: u32,
@@ -118,109 +90,6 @@ pub(crate) struct ItemState {
     pub(crate) gap_since: bool,
     #[serde(default)]
     pub(crate) missed_since: bool,
-}
-
-pub(crate) struct Model {
-    fsrs: FSRS,
-    personal: bool,
-}
-
-impl Model {
-    pub(crate) fn standard() -> Self {
-        Self {
-            fsrs: FSRS::new(&FSRS6_DEFAULT_PARAMETERS)
-                .expect("the published FSRS-6 weights are valid"),
-            personal: false,
-        }
-    }
-
-    pub(crate) fn with(weights: &[f32]) -> Option<Self> {
-        (weights.len() == FSRS6_DEFAULT_PARAMETERS.len())
-            .then(|| FSRS::new(weights).ok())
-            .flatten()
-            .map(|fsrs| Self {
-                fsrs,
-                personal: true,
-            })
-    }
-
-    pub(crate) fn load(conn: &Connection) -> Self {
-        conn.query_row(
-            "SELECT value FROM meta WHERE key = ?1",
-            [WEIGHTS_KEY],
-            |r| r.get::<_, String>(0),
-        )
-        .optional()
-        .ok()
-        .flatten()
-        .and_then(|text| serde_json::from_str::<Vec<f32>>(&text).ok())
-        .and_then(|weights| Self::with(&weights))
-        .unwrap_or_else(Self::standard)
-    }
-
-    pub(crate) const fn personal(&self) -> bool {
-        self.personal
-    }
-
-    pub(crate) fn recall(&self, memory: &Memory, on: NaiveDate) -> f64 {
-        let days = (on - memory.day).num_days().max(0) as f32;
-        f64::from(self.fsrs.current_retrievability(memory.state(), days))
-    }
-
-    pub(crate) fn recall_of(&self, stability: f32, days: i64) -> f64 {
-        f64::from(self.fsrs.current_retrievability(
-            MemoryState {
-                stability,
-                difficulty: 5.0,
-                stability_fast: stability,
-            },
-            days.max(0) as f32,
-        ))
-    }
-
-    pub(crate) fn days_until(&self, memory: &Memory, retention: f64) -> i64 {
-        let days = self
-            .fsrs
-            .interval_at_retrievability(memory.state(), retention as f32);
-        if days.is_finite() {
-            (days.floor() as i64).clamp(1, 36_500)
-        } else {
-            1
-        }
-    }
-
-    pub(crate) fn after(&self, memory: Option<&Memory>, days: i64, rating: Rating) -> Option<f32> {
-        let next = self
-            .fsrs
-            .next_states(
-                memory.map(Memory::state),
-                0.9,
-                u32::try_from(days.max(0)).unwrap_or(0),
-            )
-            .ok()?;
-        Some(match rating {
-            Rating::Again => next.again.memory.stability,
-            Rating::Hard => next.hard.memory.stability,
-            Rating::Good => next.good.memory.stability,
-        })
-    }
-}
-
-pub(crate) fn save_weights(conn: &Connection, weights: Option<&[f32]>) -> Result<(), String> {
-    match weights {
-        Some(weights) => conn
-            .execute(
-                "INSERT INTO meta(key, value) VALUES(?1, ?2)
-                 ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-                params![WEIGHTS_KEY, serde_json::to_string(weights).map_err(fail)?],
-            )
-            .map(|_| ())
-            .map_err(fail),
-        None => conn
-            .execute("DELETE FROM meta WHERE key = ?1", [WEIGHTS_KEY])
-            .map(|_| ())
-            .map_err(fail),
-    }
 }
 
 fn day_of(text: &str) -> Option<NaiveDate> {
@@ -507,29 +376,7 @@ fn events_of(conn: &Connection, moves: &Moves, item: &str) -> Result<Vec<Event>,
     Ok(arranged(list))
 }
 
-fn memory_of(list: &[Event], model: &Model) -> Option<Memory> {
-    let reviews = super::fit::reviews(list);
-    let (_, day, at) = *reviews.last()?;
-    let state = model
-        .fsrs
-        .memory_state(
-            FSRSItem {
-                reviews: reviews.iter().map(|(review, _, _)| *review).collect(),
-            },
-            None,
-        )
-        .ok()?;
-    Some(Memory {
-        stability: state.stability,
-        difficulty: state.difficulty,
-        day,
-        at,
-        reviews: u32::try_from(reviews.len()).unwrap_or(u32::MAX),
-        lapses: super::fit::lapses(&reviews),
-    })
-}
-
-pub(crate) fn fold(list: &[Event], seen: &[super::noticed::Row], model: &Model) -> ItemState {
+pub(crate) fn fold(list: &[Event], seen: &[super::noticed::Row]) -> ItemState {
     let mut state = ItemState::default();
     for event in list {
         let right = event.mark == "right";
@@ -597,7 +444,10 @@ pub(crate) fn fold(list: &[Event], seen: &[super::noticed::Row], model: &Model) 
         });
         state.earlier_at = earlier.iter().map(|event| event.at).max();
     }
-    state.memory = memory_of(list, model);
+    state.memory = Memory::after(
+        list.iter()
+            .filter_map(|event| Some((event.rating()?, event.day, event.at))),
+    );
     super::noticed::gaps(seen, list, &mut state);
     state
 }
@@ -626,8 +476,8 @@ fn calibration(list: &[Event]) -> BTreeMap<&'static str, Calibration> {
     out
 }
 
-fn worth_keeping(list: &[Event], seen: &[super::noticed::Row], model: &Model) -> Option<ItemState> {
-    let state = fold(list, seen, model);
+fn worth_keeping(list: &[Event], seen: &[super::noticed::Row]) -> Option<ItemState> {
+    let state = fold(list, seen);
     (!list.is_empty() || state != ItemState::default()).then_some(state)
 }
 
@@ -636,11 +486,10 @@ fn put(
     item: &str,
     list: &[Event],
     seen: &[super::noticed::Row],
-    model: &Model,
 ) -> Result<(), String> {
     conn.execute("DELETE FROM calibration_proj WHERE item = ?1", [item])
         .map_err(fail)?;
-    let Some(state) = worth_keeping(list, seen, model) else {
+    let Some(state) = worth_keeping(list, seen) else {
         conn.execute("DELETE FROM item_state_proj WHERE item = ?1", [item])
             .map_err(fail)?;
         return Ok(());
@@ -670,9 +519,8 @@ fn log_mark(conn: &Connection) -> Result<String, String> {
                 (SELECT coalesce(max(move_no), 0) FROM item_moves) || ':' ||
                 (SELECT coalesce(max(observation_no), 0) FROM observations) || ':' ||
                 (SELECT coalesce(max(strike_no), 0) FROM observation_strikes) || ':' ||
-                (SELECT coalesce(max(strike_no), 0) FROM answer_strikes) || ':' ||
-                coalesce((SELECT value FROM meta WHERE key = ?1), '')",
-        [WEIGHTS_KEY],
+                (SELECT coalesce(max(strike_no), 0) FROM answer_strikes)",
+        [],
         |r| r.get(0),
     )
     .map_err(fail)
@@ -704,7 +552,6 @@ pub(crate) fn refresh(
     if items.is_empty() {
         return Ok(());
     }
-    let model = Model::load(conn);
     let moves = Moves::load(conn);
     let seen = super::noticed::rows(conn, &moves, i64::MAX);
     let touched: BTreeSet<String> = items
@@ -713,7 +560,7 @@ pub(crate) fn refresh(
         .collect();
     for item in &touched {
         let rows = seen.get(item).map_or(&[][..], Vec::as_slice);
-        put(conn, item, &events_of(conn, &moves, item)?, rows, &model)?;
+        put(conn, item, &events_of(conn, &moves, item)?, rows)?;
     }
     stamp(conn)
 }
@@ -729,7 +576,6 @@ pub(crate) fn rebuild_projections(conn: &mut Connection) -> Result<(), String> {
 pub(crate) fn rebuild_in(conn: &Connection) -> Result<(), String> {
     conn.execute_batch("DELETE FROM item_state_proj; DELETE FROM calibration_proj;")
         .map_err(fail)?;
-    let model = Model::load(conn);
     let (events, seen) = evidence(conn, i64::MAX);
     for item in events.keys().chain(seen.keys()).collect::<BTreeSet<_>>() {
         put(
@@ -737,7 +583,6 @@ pub(crate) fn rebuild_in(conn: &Connection) -> Result<(), String> {
             item,
             events.get(item).map_or(&[][..], Vec::as_slice),
             seen.get(item).map_or(&[][..], Vec::as_slice),
-            &model,
         )?;
     }
     stamp(conn)
@@ -809,7 +654,6 @@ fn evidence(conn: &Connection, now_ms: i64) -> Evidence {
 }
 
 pub(crate) fn replay(conn: &Connection, now_ms: i64) -> BTreeMap<String, ItemState> {
-    let model = Model::load(conn);
     let (events, seen) = evidence(conn, now_ms);
     events
         .keys()
@@ -819,7 +663,7 @@ pub(crate) fn replay(conn: &Connection, now_ms: i64) -> BTreeMap<String, ItemSta
         .filter_map(|item| {
             let list = events.get(item).map_or(&[][..], Vec::as_slice);
             let rows = seen.get(item).map_or(&[][..], Vec::as_slice);
-            Some((item.clone(), worth_keeping(list, rows, &model)?))
+            Some((item.clone(), worth_keeping(list, rows)?))
         })
         .collect()
 }

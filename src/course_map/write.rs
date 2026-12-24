@@ -904,7 +904,7 @@ fn on_the_record(root: &Path, sql: &str, id: &str) -> Result<Option<String>, Str
     else {
         return Ok(None);
     };
-    crate::record::store::refuse_later(&conn)?;
+    crate::record::store::version(&conn)?;
     Ok(conn
         .query_row(sql, [id], |r| r.get(0))
         .optional()

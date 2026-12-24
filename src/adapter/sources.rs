@@ -905,88 +905,6 @@ fn hex_digest(digest: &[u8]) -> String {
     output
 }
 
-#[derive(Debug)]
-pub(crate) enum PdfCopyError {
-    Unavailable(&'static str),
-    Source(ManifestError),
-}
-
-pub(crate) fn read_authorized_pdf(
-    root: &Path,
-    path: &str,
-    content_sha256: &str,
-    cancellation: &OperationCancellation,
-) -> Result<Vec<u8>, PdfCopyError> {
-    if !is_lowercase_sha256(content_sha256) {
-        return Err(PdfCopyError::Unavailable("invalid_content_sha256"));
-    }
-    let relative = validated_relative_path(path)
-        .map_err(|_| PdfCopyError::Unavailable("invalid_source_path"))?;
-    cancellation.check().map_err(PdfCopyError::Source)?;
-    if crate::retrieval::source_relative_path_is_excluded(root, &relative)
-        .map_err(|error| PdfCopyError::Source(error.into()))?
-    {
-        return Err(PdfCopyError::Unavailable("source_excluded"));
-    }
-    let prepared =
-        prepare_explicit_source(root, &relative, FactsInterest::IdentityOnly, cancellation)
-            .map_err(PdfCopyError::Source)?;
-    let deferred_reason = match prepared.preparation {
-        crate::retrieval::PreparationDisposition::DeferredBudget => {
-            Some("source_preparation_deferred_budget")
-        }
-        crate::retrieval::PreparationDisposition::DeferredConcurrentUpdate => {
-            Some("source_preparation_deferred_concurrent_update")
-        }
-        crate::retrieval::PreparationDisposition::Complete
-        | crate::retrieval::PreparationDisposition::PdfContentFailure => None,
-    };
-    let row = prepared.row.ok_or(PdfCopyError::Unavailable(
-        deferred_reason.unwrap_or("source_not_indexed"),
-    ))?;
-    if !row_present(&row) || row_excluded(&row) {
-        return Err(PdfCopyError::Unavailable("pdf_source_not_authorized"));
-    }
-    if row.source_kind != "pdf" {
-        return Err(PdfCopyError::Unavailable("source_not_pdf"));
-    }
-    if row.content_sha256.as_deref() != Some(content_sha256) {
-        return Err(PdfCopyError::Unavailable("source_changed"));
-    }
-    if row.index_status == "pending"
-        && let Some(reason) = deferred_reason
-    {
-        return Err(PdfCopyError::Unavailable(reason));
-    }
-    if row.index_status != "indexed" {
-        return Err(PdfCopyError::Unavailable("pdf_source_not_authorized"));
-    }
-    let bytes = verified_current_bytes(
-        root,
-        &relative,
-        content_sha256,
-        MAX_PDF_SOURCE_BYTES,
-        cancellation,
-    )
-    .map_err(|error| match error {
-        CurrentBytesError::Changed => PdfCopyError::Unavailable("source_changed"),
-        CurrentBytesError::Source(error) => PdfCopyError::Source(error),
-    })?;
-    if crate::retrieval::source_relative_path_is_excluded(root, &relative)
-        .map_err(|error| PdfCopyError::Source(error.into()))?
-    {
-        return Err(PdfCopyError::Unavailable("source_excluded"));
-    }
-    cancellation.check().map_err(PdfCopyError::Source)?;
-    Ok(bytes)
-}
-
-#[derive(Debug)]
-enum CurrentBytesError {
-    Changed,
-    Source(ManifestError),
-}
-
 fn open_current_file(
     root: &Path,
     relative: &Path,
@@ -998,23 +916,6 @@ fn open_current_file(
     cancellation.check()?;
     let mut after_open = |_: &Path| cancellation.check();
     open_workspace_source(root, relative, &mut after_open)
-}
-
-fn verified_current_bytes(
-    root: &Path,
-    relative: &Path,
-    expected_hash: &str,
-    limit: usize,
-    cancellation: &OperationCancellation,
-) -> Result<Vec<u8>, CurrentBytesError> {
-    let opened =
-        open_current_file(root, relative, cancellation).map_err(CurrentBytesError::Source)?;
-    let bytes = read_bounded_bytes(opened.file, &opened.path, limit, cancellation)
-        .map_err(CurrentBytesError::Source)?;
-    if sha256_hex(&bytes) != expected_hash {
-        return Err(CurrentBytesError::Changed);
-    }
-    Ok(bytes)
 }
 
 fn truncate_bytes(value: &str, max_bytes: usize) -> &str {

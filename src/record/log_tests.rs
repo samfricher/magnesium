@@ -234,51 +234,6 @@ fn the_same_message_from_many_connections_at_once_is_one_row() {
     std::fs::remove_dir_all(root).unwrap();
 }
 
-#[test]
-fn a_record_from_before_the_log_gains_it_and_keeps_every_row() {
-    let conn = store::in_memory_as_made_before_the_log().unwrap();
-    conn.execute_batch(
-        "INSERT INTO turns(turn_id, thread, at_ms, day, message, learner_event, record_json)
-         VALUES('t1', 'claude:lesson', 5, '2026-11-02', 'talk', 'e1', '{}');
-         INSERT INTO standing(standing_no, turn_no, at_ms, text) VALUES(1, 1, 5, 'no hints');",
-    )
-    .unwrap();
-    let conn = store::brought_up_to_date(conn).unwrap();
-    let version: String = conn
-        .query_row("SELECT value FROM meta WHERE key = 'version'", [], |r| {
-            r.get(0)
-        })
-        .unwrap();
-    assert_eq!(version, store::VERSION.to_string());
-    let (event, words): (String, String) = conn
-        .query_row(
-            "SELECT t.learner_event, s.text FROM turns t JOIN standing s ON s.turn_no = t.turn_no",
-            [],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )
-        .unwrap();
-    assert_eq!((event.as_str(), words.as_str()), ("e1", "no hints"));
-    assert_eq!(count(&conn), 0);
-    let fresh = store::in_memory().unwrap();
-    let shape = |conn: &Connection| -> Vec<(String, String)> {
-        conn.prepare("SELECT name, sql FROM sqlite_master WHERE sql IS NOT NULL ORDER BY name")
-            .unwrap()
-            .query_map([], |r| {
-                Ok((
-                    r.get(0)?,
-                    r.get::<_, String>(1)?
-                        .replace("IF NOT EXISTS ", "")
-                        .split_whitespace()
-                        .collect(),
-                ))
-            })
-            .unwrap()
-            .collect::<Result<_, _>>()
-            .unwrap()
-    };
-    assert_eq!(shape(&conn), shape(&fresh));
-}
-
 fn recorded(workspace: &Workspace, request: serde_json::Value) -> serde_json::Value {
     super::search::handle(workspace, &serde_json::from_value(request).unwrap()).unwrap()
 }
@@ -373,99 +328,11 @@ fn marked(conn: &Connection, thread: &str, event: &str) {
     .unwrap();
 }
 
-fn with_messages_that_arrived_late(conn: &Connection) {
-    for (number, sent_ms) in [(1, 10), (2, 20), (3, 30), (4, 40)] {
-        at(conn, "lesson", number, sent_ms);
-    }
-    for (number, sent_ms) in [(-3, 5), (-2, 25), (-1, 26), (0, 45)] {
-        at(conn, "lesson", number, sent_ms);
-    }
-    at(conn, "lesson", -4, 27);
-}
-
-const AS_SENT: [i64; 9] = [5, 10, 20, 25, 26, 27, 30, 40, 45];
-
 fn sent(events: impl IntoIterator<Item = String>) -> Vec<i64> {
     events
         .into_iter()
         .map(|event| event.rsplit('-').next().unwrap().parse().unwrap())
         .collect()
-}
-
-#[test]
-fn messages_that_arrived_late_are_read_in_the_place_they_were_sent() {
-    let (root, workspace) = folder("log-late");
-    let conn = store::open(&workspace).unwrap();
-    with_messages_that_arrived_late(&conn);
-    let spoken = |after: Option<&str>| {
-        sent(
-            log::spoken(&conn, &["claude:lesson"], after)
-                .into_iter()
-                .map(|spoken| spoken.event),
-        )
-    };
-    assert_eq!(spoken(None), AS_SENT);
-    for (at, sent_ms) in AS_SENT.iter().enumerate() {
-        assert_eq!(
-            spoken(Some(&format!("lesson-{sent_ms}"))),
-            AS_SENT[at + 1..],
-            "after {sent_ms}"
-        );
-    }
-    let listed = |list: &str, request: serde_json::Value| {
-        sent(
-            recorded(&workspace, request)[list]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|message| message["event"].as_str().unwrap().to_owned()),
-        )
-    };
-    assert_eq!(listed("messages", json!({"action": "read"})), AS_SENT[1..]);
-    assert_eq!(
-        listed(
-            "messages",
-            json!({"action": "read", "from": "lesson-20", "count": 5})
-        ),
-        AS_SENT[2..7]
-    );
-    assert_eq!(
-        listed("messages", json!({"action": "read", "from": "lesson-27"})),
-        AS_SENT[5..]
-    );
-    let found = listed(
-        "hits",
-        json!({"action": "search", "words": "sent at", "count": 3}),
-    );
-    assert_eq!(found, [45, 40, 30]);
-    at(&conn, "another", 5, 50);
-    assert_eq!(*spoken(None).last().unwrap(), 45);
-    at(&conn, "lesson", 6, 60);
-    assert_eq!(spoken(Some("lesson-40")), [45, 60]);
-    drop(conn);
-    std::fs::remove_dir_all(root).unwrap();
-}
-
-#[test]
-fn a_message_that_arrived_late_waits_only_if_it_was_sent_after_what_was_marked() {
-    let (conn, host) = in_a_lesson();
-    with_messages_that_arrived_late(&conn);
-    let waiting = || sent(log::waiting(&conn, &host).unwrap());
-    let newest_first: Vec<i64> = AS_SENT.into_iter().rev().collect();
-    assert_eq!(waiting(), newest_first);
-    marked(&conn, "lesson", "lesson-26");
-    assert_eq!(waiting(), [45, 40, 30, 27]);
-    marked(&conn, "lesson", "lesson-10");
-    assert_eq!(waiting(), [45, 40, 30, 27]);
-    conn.execute(
-        "INSERT INTO earlier_handled(event_id, outcome) VALUES('lesson-45', 'processed')",
-        [],
-    )
-    .unwrap();
-    marked(&conn, "lesson", "lesson-30");
-    assert_eq!(waiting(), [40]);
-    marked(&conn, "lesson", "lesson-45");
-    assert!(waiting().is_empty());
 }
 
 #[test]
@@ -492,18 +359,6 @@ fn a_clock_set_back_does_not_hide_a_message_that_is_still_waiting() {
     marked(&conn, "lesson", "lesson-900");
     at(&conn, "lesson", 2, 100);
     assert_eq!(sent(log::waiting(&conn, &host).unwrap()), [100]);
-}
-
-#[test]
-fn the_lesson_last_spoken_in_is_found_when_its_messages_arrived_late() {
-    let (root, workspace) = folder("log-late-lesson");
-    let conn = store::open(&workspace).unwrap();
-    at(&conn, "first", 1, 10);
-    at(&conn, "last", 0, 20);
-    drop(conn);
-    let lesson = super::lesson_value(&workspace, None).unwrap().unwrap();
-    assert!(lesson.to_string().contains("claude:last"), "{lesson}");
-    std::fs::remove_dir_all(root).unwrap();
 }
 
 #[test]

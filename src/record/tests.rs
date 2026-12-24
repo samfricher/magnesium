@@ -61,43 +61,6 @@ fn explained_in_one_turn_and_answered_in_the_next_is_practice_not_a_pass() {
 }
 
 #[test]
-fn practice_on_the_day_an_item_was_shown_is_no_review_for_the_forecast() {
-    let mut conn = store::in_memory().unwrap();
-    say(&mut conn, 1, set("a", "d1"), noon());
-    let same_day = say(&mut conn, 2, right("a"), noon() + 5 * MINUTE);
-    assert_eq!(outcome(&same_day, "a"), "practised");
-    say(&mut conn, 3, set("a", "d2"), noon() + DAY - 2 * 60 * MINUTE);
-    let too_soon = say(&mut conn, 4, right("a"), noon() + DAY);
-    assert_eq!(outcome(&too_soon, "a"), "practised");
-    let reviews = |conn: &Connection, now: i64| {
-        let events = super::state::events(conn, now);
-        super::fit::reviews(&events["a"])
-            .iter()
-            .map(|(review, _, _)| (review.rating, review.delta_t))
-            .collect::<Vec<_>>()
-    };
-    assert_eq!(
-        reviews(&conn, noon() + DAY),
-        [],
-        "neither a same-day answer nor one under six hours after a showing is a check"
-    );
-
-    say(&mut conn, 5, set("a", "d3"), noon() + 2 * DAY);
-    let passed = say(
-        &mut conn,
-        6,
-        json!({"message": "answer", "answers": [{"items": [{"item": "a", "mark": "right"}], "help": "none", "source": "closed"}]}),
-        noon() + 3 * DAY,
-    );
-    assert_eq!(outcome(&passed, "a"), "pass");
-    assert_eq!(
-        reviews(&conn, noon() + 3 * DAY),
-        [(3, 0.0)],
-        "the first pass is the first review"
-    );
-}
-
-#[test]
 fn a_right_answer_on_a_later_day_is_a_pass_in_the_same_turn() {
     let mut conn = store::in_memory().unwrap();
     say(&mut conn, 1, set("a", "d1"), noon());
@@ -551,71 +514,6 @@ impl Drop for Folder {
 }
 
 #[test]
-fn a_record_whose_tasks_say_how_their_key_was_checked_still_opens_and_keeps_it() {
-    let root = std::env::temp_dir().join(crate::ids::new_id("keys-test").unwrap());
-    std::fs::create_dir_all(root.join(".magnesium")).unwrap();
-    let _folder = Folder(root.clone());
-    let workspace = crate::workspace::Workspace::discover(&root)
-        .unwrap()
-        .unwrap();
-    let old = r#"{"message":"talk","reply":{"explained":[],"task":{"ref":"d1","items":["a"],"posed":"as_source","key":"computed","receipt":"cmp_0000000000000001"}}}"#;
-    {
-        let conn = store::open(&workspace).unwrap();
-        conn.execute(
-            "INSERT INTO turns(turn_no, turn_id, thread, at_ms, day, message, record_json) VALUES (1, 't0', 'claude:lesson', ?1, '2026-12-01', 'talk', ?2)",
-            rusqlite::params![noon() - MINUTE, old],
-        )
-        .unwrap();
-        conn.execute_batch(
-            "INSERT INTO tasks(task_no, turn_no, thread, ref, posed, key) VALUES (1, 1, 'claude:lesson', 'd1', 'as_source', 'computed');
-             INSERT INTO task_items(task_no, item) VALUES (1, 'a');
-             INSERT INTO computes(receipt, at_ms) VALUES ('cmp_0000000000000001', 1000);",
-        )
-        .unwrap();
-    }
-    let read = store::open_read(&workspace).unwrap().unwrap();
-    assert_eq!(
-        super::facts::open_task(&read, "claude:lesson")
-            .as_deref()
-            .map(|t| t.contains("d1")),
-        Some(true)
-    );
-    drop(read);
-    let mut conn = store::open(&workspace).unwrap();
-    let answered = say(&mut conn, 2, right("a"), noon());
-    assert!(answered.warnings.is_empty(), "{:?}", answered.warnings);
-    say(&mut conn, 3, task_only("a", "d2"), noon() + MINUTE);
-    let keys: Vec<(String, Option<String>, Option<i64>)> = conn
-        .prepare("SELECT ref, key, closed_turn FROM tasks ORDER BY task_no")
-        .unwrap()
-        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
-        .unwrap()
-        .flatten()
-        .collect();
-    assert_eq!(
-        keys,
-        vec![
-            ("d1".to_owned(), Some("computed".to_owned()), Some(2)),
-            ("d2".to_owned(), None, None),
-        ]
-    );
-    let kept: String = conn
-        .query_row("SELECT record_json FROM turns WHERE turn_no = 1", [], |r| {
-            r.get(0)
-        })
-        .unwrap();
-    assert_eq!(kept, old);
-    for refused in [
-        "UPDATE tasks SET key = 'written' WHERE ref = 'd1'",
-        "UPDATE tasks SET key = 'computed' WHERE ref = 'd2'",
-        "DELETE FROM computes",
-        "UPDATE computes SET at_ms = 0",
-    ] {
-        assert!(conn.execute(refused, []).is_err(), "{refused}");
-    }
-}
-
-#[test]
 fn a_task_that_still_says_how_its_key_was_checked_is_refused_naming_the_field() {
     for field in [
         json!({"key": "computed"}),
@@ -634,70 +532,6 @@ fn a_task_that_still_says_how_its_key_was_checked_is_refused_naming_the_field() 
             "{refused}"
         );
     }
-}
-
-#[test]
-fn a_record_made_with_second_markings_is_decided_by_the_tutors_mark_and_keeps_every_row() {
-    let conn = store::in_memory_as_first_made().unwrap();
-    conn.execute_batch(
-        "INSERT INTO turns(turn_no, turn_id, thread, at_ms, day, message, record_json) VALUES
-           (1, 't1', 'claude:lesson', 1000, '2026-12-01', 'answer', '{}'),
-           (2, 't2', 'claude:lesson', 2000, '2026-12-01', 'talk', '{}');
-         INSERT INTO tasks(task_no, turn_no, thread, ref, posed) VALUES (1, 1, 'claude:lesson', 'd1', 'as_source');
-         INSERT INTO answers(answer_no, answer_id, turn_no, kind, posed, help, at_ms, day) VALUES
-           (1, 'a1', 1, 'practice', 'as_source', 'none', 1000, '2026-12-01');
-         INSERT INTO answer_items(answer_no, item, mark, outcome, why) VALUES
-           (1, 'waiting', 'right', 'awaiting_second', 'from a blank page, never shown or asked before'),
-           (1, 'argued', 'right', 'disputed', 'marked right, a second marking found partly: no pass'),
-           (1, 'agreed', 'right', 'pass', 'from a blank page; a second marking agreed'),
-           (1, 'fixed', 'right', 'pass', 'from a blank page; a second marking agreed'),
-           (1, 'lost', 'wrong', 'missed', 'wrong');
-         INSERT INTO second_marks(answer_no, item, mark, at_ms) VALUES (1, 'argued', 'partly', 1500), (1, 'agreed', 'right', 1500);
-         INSERT INTO corrections(answer_no, item, turn_no, mark, outcome, why, note, at_ms) VALUES
-           (1, 'fixed', 2, 'partly', 'missed', 'partly', 'the sum was 34', 2000),
-           (1, 'lost', 2, 'right', 'awaiting_second', 'from a blank page, never shown or asked before', NULL, 2000);",
-    )
-    .unwrap();
-    let mut conn = store::brought_up_to_date(conn).unwrap();
-    let outcome = |item: &str| marks_of(&conn, "a1", item);
-    assert_eq!(outcome("waiting"), ("right".to_owned(), "pass".to_owned()));
-    assert_eq!(outcome("argued"), ("right".to_owned(), "pass".to_owned()));
-    assert_eq!(outcome("agreed"), ("right".to_owned(), "pass".to_owned()));
-    assert_eq!(outcome("fixed"), ("partly".to_owned(), "missed".to_owned()));
-    assert_eq!(outcome("lost"), ("right".to_owned(), "pass".to_owned()));
-    let (answers, corrections, seconds): (i64, i64, i64) = conn
-        .query_row(
-            "SELECT (SELECT count(*) FROM answer_items), (SELECT count(*) FROM corrections), (SELECT count(*) FROM second_marks)",
-            [],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-        )
-        .unwrap();
-    assert_eq!((answers, corrections, seconds), (5, 2, 2));
-    let note: String = conn
-        .query_row(
-            "SELECT note FROM corrections WHERE item = 'fixed'",
-            [],
-            |r| r.get(0),
-        )
-        .unwrap();
-    assert_eq!(note, "the sum was 34");
-    for refused in [
-        "UPDATE answer_items SET outcome = 'pass' WHERE item = 'waiting'",
-        "UPDATE answer_items SET outcome = 'disputed' WHERE item = 'waiting'",
-        "UPDATE corrections SET outcome = 'pass' WHERE item = 'lost'",
-        "DELETE FROM corrections",
-        "DELETE FROM answer_items",
-        "UPDATE tasks SET key = 'computed'",
-    ] {
-        assert!(conn.execute(refused, []).is_err(), "{refused}");
-    }
-    let again = sent(&mut conn, 3, correct("a1", "argued", "partly"), 3000).unwrap();
-    assert_eq!(again.corrected[0].outcome.outcome, "missed");
-    let once_more = store::brought_up_to_date(conn).unwrap();
-    assert_eq!(
-        marks_of(&once_more, "a1", "argued"),
-        ("partly".to_owned(), "missed".to_owned())
-    );
 }
 
 pub(super) fn wrong(item: &str) -> Value {
@@ -1475,7 +1309,6 @@ fn the_forecast_orders_the_checks_and_is_said_to_nobody() {
         row["forecast"]["recall_today"].as_f64().is_some(),
         "the forecast is kept for the schedule command: {row}"
     );
-    assert_eq!(value["spacing"]["model"], "FSRS-6", "{value}");
     assert_eq!(row["pass_days"].as_array().map(Vec::len), Some(1));
     assert_eq!(row["last"]["mark"], "right", "{row}");
     assert_eq!(row["due_now"], true, "{row}");
@@ -1928,68 +1761,6 @@ fn a_correction_can_say_a_miss_was_a_slip_and_the_passes_it_cleared_stand_again(
     assert_eq!(after["settled"], true, "{after}");
 }
 
-#[test]
-fn a_record_from_before_error_kinds_is_brought_up_to_date_and_keeps_every_row() {
-    let conn = store::in_memory_as_made_before_error_kinds().unwrap();
-    conn.execute_batch(
-        "INSERT INTO turns(turn_id, thread, target, at_ms, day, message, learner_reported, record_json)
-           VALUES('t1', 'claude:lesson', NULL, 1000, '2026-12-01', 'answer', 1, '{}');
-         INSERT INTO answers(answer_id, turn_no, kind, posed, help, at_ms, day)
-           VALUES('a1', 1, 'practice', 'as_source', 'none', 1000, '2026-12-01');
-         INSERT INTO answer_items(answer_no, item, mark, outcome, why) VALUES(1, 'x', 'wrong', 'missed', 'wrong');
-         INSERT INTO corrections(answer_no, item, turn_no, mark, outcome, why, note, at_ms)
-           VALUES(1, 'x', 1, 'partly', 'missed', 'partly', NULL, 2000);",
-    )
-    .unwrap();
-    let mut conn = store::brought_up_to_date(conn).unwrap();
-    let version: String = conn
-        .query_row("SELECT value FROM meta WHERE key = 'version'", [], |r| {
-            r.get(0)
-        })
-        .unwrap();
-    assert_eq!(version, "10");
-    let (mark, error): (String, Option<String>) = conn
-        .query_row("SELECT mark, error FROM marks WHERE item = 'x'", [], |r| {
-            Ok((r.get(0)?, r.get(1)?))
-        })
-        .unwrap();
-    assert_eq!((mark.as_str(), error), ("partly", None));
-    let rows: i64 = conn
-        .query_row(
-            "SELECT (SELECT count(*) FROM answer_items) + (SELECT count(*) FROM corrections)",
-            [],
-            |r| r.get(0),
-        )
-        .unwrap();
-    assert_eq!(rows, 2);
-    say(
-        &mut conn,
-        2,
-        json!({"message": "answer", "answers": [{"items": [{"item": "x", "mark": "right"}], "help": "none", "source": "closed", "posed": "as_source"}]}),
-        noon(),
-    );
-    say(
-        &mut conn,
-        3,
-        json!({"message": "answer", "answers": [{"items": [{"item": "x", "mark": "partly", "error": "slip"}], "help": "none", "source": "closed", "posed": "as_source"}]}),
-        noon() + DAY,
-    );
-    let kept: Option<String> = conn
-        .query_row(
-            "SELECT error FROM answer_items WHERE answer_no = 3",
-            [],
-            |r| r.get(0),
-        )
-        .unwrap();
-    assert_eq!(kept.as_deref(), Some("slip"));
-    conn.execute(
-        "INSERT INTO computes(receipt, at_ms) VALUES('cmp_migrated000001', 1000)",
-        [],
-    )
-    .unwrap();
-    assert!(conn.execute("DELETE FROM computes", []).is_err());
-}
-
 fn task_only(item: &str, task: &str) -> Value {
     json!({"message": "talk", "reply": {"explained": [], "task": {"ref": task, "items": [item], "posed": "as_source"}}})
 }
@@ -2432,92 +2203,6 @@ fn an_answer_with_no_source_said_is_not_a_look_at_the_notes() {
 }
 
 #[test]
-fn a_record_one_version_back_gets_the_view_that_leaves_out_struck_answers() {
-    let conn = store::in_memory().unwrap();
-    let view = |conn: &Connection| -> String {
-        conn.query_row(
-            "SELECT sql FROM sqlite_master WHERE name = 'noticed'",
-            [],
-            |r| r.get(0),
-        )
-        .unwrap()
-    };
-    let now = view(&conn);
-    assert!(now.contains("answer_strikes"), "{now}");
-    conn.execute_batch(
-        "DROP VIEW noticed;
-         CREATE VIEW noticed AS SELECT turn_no, item, kind AS saw, text AS words, at_ms FROM observations;
-         UPDATE meta SET value = '8' WHERE key = 'version';",
-    )
-    .unwrap();
-    assert_eq!(view(&store::brought_up_to_date(conn).unwrap()), now);
-}
-
-#[test]
-fn a_record_made_before_a_source_could_be_corrected_is_brought_up_to_date_and_can_be_put_right() {
-    let old = store::in_memory_as_made_before_a_source_could_be_corrected().unwrap();
-    old.execute_batch(
-        "INSERT INTO turns(turn_no, turn_id, thread, at_ms, day, message, record_json) VALUES
-           (1, 't1', 'claude:lesson', 1000, '2026-12-01', 'answer', '{}'),
-           (2, 't2', 'claude:lesson', 2000, '2026-12-01', 'talk', '{}');
-         INSERT INTO tasks(task_no, turn_no, thread, ref, posed) VALUES (1, 1, 'claude:lesson', 'd1', 'as_source');
-         INSERT INTO answers(answer_no, answer_id, turn_no, kind, posed, help, source, at_ms, day) VALUES
-           (1, 'a1', 1, 'practice', 'as_source', 'none', 'open', 1000, '2026-12-01');
-         INSERT INTO answer_items(answer_no, item, mark, outcome, why) VALUES
-           (1, 'latched', 'right', 'practised', 'the window did not say the source was closed'),
-           (1, 'fixed', 'wrong', 'missed', 'wrong');
-         INSERT INTO corrections(answer_no, item, turn_no, mark, outcome, why, note, at_ms) VALUES
-           (1, 'fixed', 2, 'right', 'practised', 'the window did not say the source was closed', 'misread', 2000);
-         INSERT INTO second_opinions(answer_no, verdict, reason, at_ms) VALUES (1, 'wrong', 'the sign', 1500);",
-    )
-    .unwrap();
-    let mut conn = store::brought_up_to_date(old).unwrap();
-    let (version, corrections, opinion): (String, i64, String) = conn
-        .query_row(
-            "SELECT (SELECT value FROM meta WHERE key = 'version'), (SELECT count(*) FROM corrections),
-                    (SELECT reason FROM second_opinions)",
-            [],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-        )
-        .unwrap();
-    assert_eq!(
-        (version.as_str(), corrections, opinion.as_str()),
-        ("10", 1, "the sign")
-    );
-    for item in ["latched", "fixed"] {
-        assert_eq!(
-            marks_of(&conn, "a1", item),
-            ("right".to_owned(), "practised".to_owned())
-        );
-        assert_eq!(
-            stored_source(&conn, item),
-            (Some("open".to_owned()), Some("open".to_owned()))
-        );
-    }
-    let corrected = sent(&mut conn, 3, from_memory("a1", "latched", "closed"), 3000).unwrap();
-    assert!(
-        corrected
-            .corrected
-            .iter()
-            .all(|c| c.outcome.outcome == "pass"),
-        "both items of the answer are decided again"
-    );
-    for refused in [
-        "UPDATE corrections SET source = 'open'",
-        "DELETE FROM corrections",
-        "DELETE FROM second_opinions",
-        "INSERT INTO corrections(answer_no, item, turn_no, mark, outcome, why, source, at_ms) VALUES (1, 'fixed', 2, 'right', 'pass', 'x', 'glanced', 4000)",
-    ] {
-        assert!(conn.execute(refused, []).is_err(), "{refused}");
-    }
-    let again = store::brought_up_to_date(conn).unwrap();
-    assert_eq!(
-        marks_of(&again, "a1", "latched"),
-        ("right".to_owned(), "pass".to_owned())
-    );
-}
-
-#[test]
 fn the_result_carries_a_sentence_for_the_learner_only_when_the_source_alone_kept_a_right_answer_from_a_pass()
  {
     let mut conn = store::in_memory().unwrap();
@@ -2904,39 +2589,6 @@ fn the_sittings_lines_name_the_checks_and_say_nothing_about_minutes() {
     }
 }
 
-#[test]
-fn a_check_for_the_fit_is_an_unaided_answer_on_a_later_day_than_the_one_before() {
-    let mut conn = store::in_memory().unwrap();
-    say(&mut conn, 1, set("a", "d1"), noon());
-    say(&mut conn, 2, right("a"), noon() + 5 * MINUTE);
-    let cold = |mark: &str, source: &str| json!({"message": "answer", "answers": [{"items": [{"item": "a", "mark": mark}], "help": "none", "posed": "as_source", "source": source}]});
-    say(&mut conn, 3, cold("right", "closed"), noon() + 6 * MINUTE);
-    say(&mut conn, 4, cold("right", "closed"), noon() + DAY);
-    say(&mut conn, 5, cold("right", "open"), noon() + 2 * DAY);
-    say(&mut conn, 6, cold("wrong", "closed"), noon() + 4 * DAY);
-    let found = super::fit::checks(&conn, i64::MAX);
-    let shape: Vec<Vec<(u32, f32)>> = found
-        .iter()
-        .map(|item| item.reviews.iter().map(|r| (r.rating, r.delta_t)).collect())
-        .collect();
-    assert_eq!(
-        shape,
-        vec![vec![(3, 0.0), (1, 3.0)]],
-        "the two answers of the first day are practice and the one with the source open is no check"
-    );
-    assert!(!super::fit::due(&conn, noon() + 5 * DAY));
-    let fit = super::fit::run(&mut conn, noon() + 5 * DAY).unwrap();
-    assert_eq!(fit.checks, 1);
-    assert!(!fit.personal);
-    assert_eq!(super::fit::last(&conn), Some(fit));
-    assert!(!super::state::Model::load(&conn).personal());
-    assert!(super::state::projections_current(&conn));
-    let shown = super::schedule::to_json(&conn, None, Some("m"), noon() + 5 * DAY);
-    assert_eq!(shown["spacing"]["weights"], "standard");
-    assert_eq!(shown["spacing"]["fit"]["checks"], 1);
-    assert_eq!(shown["spacing"]["fit"]["checks_needed"], 500);
-}
-
 fn at_clock(day: u32, hour: u32, minute: u32) -> i64 {
     chrono::Local
         .with_ymd_and_hms(2026, 12, day, hour, minute, 0)
@@ -3039,8 +2691,11 @@ fn a_record_on_disk_is_opened_in_wal_mode_with_foreign_keys_and_a_five_second_wa
         crate::workspace::os_random_hex(16).unwrap()
     ));
     std::fs::create_dir(&folder).unwrap();
-    let conn =
-        store::brought_up_to_date(Connection::open(folder.join("record.sqlite")).unwrap()).unwrap();
+    let conn = store::prepare(
+        Connection::open(folder.join("record.sqlite")).unwrap(),
+        || true,
+    )
+    .unwrap();
     let text = |pragma: &str| -> String {
         conn.query_row(&format!("PRAGMA {pragma}"), [], |r| {
             r.get::<_, rusqlite::types::Value>(0)
@@ -3224,163 +2879,34 @@ fn the_sure_sentence_waits_for_seven_sure_answers_asked_again_on_a_later_day() {
     );
 }
 
-fn half_or_fewer_hold(asked: u64, each_holds: f64) -> f64 {
-    let choose = |n: u64, k: u64| (0..k).fold(1.0, |c, at| c * (n - at) as f64 / (at + 1) as f64);
-    (0..=asked / 2)
-        .map(|held| {
-            choose(asked, held)
-                * each_holds.powi(held as i32)
-                * (1.0 - each_holds).powi((asked - held) as i32)
-        })
-        .sum()
-}
-
 #[test]
-fn seven_is_the_first_count_from_which_chance_seldom_makes_a_sound_sure_look_like_a_coin() {
-    let sure = super::metrics::STATED
-        .iter()
-        .find(|(said, _)| *said == "sure")
-        .unwrap()
-        .1;
-    let rare = |asked: u64| half_or_fewer_hold(asked, sure) < 0.05;
-    let first = (1..=60u64).find(|from| (*from..=60).all(rare)).unwrap();
-    assert_eq!(first, super::evidence::LATER_CHECKS_FOR_A_SENTENCE);
-    assert!(!rare(6), "{}", half_or_fewer_hold(6, sure));
-}
-
-#[test]
-fn a_record_made_before_the_open_record_keeps_every_mark_and_gains_its_tables_once() {
-    let old = store::in_memory_as_made_before_the_open_record().unwrap();
-    old.execute_batch(
-        "INSERT INTO turns(turn_no, turn_id, thread, at_ms, day, message, record_json) VALUES
-           (1, 't1', 'claude:lesson', 1000, '2026-12-01', 'answer', '{}');
-         INSERT INTO answers(answer_no, answer_id, turn_no, kind, posed, help, source, at_ms, day) VALUES
-           (1, 'a1', 1, 'practice', 'as_source', 'none', 'closed', 1000, '2026-12-01');
-         INSERT INTO answer_items(answer_no, item, mark, outcome, why) VALUES
-           (1, 'variance', 'right', 'pass', 'from memory');",
-    )
-    .unwrap();
-    let conn = store::brought_up_to_date(old).unwrap();
-    let conn = store::brought_up_to_date(conn).unwrap();
-    assert_eq!(
-        marks_of(&conn, "a1", "variance"),
-        ("right".to_owned(), "pass".to_owned())
-    );
-    let (version, empty): (String, i64) = conn
-        .query_row(
-            "SELECT (SELECT value FROM meta WHERE key = 'version'),
-                    (SELECT count(*) FROM standing) + (SELECT count(*) FROM standing_ends)
-                    + (SELECT count(*) FROM observations) + (SELECT count(*) FROM observation_strikes)
-                    + (SELECT count(*) FROM explained_as) + (SELECT count(*) FROM answer_strikes)
-                    + (SELECT count(*) FROM explained_strikes)",
-            [],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )
-        .unwrap();
-    assert_eq!((version.as_str(), empty), ("10", 0));
-    conn.execute_batch(
-        "INSERT INTO answer_strikes(answer_no, struck, at_ms) VALUES (1, 1, 2000);
-         INSERT INTO observations(turn_no, item, kind, text, at_ms) VALUES (1, 'bias', 'gap', 'mixes it up with variance', 2000);",
-    )
-    .unwrap();
-    for refused in [
-        "DELETE FROM answer_strikes",
-        "UPDATE answer_strikes SET struck = 0",
-        "DELETE FROM observations",
-        "UPDATE observations SET kind = 'used'",
-    ] {
-        assert!(conn.execute(refused, []).is_err(), "{refused}");
-    }
-}
-
-#[test]
-fn a_record_made_before_tasks_named_their_checks_links_each_open_task_to_the_one_it_asks() {
-    let old = store::in_memory_as_made_before_tasks_named_their_checks().unwrap();
-    let at = noon();
-    old.execute_batch(&format!(
-        "INSERT INTO turns(turn_no, turn_id, thread, at_ms, day, message, record_json) VALUES
-           (1, 't1', 'claude:one', {at}, '2026-12-01', 'talk', '{{}}'),
-           (2, 't2', 'claude:two', {}, '2026-12-01', 'talk', '{{}}');
-         INSERT INTO openings(opening_no, turn_no, ref, items_json, text, key, at_ms) VALUES
-           (1, 1, 'Q1', '[\"halving\"]', 'Solve 2x = 6.', 'x = 3', {at}),
-           (2, 2, 'Q1', '[\"halving\"]', 'Solve 2x = 10.', 'x = 5', {});
-         INSERT INTO tasks(task_no, turn_no, thread, ref, posed) VALUES
-           (1, 1, 'claude:one', 'Q1', 'as_source'),
-           (2, 2, 'claude:two', 'Q1', 'as_source');
-         INSERT INTO task_items(task_no, item) VALUES (1, 'halving'), (2, 'halving');",
-        at + MINUTE,
-        at + MINUTE
-    ))
-    .unwrap();
-    let conn = store::brought_up_to_date(old).unwrap();
-    let conn = store::brought_up_to_date(conn).unwrap();
-    let links: Vec<(i64, i64)> = conn
-        .prepare("SELECT task_no, opening_no FROM task_openings ORDER BY task_no")
-        .unwrap()
-        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
-        .unwrap()
-        .map(Result::unwrap)
-        .collect();
-    assert_eq!(links, [(1, 1), (2, 2)]);
-    let version: String = conn
-        .query_row("SELECT value FROM meta WHERE key = 'version'", [], |r| {
-            r.get(0)
-        })
-        .unwrap();
-    assert_eq!(version, "10");
-    for refused in [
-        "DELETE FROM task_openings",
-        "UPDATE task_openings SET opening_no = 2",
-    ] {
-        assert!(conn.execute(refused, []).is_err(), "{refused}");
-    }
-}
-
-#[test]
-fn a_record_written_by_a_later_version_is_refused_and_left_as_it_was() {
-    let root = std::env::temp_dir().join(crate::ids::new_id("later-test").unwrap());
+fn a_record_of_another_version_is_refused_and_left_as_it_was() {
+    let root = std::env::temp_dir().join(crate::ids::new_id("version-test").unwrap());
     std::fs::create_dir_all(root.join(".magnesium")).unwrap();
     let _folder = Folder(root.clone());
     let workspace = crate::workspace::Workspace::discover(&root)
         .unwrap()
         .unwrap();
-    {
-        let conn = store::open(&workspace).unwrap();
-        conn.execute_batch(&format!(
-            "UPDATE meta SET value = '{}' WHERE key = 'version'; DROP VIEW turn_kinds;",
-            store::VERSION + 1
-        ))
-        .unwrap();
-    }
     let path = store::path(&workspace);
-    let before = std::fs::read(&path).unwrap();
-    let refused = store::open(&workspace).err().unwrap();
-    assert!(
-        refused.contains(&format!(
-            "record version {}; this one reads {} and older",
-            store::VERSION + 1,
-            store::VERSION
-        )),
-        "{refused}"
-    );
-    let unread = store::open_read(&workspace).err().unwrap();
-    assert_eq!(unread, refused);
-    assert_eq!(std::fs::read(&path).unwrap(), before);
-    let raw = Connection::open(&path).unwrap();
-    let still_gone: bool = raw
-        .query_row(
-            "SELECT NOT EXISTS(SELECT 1 FROM sqlite_master WHERE name = 'turn_kinds')",
-            [],
-            |r| r.get(0),
-        )
-        .unwrap();
-    assert!(still_gone);
-    let later = store::in_memory_as_made_before_tasks_named_their_checks().unwrap();
-    later
-        .execute(
-            "UPDATE meta SET value = ?1 WHERE key = 'version'",
-            [(store::VERSION + 1).to_string()],
-        )
-        .unwrap();
-    assert!(store::brought_up_to_date(later).is_err());
+    for (version, said) in [
+        (store::VERSION + 1, "a newer"),
+        (store::VERSION - 1, "an earlier"),
+    ] {
+        store::open(&workspace)
+            .unwrap()
+            .execute(
+                "UPDATE meta SET value = ?1 WHERE key = 'version'",
+                [version],
+            )
+            .unwrap();
+        let before = std::fs::read(&path).unwrap();
+        for refused in [
+            store::open(&workspace).err().unwrap(),
+            store::open_read(&workspace).err().unwrap(),
+        ] {
+            assert!(refused.contains(said), "{refused}");
+        }
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+        std::fs::remove_file(&path).unwrap();
+    }
 }

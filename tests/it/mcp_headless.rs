@@ -139,10 +139,6 @@ fn compute_verifies_math_and_cannot_access_the_workspace() {
             .contains("PermissionError"),
         "{blocked}"
     );
-    let calls: i64 = crate::support::lessons::record(&e)
-        .query_row("SELECT count(*) FROM computes", [], |r| r.get(0))
-        .unwrap();
-    assert_eq!(calls, 1);
     c.close_cleanly();
 }
 

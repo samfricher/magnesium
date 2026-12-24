@@ -104,7 +104,12 @@ fn one_click_takes_a_mark_out_of_every_number_and_another_puts_it_back() {
     let answer = lesson_with_a_mark(&e);
     let counted = |e: &TestEnvironment| {
         (
-            printed(e, &["progress", "--json"])["today_counts"]["answered"].clone(),
+            printed(e, &["attempts", "--json"])["attempts"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|row| row["struck"] != true && !row["outcome"].is_null())
+                .count(),
             printed(e, &["lesson", "--json", "--conversation", THREAD])["lesson"]["open_task"]
                 .clone(),
         )
@@ -157,24 +162,6 @@ fn the_answer_given_after_a_strike_counts_as_the_tasks_own() {
         )
         .unwrap();
     assert_eq!((outcome.as_str(), reference.as_str()), ("pass", "d1"));
-}
-
-#[test]
-fn an_export_keeps_a_struck_answer_and_says_that_it_was_struck() {
-    let e = TestEnvironment::from_fixture("basic").unwrap();
-    let answer = lesson_with_a_mark(&e);
-    assert!(strike(&e, &[&answer]).0);
-    let out = e.workspace.join("export");
-    let output = e.command().arg("export").arg(&out).output().unwrap();
-    assert!(output.status.success(), "{output:?}");
-    let files: Vec<String> = std::fs::read_dir(&out)
-        .unwrap()
-        .filter_map(|file| std::fs::read_to_string(file.unwrap().path()).ok())
-        .collect();
-    let whole = files.join("\n");
-    assert!(whole.contains(&answer), "the answer is still there");
-    assert!(whole.contains("answer_strikes"));
-    assert!(whole.contains("1 of them you struck out as not an answer"));
 }
 
 fn look_again(answer: &str) -> String {

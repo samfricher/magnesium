@@ -443,59 +443,6 @@ fn incompatible_hook_fails_open_without_workspace_mutation() {
     assert_eq!(before, snapshot(&environment));
 }
 
-#[test]
-fn retired_compaction_hooks_from_an_older_plugin_copy_exit_cleanly() {
-    let environment = TestEnvironment::from_fixture("basic").expect("test environment");
-    let init = environment
-        .command()
-        .arg("init")
-        .output()
-        .expect("initialize");
-    assert!(init.status.success());
-    let outside = environment.root.join("outside");
-    fs::create_dir(&outside).expect("folder outside any study folder");
-    let before = snapshot(&environment);
-    for (event, name) in [
-        ("pre-compact", "PreCompact"),
-        ("post-compact", "PostCompact"),
-    ] {
-        let payload = json!({
-            "session_id": "older-plugin", "cwd": environment.workspace,
-            "hook_event_name": name, "trigger": "auto", "custom_instructions": ""
-        })
-        .to_string();
-        for folder in [&environment.workspace, &outside] {
-            for input in [payload.as_bytes(), b"", b"not json"] {
-                let mut child = environment
-                    .command_with(test_binary(), folder)
-                    .args([
-                        "_internal",
-                        "hook",
-                        event,
-                        "--plugin-version",
-                        env!("CARGO_PKG_VERSION"),
-                        "--adapter-protocol-version",
-                        "2",
-                        "--host-kind",
-                        "claude",
-                    ])
-                    .stdin(Stdio::piped())
-                    .stdout(Stdio::piped())
-                    .stderr(Stdio::piped())
-                    .spawn()
-                    .expect("spawn retired hook");
-                let _ = child.stdin.take().expect("hook stdin").write_all(input);
-                let output = child.wait_with_output().expect("hook output");
-                assert_eq!(output.status.code(), Some(0), "{event}: {output:?}");
-                assert!(output.stdout.is_empty(), "{event}: {output:?}");
-                assert!(output.stderr.is_empty(), "{event}: {output:?}");
-            }
-        }
-    }
-    assert_eq!(before, snapshot(&environment));
-    assert_eq!(fs::read_dir(&outside).unwrap().count(), 0);
-}
-
 fn snapshot(environment: &TestEnvironment) -> Vec<(String, Vec<u8>)> {
     let mut result = Vec::new();
     collect(
@@ -589,39 +536,4 @@ fn claude_plugin_install_refuses_a_symlinked_managed_directory_without_writing_o
             .file_type()
             .is_symlink()
     );
-}
-
-#[test]
-fn update_refreshes_an_existing_claude_plugin_copy() {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-    let environment = TestEnvironment::from_fixture("basic").expect("test environment");
-    let report = init_json(&environment);
-    assert_eq!(report["claude"]["status"], "enabled", "{report}");
-    let plugin_dir = environment.data_dir().join("claude-plugin");
-    for relative in [".mcp.json", "hooks/hooks.json"] {
-        let path = plugin_dir.join(relative);
-        let current = fs::read_to_string(&path).expect("copied plugin file");
-        let previous = current.replace(env!("CARGO_PKG_VERSION"), "0.0.1");
-        assert_ne!(previous, current, "{relative} pins the plugin version");
-        fs::write(&path, previous).unwrap();
-    }
-
-    let update = environment
-        .command()
-        .arg("update")
-        .output()
-        .expect("run update");
-    assert!(update.status.success(), "{update:?}");
-    for relative in [".mcp.json", "hooks/hooks.json"] {
-        assert_eq!(
-            fs::read(plugin_dir.join(relative)).expect("refreshed plugin file"),
-            fs::read(root.join("claude-plugin").join(relative)).expect("bundled plugin file"),
-            "{relative} must match the bundled plugin after update"
-        );
-    }
-
-    let fresh = TestEnvironment::from_fixture("basic").expect("test environment");
-    let update = fresh.command().arg("update").output().expect("run update");
-    assert!(update.status.success(), "{update:?}");
-    assert!(!fresh.data_dir().join("claude-plugin").exists());
 }

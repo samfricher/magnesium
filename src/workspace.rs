@@ -9,11 +9,11 @@ use atomicwrites::{AllowOverwrite, AtomicFile};
 
 mod config;
 mod init;
-pub(crate) mod instruction_bundle;
+pub(crate) mod instructions;
 mod paths;
 mod resolution;
 
-pub(crate) use init::{refresh_claude_plugin, run_init, run_init_json};
+pub(crate) use init::{run_init, run_init_json};
 pub(crate) use paths::{GlobalPaths, reject_symlink_components};
 pub(crate) use paths::{decode_path as decode_native_path, encode_path as native_path_key};
 pub(crate) use resolution::{ResolvedWorkspace, WorkspaceResolution, resolve_initialized};
@@ -80,10 +80,6 @@ impl Workspace {
             .map_or_else(|_| Default::default(), |config| config.rollover())
     }
 
-    pub(crate) fn upgrade_needed(&self) -> bool {
-        instruction_bundle::earlier_bundle_active(&self.control)
-    }
-
     pub(crate) fn root(&self) -> &Path {
         &self.root
     }
@@ -136,22 +132,6 @@ pub(crate) fn create_private_dir_all(path: &Path) -> io::Result<()> {
     builder.mode(0o700);
     builder.create(path)?;
 
-    #[cfg(unix)]
-    fs::set_permissions(path, fs::Permissions::from_mode(0o700))?;
-    #[cfg(windows)]
-    restrict_windows_path(path)?;
-    Ok(())
-}
-
-pub(crate) fn create_private_dir(path: &Path) -> io::Result<()> {
-    #[cfg(unix)]
-    {
-        let mut builder = DirBuilder::new();
-        builder.mode(0o700);
-        builder.create(path)?;
-    }
-    #[cfg(not(unix))]
-    fs::create_dir(path)?;
     #[cfg(unix)]
     fs::set_permissions(path, fs::Permissions::from_mode(0o700))?;
     #[cfg(windows)]
@@ -516,53 +496,19 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn private_file_creation_sets_owner_only_mode_before_sensitive_write() {
-        use std::fs;
-        use std::os::unix::fs::PermissionsExt;
-        use std::sync::atomic::{AtomicU64, Ordering};
-
-        use super::{create_private_dir, write_private_atomic};
-
-        static NEXT_DIRECTORY: AtomicU64 = AtomicU64::new(0);
-
-        let root = std::env::temp_dir().join(format!(
-            "magnesium-private-write-{}-{}",
-            std::process::id(),
-            NEXT_DIRECTORY.fetch_add(1, Ordering::Relaxed)
-        ));
-        create_private_dir(&root).expect("create private fixture directory");
-        assert!(
-            create_private_dir(&root).is_err(),
-            "private temporary allocation must not reuse an existing path"
-        );
-        let file = root.join("secret.json");
-        write_private_atomic(&file, b"private learner bytes").expect("write private file");
-        assert_eq!(
-            fs::metadata(&file)
-                .expect("stat private file")
-                .permissions()
-                .mode()
-                & 0o777,
-            0o600
-        );
-        fs::remove_dir_all(root).expect("remove private write fixture");
-    }
-
-    #[cfg(unix)]
-    #[test]
     fn atomic_writes_replace_whole_files_and_leave_no_temporary_files() {
         use std::fs;
         use std::io::Write;
         use std::os::unix::fs::PermissionsExt;
 
-        use super::{AtomicWrites, create_private_dir, write_private_atomic};
+        use super::{AtomicWrites, write_private_atomic};
 
         let root = std::env::temp_dir().join(format!(
             "magnesium-atomic-writes-{}-{}",
             std::process::id(),
             super::os_random_hex(4).expect("random fixture suffix")
         ));
-        create_private_dir(&root).expect("create atomic write fixture");
+        super::create_private_dir_all(&root).expect("create atomic write fixture");
         let one = root.join("notes/one.md");
         let two = root.join("papers/two.md");
         let mut writes = AtomicWrites::default();

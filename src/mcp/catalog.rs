@@ -28,7 +28,7 @@ pub(crate) fn get_tool(name: &str) -> Option<Tool> {
 fn tool_for(name: &str) -> Option<Tool> {
     let (description, schema) = match name {
         "context" => (
-            "Load Magnesium instructions: {\"action\":\"instructions\",\"host\":\"claude\",\"stage\":\"lesson\"|\"window\"|\"window_engine\"|\"planning\"}.".to_owned(),
+            "Load Magnesium instructions: {\"action\":\"instructions\",\"host\":\"claude\",\"stage\":\"lesson\"|\"window\"|\"planning\"}.".to_owned(),
             generated_schema::<crate::adapter::InstructionRequest>(),
         ),
         "search_sources" => (
@@ -40,7 +40,7 @@ fn tool_for(name: &str) -> Option<Tool> {
             generated_schema::<crate::adapter::SourcesRequest>(),
         ),
         "course_map" => (
-            "Manage the course map and study plan: inventory (list files), add_files (register + auto-section), write (atomic items/links/facts/scope/blocks/carried/traces/forecast), read (coverage/forms/item/file), reach (dependency reach counts), earlier (unplaced prior answers), place (map prior answers). Never edit Study/<target>/map.md or plan.md by hand.".to_owned(),
+            "Manage the course map and study plan: inventory (list files), add_files (register + auto-section), write (atomic items/links/facts/scope/blocks/carried/traces/forecast), read (coverage/forms/item/file), reach (dependency reach counts). Never edit Study/<target>/map.md or plan.md by hand.".to_owned(),
             generated_schema::<crate::course_map::CourseMapRequest>(),
         ),
         "turn" => (

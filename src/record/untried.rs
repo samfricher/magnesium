@@ -196,13 +196,6 @@ fn note(tried: &mut Tried, item: String, first: &First) {
 pub(crate) fn tried(conn: Option<&Connection>, view: &RecordView, now_ms: i64) -> Tried {
     let names = Names::of(view);
     let mut tried = Tried::new();
-    for item in &view.tried_before {
-        let before = First {
-            at: 0,
-            day: String::new(),
-        };
-        note(&mut tried, item.clone(), &before);
-    }
     let rows = conn
         .and_then(|conn| {
             let moves = Moves::load(conn);

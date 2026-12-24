@@ -19,10 +19,7 @@ fn the_context_tool_serves_each_stage_it_advertises_and_the_old_tools_are_gone()
     let tools = listed["result"]["tools"].as_array().unwrap();
     let context_schema =
         tools.iter().find(|t| t["name"] == "context").unwrap()["inputSchema"].to_string();
-    for (at, stage) in ["lesson", "window", "window_engine", "planning"]
-        .into_iter()
-        .enumerate()
-    {
+    for (at, stage) in ["lesson", "window", "planning"].into_iter().enumerate() {
         assert!(context_schema.contains(stage), "missing {stage}");
         let served = client.call_value(
             10 + at as u64,
