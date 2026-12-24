@@ -21,7 +21,7 @@ fn ids_text(map: &Map, ids: &[String]) -> String {
         .join("; ")
 }
 
-fn when(target: &Target) -> String {
+pub(crate) fn when(target: &Target) -> String {
     let Some(at) = target.at.as_deref() else {
         return "no date".to_owned();
     };
@@ -446,15 +446,11 @@ pub(crate) fn plan_page(
             (Some(done), None) => format!("done {done}"),
             (None, _) => "to do".to_owned(),
         };
-        let mut title = block.title.clone();
-        if let Some(note) = &block.note {
-            let _ = write!(title, ". {note}");
-        }
         let _ = writeln!(
             text,
             "| {} | {} | {} | {} | {} | {} | {} | {:.1} h |",
             block.n,
-            cell(&title),
+            cell(&block.label()),
             block.opens_with.as_deref().unwrap_or(""),
             cell(&ids_text(map, &block.sections)),
             cell(&ids_text(map, &block.tasks)),

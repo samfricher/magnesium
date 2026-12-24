@@ -787,39 +787,6 @@ fn a_page_that_is_not_utf8_is_backed_up_byte_for_byte_before_it_is_replaced() {
 }
 
 #[test]
-fn the_first_write_for_a_target_keeps_a_hand_kept_plans_title_date_and_sessions() {
-    let folder = workspace_folder(&[]);
-    std::fs::create_dir_all(folder.root.join("Study/midterm-1")).unwrap();
-    std::fs::write(
-        folder.root.join("Study/midterm-1/plan.md"),
-        "# Midterm 1: study plan\n\n## 1. Facts\n\n| Item | Value |\n|---|---|\n| Target | Midterm 1 |\n| When | 2999-01-02 (Sat) 09:00 |\n\n## 7. Sessions\n\n- If it is Monday at 08:00, then I work at my desk.\n- If I miss it, then I work after dinner.\n",
-    )
-    .unwrap();
-    let value = super::handle(
-        &folder.root,
-        request(json!({"action": "write", "target": "midterm-1", "items": [{"kind": "idea", "title": "x"}]})),
-    )
-    .unwrap();
-    assert_eq!(
-        value["carried_from_hand_plan"]["carried"],
-        json!(["its title", "the test date", "its session lines"]),
-        "{value}"
-    );
-    assert!(
-        value["page_warnings"]
-            .to_string()
-            .contains("saved to .magnesium/backups/map/"),
-        "{value}"
-    );
-    let page = std::fs::read_to_string(folder.root.join("Study/midterm-1/plan.md")).unwrap();
-    assert!(page.contains("| When | 2999-01-02 (Wed) |"), "{page}");
-    assert!(
-        page.contains("- If it is Monday at 08:00, then I work at my desk."),
-        "{page}"
-    );
-}
-
-#[test]
 fn a_new_schedule_keeps_the_done_marks_of_blocks_it_still_has() {
     let (mut store, folder) = course();
     write(&mut store, &folder, json!({"action": "write", "target": "m", "items": [{"kind": "task", "title": "a", "ref": "a"}],

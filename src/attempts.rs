@@ -12,16 +12,7 @@ pub(crate) fn local_time(ms: i64) -> String {
 }
 
 fn number(value: &Value) -> String {
-    value
-        .as_f64()
-        .map(|n| {
-            if n.fract() == 0.0 {
-                format!("{n:.0}")
-            } else {
-                n.to_string()
-            }
-        })
-        .unwrap_or_default()
+    value.as_f64().map(|n| n.to_string()).unwrap_or_default()
 }
 
 fn render(attempts: &[Value]) -> String {
@@ -91,58 +82,17 @@ fn render(attempts: &[Value]) -> String {
     text
 }
 
-fn attempts_here() -> Result<Option<Vec<Value>>, String> {
-    let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
-    let Some(workspace) = Workspace::discover(&cwd).map_err(|e| e.to_string())? else {
-        return Ok(None);
-    };
+fn attempts_here() -> Result<Value, String> {
+    let workspace = Workspace::needed_here()?;
     let mut rows =
-        crate::record::answer_rows(&workspace, crate::sittings::now_ms())?.unwrap_or_default();
+        crate::record::answer_rows(&workspace, crate::study_day::now_ms())?.unwrap_or_default();
     rows.extend(crate::record::struck_rows(&workspace)?);
     rows.sort_by(|a, b| a["answered_at"].as_str().cmp(&b["answered_at"].as_str()));
-    Ok(Some(rows))
+    Ok(json!({"attempts": rows}))
 }
 
 pub(crate) fn print_attempts(as_json: bool) -> ExitCode {
-    match attempts_here() {
-        Ok(Some(attempts)) => {
-            if as_json {
-                println!(
-                    "{}",
-                    serde_json::to_string_pretty(&json!({ "attempts": attempts }))
-                        .unwrap_or_default()
-                );
-            } else {
-                print!("{}", render(&attempts));
-            }
-            ExitCode::SUCCESS
-        }
-        Ok(None) => {
-            eprintln!("magnesium: this folder is not a Magnesium study folder");
-            ExitCode::FAILURE
-        }
-        Err(error) => {
-            eprintln!("magnesium: {error}");
-            ExitCode::FAILURE
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use serde_json::json;
-
-    #[test]
-    fn each_attempt_reads_as_one_line_with_its_mark_help_and_confidence() {
-        let text = super::render(&[
-            json!({"answered_at":"2026-11-09 18:02","question":"Solve 2x² − 5x − 3 = 0","paper":null,"paper_question":null,"mark":"wrong","marks":null,"out_of":null,"help":"none","confidence":null,"cold":false,"seconds":null,"label":"sign of b in the quadratic formula"}),
-            json!({"answered_at":"2026-11-10 09:15","question":"Find the mean of X","paper":"MockA","paper_question":"3b","mark":"partly","marks":2.0,"out_of":4.0,"help":"none","confidence":"sure","cold":true,"seconds":540,"label":"expected value"}),
-        ]);
-        assert_eq!(
-            text,
-            "2026-11-09 18:02  Solve 2x² − 5x − 3 = 0\n    wrong, help none, confidence none, not cold. Tests: sign of b in the quadratic formula\n\
-             2026-11-10 09:15  MockA Q3b: Find the mean of X\n    partly 2/4, help none, confidence sure, cold, 540 s. Tests: expected value\n"
-        );
-        assert_eq!(super::render(&[]), "No answers recorded yet.\n");
-    }
+    crate::cli::show(attempts_here(), as_json, |value| {
+        render(value["attempts"].as_array().map_or(&[], Vec::as_slice))
+    })
 }

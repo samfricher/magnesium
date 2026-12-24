@@ -24,7 +24,7 @@ static NEXT_TEST_ROOT: AtomicU64 = AtomicU64::new(0);
 pub struct TestEnvironment {
     pub root: PathBuf,
     pub workspace: PathBuf,
-    pub global_data: PathBuf,
+    global_data: PathBuf,
     fake_home: PathBuf,
     temp: PathBuf,
 }
@@ -58,17 +58,12 @@ impl TestEnvironment {
     }
 
     pub fn command_in(&self, current_dir: &Path) -> Command {
-        self.command_with(test_binary(), current_dir)
-    }
-
-    pub fn command_with(&self, executable: impl AsRef<Path>, current_dir: &Path) -> Command {
-        let mut command = Command::new(executable.as_ref());
+        let mut command = Command::new(test_binary());
         command.env_clear();
         for variable in [
             "PATH",
             "PATHEXT",
             "SYSTEMROOT",
-            "SystemRoot",
             "WINDIR",
             "COMSPEC",
             "SystemDrive",
@@ -76,53 +71,65 @@ impl TestEnvironment {
             "LC_ALL",
             "LC_CTYPE",
             "TZ",
-            "LD_LIBRARY_PATH",
-            "DYLD_LIBRARY_PATH",
-            "CARGO_HOME",
-            "RUSTUP_HOME",
-            "CARGO_BIN_EXE_magnesium",
-            "MAGNESIUM_TEST_BINARY",
             "RUST_BACKTRACE",
         ] {
             if let Some(value) = env::var_os(variable) {
                 command.env(variable, value);
             }
         }
+        for (variable, folder) in [
+            ("HOME", &self.fake_home),
+            ("USERPROFILE", &self.fake_home),
+            ("XDG_DATA_HOME", &self.global_data),
+            ("LOCALAPPDATA", &self.global_data),
+            ("APPDATA", &self.global_data),
+            ("TMPDIR", &self.temp),
+            ("TEMP", &self.temp),
+            ("TMP", &self.temp),
+        ] {
+            command.env(variable, folder);
+        }
         command
             .current_dir(current_dir)
-            .env("HOME", &self.fake_home)
-            .env("USERPROFILE", &self.fake_home)
-            .env("XDG_DATA_HOME", &self.global_data)
             .env("XDG_CONFIG_HOME", self.root.join("config"))
-            .env("LOCALAPPDATA", &self.global_data)
-            .env("APPDATA", &self.global_data)
-            .env("TMPDIR", &self.temp)
-            .env("TEMP", &self.temp)
-            .env("TMP", &self.temp)
             .env("MAGNESIUM_UNSAFE_NO_SYNC", "1")
             .env("MAGNESIUM_NO_BACKGROUND_INDEX", "1")
             .env("MAGNESIUM_SESSION", "on");
         command
     }
 
-    pub fn data_dir(&self) -> PathBuf {
-        #[cfg(target_os = "macos")]
-        return self.fake_home.join("Library/Application Support/magnesium");
-
-        #[cfg(not(target_os = "macos"))]
-        self.global_data.join("magnesium")
+    pub fn study() -> Self {
+        let environment = Self::from_fixture("basic").unwrap();
+        v2::init(&environment);
+        environment
     }
 
-    pub fn unmanaged_data_entries(&self) -> Vec<String> {
-        let Ok(entries) = fs::read_dir(self.data_dir()) else {
-            return Vec::new();
-        };
-        let mut names: Vec<String> = entries
-            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
-            .filter(|name| name != "claude-plugin")
-            .collect();
-        names.sort();
-        names
+    pub fn control(&self, relative: &str) -> PathBuf {
+        self.workspace.join(CONTROL_DIR).join(relative)
+    }
+
+    pub fn run(&self, arguments: &[&str]) -> process::Output {
+        self.command().args(arguments).output().unwrap()
+    }
+
+    pub fn json(&self, arguments: &[&str]) -> Value {
+        let output = self.run(arguments);
+        assert!(output.status.success(), "{arguments:?}: {output:?}");
+        serde_json::from_slice(&output.stdout).unwrap()
+    }
+
+    pub fn refused(&self, arguments: &[&str]) -> String {
+        let output = self.run(arguments);
+        assert!(!output.status.success(), "{arguments:?}: {output:?}");
+        String::from_utf8_lossy(&output.stderr).into_owned()
+    }
+
+    pub fn data_dir(&self) -> PathBuf {
+        if cfg!(target_os = "macos") {
+            self.fake_home.join("Library/Application Support/magnesium")
+        } else {
+            self.global_data.join("magnesium")
+        }
     }
 }
 
@@ -173,19 +180,28 @@ pub fn copy_tree(source: &Path, destination: &Path) -> io::Result<()> {
     Ok(())
 }
 
+pub fn plugin_command(from: &str, at: &str) -> Vec<String> {
+    let file = repo_root().join("claude-plugin").join(from);
+    let whole: Value = serde_json::from_slice(&fs::read(file).unwrap()).unwrap();
+    let found = &whole.pointer(at).unwrap_or_else(|| panic!("{from}: {at}"));
+    let words: Vec<String> = match found {
+        Value::String(line) => line.split(' ').map(str::to_owned).collect(),
+        server => std::iter::once(&server["command"])
+            .chain(server["args"].as_array().unwrap())
+            .map(|word| word.as_str().unwrap().to_owned())
+            .collect(),
+    };
+    assert_eq!(words[0], "magnesium", "{from}: {at}");
+    words[1..].to_vec()
+}
+
 pub fn run_hook(environment: &TestEnvironment, event: &str, input: Value) -> process::Output {
-    run_hook_with_host_flag(environment, &environment.workspace, event, input, "claude")
+    spawn_hook(environment, &environment.workspace, event, input, &[])
 }
 
 pub fn run_hook_off(environment: &TestEnvironment, event: &str, input: Value) -> process::Output {
-    spawn_hook_with(
-        environment,
-        &environment.workspace,
-        event,
-        &["--host-kind", "claude"],
-        input,
-        &[("MAGNESIUM_SESSION", "off")],
-    )
+    let off = [("MAGNESIUM_SESSION", "off")];
+    spawn_hook(environment, &environment.workspace, event, input, &off)
 }
 
 pub fn run_hook_in_window(
@@ -202,18 +218,8 @@ pub fn run_hook_in_window_with(
     input: Value,
     variables: &[(&str, &str)],
 ) -> process::Output {
-    let variables = [("MAGNESIUM_SURFACE", "window"), ("MAGNESIUM_SESSION", "on")]
-        .into_iter()
-        .chain(variables.iter().copied())
-        .collect::<Vec<_>>();
-    spawn_hook_with(
-        environment,
-        &environment.workspace,
-        event,
-        &["--host-kind", "claude"],
-        input,
-        &variables,
-    )
+    let window = [&[("MAGNESIUM_SURFACE", "window")], variables].concat();
+    spawn_hook(environment, &environment.workspace, event, input, &window)
 }
 
 pub fn run_hook_for_the_windows_engine(
@@ -221,26 +227,8 @@ pub fn run_hook_for_the_windows_engine(
     event: &str,
     input: Value,
 ) -> process::Output {
-    spawn_hook_with(
-        environment,
-        &environment.workspace,
-        event,
-        &["--host-kind", "claude"],
-        input,
-        &[
-            ("MAGNESIUM_SURFACE", "window"),
-            ("MAGNESIUM_SESSION", "on"),
-            ("MAGNESIUM_FACTS_BEFORE_REPLY", "1"),
-        ],
-    )
-}
-
-pub fn run_hook_without_host_flag(
-    environment: &TestEnvironment,
-    event: &str,
-    input: Value,
-) -> process::Output {
-    spawn_hook(environment, &environment.workspace, event, &[], input)
+    let engine = [("MAGNESIUM_FACTS_BEFORE_REPLY", "1")];
+    run_hook_in_window_with(environment, event, input, &engine)
 }
 
 pub fn run_hook_with_host_flag(
@@ -248,64 +236,48 @@ pub fn run_hook_with_host_flag(
     current_dir: &Path,
     event: &str,
     input: Value,
-    host_kind: &str,
+    _host: &str,
 ) -> process::Output {
-    spawn_hook(
-        environment,
-        current_dir,
-        event,
-        &["--host-kind", host_kind],
-        input,
-    )
+    spawn_hook(environment, current_dir, event, input, &[])
 }
 
-fn spawn_hook(
+pub fn spawn_hook(
     environment: &TestEnvironment,
     current_dir: &Path,
     event: &str,
-    extra_args: &[&str],
-    input: Value,
-) -> process::Output {
-    spawn_hook_with(environment, current_dir, event, extra_args, input, &[])
-}
-
-fn spawn_hook_with(
-    environment: &TestEnvironment,
-    current_dir: &Path,
-    event: &str,
-    extra_args: &[&str],
-    input: Value,
+    mut input: Value,
     variables: &[(&str, &str)],
 ) -> process::Output {
-    let mut command = environment.command_with(test_binary(), current_dir);
-    for (name, value) in variables {
-        command.env(name, value);
+    let name = match event {
+        "session-start" => "SessionStart",
+        "user-prompt-submit" => "UserPromptSubmit",
+        "stop" => "Stop",
+        _ => "SessionEnd",
+    };
+    for (field, value) in [
+        ("hook_event_name", Value::from(name)),
+        ("cwd", current_dir.to_str().into()),
+    ] {
+        if input.get(field).is_none() {
+            input[field] = value;
+        }
     }
-    let mut child = command
-        .args([
-            "_internal",
-            "hook",
-            event,
-            "--plugin-version",
-            magnesium_version(),
-            "--adapter-protocol-version",
-            "2",
-        ])
-        .args(extra_args)
+    let mut child = environment
+        .command_in(current_dir)
+        .envs(variables.iter().copied())
+        .args(plugin_command(
+            "hooks/hooks.json",
+            &format!("/hooks/{name}/0/hooks/0/command"),
+        ))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .expect("spawn hook process");
-    child
-        .stdin
-        .take()
-        .expect("piped hook stdin")
-        .write_all(&serde_json::to_vec(&input).expect("serialize hook input"))
+    let mut stdin = child.stdin.take().expect("piped hook stdin");
+    stdin
+        .write_all(input.to_string().as_bytes())
         .expect("write hook input");
+    drop(stdin);
     child.wait_with_output().expect("wait for hook process")
-}
-
-pub fn magnesium_version() -> &'static str {
-    env!("CARGO_PKG_VERSION")
 }

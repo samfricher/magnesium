@@ -1,10 +1,11 @@
 use std::process::ExitCode;
 
 use chrono::NaiveDate;
+use serde::Serialize;
 use serde_json::{Value, json};
 
-use crate::sittings::{SittingNow, Sittings, local_day, now_ms};
-use crate::workspace::Workspace;
+use crate::cli::show;
+use crate::workspace::{NOT_A_STUDY_FOLDER, Workspace};
 
 const LINE_CHARS: usize = 64;
 const NAMES_IN_LINE: usize = 3;
@@ -18,7 +19,7 @@ pub(crate) struct Closing {
     pub(crate) first_tried: FirstTried,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 pub(crate) struct FirstTried {
     pub(crate) problems: Vec<String>,
     pub(crate) left: usize,
@@ -89,11 +90,7 @@ impl Closing {
                 .iter()
                 .map(|(day, skills)| json!({"day": day.to_string(), "skills": skills}))
                 .collect::<Vec<_>>(),
-            "first_tried": {
-                "problems": self.first_tried.problems,
-                "left": self.first_tried.left,
-                "up_next": self.first_tried.up_next,
-            },
+            "first_tried": self.first_tried,
         })
     }
 }
@@ -158,106 +155,61 @@ pub(crate) fn clip_at_word(name: &str, room: usize) -> String {
     kept.trim_end_matches([',', ';', ':']).to_owned()
 }
 
-pub(crate) fn closing(workspace: &Workspace, now: i64) -> Option<Closing> {
-    crate::record::closing(workspace, now)
-}
-
-pub(crate) fn end_sitting(
-    workspace: &Workspace,
-    by: Option<&str>,
-    now: i64,
-) -> Result<(Option<String>, Option<Closing>), String> {
-    let mut sittings = Sittings::open(workspace)?;
-    let ended = sittings.end(by, now)?;
-    Ok((ended, closing(workspace, now)))
+pub(crate) fn end_sitting(workspace: &Workspace, by: &str, now_ms: i64) -> bool {
+    crate::sittings::end(workspace, by, now_ms).is_ok()
+        && crate::record::closing(workspace, now_ms).is_some()
 }
 
 pub(crate) fn stop_hook_lines(workspace: &Workspace, by: &str) -> Option<String> {
     if crate::mcp::catalog::window_surface() {
         return None;
     }
-    stop_hook_lines_with(workspace, by, |now| {
-        closing(workspace, now).map(|c| c.lines())
-    })
-}
-
-fn stop_hook_lines_with(
-    workspace: &Workspace,
-    by: &str,
-    lines_at: impl FnOnce(i64) -> Option<Vec<String>>,
-) -> Option<String> {
-    let mut sittings = Sittings::open_existing(workspace).ok()??;
-    let now_state = sittings.now_state().ok()??;
-    let ended = now_state.ended_ms?;
-    let other = now_state
-        .ended_by
-        .as_deref()
-        .is_some_and(|ender| ender != by);
-    if other || now_state.shown_ms.is_some_and(|shown| shown >= ended) {
+    let sitting = crate::sittings::latest(workspace).ok()??;
+    let ended_ms = sitting.ended_ms?;
+    if sitting.ended_by.is_some_and(|ender| ender != by)
+        || sitting.shown_ms.is_some_and(|shown| shown >= ended_ms)
+    {
         return None;
     }
-    let now = now_ms();
-    let lines = lines_at(now)?;
-    if !sittings.claim_end_shown(&now_state.id, now).ok()? {
-        return None;
-    }
-    (!lines.is_empty()).then(|| lines.join("\n"))
+    let now_ms = crate::study_day::now_ms();
+    let lines = crate::record::closing(workspace, now_ms)?.lines();
+    let first = crate::sittings::claim_end_shown(workspace, now_ms) == Ok(true);
+    (first && !lines.is_empty()).then(|| lines.join("\n"))
 }
 
-fn sitting_json(state: Option<&SittingNow>) -> Value {
-    match state {
-        Some(state) => json!({
-            "started_ms": state.started_ms,
-            "ended_ms": state.ended_ms,
-        }),
-        None => Value::Null,
-    }
-}
-
-fn closing_value(workspace: &Workspace, now: i64) -> Result<Value, String> {
-    let today = local_day(now);
-    let sitting = crate::sittings::now_state_read_only(workspace)
-        .ok()
-        .flatten();
+fn closing_here() -> Result<Value, String> {
+    let Some(workspace) = Workspace::here()? else {
+        return Ok(json!({"active": false, "reason": "workspace_not_initialized"}));
+    };
+    let now_ms = crate::study_day::now_ms();
+    let sitting = crate::sittings::latest(&workspace).ok().flatten();
     Ok(json!({
         "active": true,
-        "today": today.to_string(),
-        "sitting": sitting_json(sitting.as_ref()),
-        "closing": closing(workspace, now).map(|closing| closing.to_json()),
+        "today": crate::study_day::local_day(now_ms).to_string(),
+        "sitting": sitting.map(|sitting| json!({
+            "started_ms": sitting.started_ms,
+            "ended_ms": sitting.ended_ms,
+        })),
+        "closing": crate::record::closing(&workspace, now_ms).map(|closing| closing.to_json()),
     }))
 }
 
 pub(crate) fn print_closing(as_json: bool) -> ExitCode {
-    let result = (|| {
-        let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
-        match Workspace::discover(&cwd).map_err(|e| e.to_string())? {
-            Some(workspace) => closing_value(&workspace, crate::study_day::now_ms()),
-            None => Ok(json!({"active": false, "reason": "workspace_not_initialized"})),
+    let found = closing_here().and_then(|value| {
+        if as_json || value["active"] == true {
+            Ok(value)
+        } else {
+            Err(NOT_A_STUDY_FOLDER.to_owned())
         }
-    })();
-    match result {
-        Ok(value) if as_json => {
-            println!(
-                "{}",
-                serde_json::to_string_pretty(&value).unwrap_or_default()
-            );
-            ExitCode::SUCCESS
-        }
-        Ok(value) if value["active"] == true => {
-            for line in value["closing"]["lines"].as_array().into_iter().flatten() {
-                println!("{}", line.as_str().unwrap_or_default());
-            }
-            ExitCode::SUCCESS
-        }
-        Ok(_) => {
-            eprintln!("magnesium: this folder is not a Magnesium study folder");
-            ExitCode::FAILURE
-        }
-        Err(error) => {
-            eprintln!("magnesium: {error}");
-            ExitCode::FAILURE
-        }
-    }
+    });
+    show(found, as_json, |value| {
+        value["closing"]["lines"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|line| format!("{}\n", line.as_str().unwrap_or_default()))
+            .collect()
+    })
 }
 
 #[cfg(test)]

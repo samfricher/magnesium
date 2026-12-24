@@ -134,13 +134,7 @@ fn said_to(entries: &[Value], prompt: &str, last: Option<&str>) -> Option<Said> 
         said.pop();
     }
     let mut words = said.join("\n\n");
-    if words.len() > MOST_KEPT {
-        let end = (0..=MOST_KEPT)
-            .rev()
-            .find(|at| words.is_char_boundary(*at))
-            .unwrap_or(0);
-        words.truncate(end);
-    }
+    words.truncate(words.floor_char_boundary(MOST_KEPT));
     (!words.is_empty()).then(|| Said {
         prompt: prompt.to_owned(),
         words,

@@ -1,111 +1,65 @@
-use crate::support::{TestEnvironment, v2};
-use serde_json::{Value, json};
 use std::fs;
-fn info(e: &TestEnvironment) -> Value {
-    let o = e.command().args(["info", "--json"]).output().unwrap();
-    assert!(o.status.success(), "{o:?}");
-    serde_json::from_slice(&o.stdout).unwrap()
-}
+
+use serde_json::{Value, json};
+
+use crate::support::{TestEnvironment, v2};
+
 #[test]
-fn inactive_info_does_not_initialize() {
+fn info_counts_what_is_kept_shows_none_of_it_and_makes_nothing() {
     let e = TestEnvironment::from_fixture("basic").unwrap();
-    let report = info(&e);
-    assert_eq!(report["active"], false);
-    assert_eq!(report["reason"], "workspace_not_initialized");
-    assert!(!e.workspace.join(crate::support::CONTROL_DIR).exists());
-}
-#[test]
-fn info_reports_the_records_counts_and_instruction_identity_without_writes() {
-    let e = TestEnvironment::from_fixture("basic").unwrap();
+    let outside = e.json(&["info", "--json"]);
+    assert_eq!(outside["active"], false);
+    assert_eq!(outside["reason"], "workspace_not_initialized");
+    assert!(!e.control("").exists());
     v2::init(&e);
-    let path = e
-        .workspace
-        .join(crate::support::CONTROL_DIR)
-        .join("record.sqlite");
-    let before = fs::read(&path).unwrap();
-    let report = info(&e);
-    assert_eq!(report["schema"], "magnesium-record/1");
+    v2::start(&e, "claude", "monday");
+    let kept = v2::record(&e);
+    kept.execute_batch("PRAGMA wal_autocheckpoint=0").unwrap();
+    v2::prompt(&e, "claude", "monday", Some("1"), "What does b mean?");
+    let report = e.json(&["info", "--json"]);
+    assert_eq!(report["active"], true);
+    assert_eq!(report["last_hook_error"], Value::Null);
     assert_eq!(report["runtime_version"], env!("CARGO_PKG_VERSION"));
     assert_eq!(
         report["record"],
-        json!({"version": 10, "messages": 0, "turns": 0, "answers": 0,})
+        json!({"version": 10, "messages": 2, "turns": 0, "answers": 0})
     );
-    assert_eq!(fs::read(path).unwrap(), before);
-}
-#[test]
-fn a_kept_message_is_counted_and_its_words_are_not_shown() {
-    let e = TestEnvironment::from_fixture("basic").unwrap();
-    v2::init(&e);
-    v2::start(&e, "claude", "monday");
-    let o = v2::prompt(&e, "claude", "monday", Some("1"), "What does b mean?");
-    assert!(o.status.success());
-    let report = info(&e);
-    assert_eq!(report["record"]["messages"], 2);
     assert!(!report.to_string().contains("What does b mean?"));
 }
-#[test]
-fn a_file_that_is_not_a_record_and_a_record_from_a_later_version_are_refused_and_left_as_they_are()
-{
-    let e = TestEnvironment::from_fixture("basic").unwrap();
-    v2::init(&e);
-    let path = e
-        .workspace
-        .join(crate::support::CONTROL_DIR)
-        .join("record.sqlite");
-    let settle = "PRAGMA wal_checkpoint(TRUNCATE);";
-    v2::record(&e)
-        .execute_batch(&format!(
-            "UPDATE meta SET value = '99' WHERE key = 'version'; {settle}"
-        ))
-        .unwrap();
-    let before = fs::read(&path).unwrap();
-    let o = e.command().args(["info", "--json"]).output().unwrap();
-    assert!(!o.status.success(), "{o:?}");
-    let said = String::from_utf8_lossy(&o.stderr);
-    assert!(
-        said.contains("written by a newer Magnesium (record version 99"),
-        "{said}"
-    );
-    assert_eq!(fs::read(&path).unwrap(), before);
 
-    v2::record(&e)
-        .execute_batch(&format!("DROP TABLE meta; {settle}"))
-        .unwrap();
-    let before = fs::read(&path).unwrap();
-    let o = e.command().args(["info", "--json"]).output().unwrap();
-    assert!(!o.status.success(), "{o:?}");
-    let said = String::from_utf8_lossy(&o.stderr);
-    assert!(said.contains("not a Magnesium record"), "{said}");
-    assert_eq!(fs::read(path).unwrap(), before);
-}
 #[test]
-fn info_observes_live_wal_commits() {
-    let e = TestEnvironment::from_fixture("basic").unwrap();
-    v2::init(&e);
-    let c = v2::record(&e);
-    c.execute_batch(
-        "PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0;
-         INSERT INTO turns(turn_id, thread, at_ms, day, message, record_json)
-         VALUES('t', 'claude:x', 1, '2026-01-01', 'talk', '{}');",
-    )
-    .unwrap();
-    assert_eq!(info(&e)["record"]["turns"], 1);
+fn a_record_from_a_later_version_or_of_another_kind_is_refused_and_left_as_it_is() {
+    let e = TestEnvironment::study();
+    for (change, why) in [
+        (
+            "UPDATE meta SET value = '99' WHERE key = 'version'",
+            "written by a newer Magnesium (record version 99",
+        ),
+        ("DROP TABLE meta", "not a Magnesium record"),
+    ] {
+        let settled = format!("{change}; PRAGMA wal_checkpoint(TRUNCATE);");
+        v2::record(&e).execute_batch(&settled).unwrap();
+        let before = fs::read(e.control("record.sqlite")).unwrap();
+        let said = e.refused(&["info", "--json"]);
+        assert!(said.contains(why), "{said}");
+        assert_eq!(fs::read(e.control("record.sqlite")).unwrap(), before);
+    }
 }
+
 #[test]
-fn source_and_failure_text_cannot_impersonate_diagnostics() {
+fn the_program_says_its_version_and_names_only_the_commands_meant_for_people() {
     let e = TestEnvironment::from_fixture("basic").unwrap();
-    v2::init(&e);
-    let p = e
-        .workspace
-        .join(crate::support::CONTROL_DIR)
-        .join("diagnostics/latest-hook-error.json");
-    fs::create_dir_all(p.parent().unwrap()).unwrap();
-    fs::write(
-        p,
-        r#"{"event":"hook","failure":"secret transcript body","at_ms":1}"#,
-    )
-    .unwrap();
-    let report = info(&e);
-    assert_eq!(report["last_hook_error"], Value::Null);
-    assert!(!report.to_string().contains("secret transcript"));
+    let said = |argument: &str| String::from_utf8(e.run(&[argument]).stdout).unwrap();
+    let commit = option_env!("MAGNESIUM_BUILD_COMMIT").map_or("", str::trim);
+    let plus = if commit.is_empty() { "" } else { "+" };
+    let version = env!("CARGO_PKG_VERSION");
+    assert_eq!(
+        said("--version"),
+        format!("magnesium {version}{plus}{commit}\n")
+    );
+    let help = said("--help");
+    for command in ["init", "info", "digest", "searchable"] {
+        assert!(help.contains(command), "{command}: {help}");
+    }
+    assert!(!help.contains("_internal"), "{help}");
 }

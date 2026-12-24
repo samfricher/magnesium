@@ -1,12 +1,11 @@
 use std::io::{BufRead, BufReader, Read, Write};
-use std::path::Path;
 use std::process::{Child, ChildStdin, ChildStdout, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
-use super::{TestEnvironment, test_binary};
+use super::TestEnvironment;
 
 pub struct McpClient {
     pub child: Child,
@@ -19,85 +18,22 @@ impl McpClient {
         Self::spawn_with_env(environment, initialized, &[])
     }
 
+    pub fn spawn_claude(environment: &TestEnvironment, variables: &[(&str, &str)]) -> Self {
+        Self::spawn_with_env(environment, true, variables)
+    }
+
     pub fn spawn_with_env(
         environment: &TestEnvironment,
         initialized: bool,
         variables: &[(&str, &str)],
     ) -> Self {
-        Self::spawn_bound_with_env(
-            environment,
-            &environment.workspace.clone(),
-            None,
-            initialized,
-            variables,
-        )
-    }
-
-    pub fn spawn_bound(
-        environment: &TestEnvironment,
-        current_dir: &Path,
-        workspace_root: Option<&Path>,
-        initialized: bool,
-    ) -> Self {
-        Self::spawn_bound_with_env(environment, current_dir, workspace_root, initialized, &[])
-    }
-
-    pub fn spawn_claude(environment: &TestEnvironment, variables: &[(&str, &str)]) -> Self {
-        Self::spawn_with_args(
-            environment,
-            &environment.workspace.clone(),
-            None,
-            true,
-            variables,
-            &["--host-kind", "claude"],
-        )
-    }
-
-    fn spawn_bound_with_env(
-        environment: &TestEnvironment,
-        current_dir: &Path,
-        workspace_root: Option<&Path>,
-        initialized: bool,
-        variables: &[(&str, &str)],
-    ) -> Self {
-        Self::spawn_with_args(
-            environment,
-            current_dir,
-            workspace_root,
-            initialized,
-            variables,
-            &[],
-        )
-    }
-
-    fn spawn_with_args(
-        environment: &TestEnvironment,
-        current_dir: &Path,
-        workspace_root: Option<&Path>,
-        initialized: bool,
-        variables: &[(&str, &str)],
-        extra_args: &[&str],
-    ) -> Self {
         if initialized {
-            assert!(current_dir.join(super::CONTROL_DIR).is_dir());
+            assert!(environment.workspace.join(super::CONTROL_DIR).is_dir());
         }
-        let mut command = environment.command_with(test_binary(), current_dir);
-        if let Some(root) = workspace_root {
-            command.env("MAGNESIUM_WORKSPACE_ROOT", root);
-        }
-        for (name, value) in variables {
-            command.env(name, value);
-        }
-        let mut child = command
-            .args([
-                "_internal",
-                "mcp-server",
-                "--plugin-version",
-                super::magnesium_version(),
-                "--adapter-protocol-version",
-                "2",
-            ])
-            .args(extra_args)
+        let mut child = environment
+            .command()
+            .envs(variables.iter().copied())
+            .args(super::plugin_command(".mcp.json", "/mcpServers/magnesium"))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())

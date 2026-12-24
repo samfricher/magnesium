@@ -8,12 +8,6 @@ pub fn init(environment: &TestEnvironment) {
     let output = environment.command().arg("init").output().unwrap();
     assert!(output.status.success(), "{output:?}");
 }
-fn host_env(host: &str) -> &str {
-    match host {
-        "claude" => "CLAUDE_CODE_SESSION_ID",
-        _ => panic!("unsupported test host"),
-    }
-}
 pub fn tool_output(
     environment: &TestEnvironment,
     host: &str,
@@ -38,7 +32,7 @@ pub fn tool_output_with(
 }
 pub fn spawn_call(
     environment: &TestEnvironment,
-    host: &str,
+    _host: &str,
     thread: &str,
     tool: &str,
     variables: &[(&str, &str)],
@@ -48,16 +42,8 @@ pub fn spawn_call(
         command.env(name, value);
     }
     command
-        .env(host_env(host), thread)
-        .args([
-            "adapter",
-            "call",
-            tool,
-            "--protocol-version",
-            "2",
-            "--json-input",
-            "-",
-        ])
+        .env("CLAUDE_CODE_SESSION_ID", thread)
+        .args(["adapter", "call", tool])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

@@ -75,6 +75,15 @@ pub(crate) struct Block {
     pub(crate) spent: Option<i64>,
 }
 
+impl Block {
+    pub(crate) fn label(&self) -> String {
+        match &self.note {
+            Some(note) => format!("{}. {note}", self.title),
+            None => self.title.clone(),
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct Carry {
     pub(crate) idea: String,

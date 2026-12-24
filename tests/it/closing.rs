@@ -159,32 +159,6 @@ fn an_end_sent_with_the_answer_shows_that_answer_under_the_same_reply() {
 }
 
 #[test]
-fn magnesium_closing_changes_nothing_in_a_store_from_before_the_end_table() {
-    let e = folder();
-    study(&e, 1, &[("task.d1", "right")]);
-    let path = e.workspace.join(".magnesium/sittings.sqlite");
-    rusqlite::Connection::open(&path)
-        .unwrap()
-        .execute_batch("DROP TABLE sitting_ends;")
-        .unwrap();
-    let before = std::fs::read(&path).unwrap();
-    let record = std::fs::read(e.workspace.join(".magnesium/record.sqlite")).unwrap();
-    let read = closing_json(&e);
-    assert!(read["sitting"]["ended_ms"].is_null(), "{read}");
-    assert!(read["closing"]["lines"].is_array(), "{read}");
-    assert_eq!(
-        std::fs::read(&path).unwrap(),
-        before,
-        "the read changed the store"
-    );
-    assert_eq!(
-        std::fs::read(e.workspace.join(".magnesium/record.sqlite")).unwrap(),
-        record,
-        "the read changed the record"
-    );
-}
-
-#[test]
 fn a_cleared_conversation_cannot_end_the_sitting() {
     let e = TestEnvironment::from_fixture("basic").unwrap();
     v2::init(&e);

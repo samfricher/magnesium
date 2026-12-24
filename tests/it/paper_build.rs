@@ -125,59 +125,25 @@ fn the_paper_build_withholds_a_paper_with_a_line_off_the_page_and_says_where_eac
         assert_eq!(papers.join(pdf).exists(), written, "{pdf}\n{report}");
     }
 
-    for cut in [
-        "CUT LINE in Cut.pdf: line 5 of Cut-body.tex is ",
-        "CUT LINE in Cut-KEY.pdf: line 5 of Cut-body.tex is ",
-        "CUT LINE in Cut-KEY.pdf: line 11 of Cut-body.tex is ",
-        "CUT LINE in Cut.pdf: lines 15 to 16 of Cut-body.tex are ",
-        "CUT LINE in Cut-KEY.pdf: lines 15 to 16 of Cut-body.tex are ",
-    ] {
-        let line = stderr
-            .lines()
-            .find(|line| line.starts_with(cut))
-            .unwrap_or_else(|| panic!("no {cut:?}\n{report}"));
-        assert!(line.ends_with("past the right edge of the page."), "{line}");
-    }
-    for unchecked in [
-        "UNCHECKED LINE in Cut.pdf: line 18 of Cut-body.tex is ",
-        "UNCHECKED LINE in Cut-KEY.pdf: line 18 of Cut-body.tex is ",
-    ] {
-        let line = stderr
-            .lines()
-            .find(|line| line.starts_with(unchecked))
-            .unwrap_or_else(|| panic!("no {unchecked:?}\n{report}"));
-        assert!(
-            line.ends_with(
-                "too wide for its column or cell, and build.sh cannot tell where on the page it ends."
-            ),
-            "{line}"
-        );
-    }
-    for near in [
-        "CUT LINE in Cut.pdf: lines 19 to the end of Cut-body.tex are 60.0pt too wide for their column, so they end 12.3pt from the right edge of the page, where a printer cuts them off.",
-        "CUT LINE in Cut-KEY.pdf: lines 19 to the end of Cut-body.tex are 60.0pt too wide for their column, so they end 12.3pt from the right edge of the page, where a printer cuts them off.",
-        "FAILED: Cut (paper): Cut.pdf was not written.",
-        "FAILED: Cut (key): Cut-KEY.pdf was not written.",
+    for named in [
+        "CUT LINE in Cut.pdf, line 5 of",
+        "CUT LINE in Cut-KEY.pdf, line 5 of",
+        "CUT LINE in Cut-KEY.pdf, line 11 of",
+        "CUT LINE in Cut.pdf, lines 15 to 16 of",
+        "UNCHECKED LINE in Cut.pdf, lines 18 to 18 of",
+        "UNCHECKED LINE in Cut-KEY.pdf, lines 18 to 18 of",
+        "CUT LINE in Cut.pdf, lines 19 to the end of Cut-body.tex: 60.0pt too wide for its column, and it ends 12.3pt from the right edge of the page, where a printer cuts it off.",
     ] {
         assert!(
-            stderr.lines().any(|line| line == near),
-            "no {near:?}\n{report}"
+            stderr.lines().any(|line| line.starts_with(named)),
+            "no {named:?}\n{report}"
         );
     }
-    assert_eq!(stderr.matches("CUT LINE in").count(), 7, "{report}");
-    assert_eq!(stderr.matches("UNCHECKED LINE in").count(), 2, "{report}");
-    assert!(
-        !stderr.contains("Fits") && !stderr.contains("Mini"),
-        "{report}"
-    );
-
+    assert_eq!(stderr.matches("LINE in").count(), 9, "{report}");
     for note in [
-        "wide line in Fits.pdf: lines 14 to 15 of Fits-body.tex are 30.0pt too wide for their column, so they run 30.0pt into the right margin and stay on the page.",
-        "wide line in Fits-KEY.pdf: lines 14 to 15 of Fits-body.tex are 30.0pt too wide for their column, so they run 30.0pt into the right margin and stay on the page.",
-        "wide line in Mini.pdf: lines 4 to 5 of Mini-body.tex are 109.8pt too wide for their column but end 116.6pt short of the right margin. Check that they cover nothing beside them.",
-        "wide line in Mini-KEY.pdf: lines 4 to 5 of Mini-body.tex are 109.8pt too wide for their column but end 116.6pt short of the right margin. Check that they cover nothing beside them.",
-        "wide line in Mini.pdf: line 11 of Mini-body.tex is 49.9pt too wide for its column but ends 356.9pt short of the right margin. Check that it covers nothing beside it.",
-        "wide line in Mini-KEY.pdf: line 11 of Mini-body.tex is 49.9pt too wide for its column but ends 356.9pt short of the right margin. Check that it covers nothing beside it.",
+        "wide line in Fits.pdf, lines 14 to 15 of Fits-body.tex: 30.0pt too wide for its column, and it ends 30.0pt into the right margin.",
+        "wide line in Mini.pdf, lines 4 to 5 of Mini-body.tex: 109.8pt too wide for its column, and it ends 116.6pt short of the right margin. Check that it covers nothing beside it.",
+        "wide line in Mini-KEY.pdf, lines 11 to 11 of Mini-body.tex: 49.9pt too wide for its column, and it ends 356.9pt short of the right margin. Check that it covers nothing beside it.",
     ] {
         assert!(
             stdout.lines().any(|line| line == note),

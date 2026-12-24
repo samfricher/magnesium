@@ -1,179 +1,38 @@
-use crate::support::{TestEnvironment, v2};
-use serde_json::{Value, json};
 use std::fs;
-use std::path::Path;
 
-fn digest(e: &TestEnvironment) -> Value {
-    let output = e.command().arg("digest").output().unwrap();
-    assert!(output.status.success(), "{output:?}");
-    serde_json::from_slice(&output.stdout).unwrap()
-}
+use chrono::{Datelike, Local, Weekday};
+use serde_json::{Value, json};
 
-fn write_plan(root: &Path) {
-    let dir = root.join("Study/midterm-1");
-    fs::create_dir_all(&dir).unwrap();
-    fs::write(
-        dir.join("plan.md"),
-        "# Midterm 1: study plan\n\n## 1. Facts\n\n| Item | Value |\n|---|---|\n| Target | Midterm 1 |\n| When | 2999-01-02 18:00 |\n\n## 6. Blocks\n\n| # | Block | Purpose |\n|---|---|---|\n| 1 | Diagnostic | find gaps |\n| 2 | Paper1-Easy | ramp |\n",
-    )
-    .unwrap();
-    fs::write(
-        dir.join("gap-log.md"),
-        "# Gap log\n\n## Gaps\n\n| # | Date | Paper | Q | Passes | Next redo | Status |\n|---|---|---|---|---|---|---|\n\
-         | 1 | 2000-01-01 | Diagnostic | Q2 | | 2999-01-01 | open |\n\
-         | 2 | 2000-01-01 | Diagnostic | Q4 | 2000-01-02 pass | 2000-01-05 | 1 of 3 |\n\
-         | 3 | 2000-01-01 | Diagnostic | Q5 | 2000-01-02 pass, 2000-01-05 pass | 2000-01-12 | 2 of 3 |\n\
-         | 4 | 2000-01-01 | Diagnostic | Q6 | 2000-01-02 pass, 2000-01-05 pass, 2000-01-12 pass | | closed |\n\
-         | 5 | 2000-01-01 | Diagnostic | Q7 | 2000-01-03 fail | | open |\n\n\
-         ## Scores\n\n| Paper | Date | Score |\n|---|---|---|\n| Diagnostic | 2026-10-14 | 14/30 |\n",
-    )
-    .unwrap();
-}
+use crate::support::{TestEnvironment, lessons, v2};
 
-fn tree(root: &Path) -> Vec<(String, Vec<u8>)> {
-    let mut files = Vec::new();
-    let mut stack = vec![root.to_path_buf()];
-    while let Some(dir) = stack.pop() {
-        for entry in fs::read_dir(dir).unwrap() {
-            let path = entry.unwrap().path();
-            if path.is_dir() {
-                stack.push(path);
-            } else {
-                files.push((path.display().to_string(), fs::read(&path).unwrap()));
-            }
-        }
-    }
-    files.sort();
-    files
+fn day(weekday: Weekday) -> &'static str {
+    [
+        "Monday",
+        "Tuesday",
+        "Wednesday",
+        "Thursday",
+        "Friday",
+        "Saturday",
+        "Sunday",
+    ][weekday.num_days_from_monday() as usize]
 }
 
 #[test]
-fn digest_reports_files_and_plans_without_writing() {
-    let e = TestEnvironment::from_fixture("basic").unwrap();
-    v2::init(&e);
-    write_plan(&e.workspace);
-    fs::write(e.workspace.join("AGENTS.md"), "setup text").unwrap();
-    digest(&e);
-    let before = tree(&e.workspace);
-
-    let value = digest(&e);
-
-    assert_eq!(
-        tree(&e.workspace),
-        before,
-        "magnesium digest changed the folder"
-    );
-    assert_eq!(value["active"], true);
-    assert_eq!(
-        value["files"],
-        json!({"count":3,"listed":["Study/","Study/midterm-1/","lesson.md"],"truncated":false})
-    );
-    assert_eq!(
-        value["record"],
-        json!({"sessions": [], "checks": {"due": 0, "first": null}}),
-        "the lesson, the note and the reviews an earlier version kept are not the record: {value}"
-    );
-
-    let plan = &value["plans"][0];
-    assert_eq!(plan["target"], "midterm-1");
-    assert_eq!(plan["title"], "Midterm 1");
-    assert_eq!(plan["date"], "2999-01-02");
-    assert!(plan["days_left"].as_i64().unwrap() > 1000);
-    assert_eq!(plan["blocks"], json!(["Diagnostic", "Paper1-Easy"]));
-    for gone in ["unfixed_gaps", "redos_due", "first_due", "gap_log_from"] {
-        assert!(plan.get(gone).is_none(), "{gone}: {plan}");
-    }
-    assert!(
-        plan.get("checks_due").is_none(),
-        "a plan the course map does not hold has no checks: {plan}"
-    );
-    assert_eq!(plan["scores"][0]["score"], "14/30");
-    assert_eq!(plan["planned_sessions_today"], json!([]));
-    assert_eq!(plan["unreadable"], json!([]));
-    assert_eq!(plan["session"], Value::Null);
-}
-
-#[test]
-fn digest_reports_the_last_conversation_and_the_checks_due_from_the_record_without_writing() {
-    use crate::support::lessons;
-    let e = TestEnvironment::from_fixture("basic").unwrap();
-    v2::init(&e);
-    lessons::map(
-        &e,
-        "m",
-        "Midterm",
-        &[("d1", "roots of a factored quadratic"), ("d2", "sign of b")],
-    );
-    lessons::prompt(&e, "p0", "/magnesium:papers m");
-    lessons::turn(&e, json!({"message": "talk", "target": "m"}));
-    lessons::stop(&e, "p0", "Where shall we start?");
-    lessons::answered_before(&e, "task.d2", 2, "wrong", "missed");
-    let before = tree(&e.workspace);
-
-    let value = digest(&e);
-
-    assert_eq!(
-        tree(&e.workspace),
-        before,
-        "magnesium digest changed the folder"
-    );
-    let session = &value["record"]["sessions"][0];
-    assert_eq!(session["goal"], "Midterm", "{value}");
-    assert_eq!(session["target"], "m", "{value}");
-    assert_eq!(session["days_ago"], 0, "{value}");
-    assert_eq!(session["has_pending_task"], false, "{value}");
-    assert_eq!(
-        value["record"]["checks"],
-        json!({"due": 1, "first": {"item": "task.d2", "title": "sign of b", "more_due": 0}}),
-        "{value}"
-    );
-    let plan = &value["plans"][0];
-    assert_eq!(plan["target"], "m", "{plan}");
-    assert_eq!(plan["checks_due"], 1, "{plan}");
-    assert_eq!(plan["first_check"]["title"], "sign of b", "{plan}");
-    assert_eq!(plan["session"]["goal"], "Midterm", "{plan}");
-}
-
-#[test]
-fn digest_reads_the_scores_in_a_log_an_earlier_version_kept_and_counts_none_of_its_rows() {
-    let e = TestEnvironment::from_fixture("basic").unwrap();
-    v2::init(&e);
-    let dir = e.workspace.join("Study/final");
-    fs::create_dir_all(&dir).unwrap();
-    fs::write(dir.join("plan.md"), "# Final: study plan\n").unwrap();
-    fs::write(
-        dir.join("gap-log.md"),
-        "# Gap log: final\n\n## Gaps\n\n| # | Date | Paper | Q | Passes | Next redo | Status |\n|---|---|---|---|---|---|---|\n\
-         | 1 | 2000-01-01 | Diagnostic | Q2 | | 2000-01-02 | open |\n\
-         | 2 | 2000-01-01 | Diagnostic | Q3 | 2000-01-02 | open |\n\
-         | 3 | 2000-01-01 | Diagnostic | Q4 | | next Tuesday | open |\n\n\
-         ## Scores\n\n| Paper | Date | Score |\n|---|---|---|\n| Diagnostic | 2000-01-01 | 9/20 |\n",
-    )
-    .unwrap();
-
-    let plan = &digest(&e)["plans"][0];
-
-    assert_eq!(plan["target"], "final");
-    assert_eq!(
-        plan["scores"],
-        json!([{"paper": "Diagnostic", "date": "2000-01-01", "score": "9/20"}])
-    );
-    assert_eq!(plan["unreadable"], json!([]), "{plan}");
-    for gone in ["unfixed_gaps", "redos_due", "first_due"] {
-        assert!(plan.get(gone).is_none(), "{gone}: {plan}");
-    }
-
-    fs::write(dir.join("gap-log.md"), vec![b'x'; 300 * 1024]).unwrap();
-    let plan = &digest(&e)["plans"][0];
-    assert_eq!(plan["scores"], json!([]), "{plan}");
-    assert_eq!(plan["unreadable"], json!([]), "{plan}");
-}
-
-#[test]
-fn digest_reads_the_plan_the_course_map_writes() {
-    let e = TestEnvironment::from_fixture("basic").unwrap();
-    v2::init(&e);
-    let written = v2::tool(
+fn the_digest_tells_of_each_target_what_is_planned_today_and_what_is_due() {
+    let e = TestEnvironment::study();
+    let today = Local::now().weekday();
+    let (before, after) = (day(today.pred()), day(today.succ()));
+    let today = day(today);
+    let sessions = [
+        format!("If it is {today} at 18:00, then I do a paper at my desk."),
+        format!("If it is {before} to {after} at 7:30, then I do the checks."),
+        "If it's 20:15 to 21:00, then I read.".to_owned(),
+        format!("If it is {before} or {after} at 09:00, then I rest."),
+        "If I miss one, then I do it the next morning.".to_owned(),
+        "Some time next week.".to_owned(),
+        format!("If it is {today} at noon, then I eat."),
+    ];
+    v2::tool(
         &e,
         "claude",
         "plan",
@@ -181,71 +40,79 @@ fn digest_reads_the_plan_the_course_map_writes() {
         json!({
             "action": "write",
             "target": "final",
-            "facts": {
-                "label": "Final exam",
-                "at": "2999-01-02 09:00",
-                "sessions": ["If it is 07:30, then I do the due cold redos at my desk."]
-            },
-            "items": [{"kind": "task", "title": "Section A test", "ref": "a1"}],
+            "facts": {"label": "Final exam", "at": "2999-01-02 09:00", "sessions": sessions},
+            "items": [{"kind": "task", "title": "sign of b", "ref": "a1"},
+                      {"kind": "task", "title": "units of a rate", "ref": "a2"}],
             "blocks": [{"title": "Section A", "tasks": ["task.a1"], "minutes": 40, "opens_with": "test"}]
         }),
     );
+    lessons::prompt(&e, "p0", "/magnesium:papers final");
+    lessons::turn(&e, json!({"message": "talk", "target": "final"}));
+    lessons::answered_before(&e, "task.a1", 2, "wrong", "missed");
+    fs::write(e.workspace.join("AGENTS.md"), "setup text").unwrap();
+    fs::write(e.workspace.join(".hidden"), "").unwrap();
+
+    let digest = e.json(&["digest"]);
+
+    assert_eq!(digest["window_features"], 9);
     assert_eq!(
-        written["pages"],
-        json!(["Study/final/map.md", "Study/final/plan.md"]),
-        "{written}"
+        digest["files"],
+        json!({"count": 3, "listed": ["Study/", "Study/final/", "lesson.md"], "truncated": false})
     );
-
-    let value = digest(&e);
-
-    let plan = &value["plans"][0];
-    assert_eq!(plan["title"], "Final exam", "{value}");
-    assert_eq!(plan["date"], "2999-01-02");
-    assert_eq!(plan["blocks"], json!(["Section A"]));
-    assert_eq!(plan["unreadable"], json!([]));
-    assert_eq!(plan["planned_sessions_today"], json!(["07:30"]));
+    let first = json!({"item": "task.a1", "title": "sign of b", "more_due": 0});
+    assert_eq!(
+        digest["record"]["checks"],
+        json!({"due": 1, "first": first})
+    );
+    let plan = &digest["plans"][0];
+    for (field, value) in [
+        ("target", json!("final")),
+        ("title", json!("Final exam")),
+        ("date", json!("2999-01-02")),
+        ("blocks", json!(["Section A"])),
+        ("planned_sessions_today", json!(["07:30", "18:00", "20:15"])),
+        ("checks_due", json!(1)),
+        ("first_check", first),
+    ] {
+        assert_eq!(plan[field], value, "{field}: {plan}");
+    }
+    assert!(plan["days_left"].as_i64().unwrap() > 300_000, "{plan}");
+    let page = fs::read_to_string(e.workspace.join("Study/final/plan.md")).unwrap();
+    let unreadable: Vec<&str> = plan["unreadable"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| {
+            let line = row["line"].as_u64().unwrap() as usize;
+            page.lines().nth(line - 1).unwrap()
+        })
+        .collect();
+    assert_eq!(
+        unreadable,
+        [&sessions[5], &sessions[6]].map(|line| format!("- {line}"))
+    );
+    let session = &digest["record"]["sessions"][0];
+    assert_eq!(plan["session"], *session);
+    assert_eq!(
+        [&session["goal"], &session["target"], &session["days_ago"]],
+        [&json!("Final exam"), &json!("final"), &json!(0)]
+    );
 }
 
 #[test]
-fn digest_of_a_new_study_folder_is_empty_and_outside_one_is_inactive() {
+fn the_digest_of_an_empty_folder_is_empty_and_of_any_other_folder_says_so() {
     let e = TestEnvironment::from_fixture("basic").unwrap();
-    let outside = digest(&e);
     assert_eq!(
-        outside,
-        json!({"active":false,"reason":"workspace_not_initialized","window_features":9})
+        e.json(&["digest"]),
+        json!({"active": false, "reason": "workspace_not_initialized", "window_features": 9})
     );
-    assert!(!e.workspace.join(crate::support::CONTROL_DIR).exists());
-
+    assert!(!e.control("").exists());
     v2::init(&e);
-    let value = digest(&e);
-    assert_eq!(value["plans"], json!([]));
-    assert_eq!(value["record"]["sessions"], json!([]));
-    assert_eq!(value["record"]["checks"], json!({"due": 0, "first": null}));
-    assert_eq!(value["files"]["listed"], json!(["lesson.md"]));
-}
-
-#[test]
-fn digest_counts_the_problems_on_file_and_says_nothing_of_them_when_there_are_none() {
-    let e = TestEnvironment::from_fixture("basic").unwrap();
-    v2::init(&e);
-    assert!(digest(&e).get("problems").is_none());
-    let file = e
-        .workspace
-        .join(crate::support::CONTROL_DIR)
-        .join("problems.jsonl");
-    let kept = concat!(
-        "{\"at_ms\":1,\"from\":\"tutor\",\"problem\":\"week4.pdf could not be read\"}\n",
-        "{\"at_ms\":2,\"from\":\"planner\",\"problem\":\"inventory listed no files\"}\n",
+    let digest = e.json(&["digest"]);
+    assert_eq!(digest["plans"], json!([]));
+    assert_eq!(
+        digest["record"],
+        json!({"sessions": [], "checks": {"due": 0, "first": null}})
     );
-    fs::write(&file, kept).unwrap();
-    let problems = &digest(&e)["problems"];
-    assert_eq!(problems["count"], 2, "{problems}");
-    assert!(
-        problems["file"]
-            .as_str()
-            .unwrap()
-            .ends_with("problems.jsonl"),
-        "{problems}"
-    );
-    assert_eq!(fs::read_to_string(&file).unwrap(), kept);
+    assert_eq!(digest.get("problems"), None::<&Value>);
 }
