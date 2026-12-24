@@ -168,7 +168,7 @@ fn lines_are_counted_as_the_file_has_them_and_blank_text_is_never_called_read() 
 }
 
 #[test]
-fn a_citation_of_changed_text_is_called_stale_and_shows_nothing() {
+fn a_citation_of_a_changed_or_deleted_file_shows_nothing() {
     let _one = source_test_guard();
     let mut course = Course::new(&[("two.txt", TWO_LINES.as_bytes())]);
     let cited = json!({"action": "inspect", "path": "two.txt",
@@ -182,6 +182,10 @@ fn a_citation_of_changed_text_is_called_stale_and_shows_nothing() {
     assert_eq!(stale["current_content_sha256"], fixture_hash(changed));
     let fresh = course.inspect("two.txt");
     assert_eq!(fresh["original"]["text"], "First line\nlast line");
+    std::fs::remove_file(course.root().join("two.txt")).unwrap();
+    let deleted = course.inspect("two.txt");
+    assert_eq!(status(&deleted), "deleted", "{deleted}");
+    assert!(shows_nothing(&deleted), "{deleted}");
     course.close();
 }
 

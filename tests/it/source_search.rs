@@ -239,9 +239,6 @@ fn an_edited_renamed_ignored_or_deleted_file_is_never_answered_from_its_old_text
     fs::rename(course.root().join("Case.md"), course.root().join("case.md")).unwrap();
     course.write(".magnesium/magnesiumignore", "ignored.md\n");
     fs::remove_file(course.root().join("deleted.md")).unwrap();
-    let deleted = course.inspect("deleted.md");
-    assert_eq!(deleted["coverage"]["status"], "deleted", "{deleted}");
-    assert!(deleted.get("excerpt").is_none() && deleted.get("original").is_none());
     let mut found = course.found("otter");
     found.sort();
     assert_eq!(found, ["case.md", "moved.md"]);
@@ -299,7 +296,7 @@ fn the_passage_that_answers_the_question_comes_first() {
             "# Sediment load\n\nSediment load is what a stream carries.\n".to_owned(),
         ),
         (
-            "Topics/bed.md",
+            "Topics/unit/notes.md",
             "# Sediment load\n\nSediment load is what a stream carries.\n".to_owned(),
         ),
         (
@@ -346,7 +343,7 @@ fn the_passage_that_answers_the_question_comes_first() {
         ("Lectures/rivers.md", "Lectures/rivers.md"),
         ("\"cuts a V\"", "Lectures/rivers.md"),
         ("glaciers", "Lectures/ice.md"),
-        ("sediment load", "Topics/bed.md"),
+        ("sediment load", "Topics/unit/notes.md"),
         ("conditional independence", "Lectures/chance.md"),
         ("insert_sorted", "code/tree.py"),
         ("insert sorted", "code/tree.py"),
