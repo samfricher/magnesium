@@ -108,14 +108,15 @@ export function useTurnSizes(view: RefObject<HTMLElement>, section: RefObject<HT
     const check = () => {
       if (!now.current.active) return;
       const here = at();
-      if (here !== measuredAt) owed = true;
+      if (here === measuredAt) return;
       measuredAt = here;
+      owed = true;
       measure();
     };
     wake.current = () => {
-      if (now.current.folded && frame !== 0) owed = true;
-      if (now.current.folded) measure();
-      else check();
+      if (!now.current.folded) check();
+      else if (frame !== 0) owed = true;
+      measure();
     };
     sizeAgain.current = () => {
       owed = true;
