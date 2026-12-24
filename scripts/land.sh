@@ -103,7 +103,7 @@ for n in $PRS; do
   until ready "$n" "$tip"; do
     tries=$((tries + 1))
     [ "$tries" -lt 30 ] || die "GitHub does not call #$n mergeable at $tip; look at it, then land it again"
-    sleep "${MAGNESIUM_LAND_WAIT:-3}"
+    sleep 3
   done
   message "$n" >"$WORK/message"
   gh pr merge "$n" --squash --subject "$(pr "$n" title) (#$n)" --body-file "$WORK/message" --match-head-commit "$tip"
