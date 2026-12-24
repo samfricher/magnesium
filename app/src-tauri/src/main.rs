@@ -2,40 +2,38 @@
 
 use std::path::Path;
 use std::sync::Arc;
-use std::time::Duration;
 
 use mg_core::agent::AgentEvent;
 use mg_core::claude::ClaudeCode;
-use mg_core::commands::{self, named, Out};
+use mg_core::commands::{self, Out};
 use mg_core::direct::DirectTutor;
-use mg_core::drive::SELFTEST_ENV;
 use mg_core::{Manager, Store};
 use serde::Serialize;
 use serde_json::Value;
 use tauri::ipc::{Invoke, InvokeBody, InvokeResponseBody};
-use tauri::{Emitter, Manager as _, State, WindowEvent};
+use tauri::{Emitter, Manager as _, WindowEvent};
 
-mod camera;
-mod first;
-mod glass;
-mod harness;
 mod menu;
-mod occlusion;
-mod pacing;
-mod reveal;
-mod share;
-mod still;
 mod visual;
+mod webkit;
+mod window;
 
-const FOLDER_ENV: &str = "MAGNESIUM_APP_FOLDER";
+#[cfg(target_os = "macos")]
+mod camera;
+#[cfg(target_os = "macos")]
+mod drive;
+#[cfg(target_os = "macos")]
+mod glass;
+#[cfg(target_os = "macos")]
+mod share;
+#[cfg(target_os = "macos")]
+mod still;
 
-pub(crate) struct Shell {
+struct Shell {
     manager: Manager,
 }
 
-type Reply<T> = Result<T, String>;
-
-fn plain<T, E: std::fmt::Display>(result: Result<T, E>) -> Reply<T> {
+fn plain<T, E: std::fmt::Display>(result: Result<T, E>) -> Result<T, String> {
     result.map_err(|error| error.to_string())
 }
 
@@ -43,7 +41,6 @@ fn plain<T, E: std::fmt::Display>(result: Result<T, E>) -> Reply<T> {
 fn initial_folder() -> Option<String> {
     std::env::args()
         .skip(1)
-        .chain(std::env::var(FOLDER_ENV).ok())
         .find(|arg| !arg.starts_with('-') && Path::new(arg).is_dir())
 }
 
@@ -52,19 +49,10 @@ fn close_window(window: tauri::Window) {
     let _ = window.close();
 }
 
-#[tauri::command(async)]
-fn set_menu(app: tauri::AppHandle, spec: menu::Spec) -> Reply<()> {
-    let bar = app.state::<menu::MenuBar>();
-    if bar.spec() == spec {
-        return Ok(());
-    }
-    plain(bar.apply(&app, spec))
-}
-
 #[derive(Serialize)]
 struct About {
     version: String,
-    commit: Option<String>,
+    commit: Option<&'static str>,
 }
 
 #[tauri::command]
@@ -73,41 +61,12 @@ fn about(app: tauri::AppHandle) -> About {
         version: app.package_info().version.to_string(),
         commit: option_env!("MAGNESIUM_BUILD_COMMIT")
             .map(str::trim)
-            .filter(|commit| !commit.is_empty())
-            .map(str::to_owned),
+            .filter(|commit| !commit.is_empty()),
     }
 }
 
 #[tauri::command(async)]
-#[allow(clippy::too_many_arguments)]
-fn share_file(
-    app: tauri::AppHandle,
-    shell: State<'_, Shell>,
-    folder: Option<String>,
-    path: String,
-    x: f64,
-    y: f64,
-    width: f64,
-    height: f64,
-) -> Reply<()> {
-    let file = plain(shell.manager.shareable_at(named(&folder), &path))?;
-    let window = app
-        .get_webview_window("main")
-        .ok_or("The window is not open.")?;
-    share::show(
-        &window,
-        file,
-        share::Anchor {
-            x,
-            y,
-            width,
-            height,
-        },
-    )
-}
-
-#[tauri::command(async)]
-fn open_url(url: String) -> Reply<()> {
+fn open_url(url: String) -> Result<(), String> {
     let lower = url.to_ascii_lowercase();
     if !(lower.starts_with("https://") || lower.starts_with("http://")) {
         return Err("Only web links can be opened.".into());
@@ -117,58 +76,45 @@ fn open_url(url: String) -> Reply<()> {
     } else {
         "xdg-open"
     };
-    let mut child = std::process::Command::new(opener)
-        .arg(&url)
-        .spawn()
-        .map_err(|error| error.to_string())?;
-    if cfg!(target_os = "macos") {
-        let _ = child.wait();
-    } else {
-        std::thread::spawn(move || child.wait());
-    }
+    let mut child = plain(std::process::Command::new(opener).arg(url).spawn())?;
+    std::thread::spawn(move || child.wait());
     Ok(())
 }
 
-#[tauri::command]
-fn selftest() -> bool {
-    std::env::var_os(SELFTEST_ENV).is_some_and(|path| !path.is_empty())
-}
-
-#[tauri::command(async)]
-fn selftest_report(app: tauri::AppHandle, report: Value) {
-    if let Some(path) = std::env::var_os(SELFTEST_ENV) {
-        let text = serde_json::to_string_pretty(&report).unwrap_or_default();
-        let _ = std::fs::write(path, text);
-    }
-    app.exit(0);
-}
-
+#[cfg(target_os = "macos")]
 fn native() -> impl Fn(Invoke) -> bool {
     tauri::generate_handler![
         initial_folder,
-        share_file,
         close_window,
-        set_menu,
         about,
-        reveal::show_window,
-        visual::visual_memory,
-        first::first_frame,
+        open_url,
+        menu::set_menu,
+        window::first_frame,
+        window::show_window,
+        webkit::visual_memory,
+        share::share_file,
         camera::camera_devices,
         camera::take_photo,
-        open_url,
-        selftest,
-        selftest_report,
         glass::glass_state,
         glass::set_glass,
-        harness::harness_config,
-        harness::harness_quit,
-        harness::harness_menu,
-        harness::harness_menu_replaced,
-        harness::harness_menu_native,
-        harness::harness_menu_click,
-        harness::harness_press,
-        harness::harness_frame,
-        camera::harness_camera,
+    ]
+}
+
+#[cfg(not(target_os = "macos"))]
+fn native() -> impl Fn(Invoke) -> bool {
+    #[tauri::command]
+    fn share_file() -> Result<(), &'static str> {
+        Err("Sharing is on the Mac only.")
+    }
+    tauri::generate_handler![
+        initial_folder,
+        close_window,
+        about,
+        open_url,
+        menu::set_menu,
+        window::first_frame,
+        window::show_window,
+        share_file,
     ]
 }
 
@@ -194,28 +140,26 @@ fn answer(invoke: Invoke) -> bool {
 }
 
 fn main() {
-    harness::mark_start();
-    still::start_reading();
+    #[cfg(target_os = "macos")]
+    let picture = still::start_reading();
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .register_asynchronous_uri_scheme_protocol(
-            first::SCHEME,
-            |_context, _request, responder| first::hold(responder),
-        )
-        .register_uri_scheme_protocol(visual::SCHEME, |_context, request| visual::serve(&request));
+        .register_asynchronous_uri_scheme_protocol("firstframe", |_context, _request, script| {
+            window::hold_first_frame(script)
+        })
+        .register_uri_scheme_protocol("visual", |_context, request| visual::serve(&request));
     #[cfg(target_os = "macos")]
     let builder = builder.on_web_content_process_terminate(|webview| {
         let _ = webview.reload();
     });
     builder
         .setup(|app| {
-            harness::keep_in_view(app);
-            harness::note("setup start");
+            #[cfg(target_os = "macos")]
+            drive::start(app);
             mg_core::paths::warm_up();
             let handle = app.handle().clone();
-            let store = Arc::new(Store::open());
             let manager = Manager::new(
-                Arc::clone(&store),
+                Arc::new(Store::open()),
                 Arc::new(ClaudeCode::new()),
                 Arc::new(move |event: AgentEvent| {
                     let _ = handle.emit("agent", event);
@@ -224,34 +168,17 @@ fn main() {
             .with_direct(Arc::new(DirectTutor::new()));
             app.manage(Shell { manager });
             let asker = app.handle().clone();
-            std::thread::spawn(move || {
-                asker.state::<Shell>().manager.ask_models();
-            });
-            let bar = menu::MenuBar::default();
-            bar.apply(app.handle(), menu::Spec::default())?;
-            app.manage(bar);
+            std::thread::spawn(move || asker.state::<Shell>().manager.ask_models());
+            app.manage(menu::MenuBar::new(app.handle())?);
             app.on_menu_event(|app, event| {
                 app.state::<menu::MenuBar>()
                     .chosen(app, event.id().as_ref());
             });
-            harness::note("setup done");
-            reveal::hold(app);
-            if let Some(path) = std::env::var_os(SELFTEST_ENV).filter(|p| !p.is_empty()) {
-                let handle = app.handle().clone();
-                std::thread::spawn(move || {
-                    std::thread::sleep(Duration::from_secs(240));
-                    let _ =
-                        std::fs::write(&path, r#"{"ok":false,"error":"the page never reported"}"#);
-                    handle.exit(1);
-                });
-            }
+            #[cfg(target_os = "macos")]
+            window::open(app, picture);
+            #[cfg(not(target_os = "macos"))]
+            window::open(app);
             Ok(())
-        })
-        .on_page_load(|_webview, payload| {
-            harness::note(match payload.event() {
-                tauri::webview::PageLoadEvent::Started => "page load started",
-                tauri::webview::PageLoadEvent::Finished => "page load finished",
-            });
         })
         .on_window_event(|window, event| {
             if matches!(event, WindowEvent::Destroyed) {
@@ -264,7 +191,7 @@ fn main() {
         .run(|_app, _event| {
             #[cfg(target_os = "macos")]
             if let tauri::RunEvent::Reopen { .. } = _event {
-                reveal::show(_app, "window shown, Dock");
+                window::show_window(_app.clone());
             }
         });
 }
