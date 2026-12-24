@@ -1,46 +1,87 @@
-use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
+use rusqlite::{Connection, Transaction, TransactionBehavior, params};
 
-use super::store::fail;
+use super::store::{self, fail};
+use super::turn::thread_key;
 use crate::message::{
-    HostContext, KEY_BYTES, KIND_BYTES, METADATA_BYTES, Metadata, NewMessage, Origin, TEXT_BYTES,
-    WindowSaid,
+    ASIDE, DELIVERY, HostContext, KEY_BYTES, METADATA_BYTES, Metadata, NewMessage, Origin, Speaker,
+    TEXT_BYTES, WindowSaid,
 };
-
-pub(super) fn number_of(conn: &Connection, event: &str) -> rusqlite::Result<Option<i64>> {
-    conn.query_row(
-        "SELECT message_no FROM messages WHERE event_id = ?1",
-        [event],
-        |r| r.get(0),
-    )
-    .optional()
-}
+use crate::sql::{Sql, rows_of};
+use crate::study_day::{local_day, now_ms};
+use crate::workspace::Workspace;
 
 pub(crate) const INACTIVE: &str =
     "learning_inactive: no lesson is open in this conversation, so this message was not kept";
+const ALREADY_KEPT: &str = "event_key_conflict";
+const MOST_ASIDES: usize = 40;
+const SPOKEN_AT_MOST: i64 = 400;
 
-fn immediate(conn: &Connection) -> Result<Transaction<'_>, String> {
-    Transaction::new_unchecked(conn, TransactionBehavior::Immediate).map_err(fail)
+rows_of! {
+    struct Kept {
+        event_id: String,
+        speaker: String,
+        origin: String,
+        text: String,
+        metadata: String,
+        at: i64,
+    }
+}
+
+pub(crate) fn number_of(conn: &Connection, event: &str) -> rusqlite::Result<Option<i64>> {
+    let found = conn.row(
+        "SELECT message_no FROM messages WHERE event_id = ?1",
+        [event],
+    )?;
+    Ok(found.map(|(number,)| number))
+}
+
+fn kept(conn: &Connection, event: &str) -> Option<Kept> {
+    let found = conn.row(
+        "SELECT event_id, speaker, origin, text, metadata, coalesce(occurred_ms, captured_ms) AS at
+           FROM messages WHERE event_id = ?1",
+        [event],
+    );
+    found.ok().flatten()
+}
+
+fn metadata_of(text: &str) -> Option<Metadata> {
+    let read = serde_json::from_str::<Option<Metadata>>(text);
+    read.ok().map(Option::unwrap_or_default)
+}
+
+pub(crate) fn text(conn: &Connection, event: &str) -> Option<String> {
+    Some(kept(conn, event)?.text)
+}
+
+pub(crate) fn message(conn: &Connection, event: &str) -> Option<(String, String)> {
+    let kept = kept(conn, event)?;
+    Some((kept.speaker, kept.text))
+}
+
+pub(crate) fn metadata(conn: &Connection, event: &str) -> Option<Metadata> {
+    metadata_of(&kept(conn, event)?.metadata)
+}
+
+pub(crate) fn sent_at(conn: &Connection, event: &str) -> Option<i64> {
+    Some(kept(conn, event)?.at)
+}
+
+pub(crate) fn reported(conn: &Connection, event: &str) -> bool {
+    kept(conn, event).is_some_and(|kept| kept.origin != Origin::HostObserved.as_str())
 }
 
 pub(crate) fn lesson_open(conn: &Connection, host: &HostContext) -> Result<bool, String> {
-    conn.query_row(
-        "SELECT EXISTS(SELECT 1 FROM threads WHERE thread = ?1)
-             OR EXISTS(SELECT 1 FROM turns WHERE thread = ?1)",
-        [super::turn::thread_key(host)],
-        |r| r.get(0),
-    )
-    .map_err(fail)
+    let open = "SELECT EXISTS(SELECT 1 FROM threads WHERE thread = ?1)
+                    OR EXISTS(SELECT 1 FROM turns WHERE thread = ?1)";
+    conn.value(open, [thread_key(host)]).map_err(fail)
 }
 
-pub(crate) fn last_day(conn: &Connection, thread: &str) -> Option<String> {
-    conn.query_row(
+pub(crate) fn last_day(conn: &Connection, thread: &str) -> Option<chrono::NaiveDate> {
+    let last = conn.value::<Option<i64>>(
         "SELECT max(coalesce(occurred_ms, captured_ms)) FROM messages WHERE thread = ?1",
         [thread],
-        |r| r.get::<_, Option<i64>>(0),
-    )
-    .ok()
-    .flatten()
-    .map(|ms| crate::study_day::local_day(ms).to_string())
+    );
+    last.ok().flatten().map(local_day)
 }
 
 pub(crate) fn open_lesson(
@@ -48,14 +89,13 @@ pub(crate) fn open_lesson(
     host: &HostContext,
     now_ms: i64,
 ) -> Result<(), String> {
-    if lesson_open(conn, host)? {
-        return Ok(());
+    if !lesson_open(conn, host)? {
+        conn.execute(
+            "INSERT OR IGNORE INTO threads(thread, opened_ms) VALUES(?1, ?2)",
+            params![thread_key(host), now_ms],
+        )
+        .map_err(fail)?;
     }
-    conn.execute(
-        "INSERT OR IGNORE INTO threads(thread, opened_ms) VALUES(?1, ?2)",
-        params![super::turn::thread_key(host), now_ms],
-    )
-    .map_err(fail)?;
     Ok(())
 }
 
@@ -66,13 +106,12 @@ pub(crate) fn capture(
     origin: Origin,
     now_ms: i64,
 ) -> Result<String, String> {
-    let tx = immediate(conn)?;
-    if !lesson_open(&tx, host)? {
-        return Err(INACTIVE.into());
-    }
-    let event = keep(&tx, host, message, origin, now_ms)?;
-    tx.commit().map_err(fail)?;
-    Ok(event)
+    in_one_step(conn, |tx| {
+        if !lesson_open(tx, host)? {
+            return Err(INACTIVE.into());
+        }
+        keep(tx, host, message, origin, now_ms)
+    })
 }
 
 pub(crate) fn capture_opening(
@@ -82,20 +121,20 @@ pub(crate) fn capture_opening(
     origin: Origin,
     now_ms: i64,
 ) -> Result<String, String> {
-    let tx = immediate(conn)?;
-    open_lesson(&tx, host, now_ms)?;
-    let event = keep(&tx, host, message, origin, now_ms)?;
-    tx.commit().map_err(fail)?;
-    Ok(event)
+    in_one_step(conn, |tx| {
+        open_lesson(tx, host, now_ms)?;
+        keep(tx, host, message, origin, now_ms)
+    })
 }
 
-fn within(field: &str, length: usize, limit: usize) -> Result<(), String> {
-    if length > limit {
-        return Err(format!(
-            "field_too_large: {field} is {length} bytes, over its limit of {limit}"
-        ));
-    }
-    Ok(())
+fn in_one_step(
+    conn: &Connection,
+    write: impl FnOnce(&Connection) -> Result<String, String>,
+) -> Result<String, String> {
+    let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate).map_err(fail)?;
+    let event = write(&tx)?;
+    tx.commit().map_err(fail)?;
+    Ok(event)
 }
 
 fn keep(
@@ -105,52 +144,42 @@ fn keep(
     origin: Origin,
     now_ms: i64,
 ) -> Result<String, String> {
-    within("text", message.text.len(), TEXT_BYTES)?;
-    within("key", message.key.len(), KEY_BYTES)?;
-    within("kind", message.kind.len(), KIND_BYTES)?;
     let metadata = serde_json::to_string(&message.metadata).map_err(fail)?;
-    within("metadata", metadata.len(), METADATA_BYTES)?;
+    for (field, length, limit) in [
+        ("text", message.text.len(), TEXT_BYTES),
+        ("key", message.key.len(), KEY_BYTES),
+        ("metadata", metadata.len(), METADATA_BYTES),
+    ] {
+        if length > limit {
+            return Err(format!(
+                "field_too_large: {field} is {length} bytes, over its limit of {limit}"
+            ));
+        }
+    }
     if origin != Origin::HostObserved && message.metadata != Metadata::default() {
         return Err("invalid_message: what the learner chose in the study window and how a message was sent come from the host alone, never with a reported message".into());
     }
-    let held = tx
-        .query_row(
-            "SELECT event_id, speaker, origin, text, metadata FROM messages
-              WHERE host_kind = ?1 AND host_thread_id = ?2 AND external_event_key = ?3 AND kind = ?4",
-            params![
-                host.host_kind,
-                host.host_thread_id,
-                message.key,
-                message.kind
-            ],
-            |r| {
-                Ok((
-                    r.get::<_, String>(0)?,
-                    (
-                        r.get::<_, String>(1)?,
-                        r.get::<_, String>(2)?,
-                        r.get::<_, String>(3)?,
-                        metadata_of(&r.get::<_, String>(4)?),
-                    ),
-                ))
-            },
-        )
-        .optional()
-        .map_err(fail)?;
-    if let Some((event, held)) = held {
-        let sent = (
-            message.speaker.as_str().to_owned(),
-            origin.as_str().to_owned(),
-            message.text.clone(),
-            Some(message.metadata.clone()),
-        );
-        if held != sent {
-            return Err(format!(
-                "event_key_conflict: a different message is already kept under {}",
+    let held = tx.row::<Kept>(
+        "SELECT event_id, speaker, origin, text, metadata, captured_ms AS at FROM messages
+          WHERE host_kind = ?1 AND host_thread_id = ?2 AND external_event_key = ?3 AND kind = ?4",
+        params![
+            host.host_kind,
+            host.host_thread_id,
+            message.key,
+            message.kind
+        ],
+    );
+    if let Some(held) = held.map_err(fail)? {
+        let same = held.speaker == message.speaker.as_str()
+            && held.origin == origin.as_str()
+            && held.text == message.text
+            && metadata_of(&held.metadata).as_ref() == Some(&message.metadata);
+        return same.then_some(held.event_id).ok_or_else(|| {
+            format!(
+                "{ALREADY_KEPT}: a different message is already kept under {}",
                 message.key
-            ));
-        }
-        return Ok(event);
+            )
+        });
     }
     let event = crate::ids::new_id("e")?;
     tx.execute(
@@ -174,101 +203,26 @@ fn keep(
     Ok(event)
 }
 
-fn metadata_of(text: &str) -> Option<Metadata> {
-    serde_json::from_str::<Option<Metadata>>(text)
-        .ok()
-        .map(Option::unwrap_or_default)
-}
-
 pub(crate) fn waiting(conn: &Connection, host: &HostContext) -> Result<Vec<String>, String> {
-    since_the_turn_before(conn, host, i64::MAX)
+    waiting_before(conn, host, None)
 }
 
 pub(crate) fn waiting_before(
     conn: &Connection,
     host: &HostContext,
-    event: &str,
+    event: Option<&str>,
 ) -> Result<Vec<String>, String> {
-    match number_of(conn, event).map_err(fail)? {
-        Some(number) => since_the_turn_before(conn, host, number),
-        None => Ok(Vec::new()),
-    }
-}
-
-fn since_the_turn_before(
-    conn: &Connection,
-    host: &HostContext,
-    before: i64,
-) -> Result<Vec<String>, String> {
-    conn.prepare(
-        "SELECT event_id FROM messages
-          WHERE thread = ?1 AND speaker = 'learner' AND kind = 'message' AND message_no < ?2
+    let waiting = conn.values(
+        "WITH until(no) AS (SELECT iif(?2 IS NULL, 9e18, (SELECT message_no FROM messages WHERE event_id = ?2)))
+         SELECT event_id FROM messages, until
+          WHERE thread = ?1 AND speaker = 'learner' AND kind = 'message' AND message_no < until.no
             AND message_no > coalesce((SELECT max(u.message_no) FROM turns t
                                          JOIN messages u ON u.event_id = t.learner_event
-                                        WHERE t.thread = ?1 AND u.message_no < ?2), 0)
+                                        WHERE t.thread = ?1 AND u.message_no < until.no), 0)
           ORDER BY message_no DESC",
-    )
-    .and_then(|mut statement| {
-        statement
-            .query_map(params![super::turn::thread_key(host), before], |r| r.get(0))?
-            .collect()
-    })
-    .map_err(fail)
-}
-
-pub(crate) fn reported(conn: &Connection, event: &str) -> Result<bool, String> {
-    conn.query_row(
-        "SELECT origin <> 'host_observed' FROM messages WHERE event_id = ?1",
-        [event],
-        |r| r.get(0),
-    )
-    .map_err(fail)
-}
-
-pub(crate) fn text(conn: &Connection, event: &str) -> Option<String> {
-    conn.query_row(
-        "SELECT text FROM messages WHERE event_id = ?1",
-        [event],
-        |r| r.get(0),
-    )
-    .optional()
-    .ok()
-    .flatten()
-}
-
-pub(crate) fn message(conn: &Connection, event: &str) -> Option<(String, String)> {
-    conn.query_row(
-        "SELECT speaker, text FROM messages WHERE event_id = ?1",
-        [event],
-        |r| Ok((r.get(0)?, r.get(1)?)),
-    )
-    .optional()
-    .ok()
-    .flatten()
-}
-
-pub(crate) fn metadata(conn: &Connection, event: &str) -> Option<Metadata> {
-    let kept: String = conn
-        .query_row(
-            "SELECT metadata FROM messages WHERE event_id = ?1",
-            [event],
-            |r| r.get(0),
-        )
-        .optional()
-        .ok()
-        .flatten()?;
-    metadata_of(&kept)
-}
-
-pub(crate) fn sent_at(conn: &Connection, event: &str) -> Option<i64> {
-    conn.query_row(
-        "SELECT coalesce(occurred_ms, captured_ms) FROM messages WHERE event_id = ?1",
-        [event],
-        |r| r.get(0),
-    )
-    .optional()
-    .ok()
-    .flatten()
+        params![thread_key(host), event],
+    );
+    waiting.map_err(fail)
 }
 
 pub(crate) struct Spoken {
@@ -279,37 +233,142 @@ pub(crate) struct Spoken {
     pub(crate) said: Option<WindowSaid>,
 }
 
-const SPOKEN_AT_MOST: i64 = 400;
+pub(crate) fn spoken(conn: &Connection, thread: &str, after: Option<&str>) -> Vec<Spoken> {
+    let found = conn.rows::<Kept>(
+        "SELECT event_id, speaker, origin, text, metadata, coalesce(occurred_ms, captured_ms) AS at
+           FROM messages
+          WHERE thread = ?1 AND kind IN ('message', 'delivery') AND speaker IN ('learner', 'tutor')
+            AND message_no > coalesce((SELECT message_no FROM messages WHERE event_id = ?2), 0)
+          ORDER BY message_no DESC LIMIT ?3",
+        params![thread, after, SPOKEN_AT_MOST],
+    );
+    let spoken = found
+        .unwrap_or_default()
+        .into_iter()
+        .rev()
+        .map(|kept| Spoken {
+            tutor: kept.speaker == Speaker::Tutor.as_str(),
+            said: metadata_of(&kept.metadata).and_then(|kept| kept.said),
+            event: kept.event_id,
+            at_ms: kept.at,
+            text: kept.text,
+        });
+    spoken.collect()
+}
 
-pub(crate) fn spoken(conn: &Connection, threads: &[&str], after: Option<&str>) -> Vec<Spoken> {
-    let read = || -> rusqlite::Result<Vec<Spoken>> {
-        let threads = serde_json::to_string(threads).unwrap_or_default();
-        let after = after
-            .map(|event| number_of(conn, event))
-            .transpose()?
-            .flatten()
-            .unwrap_or(0);
-        let mut statement = conn.prepare(
-            "SELECT event_id, speaker, coalesce(occurred_ms, captured_ms), text, metadata
-               FROM messages
-              WHERE thread IN (SELECT value FROM json_each(?1))
-                AND kind IN ('message', 'delivery') AND speaker IN ('learner', 'tutor')
-                AND message_no > ?2
-              ORDER BY message_no DESC LIMIT ?3",
-        )?;
-        let mut found = statement
-            .query_map(params![threads, after, SPOKEN_AT_MOST], |r| {
-                Ok(Spoken {
-                    event: r.get(0)?,
-                    tutor: r.get::<_, String>(1)? == "tutor",
-                    at_ms: r.get(2)?,
-                    text: r.get(3)?,
-                    said: metadata_of(&r.get::<_, String>(4)?).and_then(|kept| kept.said),
-                })
-            })?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        found.reverse();
-        Ok(found)
+fn tutor_said(key: String, kind: &str, text: &str, delivery: Option<&str>) -> NewMessage {
+    NewMessage {
+        key,
+        speaker: Speaker::Tutor,
+        kind: kind.into(),
+        text: text.to_owned(),
+        metadata: Metadata {
+            delivery: delivery.map(str::to_owned),
+            ..Metadata::default()
+        },
+    }
+}
+
+fn in_lesson(workspace: &Workspace, host: &HostContext) -> Result<Option<store::Record>, String> {
+    if store::open_read(workspace)?.is_none() {
+        return Ok(None);
+    }
+    let conn = store::open(workspace)?;
+    Ok(lesson_open(&conn, host)?.then_some(conn))
+}
+
+pub(crate) fn keep_reply(
+    workspace: &Workspace,
+    host: &HostContext,
+    key: &str,
+    text: &str,
+) -> Result<(), String> {
+    let Some(conn) = in_lesson(workspace, host)? else {
+        return Ok(());
     };
-    read().unwrap_or_default()
+    let reply = tutor_said(key.to_owned(), DELIVERY, text, Some("observed"));
+    let event = match capture(&conn, host, &reply, Origin::HostObserved, now_ms()) {
+        Err(error) if error.starts_with(ALREADY_KEPT) => {
+            return aside(&conn, host, key, text, now_ms());
+        }
+        captured => captured?,
+    };
+    conn.execute(
+        "UPDATE turns SET reply_event = ?2
+          WHERE turn_no = (SELECT max(turn_no) FROM turns WHERE thread = ?1) AND reply_event IS NULL",
+        params![thread_key(host), event],
+    )
+    .map_err(fail)?;
+    Ok(())
+}
+
+pub(crate) fn keep_aside(
+    workspace: &Workspace,
+    host: &HostContext,
+    key: &str,
+    text: &str,
+) -> Result<(), String> {
+    match in_lesson(workspace, host)? {
+        Some(conn) => aside(&conn, host, key, text, now_ms()),
+        None => Ok(()),
+    }
+}
+
+fn aside(
+    conn: &Connection,
+    host: &HostContext,
+    key: &str,
+    text: &str,
+    at_ms: i64,
+) -> Result<(), String> {
+    for nth in 1..=MOST_ASIDES {
+        let key = match nth {
+            1 => key.to_owned(),
+            nth => format!("{key}:{nth}"),
+        };
+        let words = tutor_said(key, ASIDE, text, None);
+        match capture(conn, host, &words, Origin::HostObserved, at_ms) {
+            Err(error) if error.starts_with(ALREADY_KEPT) => {}
+            kept => return kept.map(drop),
+        }
+    }
+    Ok(())
+}
+
+pub(crate) struct CutShort {
+    pub(crate) turn: String,
+    pub(crate) answers: String,
+    pub(crate) said: crate::asides::Said,
+}
+
+pub(crate) fn keep_replies_cut_short(
+    workspace: &Workspace,
+    host: &HostContext,
+    replies: Vec<CutShort>,
+) -> Result<(), String> {
+    if replies.is_empty() {
+        return Ok(());
+    }
+    let Some(conn) = in_lesson(workspace, host)? else {
+        return Ok(());
+    };
+    for CutShort {
+        turn,
+        answers,
+        said,
+    } in replies
+    {
+        let owed = conn.value(
+            "SELECT EXISTS(SELECT 1 FROM messages WHERE host_kind = ?1 AND host_thread_id = ?2
+                             AND external_event_key = ?4 AND speaker = 'learner')
+                AND NOT EXISTS(SELECT 1 FROM messages WHERE host_kind = ?1 AND host_thread_id = ?2
+                                 AND external_event_key = ?3 AND speaker = 'tutor')",
+            params![host.host_kind, host.host_thread_id, turn, answers],
+        );
+        if owed.map_err(fail)? {
+            let at_ms = said.at_ms.unwrap_or_else(now_ms);
+            aside(&conn, host, &turn, &said.words, at_ms)?;
+        }
+    }
+    Ok(())
 }

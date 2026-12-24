@@ -1840,24 +1840,6 @@ pub(crate) struct PlanFacts {
 }
 
 impl PlanFacts {
-    #[cfg(test)]
-    pub(crate) fn of_blocks(blocks: Vec<PlanBlock>) -> Self {
-        Self {
-            blocks,
-            next: None,
-            skipped: Vec::new(),
-            broke: Vec::new(),
-            answered: Vec::new(),
-            moved_on: Vec::new(),
-            untried: Vec::new(),
-            not_agreed: Vec::new(),
-            written_ms: Some(0),
-            replan_asked_ms: None,
-            past: false,
-            titles: BTreeMap::new(),
-        }
-    }
-
     pub(crate) fn named(&self, id: &str) -> String {
         match self.titles.get(id) {
             Some(title) => format!("{id} ({title})"),

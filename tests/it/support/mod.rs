@@ -8,6 +8,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use serde_json::Value;
 
 pub mod clock;
+pub mod lesson;
 pub mod lessons;
 pub mod mcp;
 pub mod snapshot;
@@ -101,6 +102,7 @@ impl TestEnvironment {
             .env("TMP", &self.temp)
             .env("MAGNESIUM_UNSAFE_NO_SYNC", "1")
             .env("MAGNESIUM_NO_BACKGROUND_INDEX", "1")
+            .env("MAGNESIUM_TEST_AHEAD", self.root.join("ahead"))
             .env("MAGNESIUM_SESSION", "on");
         command
     }
@@ -186,14 +188,6 @@ pub fn run_hook_off(environment: &TestEnvironment, event: &str, input: Value) ->
         input,
         &[("MAGNESIUM_SESSION", "off")],
     )
-}
-
-pub fn run_hook_in_window(
-    environment: &TestEnvironment,
-    event: &str,
-    input: Value,
-) -> process::Output {
-    run_hook_in_window_with(environment, event, input, &[])
 }
 
 pub fn run_hook_in_window_with(

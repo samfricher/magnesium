@@ -1,0 +1,233 @@
+use crate::support::lesson::{Lesson, course, first_day, marked, task, with};
+use chrono::Days;
+use serde_json::{Value, json};
+
+const TWO_TOPICS: [(&str, &str); 7] = [
+    ("idea", "a"),
+    ("idea", "b"),
+    ("idea", "c"),
+    ("question", "a1"),
+    ("question", "a2"),
+    ("question", "b1"),
+    ("question", "b2"),
+];
+
+fn two_topics(days: u64) -> Lesson {
+    let link = |item: &str, uses: &str| json!({"item": item, "uses": [uses]});
+    let slot = |title: &str, marks: u32, items: [&str; 2]| json!({"title": title, "marks": marks, "sure": "certain", "items": items, "why": "every paper"});
+    course(
+        days,
+        &TWO_TOPICS,
+        json!({
+            "links": [link("outline.a1", "outline.a"), link("outline.a2", "outline.a"),
+                      link("outline.b1", "outline.b"), link("outline.b2", "outline.b")],
+            "forecast": {"slots": [slot("A", 10, ["outline.a1", "outline.a2"]), slot("B", 30, ["outline.b1", "outline.b2"])]},
+        }),
+    )
+}
+
+#[test]
+fn the_line_opens_every_topic_before_it_repeats_one_and_brings_a_miss_back_ahead_of_more_new_work()
+{
+    let l = two_topics(20);
+    assert_eq!(
+        l.line(),
+        [
+            "new outline.b1",
+            "new outline.a1",
+            "new outline.c",
+            "new outline.b2"
+        ],
+        "the question worth most first, each topic once"
+    );
+    assert_eq!(l.answers_alone("outline.b1", "wrong"), "missed");
+    assert_eq!(l.due_in("outline.b1"), 1);
+    assert_eq!(l.line()[0], "new outline.a1");
+    l.answers_alone("outline.a1", "right");
+    l.days(1);
+    assert_eq!(
+        l.line(),
+        [
+            "new outline.c",
+            "again outline.b1",
+            "new outline.b2",
+            "new outline.a2"
+        ]
+    );
+    let told = l.teaches(json!({"explained": []}))["state"].to_string();
+    assert!(told.contains("(2) again: outline.b1 (B1)"), "{told}");
+}
+
+#[test]
+fn a_wish_for_no_review_checks_drops_what_was_right_and_never_a_miss() {
+    let l = Lesson::new();
+    l.says("/magnesium:learn limits, no review checks please");
+    l.turn(
+        json!({"message": "talk", "standing": [{"words": "no review checks", "no_checks": true}]}),
+    );
+    l.replies("Fine.");
+    l.says("go on");
+    l.asks(&["a"]);
+    l.replies("Do a.");
+    l.says("2");
+    l.answers(marked("a", "right"));
+    l.replies("Now b.");
+    l.says("go on");
+    l.asks(&["b"]);
+    l.replies("Do b.");
+    l.says("3");
+    l.answers(marked("b", "wrong"));
+    l.days(9);
+    assert_eq!(l.line(), ["again b"]);
+}
+
+#[test]
+fn each_pass_waits_longer_a_miss_comes_back_tomorrow_and_an_unsure_answer_sooner_than_a_sure_one() {
+    let after = |passes: usize, sure: &str| {
+        let l = Lesson::new();
+        for _ in 0..passes {
+            l.asks(&["a"]);
+            l.wait(5);
+            l.answers(with(marked("a", "right"), json!({"confidence": sure})));
+            l.days(l.due_in("a") as u64);
+        }
+        l.asks(&["a"]);
+        l.wait(5);
+        l.answers(with(marked("a", "right"), json!({"confidence": sure})));
+        l.due_in("a")
+    };
+    let sure: Vec<i64> = (0..3).map(|passes| after(passes, "sure")).collect();
+    assert!(sure.is_sorted_by(|a, b| a < b), "{sure:?}");
+    assert!(after(1, "unsure") < sure[1]);
+}
+
+#[test]
+fn before_a_test_a_check_never_waits_past_it_and_on_the_last_day_a_miss_is_due_in_two_hours() {
+    let l = course(12, &[("idea", "a"), ("idea", "b")], json!({}));
+    for _ in 0..4 {
+        l.answers_alone("outline.a", "right");
+        let wait = l.due_in("outline.a");
+        let left = (first_day() + Days::new(12) - l.today()).num_days();
+        assert!(wait <= left, "due in {wait} days with {left} left");
+        l.days(wait as u64);
+    }
+    let l = course(1, &[("idea", "a"), ("idea", "b")], json!({}));
+    l.answers_alone("outline.a", "wrong");
+    let due = |l: &Lesson| l.plan("outline.a")["due_now"] == true;
+    l.wait(60);
+    assert!(!due(&l));
+    l.wait(61);
+    assert!(due(&l));
+}
+
+#[test]
+fn a_cut_leaves_the_plan_a_set_aside_waits_for_the_next_sitting_and_either_can_come_back() {
+    let l = two_topics(20);
+    let leave = |item: &str, choice: &str| {
+        l.turn(json!({"message": "talk", "leave": [{"item": item, "choice": choice}]}))
+    };
+    l.answers_alone("outline.a1", "wrong");
+    l.answers_alone("outline.b1", "wrong");
+    l.days(1);
+    leave("outline.b1", "cut");
+    leave("outline.a1", "set_aside");
+    let line = l.line();
+    assert!(!line.iter().any(|entry| entry.contains(".b1")), "{line:?}");
+    assert!(!line.iter().any(|entry| entry.contains(".a1")), "{line:?}");
+    l.days(1);
+    let line = l.line();
+    assert!(line.contains(&"again outline.a1".into()), "{line:?}");
+    assert!(!line.iter().any(|entry| entry.contains(".b1")), "{line:?}");
+}
+
+#[test]
+fn a_right_answer_to_a_question_steadies_what_it_uses_and_a_miss_warns_of_what_rests_on_it() {
+    let l = two_topics(40);
+    l.answers_alone("outline.a", "right");
+    l.days(2);
+    let alone = l.due_in("outline.a");
+    l.answers_alone("outline.a1", "right");
+    assert!(
+        l.due_in("outline.a") > alone,
+        "credit from the question that uses it"
+    );
+    assert_eq!(l.plan("outline.a")["credit"]["from"], "outline.a1");
+    assert_eq!(
+        l.plan("outline.a")["pass_days"].as_array().unwrap().len(),
+        1
+    );
+    l.days(1);
+    l.asks(&["outline.b"]);
+    l.wait(5);
+    let told = l.answers(marked("outline.b", "wrong"));
+    let risk = told["foundation_risk"].to_string();
+    assert!(
+        risk.contains("outline.b1") && risk.contains("outline.b2"),
+        "{told}"
+    );
+}
+
+#[test]
+fn an_idea_is_asked_in_the_form_never_tried_and_two_look_alikes_come_back_to_back() {
+    let form = |name: &str| json!({"kind": "form", "title": name.to_uppercase(), "ref": name, "parent": "outline.a"});
+    let l = course(
+        30,
+        &[("idea", "a"), ("idea", "b"), ("idea", "c")],
+        json!({"links": [{"item": "outline.b", "confusable_with": ["outline.c"]}]}),
+    );
+    l.tool(
+        "course_map",
+        json!({"action": "write", "target": "m", "items": [form("plain"), form("backwards")]}),
+    );
+    for item in ["outline.a", "outline.b", "outline.c"] {
+        l.answers_alone(item, "wrong");
+    }
+    l.days(1);
+    let sitting = l.read(&["schedule"])["sitting"].clone();
+    assert_eq!(sitting["asked_as"], json!({"outline.a": "outline.a.plain"}));
+    let mut pair = sitting["back_to_back"][0].as_array().unwrap().clone();
+    pair.sort_by_key(Value::to_string);
+    assert_eq!(pair, ["outline.b", "outline.c"]);
+    assert_eq!(l.line().len(), 4);
+}
+
+#[test]
+fn an_item_that_becomes_another_takes_its_marks_along_and_a_removed_one_leaves_the_list() {
+    let l = course(
+        30,
+        &[("idea", "a"), ("idea", "b"), ("idea", "c")],
+        json!({}),
+    );
+    l.answers_alone("outline.a", "right");
+    l.answers_alone("outline.b", "wrong");
+    l.tool("course_map", json!({"action": "write", "target": "m", "move_items": {"outline.a": "outline.c"}, "remove_items": ["outline.a", "outline.b"]}));
+    assert_eq!(
+        l.plan("outline.c")["pass_days"].as_array().unwrap().len(),
+        1
+    );
+    assert_eq!(
+        (l.plan("outline.a"), l.plan("outline.b")),
+        (Value::Null, Value::Null)
+    );
+    l.days(1);
+    let refused = l.refused(json!({"message": "talk", "reply": task(&["outline.b"])}));
+    assert!(refused.contains("outline.b"), "{refused}");
+}
+
+#[test]
+fn an_opening_task_is_written_with_its_key_before_it_is_posed_and_given_back_then() {
+    let l = two_topics(20);
+    l.answers_alone("outline.a1", "wrong");
+    l.days(1);
+    let opening =
+        json!({"ref": "o1", "items": ["outline.a1"], "text": "Find the slope.", "key": "It is 3."});
+    l.turn(json!({"message": "talk", "opening": [opening]}));
+    let told = l.teaches(json!({"explained": [], "task": {"ref": "o1", "items": ["outline.a1"], "posed": "new_setting"}}));
+    let written = &told["written"];
+    assert_eq!(
+        (&written["task"], &written["key"]),
+        (&json!("Find the slope."), &json!("It is 3."))
+    );
+    let refused = l.refused(json!({"message": "talk", "end_sitting": true, "opening": [opening]}));
+    assert!(refused.contains("end_sitting takes none"), "{refused}");
+}

@@ -1,6 +1,9 @@
 mod adapt;
+mod attempts;
+mod book;
 mod carried;
 mod check;
+mod commit;
 mod evidence;
 mod facts;
 pub(crate) mod log;
@@ -8,8 +11,10 @@ mod memory;
 mod noticed;
 mod queue;
 mod rules;
+mod said;
 mod schedule;
 mod search;
+mod shape;
 mod standing;
 mod state;
 pub(crate) mod store;
@@ -17,78 +22,100 @@ mod strikes;
 mod turn;
 mod untried;
 
-#[cfg(test)]
-mod links_tests;
-#[cfg(test)]
-mod log_tests;
-#[cfg(test)]
-mod machine_tests;
-#[cfg(test)]
-mod noticed_tests;
-#[cfg(test)]
-mod queue_tests;
-#[cfg(test)]
-mod rules_tests;
-#[cfg(test)]
-mod schedule_tests;
-#[cfg(test)]
-mod standing_tests;
-#[cfg(test)]
-mod tests;
-#[cfg(test)]
-mod untried_tests;
-
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
+use std::process::ExitCode;
 
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, TransactionBehavior};
 use serde_json::{Value, json};
 
-use crate::message::HostContext;
+use book::{Book, NO_MAP, Task};
+use schedule::{Schedule, current_target};
+use store::fail;
+
+use crate::course_map::{RecordView, record_view};
+use crate::message::{HostContext, NewMessage, Origin};
 use crate::sql::Sql;
+use crate::study_day::now_ms;
 use crate::workspace::Workspace;
 
 pub(crate) use adapt::PlanEvidence;
 pub(crate) use evidence::{Evidence as RecordEvidence, ItemEvidence};
+pub(crate) use log::{CutShort, keep_aside, keep_replies_cut_short, keep_reply};
 pub(crate) use search::RecordRequest;
-pub(crate) use turn::{TurnRequest, thread_key};
+pub(crate) use store::{OpenedOnce, path};
+pub(crate) use turn::{SourceState, Sureness, TurnRequest, thread_key};
 pub(crate) use untried::asks_what_it_uses;
+
+const TASK_WORDS: usize = 600;
+
+fn read_in<T>(
+    conn: &Connection,
+    view: Option<&RecordView>,
+    now_ms: i64,
+    then: impl FnOnce(&Book) -> T,
+) -> Result<T, String> {
+    let book = Book::open(conn, view.unwrap_or(&NO_MAP), now_ms).map_err(fail)?;
+    Ok(then(&book))
+}
+
+fn read_with<T>(
+    workspace: &Workspace,
+    view: Option<&RecordView>,
+    now_ms: i64,
+    then: impl FnOnce(&Book) -> T,
+) -> Result<Option<T>, String> {
+    let conn = store::open_read(workspace)?;
+    conn.map(|conn| read_in(&conn, view, now_ms, then))
+        .transpose()
+}
+
+fn read<T>(
+    workspace: &Workspace,
+    now_ms: i64,
+    then: impl FnOnce(&Book) -> T,
+) -> Result<Option<T>, String> {
+    read_with(workspace, record_view(workspace).as_ref(), now_ms, then)
+}
 
 pub(crate) fn evidence(
     workspace: &Workspace,
-    view: Option<&crate::course_map::RecordView>,
+    view: Option<&RecordView>,
     target: Option<&str>,
     now_ms: i64,
 ) -> Option<RecordEvidence> {
-    let conn = store::open_read(workspace).ok()??;
-    Some(evidence::read(&conn, view, target, now_ms))
+    let found = read_with(workspace, view, now_ms, |book| evidence::read(book, target));
+    found.ok()??.ok()
 }
 
-pub(crate) fn errors(workspace: &Workspace, view: Option<&crate::course_map::RecordView>) -> Value {
-    store::open_read(workspace)
-        .ok()
-        .flatten()
-        .map(|conn| evidence::errors(&conn, view))
-        .unwrap_or(Value::Null)
+pub(crate) fn errors(workspace: &Workspace, view: Option<&RecordView>) -> Value {
+    let found = read_with(workspace, view, now_ms(), evidence::errors);
+    found.ok().flatten().unwrap_or_default()
 }
 
 pub(crate) fn plan_evidence(workspace: &Workspace) -> Option<PlanEvidence> {
-    let conn = store::open_read(workspace).ok()??;
-    Some(adapt::read(&conn, None))
+    read_with(workspace, None, now_ms(), |book| adapt::read(book, None)).ok()?
 }
 
 pub(crate) fn not_tried(
     workspace: &Workspace,
-    view: &crate::course_map::RecordView,
+    view: &RecordView,
     slug: &str,
     now_ms: i64,
 ) -> Value {
-    let Some(target) = view.targets.iter().find(|t| t.slug == slug) else {
+    let Some(target) = view.target(Some(slug)) else {
         return Value::Null;
     };
-    let conn = store::open_read(workspace).ok().flatten();
-    let found = schedule::untried_now(conn.as_deref(), view, target, now_ms);
-    untried::to_json(view, target, &found)
+    let list =
+        |book: &Book| untried::to_json(view, target, &Schedule::of(book, Some(slug)).untried);
+    let kept = read_with(workspace, Some(view), now_ms, list)
+        .ok()
+        .flatten();
+    kept.unwrap_or_else(|| {
+        let empty = store::in_memory();
+        let found = empty.and_then(|empty| read_in(&empty, Some(view), now_ms, list));
+        found.unwrap_or_default()
+    })
 }
 
 pub(crate) struct Removal {
@@ -104,30 +131,19 @@ pub(crate) fn off_the_map<T>(
     now_ms: i64,
     then: impl FnOnce() -> Result<T, String>,
 ) -> Result<(T, Vec<Removal>), String> {
-    if (removed.is_empty() && moved.is_empty())
-        || (moved.is_empty() && !store::path(workspace).is_file())
-    {
+    if moved.is_empty() && (removed.is_empty() || !path(workspace).is_file()) {
         return Ok((then()?, Vec::new()));
     }
     let mut conn = store::open(workspace)?;
     let tx = conn
-        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
-        .map_err(store::fail)?;
-    let moves = state::Moves::load(&tx);
-    let mut answers: std::collections::BTreeMap<String, std::collections::BTreeSet<i64>> =
-        Default::default();
-    {
-        let mut statement = tx
-            .prepare("SELECT answer_no, item FROM answer_items")
-            .map_err(store::fail)?;
-        let rows = statement
-            .query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))
-            .map_err(store::fail)?;
-        for row in rows {
-            let (answer, item) = row.map_err(store::fail)?;
-            answers.entry(moves.home(&item)).or_default().insert(answer);
-        }
-    }
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(fail)?;
+    let moves = state::Moves::load(&tx).map_err(fail)?;
+    let marked = tx.rows::<(i64, String)>("SELECT answer_no, item FROM answer_items", []);
+    let marked = marked.map_err(fail)?.into_iter();
+    let marked: BTreeSet<(String, i64)> = marked
+        .map(|(answer, item)| (moves.home(&item), answer))
+        .collect();
     let mut ids: Vec<&String> = removed.iter().collect();
     for (from, _) in moved {
         if !ids.contains(&from) {
@@ -137,38 +153,33 @@ pub(crate) fn off_the_map<T>(
     let mut rows = Vec::new();
     let mut told = Vec::new();
     for id in ids {
-        let to = moved
-            .iter()
-            .find(|(from, _)| from == id)
-            .map(|(_, to)| to.clone());
-        let count = answers.get(id).map_or(0, std::collections::BTreeSet::len);
-        if to.is_some() || count > 0 {
+        let to = moved.iter().find(|(from, _)| from == id);
+        let to = to.map(|(_, to)| to.clone());
+        let answers = marked.iter().filter(|(home, _)| home == id).count();
+        if to.is_some() || answers > 0 {
             rows.push((id.clone(), to.clone()));
         }
-        if count > 0 {
+        if answers > 0 {
             told.push(Removal {
                 item: id.clone(),
-                answers: count,
+                answers,
                 moved_to: to,
             });
         }
     }
     state::write_moves(&tx, &rows, now_ms)?;
     let value = then()?;
-    tx.commit().map_err(store::fail)?;
+    tx.commit().map_err(fail)?;
     Ok((value, told))
 }
 
 pub(crate) fn sureness(workspace: &Workspace) -> Value {
-    store::open_read(workspace)
-        .ok()
-        .flatten()
-        .map(|conn| evidence::sureness(&conn))
-        .unwrap_or_else(|| json!([]))
+    let found = read_with(workspace, None, now_ms(), evidence::sureness);
+    found.ok().flatten().unwrap_or_else(|| json!([]))
 }
 
 pub(crate) fn sure_later(sureness: &Value) -> Value {
-    evidence::sure_later(sureness).unwrap_or(Value::Null)
+    evidence::sure_later(sureness).unwrap_or_default()
 }
 
 pub(crate) fn carrying(
@@ -176,23 +187,14 @@ pub(crate) fn carrying(
     target: &str,
     now_ms: i64,
 ) -> Vec<(String, Vec<String>)> {
-    let Ok(Some(found)) = schedule_value(workspace, Some(target), now_ms) else {
-        return Vec::new();
-    };
-    found["sitting"]["queue"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|row| {
-            let task = row["item"].as_str()?.to_owned();
-            let carries: Vec<String> = row["carries"]
-                .as_array()?
-                .iter()
-                .filter_map(|item| item.as_str().map(str::to_owned))
-                .collect();
-            (!carries.is_empty()).then_some((task, carries))
-        })
-        .collect()
+    let found = read(workspace, now_ms, |book| {
+        let entries = Schedule::of(book, Some(target)).sitting(false).entries;
+        let tasks = entries
+            .into_iter()
+            .filter(|entry| !entry.carries.is_empty());
+        tasks.map(|entry| (entry.item, entry.carries)).collect()
+    });
+    found.ok().flatten().unwrap_or_default()
 }
 
 fn workspace_at(cwd: &Path) -> Result<Workspace, String> {
@@ -206,56 +208,11 @@ pub(crate) fn handle_turn(
     host: &HostContext,
     request: TurnRequest,
 ) -> Result<Value, String> {
-    let workspace = workspace_at(cwd)?;
-    turn::commit(&workspace, host, request, crate::study_day::now_ms())
+    commit::commit(&workspace_at(cwd)?, host, request, now_ms())
 }
 
 pub(crate) fn handle_record(cwd: &Path, request: RecordRequest) -> Result<Value, String> {
-    let workspace = workspace_at(cwd)?;
-    search::handle(&workspace, &request)
-}
-
-pub(crate) fn state_text(workspace: &Workspace, host: &HostContext, now_ms: i64) -> Option<String> {
-    let conn = store::open_read(workspace).ok()??;
-    let thread = turn::thread_key(host);
-    let any: bool = conn
-        .query_row("SELECT EXISTS(SELECT 1 FROM turns)", [], |r| r.get(0))
-        .ok()?;
-    if !any {
-        return None;
-    }
-    let view = crate::course_map::record_view(workspace);
-    let target = schedule::current_target(&conn, view.as_ref(), Some(&thread), now_ms);
-    let words = open_task_words(&conn, Some(&thread), now_ms);
-    let lines = lines_of(
-        workspace,
-        &conn,
-        view.as_ref(),
-        &thread,
-        target.as_deref(),
-        now_ms,
-        false,
-    );
-    let first = usize::from(!lines.is_empty());
-    let mut lines = lines;
-    lines.splice(first..first, words);
-    (!lines.is_empty()).then(|| lines.join("\n"))
-}
-
-fn lines_of(
-    workspace: &Workspace,
-    conn: &rusqlite::Connection,
-    view: Option<&crate::course_map::RecordView>,
-    thread: &str,
-    target: Option<&str>,
-    now_ms: i64,
-    checks_only: bool,
-) -> Vec<String> {
-    let mut lines = facts::state_lines(conn, view, Some(thread), target, now_ms, Some(checks_only));
-    if !checks_only {
-        lines.extend(adapt::sitting_lines(workspace, conn, target));
-    }
-    lines
+    search::handle(&workspace_at(cwd)?, &request)
 }
 
 pub(crate) struct Standing {
@@ -263,21 +220,36 @@ pub(crate) struct Standing {
     pub(crate) lines: Vec<String>,
 }
 
+fn opening_lines(workspace: &Workspace, book: &Book, thread: &str, checks_only: bool) -> Standing {
+    let target = current_target(book, Some(thread));
+    let schedule = Schedule::of(book, target.as_deref());
+    let mut lines = facts::state_lines(&schedule, thread, Some(checks_only));
+    if !checks_only {
+        lines.extend(adapt::sitting_lines(workspace, &schedule));
+    }
+    Standing { target, lines }
+}
+
+pub(crate) fn state_text(workspace: &Workspace, host: &HostContext, now_ms: i64) -> Option<String> {
+    let found = read(workspace, now_ms, |book| {
+        let thread = thread_key(host);
+        let mut lines = match book.turns.is_empty() {
+            true => Vec::new(),
+            false => opening_lines(workspace, book, &thread, false).lines,
+        };
+        if !lines.is_empty() {
+            lines.splice(1..1, open_task_words(book, &thread));
+        }
+        lines
+    });
+    let lines = found.ok()??;
+    (!lines.is_empty()).then(|| lines.join("\n"))
+}
+
 pub(crate) fn standing(workspace: &Workspace, host: &HostContext, now_ms: i64) -> Option<Standing> {
-    let conn = store::open_read(workspace).ok()??;
-    let thread = turn::thread_key(host);
-    let view = crate::course_map::record_view(workspace);
-    let target = schedule::current_target(&conn, view.as_ref(), Some(&thread), now_ms);
-    let lines = lines_of(
-        workspace,
-        &conn,
-        view.as_ref(),
-        &thread,
-        target.as_deref(),
-        now_ms,
-        false,
-    );
-    (!lines.is_empty()).then_some(Standing { target, lines })
+    let lines = |book: &Book| opening_lines(workspace, book, &thread_key(host), false);
+    let found = read(workspace, now_ms, lines).ok()??;
+    (!found.lines.is_empty()).then_some(found)
 }
 
 pub(crate) fn carried(
@@ -287,14 +259,8 @@ pub(crate) fn carried(
     room: usize,
 ) -> Option<String> {
     let conn = store::open(workspace).ok()?;
-    let view = crate::course_map::record_view(workspace);
-    Some(carried::text(
-        &conn,
-        view.as_ref(),
-        &turn::thread_key(host),
-        now_ms,
-        room,
-    ))
+    let text = |book: &Book| carried::text(book, &thread_key(host), room);
+    read_in(&conn, record_view(workspace).as_ref(), now_ms, text).ok()
 }
 
 pub(crate) fn opening_facts(
@@ -305,72 +271,44 @@ pub(crate) fn opening_facts(
     carried: Option<String>,
 ) -> Option<String> {
     let conn = store::open(workspace).ok()?;
-    let thread = turn::thread_key(host);
-    let on_thread: bool = conn
-        .query_row(
-            "SELECT EXISTS(SELECT 1 FROM turns WHERE thread = ?1)",
-            [&thread],
-            |r| r.get(0),
-        )
-        .ok()?;
-    if carried.is_none() && on_thread && facts::sitting_start(&conn, now_ms) < now_ms {
-        return None;
-    }
-    let view = crate::course_map::record_view(workspace);
-    let target = schedule::current_target(&conn, view.as_ref(), Some(&thread), now_ms);
-    let mut lines = lines_of(
-        workspace,
-        &conn,
-        view.as_ref(),
-        &thread,
-        target.as_deref(),
-        now_ms,
-        checks_only,
-    );
-    match carried {
-        Some(carried) => lines.push(format!("\n{carried}")),
-        None => lines.extend(open_task_words(&conn, Some(&thread), now_ms)),
-    }
+    let thread = thread_key(host);
+    let found = read_in(&conn, record_view(workspace).as_ref(), now_ms, |book| {
+        let on_thread = book.turns.iter().any(|turn| turn.thread == thread);
+        if carried.is_none() && on_thread && book.since < now_ms {
+            return Vec::new();
+        }
+        let mut lines = opening_lines(workspace, book, &thread, checks_only).lines;
+        match carried {
+            Some(carried) => lines.push(format!("\n{carried}")),
+            None => lines.extend(open_task_words(book, &thread)),
+        }
+        lines
+    });
+    let lines = found.ok()?;
     (!lines.is_empty()).then(|| lines.join("\n"))
 }
 
-const TASK_WORDS: usize = 600;
-
-fn open_task_words(
-    conn: &rusqlite::Connection,
-    thread: Option<&str>,
-    now_ms: i64,
-) -> Option<String> {
-    let (event, set_at): (Option<String>, i64) = conn
-        .query_row(
-            &format!(
-                "SELECT t.reply_event, t.at_ms FROM tasks k JOIN turns t ON t.turn_no = k.turn_no
-                  WHERE k.closed_turn IS NULL AND (?1 IS NULL OR {})
-                  ORDER BY k.task_no DESC LIMIT 1",
-                turn::tasks_of("?1", "")
-            ),
-            [thread],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )
-        .optional()
-        .ok()
-        .flatten()?;
-    let text = log::text(conn, &event?)?;
-    let chars: Vec<char> = text.trim().chars().collect();
-    let kept: String = chars[chars.len().saturating_sub(TASK_WORDS)..]
-        .iter()
-        .collect();
-    let cut = if chars.len() > TASK_WORDS { "…" } else { "" };
-    let again = if crate::sittings::local_day(set_at) < crate::sittings::local_day(now_ms) {
+fn open_task_words(book: &Book, thread: &str) -> Option<String> {
+    let set = book.turn(book.open_task(Some(thread))?.turn);
+    let text = log::text(book.conn, set.reply_event.as_ref()?)?;
+    let text = text.trim();
+    let start = text
+        .char_indices()
+        .rev()
+        .nth(TASK_WORDS - 1)
+        .map_or(0, |(at, _)| at);
+    let cut = if start > 0 { "…" } else { "" };
+    let again = if crate::sittings::local_day(set.at) < book.today {
         format!(
             " It was set {}. Ask its question again as it stands, with no recap, rule or reminder before it: what comes back unaided shows what stayed.",
-            facts::when(set_at, now_ms)
+            book.when(set.at)
         )
     } else {
         String::new()
     };
     Some(format!(
-        "The reply that set the open task ended: \"{cut}{kept}\"{again}"
+        "The reply that set the open task ended: \"{cut}{}\"{again}",
+        &text[start..]
     ))
 }
 
@@ -378,140 +316,92 @@ pub(crate) fn lesson_value(
     workspace: &Workspace,
     thread: Option<&str>,
 ) -> Result<Option<Value>, String> {
-    let Some(conn) = store::open_read(workspace)? else {
-        return Ok(None);
-    };
-    let found: Option<String> = match thread {
-        Some(thread) => conn.query_row(
-            "SELECT thread FROM threads WHERE thread = ?1
-             UNION SELECT thread FROM turns WHERE thread = ?1 LIMIT 1",
-            [thread],
-            |r| r.get(0),
-        ),
-        None => conn.query_row(
-            "SELECT coalesce((SELECT thread FROM turns ORDER BY turn_no DESC LIMIT 1),
-                             (SELECT thread FROM messages ORDER BY message_no DESC LIMIT 1))",
+    Ok(read(workspace, now_ms(), |book| lesson_in(book, thread))?.flatten())
+}
+
+fn lesson_in(book: &Book, thread: Option<&str>) -> Option<Value> {
+    let conn = book.conn;
+    let last_message = || {
+        let last = conn.row(
+            "SELECT thread FROM messages ORDER BY message_no DESC LIMIT 1",
             [],
-            |r| r.get(0),
-        ),
-    }
-    .optional()
-    .map_err(store::fail)?
-    .flatten();
-    let Some(thread) = found else {
-        return Ok(None);
+        );
+        last.ok().flatten().map(|(thread,)| thread)
     };
-    let target: Option<String> = conn
-        .query_row(
-            "SELECT target FROM turns WHERE thread = ?1 AND target IS NOT NULL ORDER BY turn_no DESC LIMIT 1",
-            [&thread],
-            |r| r.get(0),
-        )
-        .optional()
-        .ok()
-        .flatten();
-    let task: Option<(Option<String>, i64, i64, String)> = conn
-        .query_row(
-            "SELECT t.reply_event, t.at_ms, k.task_no, k.posed FROM tasks k JOIN turns t ON t.turn_no = k.turn_no
-              WHERE k.closed_turn IS NULL AND k.thread = ?1
-              ORDER BY k.task_no DESC LIMIT 1",
-            [&thread],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
-        )
-        .optional()
-        .ok()
-        .flatten();
-    let now_ms = crate::study_day::now_ms();
-    let view = crate::course_map::record_view(workspace);
-    let own_ids = view.as_ref().is_none_or(|view| view.items.is_empty());
-    let open_task = task.and_then(|(event, at_ms, task_no, posed)| {
-        let text = log::text(&conn, &event?)?;
-        let check = posed != "step_supplied"
-            && (can_pass(&conn, task_no, own_ids, now_ms)
-                || asked_again_today(&conn, view.as_ref(), target.as_deref(), task_no, now_ms));
-        Some(json!({"kind": "task", "text": text, "posed_at_ms": at_ms, "whole_reply": true, "check": check}))
+    let opened = |thread: &str| {
+        let known = "SELECT EXISTS(SELECT 1 FROM threads WHERE thread = ?1)";
+        conn.value(known, [thread]).unwrap_or(false)
+    };
+    let thread: String = match thread {
+        Some(thread) => {
+            let taught = book.turns.iter().any(|turn| turn.thread == thread);
+            (taught || opened(thread)).then(|| thread.to_owned())?
+        }
+        None => book
+            .turns
+            .last()
+            .map(|turn| turn.thread.clone())
+            .or_else(last_message)?,
+    };
+    let turns = || book.turns.iter().rev().filter(|turn| turn.thread == thread);
+    let target = turns().find_map(|turn| turn.target.clone());
+    let mut tasks = book.tasks.iter();
+    let open = tasks.rfind(|task| task.closed.is_none() && task.thread == thread);
+    let open_task = open.and_then(|task| {
+        let set = book.turn(task.turn);
+        let text = log::text(conn, set.reply_event.as_ref()?)?;
+        let check = task.posed != turn::Posed::StepSupplied
+            && (can_pass(book, task) || asked_again_today(book, target.as_deref(), task));
+        Some(json!({"kind": "task", "text": text, "posed_at_ms": set.at, "whole_reply": true, "check": check}))
     });
-    let last_day: Option<String> = conn
-        .query_row(
-            "SELECT day FROM turns WHERE thread = ?1 ORDER BY turn_no DESC LIMIT 1",
-            [&thread],
-            |r| r.get(0),
-        )
-        .optional()
-        .ok()
-        .flatten()
-        .or_else(|| log::last_day(&conn, &thread));
-    let days_ago = last_day
-        .as_deref()
-        .and_then(|day| chrono::NaiveDate::parse_from_str(day, "%Y-%m-%d").ok())
-        .map(|day| (crate::sittings::local_day(now_ms) - day).num_days());
-    Ok(Some(json!({
+    let last_day = turns()
+        .next()
+        .map(|turn| turn.day)
+        .or_else(|| log::last_day(conn, &thread));
+    Some(json!({
         "thread": thread,
-        "goal": target.unwrap_or_else(|| "Lesson".to_owned()),
-        "last_day": last_day,
-        "days_ago": days_ago,
+        "goal": target.as_deref().unwrap_or("Lesson"),
+        "last_day": last_day.map(|day| day.to_string()),
+        "days_ago": last_day.map(|day| (book.today - day).num_days()),
         "status": "active",
         "learning_on": true,
         "steps": [],
         "open_task": open_task,
-        "answers_only": facts::answers_only(&conn, facts::sitting_start(&conn, crate::study_day::now_ms())),
-    })))
+        "answers_only": facts::answers_only(book),
+    }))
 }
 
-fn asked_again_today(
-    conn: &Connection,
-    view: Option<&crate::course_map::RecordView>,
-    target: Option<&str>,
-    task_no: i64,
-    now_ms: i64,
-) -> bool {
-    let found =
-        target.and_then(|slug| view.and_then(|v| v.targets.iter().find(|t| t.slug == slug)));
-    let posed_ms: i64 = conn
-        .query_row(
-            "SELECT t.at_ms FROM tasks k JOIN turns t ON t.turn_no = k.turn_no WHERE k.task_no = ?1",
-            [task_no],
-            |r| r.get(0),
-        )
-        .unwrap_or(now_ms);
-    let schedule = schedule::compute_in(
-        conn,
-        view,
-        found,
-        facts::sitting_start(conn, posed_ms),
-        posed_ms,
-    );
-    task_items(conn, task_no)
-        .iter()
-        .any(|item| schedule.items.get(item).is_some_and(|plan| plan.recheck))
+fn asked_again_today(book: &Book, target: Option<&str>, task: &Task) -> bool {
+    let posed_ms = book.turn(task.turn).at;
+    let rechecked = read_in(book.conn, Some(book.view), posed_ms, |then| {
+        let schedule = Schedule::of(then, target);
+        let mut plans = task
+            .items
+            .iter()
+            .filter_map(|item| schedule.items.get(&**item));
+        plans.any(|plan| plan.recheck)
+    });
+    rechecked.unwrap_or(false)
 }
 
-fn can_pass(conn: &Connection, task_no: i64, own_ids: bool, now_ms: i64) -> bool {
+fn can_pass(book: &Book, task: &Task) -> bool {
     let rollover = crate::study_day::Rollover::current();
-    let items = task_items(conn, task_no);
-    rules::Past::of(conn, own_ids, &items, &BTreeSet::new()).is_ok_and(|past| {
-        items.iter().any(|item| {
-            let shown = past.last_shown(item, i64::MAX, Some(task_no));
-            crate::study_day::pass_eligible(shown, now_ms, rollover)
-                && past.named_beside(item, Some(task_no), now_ms).is_none()
+    rules::Past::of(book).is_ok_and(|past| {
+        task.items.iter().any(|item| {
+            let shown = past.last_shown(item, i64::MAX, Some(task.no));
+            crate::study_day::pass_eligible(shown, book.now, rollover)
+                && past.named_beside(item, Some(task.no), book.now).is_none()
         })
     })
 }
-
-fn task_items(conn: &Connection, task_no: i64) -> BTreeSet<String> {
-    let items = conn.values("SELECT item FROM task_items WHERE task_no = ?1", [task_no]);
-    items.unwrap_or_default().into_iter().collect()
-}
-
-pub(crate) use store::{OpenedOnce, path};
 
 pub(crate) const SCHEMA: &str = "magnesium-record/1";
 
 pub(crate) fn info(workspace: &Workspace) -> Result<Value, String> {
     let conn = store::open(workspace)?;
     let count = |table: &str| -> Result<i64, String> {
-        conn.query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get(0))
-            .map_err(store::fail)
+        conn.value(&format!("SELECT count(*) FROM {table}"), [])
+            .map_err(fail)
     };
     Ok(json!({
         "version": store::version(&conn)?,
@@ -522,168 +412,22 @@ pub(crate) fn info(workspace: &Workspace) -> Result<Value, String> {
 }
 
 pub(crate) fn check_owner(workspace: &Workspace) -> Result<(), String> {
-    store::open_read(workspace).map(|_| ())
+    store::open_read(workspace).map(drop)
 }
 
 pub(crate) fn any_lesson(workspace: &Workspace) -> Result<bool, String> {
-    store::open(workspace)?
-        .value(
-            "SELECT EXISTS(SELECT 1 FROM threads) OR EXISTS(SELECT 1 FROM messages)",
-            [],
-        )
-        .map_err(store::fail)
+    let any = "SELECT EXISTS(SELECT 1 FROM threads) OR EXISTS(SELECT 1 FROM messages)";
+    store::open(workspace)?.value(any, []).map_err(fail)
 }
 
 pub(crate) fn keep_prompt(
     workspace: &Workspace,
     host: &HostContext,
-    message: &crate::message::NewMessage,
+    message: &NewMessage,
     now_ms: i64,
 ) -> Result<String, String> {
-    log::capture(
-        &*store::open(workspace)?,
-        host,
-        message,
-        crate::message::Origin::HostObserved,
-        now_ms,
-    )
-}
-
-pub(crate) fn keep_reply(
-    workspace: &Workspace,
-    host: &HostContext,
-    key: &str,
-    text: &str,
-) -> Result<(), String> {
-    let Some(conn) = in_lesson(workspace, host)? else {
-        return Ok(());
-    };
-    let captured = log::capture(
-        &conn,
-        host,
-        &crate::message::NewMessage {
-            key: key.to_owned(),
-            speaker: crate::message::Speaker::Tutor,
-            kind: crate::message::DELIVERY.into(),
-            text: text.to_owned(),
-            metadata: crate::message::Metadata {
-                delivery: Some("observed".into()),
-                ..Default::default()
-            },
-        },
-        crate::message::Origin::HostObserved,
-        crate::study_day::now_ms(),
-    );
-    let event = match captured {
-        Err(error) if error.starts_with(ALREADY_KEPT) => {
-            return aside(&conn, host, key, text, crate::study_day::now_ms());
-        }
-        captured => captured?,
-    };
-    conn.execute(
-        "UPDATE turns SET reply_event = ?2
-          WHERE turn_no = (SELECT max(turn_no) FROM turns WHERE thread = ?1) AND reply_event IS NULL",
-        params![turn::thread_key(host), event],
-    )
-    .map_err(store::fail)?;
-    Ok(())
-}
-
-pub(crate) fn keep_aside(
-    workspace: &Workspace,
-    host: &HostContext,
-    key: &str,
-    text: &str,
-) -> Result<(), String> {
-    let Some(conn) = in_lesson(workspace, host)? else {
-        return Ok(());
-    };
-    aside(&conn, host, key, text, crate::study_day::now_ms())
-}
-
-pub(crate) struct CutShort {
-    pub(crate) turn: String,
-    pub(crate) answers: String,
-    pub(crate) said: crate::asides::Said,
-}
-
-pub(crate) fn keep_replies_cut_short(
-    workspace: &Workspace,
-    host: &HostContext,
-    replies: Vec<CutShort>,
-) -> Result<(), String> {
-    if replies.is_empty() {
-        return Ok(());
-    }
-    let Some(conn) = in_lesson(workspace, host)? else {
-        return Ok(());
-    };
-    for CutShort {
-        turn,
-        answers,
-        said,
-    } in replies
-    {
-        let owed: bool = conn
-            .query_row(
-                "SELECT EXISTS(SELECT 1 FROM messages WHERE host_kind = ?1 AND host_thread_id = ?2
-                                 AND external_event_key = ?4 AND speaker = 'learner')
-                    AND NOT EXISTS(SELECT 1 FROM messages WHERE host_kind = ?1 AND host_thread_id = ?2
-                                     AND external_event_key = ?3 AND speaker = 'tutor')",
-                params![host.host_kind, host.host_thread_id, turn, answers],
-                |r| r.get(0),
-            )
-            .map_err(store::fail)?;
-        if owed {
-            let at_ms = said.at_ms.unwrap_or_else(crate::study_day::now_ms);
-            aside(&conn, host, &turn, &said.words, at_ms)?;
-        }
-    }
-    Ok(())
-}
-
-const ALREADY_KEPT: &str = "event_key_conflict";
-const MOST_ASIDES: usize = 40;
-
-fn aside(
-    conn: &Connection,
-    host: &HostContext,
-    key: &str,
-    text: &str,
-    at_ms: i64,
-) -> Result<(), String> {
-    for nth in 1..=MOST_ASIDES {
-        let kept = log::capture(
-            conn,
-            host,
-            &crate::message::NewMessage {
-                key: if nth == 1 {
-                    key.to_owned()
-                } else {
-                    format!("{key}:{nth}")
-                },
-                speaker: crate::message::Speaker::Tutor,
-                kind: crate::message::ASIDE.into(),
-                text: text.to_owned(),
-                metadata: crate::message::Metadata::default(),
-            },
-            crate::message::Origin::HostObserved,
-            at_ms,
-        );
-        match kept {
-            Err(error) if error.starts_with(ALREADY_KEPT) => {}
-            kept => return kept.map(drop),
-        }
-    }
-    Ok(())
-}
-
-fn in_lesson(workspace: &Workspace, host: &HostContext) -> Result<Option<store::Record>, String> {
-    if store::open_read(workspace)?.is_none() {
-        return Ok(None);
-    }
     let conn = store::open(workspace)?;
-    Ok(log::lesson_open(&conn, host)?.then_some(conn))
+    log::capture(&conn, host, message, Origin::HostObserved, now_ms)
 }
 
 pub(crate) fn turn_facts(
@@ -692,17 +436,13 @@ pub(crate) fn turn_facts(
     now_ms: i64,
     checks_only: bool,
 ) -> Vec<(&'static str, String)> {
-    let Some(conn) = store::open_read(workspace).ok().flatten() else {
-        return facts::requests_fact(None, &[]).into_iter().collect();
-    };
-    let view = crate::course_map::record_view(workspace);
-    facts::turn_facts(
-        &conn,
-        view.as_ref(),
-        &turn::thread_key(host),
-        now_ms,
-        checks_only,
-    )
+    let found = read(workspace, now_ms, |book| {
+        let thread = thread_key(host);
+        let target = current_target(book, Some(&thread));
+        facts::turn_facts(&Schedule::of(book, target.as_deref()), &thread, checks_only)
+    });
+    let kept = found.ok().flatten();
+    kept.unwrap_or_else(|| facts::requests_fact(None, &[]).into_iter().collect())
 }
 
 pub(crate) fn lesson_open(workspace: &Workspace, host: &HostContext) -> Result<bool, String> {
@@ -713,69 +453,52 @@ pub(crate) fn lesson_open(workspace: &Workspace, host: &HostContext) -> Result<b
 }
 
 pub(crate) fn open_lesson(workspace: &Workspace, host: &HostContext) -> Result<(), String> {
-    log::open_lesson(&*store::open(workspace)?, host, crate::study_day::now_ms())
+    log::open_lesson(&*store::open(workspace)?, host, now_ms())
 }
 
 pub(crate) fn closing(workspace: &Workspace, now_ms: i64) -> Option<crate::closing::Closing> {
-    let conn = store::open_read(workspace).ok()??;
-    let view = crate::course_map::record_view(workspace);
-    let target = schedule::current_target(&conn, view.as_ref(), None, now_ms);
-    schedule::closing(&conn, view.as_ref(), target.as_deref(), now_ms)
+    let closing = |book: &Book| Schedule::of(book, current_target(book, None).as_deref()).closing();
+    read(workspace, now_ms, closing).ok()??
 }
 
-pub(crate) fn print_schedule(
-    target: Option<&str>,
-    as_of: Option<&str>,
-    as_json: bool,
-) -> std::process::ExitCode {
-    let result = (|| -> Result<Value, String> {
-        let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
-        let workspace = workspace_at(&cwd)?;
+fn printed(command: &str, done: impl FnOnce(&Workspace) -> Result<String, String>) -> ExitCode {
+    let cwd = std::env::current_dir().map_err(|e| e.to_string());
+    match cwd
+        .and_then(|cwd| workspace_at(&cwd))
+        .and_then(|workspace| done(&workspace))
+    {
+        Ok(text) => {
+            println!("{text}");
+            ExitCode::SUCCESS
+        }
+        Err(error) => {
+            eprintln!("{command}: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+pub(crate) fn print_schedule(target: Option<&str>, as_of: Option<&str>, as_json: bool) -> ExitCode {
+    printed("magnesium schedule", |workspace| {
         let now_ms = match as_of {
             Some(text) => chrono::DateTime::parse_from_rfc3339(text)
                 .map_err(|e| format!("--as-of {text}: {e}"))?
                 .timestamp_millis(),
-            None => crate::study_day::now_ms(),
+            None => now_ms(),
         };
-        Ok(schedule_value(&workspace, target, now_ms)?
-            .unwrap_or_else(|| serde_json::json!({"record": "none"})))
-    })();
-    match result {
-        Ok(value) if as_json => {
-            println!(
-                "{}",
-                serde_json::to_string_pretty(&value).unwrap_or_default()
-            );
-            std::process::ExitCode::SUCCESS
+        let found = schedule_value(workspace, target, now_ms)?;
+        let value = found.unwrap_or_else(|| json!({"record": "none"}));
+        if as_json {
+            return serde_json::to_string_pretty(&value).map_err(fail);
         }
-        Ok(value) => {
-            println!("{}", schedule::text(&value));
-            std::process::ExitCode::SUCCESS
-        }
-        Err(error) => {
-            eprintln!("magnesium schedule: {error}");
-            std::process::ExitCode::FAILURE
-        }
-    }
+        Ok(schedule::text(&value))
+    })
 }
 
-pub(crate) fn by_hand(
-    change: impl FnOnce(&Workspace, i64) -> Result<Value, String>,
-) -> std::process::ExitCode {
-    let done = std::env::current_dir()
-        .map_err(|e| e.to_string())
-        .and_then(|cwd| workspace_at(&cwd))
-        .and_then(|workspace| change(&workspace, crate::study_day::now_ms()));
-    match done {
-        Ok(value) => {
-            println!("{value}");
-            std::process::ExitCode::SUCCESS
-        }
-        Err(error) => {
-            eprintln!("magnesium: {error}");
-            std::process::ExitCode::FAILURE
-        }
-    }
+pub(crate) fn by_hand(change: impl FnOnce(&Workspace, i64) -> Result<Value, String>) -> ExitCode {
+    printed("magnesium", |workspace| {
+        Ok(change(workspace, now_ms())?.to_string())
+    })
 }
 
 pub(crate) fn strike_by_hand(
@@ -785,10 +508,10 @@ pub(crate) fn strike_by_hand(
     struck: bool,
     now_ms: i64,
 ) -> Result<Value, String> {
-    let mut conn = store::open(workspace)?;
+    let conn = store::open(workspace)?;
     let item = match (line, explained) {
-        (Some(line), _) => noticed::strike(&mut conn, line, struck, now_ms)?,
-        (None, Some((turn, item))) => noticed::strike_form(&mut conn, turn, &item, struck, now_ms)?,
+        (Some(line), _) => noticed::strike(&conn, line, struck, now_ms)?,
+        (None, Some((turn, item))) => noticed::strike_form(&conn, turn, &item, struck, now_ms)?,
         (None, None) => return Err("name a line, or a turn and its item".to_owned()),
     };
     Ok(json!({"item": item, "struck": struck}))
@@ -815,17 +538,17 @@ pub(crate) fn standing_by_hand(
     }
     let mut conn = store::open(workspace)?;
     let tx = conn
-        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
-        .map_err(store::fail)?;
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(fail)?;
     if let Some(words) = add {
         standing::add(&tx, None, words, every_course, false, now_ms)?;
     }
     let ending = match (end, moved) {
         (Some(id), _) => standing::end(&tx, id, now_ms)?.1,
-        (None, Some(id)) => standing::rescope(&tx, id, every_course, now_ms)?.1,
+        (None, Some(id)) => standing::rescope(&tx, id, every_course, now_ms)?,
         (None, None) => standing::Ending::default(),
     };
-    tx.commit().map_err(store::fail)?;
+    tx.commit().map_err(fail)?;
     ending.finish(now_ms)?;
     Ok(json!({"standing": standing::to_json(Some(&conn))}))
 }
@@ -834,235 +557,26 @@ pub(crate) fn answer_rows(
     workspace: &Workspace,
     now_ms: i64,
 ) -> Result<Option<Vec<Value>>, String> {
-    let Some(conn) = store::open_read(workspace)? else {
-        return Ok(None);
-    };
-    let view = crate::course_map::record_view(workspace);
-    let slug = schedule::current_target(&conn, view.as_ref(), None, now_ms);
-    let target = slug
-        .as_deref()
-        .and_then(|slug| view.as_ref()?.targets.iter().find(|t| t.slug == slug));
-    let start = facts::sitting_start(&conn, now_ms);
-    let plan = schedule::compute_in(&conn, view.as_ref(), target, start, now_ms);
-    let pass_day = schedule::pass_day_of(&conn, now_ms);
-    let moves = state::Moves::load(&conn);
-    let mut statement = conn
-        .prepare(
-            "SELECT a.answer_no, a.answer_id, i.item, a.at_ms, a.kind, a.test, a.ref, a.help,
-                    a.confidence, i.mark, i.outcome, t.learner_event, i.source, k.ref, i.error, a.day
-               FROM marks i JOIN answers a ON a.answer_no = i.answer_no
-               JOIN turns t ON t.turn_no = a.turn_no
-               LEFT JOIN tasks k ON k.task_no = a.task_no
-              WHERE a.at_ms <= ?1
-              ORDER BY a.at_ms, a.answer_no, i.item",
-        )
-        .map_err(store::fail)?;
-    let found = statement
-        .query_map([now_ms], |r| {
-            Ok((
-                r.get::<_, i64>(0)?,
-                r.get::<_, String>(1)?,
-                r.get::<_, String>(2)?,
-                r.get::<_, i64>(3)?,
-                r.get::<_, String>(4)?,
-                r.get::<_, Option<String>>(5)?,
-                r.get::<_, Option<String>>(6)?,
-                r.get::<_, String>(7)?,
-                r.get::<_, Option<String>>(8)?,
-                r.get::<_, String>(9)?,
-                r.get::<_, String>(10)?,
-                r.get::<_, Option<String>>(11)?,
-                r.get::<_, Option<String>>(12)?,
-                r.get::<_, Option<String>>(13)?,
-                r.get::<_, Option<String>>(14)?,
-                r.get::<_, Option<String>>(15)?,
-            ))
-        })
-        .map_err(store::fail)?
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(store::fail)?;
-    let corrected: std::collections::BTreeSet<(i64, String)> = conn
-        .prepare("SELECT DISTINCT answer_no, item FROM corrections")
-        .and_then(|mut statement| {
-            statement
-                .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
-                .collect()
-        })
-        .map_err(store::fail)?;
-    let notes: std::collections::BTreeMap<(i64, String), String> = conn
-        .prepare("SELECT answer_no, item, text FROM notes")
-        .and_then(|mut statement| {
-            statement
-                .query_map([], |r| Ok(((r.get(0)?, r.get(1)?), r.get(2)?)))?
-                .collect()
-        })
-        .map_err(store::fail)?;
-    let mut before: std::collections::BTreeMap<String, Vec<crate::pass_receipts::Miss>> =
-        Default::default();
-    let mut pass_rows: std::collections::BTreeMap<String, Vec<usize>> = Default::default();
-    let mut rows = Vec::new();
-    for (
-        answer_no,
-        answer_id,
-        item,
-        at_ms,
-        kind,
-        test,
-        reference,
-        help,
-        confidence,
-        mark,
-        outcome,
-        _,
-        source,
-        task,
-        error,
-        kept_day,
-    ) in &found
-    {
-        let home = moves.home(item);
-        let pass = pass_day.get(&(*answer_no, home.clone())).copied();
-        if pass.is_some() {
-            pass_rows.entry(home.clone()).or_default().push(rows.len());
-        }
-        let title = view
-            .as_ref()
-            .and_then(|v| v.items.get(item).or_else(|| v.items.get(&home)))
-            .cloned()
-            .unwrap_or_else(|| item.clone());
-        let on_test = kind == "test";
-        let asked = (if on_test {
-            None
-        } else {
-            reference.clone().or_else(|| task.clone())
-        })
-        .filter(|q| !q.trim().is_empty() && q != item)
-        .unwrap_or_else(|| title.clone());
-        rows.push(json!({
-            "attempt_id": format!("{answer_id}:{item}"),
-            "answered_at": crate::attempts::local_time(*at_ms),
-            "question": asked,
-            "paper": if on_test { test.clone() } else { None },
-            "paper_question": if on_test { reference.clone() } else { None },
-            "mark": if mark == "blank" { "wrong" } else { mark.as_str() },
-            "marks": Value::Null,
-            "out_of": Value::Null,
-            "help": help,
-            "confidence": confidence,
-            "cold": outcome == "pass",
-            "seconds": Value::Null,
-            "label": title,
-            "kind": Value::Null,
-            "no_start": false,
-            "from": "record",
-            "item": item,
-            "outcome": outcome,
-            "error": error,
-            "source": source,
-            "pass": pass,
-            "corrected": corrected.contains(&(*answer_no, item.clone())),
-        }));
-        let day = kept_day
-            .as_deref()
-            .and_then(|day| chrono::NaiveDate::parse_from_str(day, "%Y-%m-%d").ok())
-            .unwrap_or_else(|| crate::sittings::local_day(*at_ms));
-        if let Some(row) = rows.last_mut() {
-            row["day"] = json!(day.to_string());
-        }
-        let earlier = before.entry(item.clone()).or_default();
-        if pass.is_some() {
-            let receipt = crate::pass_receipts::Receipt {
-                miss: earlier
-                    .iter()
-                    .rev()
-                    .find(|answer| answer.mark != "right")
-                    .cloned(),
-                days: earlier
-                    .last()
-                    .map(|answer| (day - answer.day).num_days())
-                    .filter(|days| *days > 0),
-            };
-            if receipt.miss.is_some() || receipt.days.is_some() {
-                let row = rows.len() - 1;
-                rows[row]["receipt"] = json!(receipt.text());
-            }
-        }
-        earlier.push(crate::pass_receipts::Miss {
-            day,
-            label: notes
-                .get(&(*answer_no, item.clone()))
-                .map(|note| note.trim().trim_end_matches('.').to_owned())
-                .filter(|note| !note.is_empty())
-                .unwrap_or_else(|| title.clone()),
-            mark: if mark == "blank" {
-                "wrong".to_owned()
-            } else {
-                mark.clone()
-            },
-            paper: if on_test { test.clone() } else { None },
-        });
-    }
-    for (item, at) in pass_rows {
-        let Some(found) = plan.items.get(&item).filter(|p| p.on_list()) else {
-            continue;
-        };
-        for row in &at {
-            rows[*row]["needed"] = json!(found.needed);
-        }
-        let Some(last) = at.last().copied() else {
-            continue;
-        };
-        if let Some(day) = found.due {
-            rows[last]["next_day"] = json!(day.to_string());
-        }
-        rows[last]["settled"] = json!(found.settled);
-        rows[last]["new_setting"] = json!(found.new_setting_needed);
-    }
-    Ok(Some(rows))
+    read(workspace, now_ms, attempts::rows)
 }
 
 pub(crate) fn struck_rows(workspace: &Workspace) -> Result<Vec<Value>, String> {
     let Some(conn) = store::open_read(workspace)? else {
         return Ok(Vec::new());
     };
-    let view = crate::course_map::record_view(workspace);
-    strikes::struck(&conn)?
-        .into_iter()
-        .map(|row| {
-            let title = view
-                .as_ref()
-                .and_then(|v| v.items.get(&row.item))
-                .unwrap_or(&row.item);
-            let on_test = row.test.is_some();
-            let asked = row
-                .reference
-                .as_ref()
-                .filter(|asked| !on_test && !asked.trim().is_empty() && **asked != row.item)
-                .unwrap_or(title);
-            Ok(json!({
-                "attempt_id": format!("{}:{}", row.answer, row.item),
-                "answered_at": crate::attempts::local_time(row.at_ms),
-                "question": asked,
-                "paper": row.test,
-                "paper_question": row.reference.as_ref().filter(|_| on_test),
-                "mark": if row.mark == "blank" { "wrong" } else { row.mark.as_str() },
-                "marks": Value::Null,
-                "out_of": Value::Null,
-                "help": row.help,
-                "confidence": row.confidence,
-                "cold": false,
-                "seconds": Value::Null,
-                "label": title,
-                "kind": Value::Null,
-                "no_start": false,
-                "from": "record",
-                "item": row.item,
-                "source": row.source,
-                "day": row.day,
-                "struck": true,
-            }))
-        })
-        .collect()
+    let view = record_view(workspace).unwrap_or_default();
+    let mut struck = strikes::struck(&conn).map_err(fail)?;
+    struck.sort_by_key(|answer| answer.at);
+    let mut rows = Vec::new();
+    for (answer, part) in struck
+        .iter()
+        .flat_map(|a| a.parts.iter().map(move |part| (a, part)))
+    {
+        let mut row = attempts::row(&view, answer, part, None);
+        row["struck"] = json!(true);
+        rows.push(row);
+    }
+    Ok(rows)
 }
 
 pub(crate) fn strike(
@@ -1074,39 +588,21 @@ pub(crate) fn strike(
     strikes::strike(&mut *store::open(workspace)?, answer, struck, now_ms)
 }
 
-fn conversation_of(workspace: &Workspace, answer: &str) -> Option<String> {
-    let thread: String = store::open_read(workspace)
-        .ok()??
-        .query_row(
+pub(crate) fn print_strike(answer: &str, struck: bool) -> ExitCode {
+    by_hand(|workspace, now_ms| {
+        let changed = strike(workspace, answer, struck, now_ms)?;
+        let conn = store::open(workspace)?;
+        let thread = conn.row::<(String,)>(
             "SELECT t.thread FROM main.answers a JOIN main.turns t ON t.turn_no = a.turn_no WHERE a.answer_id = ?1",
             [answer.trim()],
-            |r| r.get(0),
-        )
-        .ok()?;
-    thread.rsplit_once(':').map(|(_, id)| id.to_owned())
-}
-
-pub(crate) fn print_strike(answer: &str, struck: bool) -> std::process::ExitCode {
-    let result = std::env::current_dir()
-        .map_err(|e| e.to_string())
-        .and_then(|cwd| workspace_at(&cwd))
-        .and_then(|workspace| {
-            let changed = strike(&workspace, answer, struck, crate::study_day::now_ms())?;
-            Ok((changed, conversation_of(&workspace, answer)))
-        });
-    match result {
-        Ok((changed, conversation)) => {
-            println!(
-                "{}",
-                json!({"struck": struck, "changed": changed, "conversation": conversation})
-            );
-            std::process::ExitCode::SUCCESS
-        }
-        Err(error) => {
-            eprintln!("magnesium: {error}");
-            std::process::ExitCode::FAILURE
-        }
-    }
+        );
+        let thread = thread.ok().flatten();
+        let conversation = thread
+            .as_ref()
+            .and_then(|(thread,)| thread.rsplit_once(':'));
+        let conversation = conversation.map(|(_, id)| id);
+        Ok(json!({"struck": struck, "changed": changed, "conversation": conversation}))
+    })
 }
 
 pub(crate) struct Conversation {
@@ -1116,29 +612,26 @@ pub(crate) struct Conversation {
 }
 
 pub(crate) fn conversations(workspace: &Workspace) -> Result<Vec<Conversation>, String> {
-    let Some(conn) = store::open_read(workspace)? else {
-        return Ok(Vec::new());
-    };
-    let mut statement = conn
-        .prepare(
-            "SELECT (SELECT u.target FROM turns u WHERE u.thread = t.thread AND u.target IS NOT NULL
-                      ORDER BY u.turn_no DESC LIMIT 1),
-                    max(t.at_ms),
-                    EXISTS(SELECT 1 FROM tasks k WHERE k.thread = t.thread AND k.closed_turn IS NULL)
-               FROM turns t GROUP BY t.thread ORDER BY max(t.at_ms) DESC, max(t.turn_no) DESC LIMIT 50",
-        )
-        .map_err(store::fail)?;
-    statement
-        .query_map([], |r| {
-            Ok(Conversation {
-                target: r.get(0)?,
-                last_ms: r.get(1)?,
-                open_task: r.get(2)?,
-            })
-        })
-        .map_err(store::fail)?
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(store::fail)
+    let found = read_with(workspace, None, now_ms(), |book| {
+        let mut threads: BTreeMap<&str, (i64, i64)> = BTreeMap::new();
+        for turn in &book.turns {
+            let last = threads.entry(&turn.thread).or_default();
+            *last = (turn.at.max(last.0), turn.no);
+        }
+        let mut latest: Vec<_> = threads.into_iter().collect();
+        latest.sort_by_key(|(_, last)| std::cmp::Reverse(*last));
+        let conversation = |(thread, (last_ms, _)): (&str, _)| {
+            let mut turns = book.turns.iter().rev().filter(|turn| turn.thread == thread);
+            let mut tasks = book.tasks.iter();
+            Conversation {
+                target: turns.find_map(|turn| turn.target.clone()),
+                last_ms,
+                open_task: tasks.any(|task| task.closed.is_none() && task.thread == thread),
+            }
+        };
+        latest.into_iter().take(50).map(conversation).collect()
+    });
+    Ok(found?.unwrap_or_default())
 }
 
 pub(crate) fn schedule_value(
@@ -1146,17 +639,10 @@ pub(crate) fn schedule_value(
     target: Option<&str>,
     now_ms: i64,
 ) -> Result<Option<Value>, String> {
-    let Some(conn) = store::open_read(workspace)? else {
-        return Ok(None);
-    };
-    let view = crate::course_map::record_view(workspace);
-    let target = target
-        .map(str::to_owned)
-        .or_else(|| schedule::current_target(&conn, view.as_ref(), None, now_ms));
-    Ok(Some(schedule::to_json(
-        &conn,
-        view.as_ref(),
-        target.as_deref(),
-        now_ms,
-    )))
+    read(workspace, now_ms, |book| {
+        let target = target
+            .map(str::to_owned)
+            .or_else(|| current_target(book, None));
+        Schedule::of(book, target.as_deref()).to_json()
+    })
 }

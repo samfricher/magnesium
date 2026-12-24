@@ -4,60 +4,57 @@ use chrono::NaiveDate;
 use rusqlite::{Connection, params};
 use serde_json::{Value, json};
 
+use super::book::{Answer, Book};
+use super::commit::Answered;
 use super::rules::Past;
-use super::state::{Event, ItemState, Kind, Moves, day_of};
+use super::state::{Event, History, ItemState, Kind};
 use super::store::fail;
-use super::turn::{Answered, Help, Mark, Noticed};
-use crate::sql::Sql;
+use super::turn::{Help, Noticed, Posed, SourceState};
+use crate::sql::{Sql, rows_of};
 
 pub(crate) use super::turn::Saw;
 
 const STRUCK: &str = "coalesce((SELECT s.struck FROM observation_strikes s
    WHERE s.observation_no = o.observation_no ORDER BY s.strike_no DESC LIMIT 1), 0)";
+const FORM_STRUCK: &str = "coalesce((SELECT s.struck FROM explained_strikes s
+   WHERE s.turn_no = x.turn_no AND s.item = x.item ORDER BY s.strike_no DESC LIMIT 1), 0)";
 
-fn marked_instead(conn: &Connection, moves: &Moves) -> rusqlite::Result<BTreeSet<(i64, String)>> {
-    let marked = conn.rows::<(i64, String)>(
-        "SELECT DISTINCT a.turn_no, i.item FROM answer_items i JOIN answers a ON a.answer_no = i.answer_no
-          WHERE a.turn_no IN (SELECT turn_no FROM observations)",
-        [],
-    )?;
-    Ok(marked
-        .into_iter()
-        .map(|(turn, item)| (turn, moves.home(&item)))
-        .collect())
-}
+rows_of! {
+    struct Row {
+        no: i64,
+        turn: i64,
+        answer: Option<i64>,
+        item: String,
+        saw: Saw,
+        words: String,
+        at: i64,
+        struck: bool,
+    } and {
+        day: NaiveDate,
+        barred: Option<&'static str>,
+    }
 
-#[derive(Clone, Debug)]
-pub(crate) struct Row {
-    pub(crate) no: i64,
-    pub(crate) turn: i64,
-    pub(crate) saw: Saw,
-    pub(crate) words: String,
-    pub(crate) at: i64,
-    pub(crate) day: NaiveDate,
-    pub(crate) in_an_answer: bool,
-    pub(crate) late: bool,
-    pub(crate) barred: Option<String>,
-    pub(crate) event: Option<String>,
-    pub(crate) thread: String,
-    pub(crate) struck: bool,
+    struct Form {
+        turn: i64,
+        item: String,
+        form: String,
+        struck: bool,
+    } and {
+        after: &'static str,
+    }
 }
 
 impl Row {
     fn own_work(&self) -> bool {
-        matches!(self.barred.as_deref(), None | Some("unsaid"))
+        matches!(self.barred, None | Some("unsaid"))
     }
 
-    fn recalled(&self) -> bool {
-        self.in_an_answer && self.barred.is_none()
-    }
-
-    fn credit(&self, events: &[Event]) -> Option<&str> {
-        if self.saw == Saw::Gap || self.struck || !self.in_an_answer {
+    fn credit(&self, events: &[Event]) -> Option<&'static str> {
+        if self.saw == Saw::Gap || self.struck || self.answer.is_none() {
             return None;
         }
         let passes = || events.iter().filter(|event| event.kind == Kind::Pass);
-        Some(match self.barred.as_deref() {
+        Some(match self.barred {
             Some(why) => why,
             None if passes().any(|event| event.step && event.turn == self.turn) => "pass",
             None if passes().any(|event| event.day == self.day) => "once",
@@ -66,171 +63,95 @@ impl Row {
     }
 }
 
-pub(crate) fn rows(conn: &Connection, moves: &Moves, now_ms: i64) -> BTreeMap<String, Vec<Row>> {
-    read(conn, moves, now_ms).unwrap_or_default()
+fn barred(answer: &Answer) -> Option<&'static str> {
+    match answer.source {
+        _ if answer.is_test() => None,
+        _ if answer.guess => Some("guess"),
+        _ if answer.help != Help::None => Some("helped"),
+        _ if answer.posed == Posed::StepSupplied => Some("supplied"),
+        None => Some("unsaid"),
+        Some(SourceState::Closed) => None,
+        Some(_) => Some("open"),
+    }
 }
 
-fn read(
-    conn: &Connection,
-    moves: &Moves,
-    now_ms: i64,
-) -> rusqlite::Result<BTreeMap<String, Vec<Row>>> {
-    let mut out: BTreeMap<String, Vec<Row>> = BTreeMap::new();
-    let marked = marked_instead(conn, moves)?;
-    let found = conn.rows::<(i64, i64, String, Saw, _, i64, String, _, _, bool, bool, _, bool)>(
+pub(super) fn rows(book: &Book) -> rusqlite::Result<BTreeMap<String, Vec<Row>>> {
+    let marks = book.marks();
+    let marked: BTreeSet<(i64, &str)> = marks.map(|(a, part)| (a.turn, &*part.home)).collect();
+    let found = book.conn.rows::<Row>(
         &format!(
-            "SELECT o.observation_no, o.turn_no, o.item, o.kind, o.text, coalesce(a.at_ms, o.at_ms),
-                    coalesce(a.day, t.day), t.learner_event, t.thread, {STRUCK},
-                    a.answer_no IS NOT NULL,
-                    CASE WHEN a.answer_no IS NULL OR a.kind = 'test' THEN NULL
-                         WHEN coalesce(a.guess, 0) = 1 THEN 'guess'
-                         WHEN a.help <> 'none' THEN 'helped'
-                         WHEN a.posed IS 'step_supplied' THEN 'supplied'
-                         ELSE (SELECT CASE WHEN m.source IS NULL THEN 'unsaid' WHEN m.source <> 'closed' THEN 'open' END
-                                 FROM marks m WHERE m.answer_no = a.answer_no LIMIT 1) END,
-                    coalesce(a.at_ms < t.at_ms, 0)
-               FROM observations o JOIN turns t ON t.turn_no = o.turn_no
-               LEFT JOIN answers a ON a.answer_no = o.answer_no
-              WHERE o.at_ms <= ?1 AND (o.answer_no IS NULL OR a.answer_no IS NOT NULL)
-              ORDER BY o.turn_no, o.observation_no"
+            "SELECT o.observation_no AS no, o.turn_no AS turn, o.answer_no AS answer, o.item, o.kind AS saw,
+                    o.text AS words, o.at_ms AS at, {STRUCK} AS struck
+               FROM observations o JOIN turns t ON t.turn_no = o.turn_no WHERE t.at_ms <= ?1 ORDER BY o.turn_no, o.observation_no"
         ),
-        [now_ms],
+        [book.now],
     )?;
-    for (no, turn, item, saw, words, at, day, event, thread, struck, in_an_answer, barred, late) in
-        found
-    {
-        let home = (turn, moves.home(&item));
-        let Some(day) = day_of(&day).filter(|_| !marked.contains(&home)) else {
+    let mut out: BTreeMap<String, Vec<Row>> = BTreeMap::new();
+    for mut row in found {
+        let home = book.moves.home(&row.item);
+        let answer = row.answer.and_then(|no| book.answer(no));
+        if marked.contains(&(row.turn, &*home)) || answer.is_some() != row.answer.is_some() {
             continue;
-        };
-        out.entry(home.1).or_default().push(Row {
-            no,
-            turn,
-            saw,
-            words,
-            at,
-            day,
-            in_an_answer,
-            late,
-            barred,
-            event,
-            thread,
-            struck,
-        });
+        }
+        row.day = book.turn(row.turn).day;
+        if let Some(answer) = answer {
+            (row.at, row.day, row.barred) = (answer.at, answer.day, barred(answer));
+        }
+        out.entry(home).or_default().push(row);
     }
     Ok(out)
 }
 
-pub(crate) fn open_own_messages(conn: &Connection, rows: &mut BTreeMap<String, Vec<Row>>) {
-    for row in rows.values_mut().flatten().filter(|row| row.late) {
-        let own = conn.row(
-            "SELECT event_id FROM messages
-              WHERE thread = ?1 AND speaker = 'learner' AND kind = 'message'
-                AND coalesce(occurred_ms, captured_ms) = ?2
-              ORDER BY message_no DESC LIMIT 1",
-            params![row.thread, row.at],
-        );
-        if let Ok(Some((event,))) = own {
-            row.event = Some(event);
-        }
+pub(super) fn steps(
+    book: &Book,
+    rows: &BTreeMap<String, Vec<Row>>,
+) -> rusqlite::Result<Vec<(String, Event)>> {
+    let mut used: Vec<(&String, &Row, &Answer)> = Vec::new();
+    for (home, rows) in rows {
+        let kept = rows
+            .iter()
+            .filter(|row| row.saw == Saw::Used && !row.struck);
+        used.extend(kept.filter_map(|row| Some((home, row, book.answer(row.answer?)?))));
     }
+    if used.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut past = Past::of(book)?;
+    used.retain(|(_, row, answer)| {
+        past.own_ids = book.mapped_from.is_none_or(|from| row.turn < from);
+        past.step_passes(answer.no, &row.item)
+    });
+    let step = |(home, _, answer): (&String, _, _)| (home.clone(), Event::step(book, answer));
+    Ok(used.into_iter().map(step).collect())
 }
 
-pub(crate) fn gaps(rows: &[Row], events: &[Event], state: &mut ItemState) {
-    let kept = || rows.iter().filter(|row| !row.struck);
-    let steps: Vec<(i64, NaiveDate)> = kept()
-        .filter(|row| row.saw == Saw::Used && row.recalled())
-        .map(|row| (row.at, row.day))
-        .collect();
-    let gap = kept()
-        .filter(|row| row.saw == Saw::Gap)
-        .map(|row| (row.at, row.day))
-        .max();
+pub(super) fn gaps(rows: &[Row], events: &[Event], state: &mut ItemState) {
+    let kept = |saw: Saw| rows.iter().filter(move |row| !row.struck && row.saw == saw);
+    let used = || kept(Saw::Used);
+    let recalled = || used().filter(|row| row.answer.is_some() && row.barred.is_none());
+    let gap = kept(Saw::Gap).map(|row| (row.at, row.day)).max();
     state.shown_gap = gap.filter(|(at, day)| {
-        !events.iter().any(|event| {
-            event.at > *at
-                && (event.kind != Kind::Neutral || (event.day > *day && event.recalled()))
-        }) && !steps.iter().any(|(_, step)| step > day)
+        let mended =
+            |event: &Event| event.kind != Kind::Neutral || (event.day > *day && event.recalled());
+        !events.iter().any(|event| event.at > *at && mended(event))
+            && !recalled().any(|row| row.day > *day)
     });
     state.gap_since = gap.is_some_and(|(at, _)| {
-        !kept().any(|row| row.saw == Saw::Used && row.own_work() && row.at > at)
-            && !events
-                .iter()
-                .any(|event| event.at > at && (event.kind == Kind::Pass || event.recalled()))
+        let mended = |event: &Event| event.kind == Kind::Pass || event.recalled();
+        !used().any(|row| row.own_work() && row.at > at)
+            && !events.iter().any(|event| event.at > at && mended(event))
     });
     state.missed_since = state.passes.is_empty()
         && state
             .last_gap_at
-            .is_some_and(|at| !steps.iter().any(|(step, _)| *step > at));
+            .is_some_and(|at| !recalled().any(|row| row.at > at));
 }
 
-const MAPPED_FROM: &str = "mapped_from_turn";
-
-pub(crate) fn mark_mapped(tx: &Connection, turn_no: i64) -> rusqlite::Result<usize> {
+pub(super) fn mark_mapped(tx: &Connection, turn_no: i64) -> rusqlite::Result<usize> {
     tx.execute(
-        "INSERT OR IGNORE INTO meta(key, value) VALUES(?1, ?2)",
-        params![MAPPED_FROM, turn_no.to_string()],
+        "INSERT OR IGNORE INTO meta(key, value) VALUES('mapped_from_turn', ?1)",
+        [turn_no.to_string()],
     )
-}
-
-pub(super) fn mapped_from(conn: &Connection) -> rusqlite::Result<Option<i64>> {
-    let from = conn.row(
-        "SELECT CAST(value AS INTEGER) FROM meta WHERE key = ?1",
-        [MAPPED_FROM],
-    )?;
-    Ok(from.map(|(from,)| from))
-}
-
-pub(crate) fn steps(
-    conn: &Connection,
-    moves: &Moves,
-    now_ms: i64,
-) -> Result<Vec<(String, Event)>, String> {
-    let found = conn
-        .rows::<(String, i64, i64, i64, String, i64)>(
-            &format!(
-                "SELECT o.item, a.answer_no, o.turn_no, a.at_ms, a.day, t.at_ms
-                   FROM observations o JOIN answers a ON a.answer_no = o.answer_no
-                   JOIN turns t ON t.turn_no = o.turn_no
-                  WHERE o.kind = 'used' AND a.at_ms <= ?1 AND {STRUCK} = 0
-                  ORDER BY o.turn_no, o.observation_no"
-            ),
-            [now_ms],
-        )
-        .map_err(fail)?;
-    if found.is_empty() {
-        return Ok(Vec::new());
-    }
-    let marked = marked_instead(conn, moves).map_err(fail)?;
-    let mapped_from = mapped_from(conn).map_err(fail)?;
-    let items = found.iter().map(|(item, ..)| item.clone()).collect();
-    let answers = found.iter().map(|(_, answer, ..)| *answer).collect();
-    let mut past = Past::of(conn, false, &items, &answers)?;
-    let mut out = Vec::new();
-    for (item, answer, turn, at, day, recorded) in found {
-        past.own_ids = mapped_from.is_none_or(|from| turn < from);
-        let Some(day) = day_of(&day) else { continue };
-        if !marked.contains(&(turn, moves.home(&item))) && past.step_passes(answer, &item) {
-            let event = Event {
-                at,
-                recorded,
-                turn,
-                answer,
-                day,
-                kind: Kind::Pass,
-                new_setting: false,
-                step_supplied: false,
-                mark: Mark::Right,
-                help: Help::None,
-                sure: None,
-                slip: false,
-                looked: false,
-                step: true,
-            };
-            out.push((item, event));
-        }
-    }
-    Ok(out)
 }
 
 pub(super) fn write(
@@ -286,9 +207,6 @@ pub(crate) fn strike(
     Ok(item)
 }
 
-const FORM_STRUCK: &str = "coalesce((SELECT s.struck FROM explained_strikes s
-   WHERE s.turn_no = x.turn_no AND s.item = x.item ORDER BY s.strike_no DESC LIMIT 1), 0)";
-
 pub(crate) fn strike_form(
     conn: &Connection,
     turn: i64,
@@ -315,173 +233,100 @@ pub(crate) fn strike_form(
     Ok(item.to_owned())
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum After {
-    Right,
-    Broke,
-    Again,
-    Nothing,
-}
-
-impl After {
-    const fn as_str(self) -> &'static str {
-        match self {
-            Self::Right => "right",
-            Self::Broke => "broke",
-            Self::Again => "again",
-            Self::Nothing => "nothing",
-        }
-    }
-}
-
-#[derive(Clone, Debug)]
-pub(crate) struct Form {
-    pub(crate) turn: i64,
-    pub(crate) named: String,
-    pub(crate) form: String,
-    pub(crate) at: i64,
-    pub(crate) day: NaiveDate,
-    pub(crate) event: Option<String>,
-    pub(crate) thread: String,
-    pub(crate) struck: bool,
-    pub(crate) after: After,
-}
-
-pub(crate) fn forms(
-    conn: &Connection,
-    moves: &Moves,
-    rows: &BTreeMap<String, Vec<Row>>,
-    now_ms: i64,
-) -> BTreeMap<String, Vec<Form>> {
+pub(crate) fn forms(book: &Book) -> rusqlite::Result<BTreeMap<String, Vec<Form>>> {
+    let found = book.conn.rows::<Form>(
+        &format!(
+            "SELECT x.turn_no AS turn, x.item, x.form, {FORM_STRUCK} AS struck
+               FROM explained_as x JOIN turns t ON t.turn_no = x.turn_no
+              WHERE t.at_ms <= ?1 ORDER BY x.turn_no"
+        ),
+        [book.now],
+    )?;
     let mut out: BTreeMap<String, Vec<Form>> = BTreeMap::new();
-    let Ok(mut statement) = conn.prepare(&format!(
-        "SELECT x.item, x.turn_no, x.form, t.at_ms, t.day, coalesce(t.reply_event, t.learner_event), t.thread, {FORM_STRUCK}
-           FROM explained_as x JOIN turns t ON t.turn_no = x.turn_no
-          WHERE t.at_ms <= ?1 ORDER BY x.turn_no"
-    )) else {
-        return out;
-    };
-    let found = statement.query_map([now_ms], |r| {
-        Ok((
-            r.get::<_, String>(0)?,
-            r.get::<_, String>(4)?,
-            Form {
-                turn: r.get(1)?,
-                named: r.get(0)?,
-                form: r.get(2)?,
-                at: r.get(3)?,
-                day: NaiveDate::MIN,
-                event: r.get(5)?,
-                thread: r.get(6)?,
-                struck: r.get(7)?,
-                after: After::Nothing,
-            },
-        ))
-    });
-    for (item, day, form) in found.into_iter().flatten().flatten() {
-        let Some(day) = day_of(&day) else { continue };
-        out.entry(moves.home(&item))
+    for form in found {
+        out.entry(book.moves.home(&form.item))
             .or_default()
-            .push(Form { day, ..form });
-    }
-    if out.is_empty() {
-        return out;
-    }
-    let mut marks: BTreeMap<String, Vec<(i64, bool)>> = BTreeMap::new();
-    if let Ok(mut statement) = conn.prepare(&format!(
-        "SELECT m.item, a.turn_no, m.mark = 'right' AND a.help = 'none'
-           FROM marks m JOIN answers a ON a.answer_no = m.answer_no
-          WHERE a.at_ms <= ?1 AND coalesce(a.guess, 0) = 0
-            AND NOT (m.mark <> 'right' AND a.help = 'none' AND coalesce(m.error, '') = 'slip')
-          ORDER BY a.turn_no"
-    )) {
-        let found = statement.query_map([now_ms], |r| {
-            Ok((
-                r.get::<_, String>(0)?,
-                r.get::<_, i64>(1)?,
-                r.get::<_, bool>(2)?,
-            ))
-        });
-        for (item, turn, right) in found.into_iter().flatten().flatten() {
-            marks
-                .entry(moves.home(&item))
-                .or_default()
-                .push((turn, right));
-        }
+            .push(form);
     }
     for (item, list) in &mut out {
-        let mut evidence = marks.remove(item).unwrap_or_default();
+        let marks = book
+            .marks()
+            .filter(|(answer, part)| part.home == *item && !answer.guess && !answer.slipped(part));
+        let mut evidence: Vec<(i64, bool)> = marks
+            .map(|(answer, part)| (answer.turn, answer.recalled(part)))
+            .collect();
+        let seen = book
+            .items
+            .get(item)
+            .map_or(&[][..], |history| &history.seen);
+        let counts = |row: &&Row| !row.struck && (row.saw == Saw::Gap || row.own_work());
         evidence.extend(
-            rows.get(item)
-                .into_iter()
-                .flatten()
-                .filter(|row| !row.struck && (row.saw == Saw::Gap || row.own_work()))
+            seen.iter()
+                .filter(counts)
                 .map(|row| (row.turn, row.saw == Saw::Used)),
         );
-        evidence.sort_by_key(|(turn, right)| (*turn, *right));
-        let turns: Vec<i64> = list
-            .iter()
-            .filter(|form| !form.struck)
-            .map(|form| form.turn)
-            .collect();
-        for form in list.iter_mut() {
+        evidence.sort_unstable();
+        let kept = list.iter().filter(|form| !form.struck);
+        let turns: Vec<i64> = kept.map(|form| form.turn).collect();
+        for form in list {
             let next = turns.iter().copied().find(|turn| *turn > form.turn);
-            form.after = match evidence.iter().find(|(turn, _)| *turn > form.turn) {
-                Some((turn, right)) if next.is_none_or(|next| *turn <= next) => {
-                    if *right {
-                        After::Right
-                    } else {
-                        After::Broke
-                    }
-                }
-                _ if next.is_some() => After::Again,
-                _ => After::Nothing,
+            let shown = evidence.iter().find(|(turn, _)| *turn > form.turn);
+            form.after = match shown.filter(|(turn, _)| next.is_none_or(|next| *turn <= next)) {
+                Some((_, true)) => "right",
+                Some((_, false)) => "broke",
+                None if next.is_some() => "again",
+                None => "nothing",
             };
         }
     }
-    out
+    Ok(out)
 }
 
-pub(crate) fn to_json(rows: &[Row], forms: &[Form], events: &[Event]) -> Value {
-    let mut out: Vec<(i64, u8, Value)> = rows
-        .iter()
-        .map(|row| {
-            (
-                row.turn,
-                1,
-                json!({
-                    "line": row.no,
-                    "saw": match row.saw { Saw::Gap => "gap", Saw::Used => "used" },
-                    "words": row.words,
-                    "day": row.day.to_string(),
-                    "at_ms": row.at,
-                    "in_an_answer": row.in_an_answer,
-                    "credit": row.credit(events),
-                    "thread": row.thread,
-                    "event": row.event,
-                    "struck": row.struck,
-                }),
-            )
-        })
-        .collect();
-    out.extend(forms.iter().map(|form| {
-        (
-            form.turn,
-            0,
-            json!({
-                "turn": form.turn,
-                "item": form.named,
-                "saw": "explained",
-                "words": form.form,
-                "day": form.day.to_string(),
-                "at_ms": form.at,
-                "after": form.after.as_str(),
-                "thread": form.thread,
-                "event": form.event,
-                "struck": form.struck,
-            }),
-        )
-    }));
-    out.sort_by_key(|(turn, kind, _)| std::cmp::Reverse((*turn, 1 - *kind)));
-    Value::Array(out.into_iter().map(|(_, _, value)| value).collect())
+pub(crate) fn to_json(book: &Book, history: &History, forms: &[Form]) -> Value {
+    let seen = history.seen.iter().map(|row| {
+        let turn = book.turn(row.turn);
+        let own_message = || {
+            let sent = book.conn.row::<(String,)>(
+                "SELECT event_id FROM messages
+                  WHERE thread = ?1 AND speaker = 'learner' AND kind = 'message'
+                    AND coalesce(occurred_ms, captured_ms) = ?2
+                  ORDER BY message_no DESC LIMIT 1",
+                params![turn.thread, row.at],
+            );
+            sent.ok().flatten().map(|(event,)| event)
+        };
+        let late = row.answer.is_some() && row.at < turn.at;
+        let line = json!({
+            "line": row.no,
+            "saw": row.saw,
+            "words": row.words,
+            "day": row.day.to_string(),
+            "at_ms": row.at,
+            "in_an_answer": row.answer.is_some(),
+            "credit": row.credit(&history.events),
+            "thread": turn.thread,
+            "event": late.then(own_message).flatten().or_else(|| turn.learner_event.clone()),
+            "struck": row.struck,
+        });
+        (row.turn, 0, line)
+    });
+    let told = forms.iter().map(|form| {
+        let turn = book.turn(form.turn);
+        let line = json!({
+            "turn": form.turn,
+            "item": form.item,
+            "saw": "explained",
+            "words": form.form,
+            "day": turn.day.to_string(),
+            "at_ms": turn.at,
+            "after": form.after,
+            "thread": turn.thread,
+            "event": turn.reply_event.as_ref().or(turn.learner_event.as_ref()),
+            "struck": form.struck,
+        });
+        (form.turn, 1, line)
+    });
+    let mut out: Vec<(i64, u8, Value)> = seen.chain(told).collect();
+    out.sort_by_key(|(turn, told, _)| std::cmp::Reverse((*turn, *told)));
+    out.into_iter().map(|(_, _, value)| value).collect()
 }

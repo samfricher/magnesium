@@ -1,13 +1,12 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
-use rusqlite::Connection;
-
-use super::store::fail;
+use super::book::{Answer, Book};
 use super::turn::{AnswerKind, ErrorKind, Help, Mark, Posed, SourceState, wire};
 use crate::sql::Sql;
 use crate::study_day::{PassWait, Rollover, earliest_pass_ms, pass_wait};
 
 pub(crate) const SOURCE_NOT_SAID: &str = "nobody said whether it was from memory";
+pub(super) const FOREVER: i64 = 1 << 50;
 const GUESSED: &str = "a guess asked for before teaching: it earns no pass and clears none";
 
 #[derive(Clone, Debug)]
@@ -21,6 +20,22 @@ pub(super) struct Given {
     pub(super) help: Help,
     pub(super) source: Option<SourceState>,
     pub(super) guess: bool,
+}
+
+impl Given {
+    pub(super) fn of(answer: &Answer) -> Self {
+        Self {
+            turn: answer.turn,
+            task: answer.task,
+            posed: answer.posed,
+            at_ms: answer.at,
+            kind: answer.kind,
+            test: answer.test.clone(),
+            help: answer.help,
+            source: answer.source,
+            guess: answer.guess,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -103,94 +118,54 @@ pub(super) struct Past {
     marks: BTreeMap<String, BTreeMap<(i64, i64), Marked>>,
 }
 
-const ASKED: &str = "SELECT i.item, i.task_no, t.turn_no, t.at_ms
-  FROM task_items i JOIN tasks k ON k.task_no = i.task_no
-  JOIN turns t ON t.turn_no = coalesce(
+const ASKED: &str = "SELECT i.item, i.task_no, coalesce(
     (SELECT n.turn_no FROM turns n
       WHERE n.thread = k.thread AND n.turn_no BETWEEN k.turn_no AND coalesce(k.closed_turn, n.turn_no)
         AND EXISTS(SELECT 1 FROM (SELECT n.record_json AS sent UNION ALL
                                   SELECT m.record_json FROM amendments m WHERE m.turn_no = n.turn_no),
                                  json_each(sent, '$.reply.task.items') j WHERE j.value = i.item)
-      ORDER BY n.turn_no LIMIT 1), k.turn_no)
- WHERE i.item IN (SELECT value FROM json_each(?1))";
-
-const MARKED: &str =
-    "SELECT m.item, a.turn_no, a.at_ms, a.answer_no, a.kind, a.help, m.mark, m.outcome, m.error
-  FROM marks m JOIN answers a ON a.answer_no = m.answer_no
- WHERE m.item IN (SELECT value FROM json_each(?1))";
-
-const GIVEN: &str = "SELECT a.answer_no, a.turn_no, a.task_no, coalesce(a.posed, 'as_source'), a.at_ms, a.kind, a.test,
-       a.help, (SELECT m.source FROM marks m WHERE m.answer_no = a.answer_no LIMIT 1), coalesce(a.guess, 0)
-  FROM answers a WHERE a.answer_no IN (SELECT value FROM json_each(?1))";
+      ORDER BY n.turn_no LIMIT 1), k.turn_no), t.at_ms
+  FROM task_items i JOIN tasks k ON k.task_no = i.task_no JOIN turns t ON t.turn_no = k.turn_no";
 
 impl Past {
-    pub(super) fn of(
-        conn: &Connection,
-        own_ids: bool,
-        items: &BTreeSet<String>,
-        answers: &BTreeSet<i64>,
-    ) -> Result<Self, String> {
-        let items = serde_json::to_string(items).map_err(fail)?;
-        let answers = serde_json::to_string(answers).map_err(fail)?;
-        Self::read(conn, own_ids, &items, &answers).map_err(fail)
-    }
-
-    fn read(
-        conn: &Connection,
-        own_ids: bool,
-        items: &str,
-        answers: &str,
-    ) -> rusqlite::Result<Self> {
+    pub(super) fn of(book: &Book) -> rusqlite::Result<Self> {
         let mut past = Self {
-            own_ids,
-            ..Self::taught(conn)?
+            own_ids: book.view.has_no_map(),
+            ..Self::taught(book)
         };
-        for (item, task, turn, at_ms) in conn.rows::<(String, _, _, _)>(ASKED, [items])? {
+        for (item, task, turn, at_ms) in book.conn.rows::<(String, _, _, _)>(ASKED, [])? {
             past.meet(&item, turn, at_ms, Met::Asked(task));
         }
-        for (item, turn, at_ms, answer, kind, help, mark, outcome, error) in
-            conn.rows::<(String, _, _, _, _, _, _, String, _)>(MARKED, [items])?
-        {
-            past.meet(&item, turn, at_ms, Met::by(kind));
-            let marked = Marked::of(kind, help, mark, &outcome, error);
-            past.keep(&item, (at_ms, answer), marked);
+        for (answer, part) in book.marks() {
+            past.meet(&part.item, answer.turn, answer.at, Met::by(answer.kind));
+            let marked = Marked::of(
+                answer.kind,
+                answer.help,
+                part.mark,
+                &part.outcome,
+                part.error,
+            );
+            past.keep(&part.item, (answer.at, answer.no), marked);
         }
-        for (no, turn, task, posed, at_ms, kind, test, help, source, guess) in
-            conn.rows::<(i64, _, _, _, _, _, _, _, _, _)>(GIVEN, [answers])?
-        {
-            let given = Given {
-                turn,
-                task,
-                posed,
-                at_ms,
-                kind,
-                test,
-                help,
-                source,
-                guess,
-            };
-            past.answers.insert(no, given);
-        }
+        past.answers = book
+            .answers
+            .iter()
+            .map(|answer| (answer.no, Given::of(answer)))
+            .collect();
         Ok(past)
     }
 
-    pub(super) fn taught(conn: &Connection) -> rusqlite::Result<Self> {
+    pub(super) fn taught(book: &Book) -> Self {
         let mut past = Self::default();
-        for (item, how, turn, at_ms) in conn.rows::<(String, String, i64, i64)>(
-            "SELECT x.item, x.how, x.turn_no, t.at_ms FROM touches x JOIN turns t ON t.turn_no = x.turn_no
-              ORDER BY x.turn_no, x.item, x.how",
-            [],
-        )? {
-            past.meet(&item, turn, at_ms, Met::Taught);
-            let reply = past.replies.entry(turn).or_default();
+        for touch in &book.touches {
+            let at_ms = book.turn(touch.turn).at;
+            past.meet(&touch.item, touch.turn, at_ms, Met::Taught);
+            let reply = past.replies.entry(touch.turn).or_default();
             reply.at_ms = at_ms;
-            reply.taught.push((item, how));
+            reply.taught.push((touch.item.clone(), touch.how.clone()));
         }
-        past.tasks = conn
-            .rows("SELECT task_no, turn_no FROM tasks", [])?
-            .into_iter()
-            .collect();
-        Ok(past)
+        past.tasks = book.tasks.iter().map(|task| (task.no, task.turn)).collect();
+        past
     }
 
     pub(super) fn meet(&mut self, item: &str, turn: i64, at_ms: i64, how: Met) {
@@ -239,12 +214,7 @@ impl Past {
     ) -> Option<String> {
         let task = task.filter(|_| self.own_ids)?;
         let meetings = self.meetings(item);
-        let posed = meetings
-            .iter()
-            .filter(|met| met.how == Met::Asked(task))
-            .map(|met| met.turn)
-            .min()
-            .or_else(|| self.tasks.get(&task).copied())?;
+        let posed = *self.tasks.get(&task)?;
         let reply = self.replies.get(&posed)?;
         let (other, how) = reply.taught.iter().find(|(other, _)| other != item)?;
         let known = meetings.iter().any(|met| {

@@ -1,10 +1,13 @@
 use std::collections::BTreeSet;
 
-use rusqlite::{Connection, OptionalExtension};
+use rusqlite::Connection;
 
-use super::facts::{phrase, rows, when};
+use super::book::{Book, Task};
+use super::facts::phrase;
 use super::log::{self, Spoken};
-use crate::course_map::RecordView;
+use super::rules::clock;
+use super::turn::wire;
+use crate::sql::Sql;
 
 const REPLY: usize = 4000;
 const ASKED: usize = 1500;
@@ -19,70 +22,44 @@ const JOIN: usize = 2;
 const NOT_RECORDED: &str = "NOT ON THE RECORD YET";
 const RECORD_BOTH: &str = "What is marked NOT ON THE RECORD YET was sent and never recorded: this message's turn records both. If it answers the task, mark it now, as it stands.";
 const SAID_SINCE: &str = "Said since, oldest first:";
+const KEY_LEAD: &str = "The key written before it was posed; mark the answer against it:";
+const QUESTION_LEAD: &str = "Your reply that set it:\n";
 
 pub(super) const GOES_ON: &str = "This lesson goes on from an earlier conversation, now closed. The learner sees one unbroken lesson with one tutor, so answer what they just said as you would have there: no recap they did not ask for, no word about a new conversation, and no question the record answers. What was said before is in the log: when they refer to something that is not below, find it with record (search, then read) before you reply.";
-
-struct Task {
-    task_no: i64,
-    reference: String,
-    posed: String,
-    at_ms: i64,
-    set_by: Option<String>,
-}
-
-fn open_task(conn: &Connection, thread: &str) -> Option<Task> {
-    conn.query_row(
-        "SELECT k.task_no, k.ref, k.posed, t.at_ms, t.reply_event
-           FROM tasks k JOIN turns t ON t.turn_no = k.turn_no
-          WHERE k.closed_turn IS NULL AND k.thread = ?1
-          ORDER BY k.task_no DESC LIMIT 1",
-        [thread],
-        |r| {
-            Ok(Task {
-                task_no: r.get(0)?,
-                reference: r.get(1)?,
-                posed: r.get(2)?,
-                at_ms: r.get(3)?,
-                set_by: r.get(4)?,
-            })
-        },
-    )
-    .optional()
-    .ok()
-    .flatten()
-}
 
 fn size(text: &str) -> usize {
     text.encode_utf16().count()
 }
 
+fn cost(text: &str) -> usize {
+    size(text) + JOIN
+}
+
 fn start_of(text: &str, room: usize) -> &str {
     let mut used = 0;
-    for (at, c) in text.char_indices() {
+    let over = text.char_indices().find(|(_, c)| {
         used += c.len_utf16();
-        if used > room {
-            return &text[..at];
-        }
-    }
-    text
+        used > room
+    });
+    over.map_or(text, |(at, _)| &text[..at])
 }
 
-fn end_of(text: &str, room: usize) -> &str {
-    let mut used = 0;
-    for (at, c) in text.char_indices().rev() {
-        used += c.len_utf16();
-        if used > room {
-            return &text[at + c.len_utf8()..];
-        }
+fn end_within(text: &str, room: usize) -> String {
+    let text = text.trim();
+    if size(text) <= room {
+        return text.to_owned();
     }
-    text
+    let mut used = 1;
+    let over = text.char_indices().rev().find(|(_, c)| {
+        used += c.len_utf16();
+        used > room
+    });
+    let start = over.map_or(0, |(at, c)| at + c.len_utf8());
+    format!("…{}", &text[start..])
 }
 
-fn moment(ms: i64, now_ms: i64) -> String {
-    let clock = chrono::DateTime::from_timestamp_millis(ms)
-        .map(|t| t.with_timezone(&chrono::Local).format("%H:%M").to_string())
-        .unwrap_or_default();
-    format!("{} {clock}", when(ms, now_ms))
+fn moment(book: &Book, ms: i64) -> String {
+    format!("{} {}", book.when(ms), clock(ms))
 }
 
 fn split(room: usize, wants: &[usize]) -> Vec<usize> {
@@ -102,175 +79,98 @@ struct Key {
     line: String,
 }
 
-fn keys(conn: &Connection, task: &Task) -> Vec<Key> {
-    let reference = task.reference.trim();
-    let written = rows(
-        conn,
-        "SELECT o.opening_no, o.ref, o.key, (SELECT c.expected FROM checks c WHERE c.opening_no = o.opening_no)
+fn keys(conn: &Connection, task: &Task) -> rusqlite::Result<Vec<Key>> {
+    let written = conn.rows::<(i64, String, String, Option<String>)>(
+        "SELECT o.opening_no, o.ref, o.key,
+                (SELECT c.expected FROM checks c WHERE c.opening_no = o.opening_no)
            FROM task_openings l JOIN openings o ON o.opening_no = l.opening_no
-          WHERE l.task_no = ?1
-          ORDER BY o.opening_no DESC",
-        [task.task_no],
-        |r| {
-            Ok((
-                r.get::<_, i64>(0)?,
-                r.get::<_, String>(1)?,
-                r.get::<_, String>(2)?,
-                r.get::<_, Option<String>>(3)?,
-            ))
-        },
-    );
+          WHERE l.task_no = ?1 ORDER BY o.opening_no DESC",
+        [task.no],
+    )?;
+    let expected =
+        conn.row::<(Option<String>,)>("SELECT expected FROM checks WHERE task_no = ?1", [task.no])?;
     let mut taken = BTreeSet::new();
     let mut found = Vec::new();
     for (opening, reference, key, expected) in written {
-        if !taken.insert(reference.trim().to_lowercase()) {
-            continue;
+        let (reference, key) = (reference.trim(), key.trim());
+        if taken.insert(reference.to_lowercase()) {
+            let expected = expected.map(|value| format!(" (its check expects {value})"));
+            let expected = expected.unwrap_or_default();
+            found.push(Key {
+                opening: Some(opening),
+                line: format!("- {}: {key}{expected}", start_of(reference, NAME)),
+            });
         }
-        let expected = expected
-            .map(|value| format!(" (its check expects {value})"))
-            .unwrap_or_default();
-        found.push(Key {
-            opening: Some(opening),
-            line: format!(
-                "- {}: {}{expected}",
-                start_of(reference.trim(), NAME),
-                key.trim()
-            ),
-        });
     }
-    let expected: Option<String> = conn
-        .query_row(
-            "SELECT expected FROM checks WHERE task_no = ?1",
-            [task.task_no],
-            |r| r.get(0),
-        )
-        .optional()
-        .ok()
-        .flatten();
-    found.extend(expected.map(|expected| Key {
-        opening: None,
-        line: format!(
-            "- {}: its check expects {}",
-            start_of(reference, NAME),
-            start_of(&expected, LAST_WORDS)
-        ),
-    }));
+    found.extend(
+        expected
+            .and_then(|(expected,)| expected)
+            .map(|expected| Key {
+                opening: None,
+                line: format!(
+                    "- {}: its check expects {}",
+                    start_of(task.reference.trim(), NAME),
+                    start_of(&expected, LAST_WORDS)
+                ),
+            }),
+    );
     found.reverse();
-    found
+    Ok(found)
 }
 
-const KEY_LEAD: &str = "The key written before it was posed; mark the answer against it:";
-
 fn key_lines(keys: &[Key], room: usize) -> Vec<String> {
-    let whole = |keys: &[Key]| keys.iter().map(|key| size(&key.line) + JOIN).sum::<usize>();
     let rest = |keys: &[Key]| {
-        let openings = keys
-            .iter()
-            .filter_map(|key| key.opening)
-            .map(|no| no.to_string())
-            .collect::<Vec<_>>();
+        let openings = keys.iter().filter_map(|key| Some(key.opening?.to_string()));
         format!(
             "The rest of the key is cut here for room. Before you mark what it covers, read it with record (query): SELECT ref, key FROM openings WHERE opening_no IN ({})",
-            openings.join(", ")
+            openings.collect::<Vec<_>>().join(", ")
         )
     };
-    let mut left = room.saturating_sub(size(KEY_LEAD) + JOIN);
     if keys.is_empty() {
         return Vec::new();
     }
-    let mut kept = vec![KEY_LEAD.to_owned()];
-    if whole(keys) <= left {
-        kept.extend(keys.iter().map(|key| key.line.clone()));
-        return kept;
+    let mut left = room.saturating_sub(cost(KEY_LEAD));
+    let whole: usize = keys.iter().map(|key| cost(&key.line)).sum();
+    if whole > left {
+        left = left.saturating_sub(cost(&rest(keys)));
     }
-    left = left.saturating_sub(size(&rest(keys)) + JOIN);
+    let mut kept = vec![KEY_LEAD.to_owned()];
     for (at, key) in keys.iter().enumerate() {
-        let cost = size(&key.line) + JOIN;
-        if cost <= left {
-            left -= cost;
-            kept.push(key.line.clone());
-            continue;
+        let cost = cost(&key.line);
+        if cost > left {
+            if left >= LEAST {
+                kept.push(format!("{}…", start_of(&key.line, left - JOIN - 1)));
+            }
+            kept.push(rest(&keys[at..]));
+            break;
         }
-        if left >= LEAST {
-            kept.push(format!("{}…", start_of(&key.line, left - JOIN - 1)));
-        }
-        kept.push(rest(&keys[at..]));
-        break;
+        left -= cost;
+        kept.push(key.line.clone());
     }
     kept
 }
 
-fn items_of(conn: &Connection, task: &Task) -> Vec<String> {
-    rows(
-        conn,
-        "SELECT item FROM task_items WHERE task_no = ?1 ORDER BY item",
-        [task.task_no],
-        |r| r.get::<_, String>(0),
-    )
-}
-
-fn names_of(items: &[String], task: &Task) -> String {
+fn names_of(task: &Task) -> String {
     let mut left = NAMES;
-    let kept = items
-        .iter()
-        .take_while(|item| {
-            let cost = size(item) + JOIN;
-            let fits = cost <= left;
-            left = left.saturating_sub(cost);
-            fits
-        })
-        .map(String::as_str)
-        .collect::<Vec<_>>();
-    let more = items.len() - kept.len();
-    if more == 0 {
-        return kept.join(", ");
-    }
-    format!(
-        "{} and {more} more, in record (query): SELECT item FROM task_items WHERE task_no = {}",
-        kept.join(", "),
-        task.task_no
-    )
-}
-
-fn about(
-    conn: &Connection,
-    view: Option<&RecordView>,
-    items: &[String],
-    now_ms: i64,
-) -> Vec<String> {
-    items
-        .iter()
-        .take(ITEMS)
-        .map(|item| {
-            let title = view
-                .and_then(|v| v.items.get(item))
-                .map(|title| format!(" ({title})"))
-                .unwrap_or_default();
-            format!("- {item}{title}: {}", phrase(conn, item, now_ms))
-        })
-        .collect()
-}
-
-fn end_within(text: &str, room: usize) -> String {
-    let whole = text.trim();
-    if size(whole) <= room {
-        return whole.to_owned();
-    }
-    format!("…{}", end_of(whole, room.saturating_sub(1)))
-}
-
-fn chosen(spoken: &Spoken) -> String {
-    let Some(said) = &spoken.said else {
-        return String::new();
+    let fits = |item: &&String| {
+        let fits = cost(item) <= left;
+        left = left.saturating_sub(cost(item));
+        fits
     };
-    let mut words = String::new();
-    if let Some(sure) = &said.confidence {
-        words.push_str(&format!(", confidence {}", super::turn::wire(sure)));
+    let kept: Vec<&str> = task
+        .items
+        .iter()
+        .take_while(fits)
+        .map(String::as_str)
+        .collect();
+    let names = kept.join(", ");
+    match task.items.len() - kept.len() {
+        0 => names,
+        more => format!(
+            "{names} and {more} more, in record (query): SELECT item FROM task_items WHERE task_no = {}",
+            task.no
+        ),
     }
-    if let Some(source) = &said.source {
-        words.push_str(&format!(", source {}", super::turn::wire(source)));
-    }
-    words
 }
 
 struct Line<'a> {
@@ -281,33 +181,34 @@ struct Line<'a> {
 }
 
 impl<'a> Line<'a> {
-    fn new(spoken: &'a Spoken, unmarked: &[String], now_ms: i64) -> Self {
+    fn new(book: &Book, spoken: &'a Spoken, unmarked: &[String]) -> Self {
         let unmarked = unmarked.contains(&spoken.event);
-        let head = format!(
-            "[{}, {}{}{}]",
-            if spoken.tutor { "You" } else { "Learner" },
-            moment(spoken.at_ms, now_ms),
-            chosen(spoken),
-            if unmarked {
-                format!(", {NOT_RECORDED}")
-            } else {
-                String::new()
-            }
-        );
+        let who = if spoken.tutor { "You" } else { "Learner" };
+        let mut head = format!("[{who}, {}", moment(book, spoken.at_ms));
+        let said = spoken.said.as_ref();
+        if let Some(sure) = said.and_then(|said| said.confidence.as_ref()) {
+            head.push_str(&format!(", confidence {}", wire(sure)));
+        }
+        if let Some(source) = said.and_then(|said| said.source.as_ref()) {
+            head.push_str(&format!(", source {}", wire(source)));
+        }
+        if unmarked {
+            head.push_str(&format!(", {NOT_RECORDED}"));
+        }
         Self {
             spoken,
-            head,
+            head: head + "]",
             unmarked,
             shown: None,
         }
     }
 
-    fn cost(&self) -> usize {
-        size(&self.head) + 1 + size(self.spoken.text.trim()) + JOIN
-    }
-
     fn up_to(&self, words: usize) -> usize {
         size(&self.head) + 1 + words + JOIN
+    }
+
+    fn cost(&self) -> usize {
+        self.up_to(size(self.spoken.text.trim()))
     }
 
     fn wanted(&self) -> usize {
@@ -319,7 +220,7 @@ impl<'a> Line<'a> {
     }
 
     fn taken(&self) -> usize {
-        self.shown.as_deref().map_or(0, |shown| size(shown) + JOIN)
+        self.shown.as_deref().map_or(0, cost)
     }
 
     fn show(&mut self, room: usize) {
@@ -342,89 +243,47 @@ impl<'a> Line<'a> {
     }
 }
 
-fn must_be_seen(lines: &[Line]) -> Vec<usize> {
+fn must_be_seen(lines: &[Line]) -> BTreeSet<usize> {
+    let last_reply = |lines: &[Line]| lines.iter().rposition(|line| line.spoken.tutor);
     let first_unmarked = lines.iter().position(|line| line.unmarked);
-    let asked_before = lines[..first_unmarked.unwrap_or(0)]
-        .iter()
-        .rposition(|line| line.spoken.tutor);
-    let last_reply = lines.iter().rposition(|line| line.spoken.tutor);
-    let mut found: BTreeSet<usize> = asked_before.into_iter().chain(last_reply).collect();
-    found.extend(
-        (0..lines.len())
-            .rev()
-            .filter(|at| lines[*at].unmarked)
-            .take(WAITING),
-    );
-    found.into_iter().collect()
+    let asked_before = last_reply(&lines[..first_unmarked.unwrap_or(0)]);
+    let waiting = (0..lines.len()).rev().filter(|at| lines[*at].unmarked);
+    waiting
+        .take(WAITING)
+        .chain(asked_before)
+        .chain(last_reply(lines))
+        .collect()
 }
 
 fn left_out(lines: &[Line]) -> Option<String> {
-    let out = lines
-        .iter()
-        .filter(|line| line.shown.is_none())
-        .collect::<Vec<_>>();
-    let first = out.first()?;
-    let unmarked = out.iter().filter(|line| line.unmarked).count();
+    let out: Vec<&Line> = lines.iter().filter(|line| line.shown.is_none()).collect();
+    let first = &out.first()?.spoken.event;
+    let (are, them) = match out.len() {
+        1 => ("1 message is".to_owned(), "it"),
+        more => (format!("{more} messages are"), "them"),
+    };
+    let unmarked = match out.iter().filter(|line| line.unmarked).count() {
+        0 => String::new(),
+        unmarked => format!(", {unmarked} {NOT_RECORDED}"),
+    };
     Some(format!(
-        "({} left out for room{}: record read from {} has {}.)",
-        if out.len() == 1 {
-            "1 message is".to_owned()
-        } else {
-            format!("{} messages are", out.len())
-        },
-        if unmarked == 0 {
-            String::new()
-        } else {
-            format!(", {unmarked} {NOT_RECORDED}")
-        },
-        first.spoken.event,
-        if out.len() == 1 { "it" } else { "them" },
+        "({are} left out for room{unmarked}: record read from {first} has {them}.)"
     ))
 }
 
-fn last_marked(conn: &Connection, thread: &str) -> Option<String> {
-    conn.query_row(
-        "SELECT learner_event FROM turns WHERE thread = ?1 AND learner_event IS NOT NULL
-          ORDER BY turn_no DESC LIMIT 1",
-        [thread],
-        |r| r.get(0),
-    )
-    .optional()
-    .ok()
-    .flatten()
-}
-
-fn ended_since(conn: &Connection, thread: &str) -> bool {
-    conn.query_row(
-        "SELECT EXISTS(SELECT 1 FROM sitting_ends
-                        WHERE turn_no = (SELECT max(turn_no) FROM turns WHERE thread = ?1))",
-        [thread],
-        |r| r.get(0),
-    )
-    .unwrap_or(false)
-}
-
-fn its_words(conn: &Connection, task: &Task) -> Option<String> {
-    task.set_by
-        .as_deref()
+fn its_words(conn: &Connection, task: &Task, set_by: Option<&str>) -> Option<String> {
+    let kept = || {
+        let words = conn.row("SELECT text FROM task_words WHERE task_no = ?1", [task.no]);
+        words.ok().flatten().map(|(text,)| text)
+    };
+    set_by
         .and_then(|event| log::text(conn, event))
-        .or_else(|| {
-            conn.query_row(
-                "SELECT text FROM task_words WHERE task_no = ?1",
-                [task.task_no],
-                |r| r.get(0),
-            )
-            .optional()
-            .ok()
-            .flatten()
-        })
+        .or_else(kept)
 }
 
-fn no_task_open(conn: &Connection, thread: &str, recorded: bool, now_ms: i64) -> Option<String> {
-    let last = said(conn, &[thread], None)
-        .into_iter()
-        .rev()
-        .find(|spoken| spoken.tutor)?;
+fn no_task_open(book: &Book, thread: &str, recorded: bool) -> Option<String> {
+    let spoken = said(book.conn, thread, None);
+    let reply = spoken.iter().rfind(|spoken| spoken.tutor)?;
     let (lead, room) = if recorded {
         ("No task is open. Your last reply", LAST_WORDS)
     } else {
@@ -433,117 +292,96 @@ fn no_task_open(conn: &Connection, thread: &str, recorded: bool, now_ms: i64) ->
             REPLY,
         )
     };
-    let ended = if ended_since(conn, thread) {
-        ", and closed that sitting"
-    } else {
-        ""
+    let mut turns = book.turns.iter();
+    let ended = match turns.rfind(|turn| turn.thread == thread) {
+        Some(last) if last.ended => ", and closed that sitting",
+        _ => "",
     };
     Some(format!(
         "{lead}, {}{ended}, ended:\n{}",
-        moment(last.at_ms, now_ms),
-        end_within(&last.text, room)
+        moment(book, reply.at_ms),
+        end_within(&reply.text, room)
     ))
 }
 
-fn said(conn: &Connection, threads: &[&str], from: Option<&str>) -> Vec<Spoken> {
-    let mut spoken = log::spoken(conn, threads, from);
+fn last_marked<'a>(book: &'a Book, thread: &str) -> Option<&'a str> {
+    let own = book.turns.iter().rev().filter(|turn| turn.thread == thread);
+    own.filter_map(|turn| turn.learner_event.as_deref()).next()
+}
+
+fn said(conn: &Connection, thread: &str, from: Option<&str>) -> Vec<Spoken> {
+    let mut spoken = log::spoken(conn, thread, from);
     let Some(new) = spoken.pop_if(|last| !last.tutor) else {
         return spoken;
     };
-    while spoken
-        .pop_if(|last| !last.tutor && last.text.trim() == new.text.trim())
-        .is_some()
-    {}
+    let again = |last: &mut Spoken| !last.tutor && last.text.trim() == new.text.trim();
+    while spoken.pop_if(again).is_some() {}
     spoken
 }
 
-pub(super) fn text(
-    conn: &Connection,
-    view: Option<&RecordView>,
-    thread: &str,
-    now_ms: i64,
-    room: usize,
-) -> String {
-    let marked = last_marked(conn, thread);
+pub(super) fn text(book: &Book, thread: &str, room: usize) -> String {
+    let conn = book.conn;
+    let marked = last_marked(book, thread);
     let after = marked
-        .as_deref()
-        .map(|event| said(conn, &[thread], Some(event)))
+        .map(|event| said(conn, thread, Some(event)))
         .unwrap_or_default();
-    let unmarked: Vec<String> = after
-        .iter()
-        .filter(|spoken| !spoken.tutor)
-        .map(|spoken| spoken.event.clone())
-        .collect();
-    let task = open_task(conn, thread);
+    let new = after.iter().filter(|spoken| !spoken.tutor);
+    let unmarked: Vec<String> = new.map(|spoken| spoken.event.clone()).collect();
+    let mut tasks = book.tasks.iter();
+    let task = tasks.rfind(|task| task.closed.is_none() && task.thread == thread);
     let mut opening = vec![GOES_ON.to_owned()];
-    let (mut question, mut key, mut items) = (None, Vec::new(), Vec::new());
-    let mut ask_again = None;
-    let spoken = match &task {
+    let (mut question, mut key, mut ask_again) = (None, Vec::new(), None);
+    let spoken = match task {
         Some(task) => {
-            items = items_of(conn, task);
-            let posed = match task.posed.as_str() {
-                "step_supplied" => "with a step supplied",
-                "new_setting" => "in a new setting",
-                _ => "as the source poses it",
-            };
+            let set = book.turn(task.turn);
             opening.push(format!(
-                "The open task is {} ({}), posed {posed}, set {}.",
+                "The open task is {} ({}), posed {}, set {}.",
                 start_of(task.reference.trim(), NAME),
-                names_of(&items, task),
-                moment(task.at_ms, now_ms)
+                names_of(task),
+                task.posed.words(),
+                moment(book, set.at)
             ));
-            key = keys(conn, task);
-            question = its_words(conn, task);
-            if crate::sittings::local_day(task.at_ms) < crate::sittings::local_day(now_ms) {
-                ask_again = Some(format!(
-                    "It was set {}. If their new message neither answers it nor asks about it, ask its question again as it stands, with no recap, rule or reminder before it: what comes back unaided shows what stayed.",
-                    when(task.at_ms, now_ms)
-                ));
-            }
-            match task.set_by.as_deref() {
-                Some(event) => said(conn, &[thread], Some(event)),
+            key = keys(conn, task).unwrap_or_default();
+            question = its_words(conn, task, set.reply_event.as_deref());
+            ask_again = (crate::sittings::local_day(set.at) < book.today).then(|| format!(
+                "It was set {}. If their new message neither answers it nor asks about it, ask its question again as it stands, with no recap, rule or reminder before it: what comes back unaided shows what stayed.",
+                book.when(set.at)
+            ));
+            match &set.reply_event {
+                Some(event) => said(conn, thread, Some(event)),
                 None => after,
             }
         }
         None if !unmarked.is_empty() => after,
         None => {
-            opening.extend(no_task_open(conn, thread, marked.is_some(), now_ms));
+            opening.extend(no_task_open(book, thread, marked.is_some()));
             Vec::new()
         }
     };
-    let mut lines = spoken
-        .iter()
-        .map(|spoken| Line::new(spoken, &unmarked, now_ms))
-        .collect::<Vec<_>>();
+    let line = |spoken| Line::new(book, spoken, &unmarked);
+    let mut lines: Vec<Line> = spoken.iter().map(line).collect();
 
-    const QUESTION_LEAD: &str = "Your reply that set it:\n";
-    let cost = |text: &str| size(text) + JOIN;
-    let around = opening
-        .iter()
-        .map(String::as_str)
-        .chain(ask_again.as_deref())
-        .chain([RECORD_BOTH, SAID_SINCE])
-        .map(cost)
-        .sum::<usize>()
-        + left_out(&lines).as_deref().map_or(0, cost);
+    let most_left_out = left_out(&lines);
+    let around = opening.iter().chain(&ask_again).chain(&most_left_out);
+    let around =
+        around.map(|text| cost(text)).sum::<usize>() + cost(RECORD_BOTH) + cost(SAID_SINCE);
     let mut left = room.saturating_sub(around);
 
     let seen = must_be_seen(&lines);
-    let wants = seen
-        .iter()
-        .map(|at| lines[*at].wanted())
-        .collect::<Vec<_>>();
+    let wants: Vec<usize> = seen.iter().map(|at| lines[*at].wanted()).collect();
     let lead = cost(QUESTION_LEAD);
+    let asked = question
+        .as_ref()
+        .map(|words| lead + size(words.trim()).min(ASKED));
+    let whole_key = key.iter().map(|key| cost(&key.line)).sum::<usize>();
     let shares = split(
         left,
         &[
-            question
-                .as_deref()
-                .map_or(0, |words| lead + size(words.trim()).min(ASKED)),
+            asked.unwrap_or(0),
             if key.is_empty() {
                 0
             } else {
-                cost(KEY_LEAD) + key.iter().map(|key| cost(&key.line)).sum::<usize>()
+                cost(KEY_LEAD) + whole_key
             },
             wants.iter().sum(),
         ],
@@ -565,13 +403,14 @@ pub(super) fn text(
         line.show(left.min(line.up_to(REPLY)));
         left = left.saturating_sub(line.taken());
     }
-    let mut known = Vec::new();
-    for line in about(conn, view, &items, now_ms) {
+    let mut out = opening;
+    for item in task.iter().flat_map(|task| &task.items).take(ITEMS) {
+        let line = format!("- {}: {}", book.view.named(item), phrase(book, item));
         if cost(&line) > left {
             break;
         }
         left -= cost(&line);
-        known.push(line);
+        out.push(line);
     }
     for line in lines.iter_mut().rev().filter(|line| line.shown.is_none()) {
         if line.cost() > left {
@@ -580,16 +419,14 @@ pub(super) fn text(
         line.show(left);
         left = left.saturating_sub(line.taken());
     }
-
     let waits = lines
         .iter()
         .any(|line| line.unmarked && line.shown.is_some());
-    let mut out = opening;
-    out.extend(known);
     out.extend(key);
     out.extend(question);
-    let mut exchanges = left_out(&lines).into_iter().collect::<Vec<_>>();
-    exchanges.extend(lines.into_iter().filter_map(|line| line.shown));
+    let left_out = left_out(&lines);
+    let shown = lines.into_iter().filter_map(|line| line.shown);
+    let exchanges: Vec<String> = left_out.into_iter().chain(shown).collect();
     if !exchanges.is_empty() {
         out.push(SAID_SINCE.to_owned());
         out.extend(exchanges);

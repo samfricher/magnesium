@@ -10,12 +10,6 @@ pub(crate) trait Sql {
     fn row<T: Columns>(&self, sql: &str, params: impl Params) -> Result<Option<T>>;
     fn values<T: FromSql>(&self, sql: &str, params: impl Params) -> Result<Vec<T>>;
     fn value<T: FromSql>(&self, sql: &str, params: impl Params) -> Result<T>;
-    fn each<T>(
-        &self,
-        sql: &str,
-        params: impl Params,
-        read: impl FnMut(&Row<'_>) -> Result<T>,
-    ) -> Result<Vec<T>>;
 }
 
 impl Sql for Connection {
@@ -41,13 +35,27 @@ impl Sql for Connection {
         self.prepare_cached(sql)?
             .query_row(params, |row| row.get(0))
     }
-
-    fn each<T>(
-        &self,
-        sql: &str,
-        params: impl Params,
-        read: impl FnMut(&Row<'_>) -> Result<T>,
-    ) -> Result<Vec<T>> {
-        self.prepare_cached(sql)?.query_map(params, read)?.collect()
-    }
 }
+
+macro_rules! rows_of {
+    ($(struct $name:ident { $($column:ident: $kind:ty,)* } $(and { $($later:ident: $more:ty,)* })?)*) => {$(
+        #[derive(Clone, Debug)]
+        pub(crate) struct $name {
+            $(pub(crate) $column: $kind,)*
+            $($(pub(crate) $later: $more,)*)?
+        }
+
+        impl TryFrom<&rusqlite::Row<'_>> for $name {
+            type Error = rusqlite::Error;
+
+            fn try_from(row: &rusqlite::Row<'_>) -> rusqlite::Result<Self> {
+                Ok(Self {
+                    $($column: row.get(stringify!($column))?,)*
+                    $($($later: Default::default(),)*)?
+                })
+            }
+        }
+    )*};
+}
+
+pub(crate) use rows_of;

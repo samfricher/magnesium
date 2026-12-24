@@ -1,8 +1,9 @@
 use serde::{Deserialize, Serialize};
 
+pub(crate) use crate::record::{SourceState as SourceSeen, Sureness as Confidence};
+
 pub(crate) const TEXT_BYTES: usize = 256 * 1024;
 pub(crate) const KEY_BYTES: usize = 512;
-pub(crate) const KIND_BYTES: usize = 128;
 pub(crate) const METADATA_BYTES: usize = 16 * 1024;
 
 pub(crate) const MESSAGE: &str = "message";
@@ -50,22 +51,6 @@ impl Origin {
 pub(crate) enum MessageIntent {
     Talk,
     Answer,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum Confidence {
-    Sure,
-    Unsure,
-    Guess,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum SourceSeen {
-    Closed,
-    Open,
-    Peeked,
 }
 
 #[derive(Clone, Debug)]
