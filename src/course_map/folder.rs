@@ -5,7 +5,6 @@ use serde_json::{Value, json};
 
 use super::map::{Item, Map};
 use super::plan::Standing;
-use super::store::MapStore;
 use super::views::some;
 use super::without_nulls;
 use crate::retrieval::IndexedFile;
@@ -154,10 +153,7 @@ pub(crate) fn inventory(workspace: &Workspace, prefix: Option<&str>) -> Result<V
     }
     let files = crate::retrieval::indexed_files(&index).map_err(|e| e.to_string())?;
     let status = crate::retrieval::folder_files(&index).ok();
-    let map = match MapStore::open_existing(workspace)? {
-        Some(store) => Map::load(&store.conn)?,
-        None => Map::default(),
-    };
+    let map = super::store::load(workspace)?.map_or_else(Map::default, |(_, map)| map);
     let on_map: BTreeMap<&str, _> = map.files.iter().map(|file| (&*file.path, file)).collect();
     let mut changed = Vec::new();
     let mut kinds: BTreeMap<&str, usize> = BTreeMap::new();

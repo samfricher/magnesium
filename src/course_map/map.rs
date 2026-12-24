@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use rusqlite::{Connection, Transaction};
+use rusqlite::Connection;
 
 use super::request::{ForecastWrite, Quote};
 use super::store::{Json, Table, fail, fill, table};
@@ -158,7 +158,13 @@ fn pairs(links: &Links) -> impl Iterator<Item = (&String, &String)> {
 
 impl Map {
     pub(crate) fn load(conn: &Connection) -> Result<Self, String> {
+        let revision = conn.value("SELECT revision FROM meta", []);
+        let revision = revision.map_err(fail)?;
+        if revision == 0 {
+            return Ok(Self::default());
+        }
         let mut map = Map {
+            revision,
             files: File::load(conn, "", [])?,
             items: Item::load(conn, "", [])?,
             traces: Trace::load(conn, "ORDER BY question, source", [])?,
@@ -178,7 +184,6 @@ impl Map {
             map.confusable.entry(b).or_default().insert(a);
         }
         let read = |map: &mut Map| {
-            map.revision = conn.value("SELECT revision FROM meta", [])?;
             map.takes = conn
                 .rows("SELECT task, minutes FROM takes", [])?
                 .into_iter()
@@ -208,9 +213,7 @@ impl Map {
         Ok(map)
     }
 
-    pub(crate) fn save(&mut self, tx: &Transaction<'_>) -> Result<(), String> {
-        self.arrange();
-        self.revision += 1;
+    pub(crate) fn save(&self, tx: &Connection) -> Result<(), String> {
         tx.execute("UPDATE meta SET revision = ?1", [self.revision])
             .map_err(fail)?;
         File::save(tx, &self.files)?;

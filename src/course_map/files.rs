@@ -80,12 +80,15 @@ impl Writing<'_> {
         } else {
             "sections from the file's own headings"
         };
-        self.report.files_added.push(json!({
-            "path": path,
-            "code": code,
-            "sections": made,
-            "note": note,
-        }));
+        self.report.list(
+            "files_added",
+            json!({
+                "path": path,
+                "code": code,
+                "sections": made,
+                "note": note,
+            }),
+        );
         Ok(code)
     }
 
@@ -133,7 +136,7 @@ impl Writing<'_> {
         if !gone.is_empty() {
             value["no_longer_in_file"] = json!(gone);
         }
-        self.report.files_added.push(value);
+        self.report.list("files_added", value);
         Ok(())
     }
 
@@ -272,7 +275,7 @@ impl Writing<'_> {
             .collect::<Result<Vec<_>, _>>()?;
         if codes.is_empty() {
             let warning = format!("no files under {prefix} in the index yet");
-            self.report.warnings.push(warning);
+            self.report.list("warnings", warning);
         }
         Ok(codes)
     }

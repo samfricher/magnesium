@@ -33,9 +33,10 @@ use map::{Map, ScopeRow, Target};
 use plan::Standing;
 pub(crate) use request::CourseMapRequest;
 use request::MapAction;
+use rusqlite::Connection;
 use scope::Scoped;
 pub(crate) use scope::Slot;
-use store::{MapStore, fail};
+use store::fail;
 use write::{Report, Writing, date_in, valid_slug};
 
 const TOPICS_LISTED: usize = 40;
@@ -108,30 +109,27 @@ fn cuts_not_agreed<'a>(scoped: &Scoped<'a>) -> Vec<(&'a str, usize, Vec<String>)
 struct Open<'a> {
     workspace: &'a Workspace,
     index: PathBuf,
-    store: MapStore,
+    conn: Connection,
     map: Map,
     view: RecordView,
     marks: PlanEvidence,
 }
 
 impl<'a> Open<'a> {
-    fn new(workspace: &'a Workspace, store: MapStore, map: Map) -> Self {
+    fn new(workspace: &'a Workspace, conn: Connection, map: Map) -> Self {
         Self {
             workspace,
             index: source_index_path(workspace.root()),
             view: RecordView::of(&map),
             marks: crate::record::plan_evidence(workspace).unwrap_or_default(),
-            store,
+            conn,
             map,
         }
     }
 
     fn existing(workspace: &'a Workspace) -> Result<Option<Self>, String> {
-        let Some(store) = MapStore::open_existing(workspace)? else {
-            return Ok(None);
-        };
-        let map = Map::load(&store.conn)?;
-        Ok(Some(Self::new(workspace, store, map)))
+        let found = store::load(workspace)?;
+        Ok(found.map(|(conn, map)| Self::new(workspace, conn, map)))
     }
 
     fn evidence(&self, target: Option<&str>) -> Evidence<'_> {
@@ -144,7 +142,7 @@ impl<'a> Open<'a> {
     }
 
     fn earlier_values(&self, slug: &str) -> Vec<Value> {
-        history::earlier_values(&self.store.conn, slug)
+        history::earlier_values(&self.conn, slug)
     }
 }
 
@@ -197,10 +195,10 @@ fn act(workspace: &Workspace, request: &CourseMapRequest) -> Result<Value, Strin
 }
 
 fn write(workspace: &Workspace, request: &CourseMapRequest) -> Result<Value, String> {
-    let mut store = MapStore::open(workspace)?;
+    let mut conn = store::open(workspace)?;
     let now_ms = now_ms();
     let marks = crate::record::plan_evidence(workspace).unwrap_or_default();
-    let tx = store.write()?;
+    let tx = store::begin(&mut conn)?;
     let mut writing = Writing {
         map: Map::load(&tx)?,
         root: workspace.root(),
@@ -213,6 +211,8 @@ fn write(workspace: &Workspace, request: &CourseMapRequest) -> Result<Value, Str
     let Writing {
         mut map, report, ..
     } = writing;
+    map.arrange();
+    map.revision += 1;
     map.save(&tx)?;
     history::keep(&tx, workspace.rollover().hour(), now_ms)?;
     let removed = report.removed.iter().map(|(id, _)| id.clone());
@@ -224,7 +224,7 @@ fn write(workspace: &Workspace, request: &CourseMapRequest) -> Result<Value, Str
         || tx.commit().map_err(fail),
     )?;
 
-    let open = Open::new(workspace, store, map);
+    let open = Open::new(workspace, conn, map);
     let (pages, problems) = pages::write_pages(&open);
     let mut value = report.to_json(open.map.revision);
     value["pages"] = json!(pages);
@@ -268,9 +268,8 @@ fn write(workspace: &Workspace, request: &CourseMapRequest) -> Result<Value, Str
 }
 
 pub(crate) fn facts_changed_since(workspace: &Workspace, since_ms: i64) -> Vec<Value> {
-    let store = MapStore::open_existing(workspace).ok().flatten();
-    let changed = store.map(|store| history::changed_since(&store.conn, since_ms));
-    changed.unwrap_or_default()
+    let conn = store::existing(workspace).ok().flatten();
+    conn.map_or_else(Vec::new, |conn| history::changed_since(&conn, since_ms))
 }
 
 pub(crate) fn notice_clause(workspace: &Workspace) -> Option<String> {
@@ -339,7 +338,7 @@ fn told(
     if let Some(text) = as_of {
         let at = chrono::DateTime::parse_from_rfc3339(text)
             .map_err(|e| format!("--as-of {text}: {e}"))?;
-        let mut facts = history::as_of(&open.store.conn, at.timestamp_millis())?;
+        let mut facts = history::as_of(&open.conn, at.timestamp_millis())?;
         if let Some(slug) = slug? {
             facts.retain(|fact| fact["target"] == *slug || fact["target"] == history::FOLDER);
         }

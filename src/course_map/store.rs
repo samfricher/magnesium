@@ -1,11 +1,12 @@
 use std::ops::{Deref, DerefMut};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use rusqlite::types::{FromSql, FromSqlResult, ToSqlOutput, ValueRef};
 use rusqlite::{Connection, Params, ToSql, Transaction, TransactionBehavior, params_from_iter};
 use serde::{Serialize, de::DeserializeOwned};
 
+use super::map::Map;
 use crate::sql::{Columns, Sql};
 use crate::workspace::{Workspace, open_private_lock, reject_symlink_components};
 
@@ -61,29 +62,28 @@ pub(crate) trait Table: Columns {
             .map_err(fail)
     }
 
-    fn save<'a>(
-        tx: &Transaction<'_>,
-        rows: impl IntoIterator<Item = &'a Self>,
-    ) -> Result<(), String>
+    fn save<'a>(conn: &Connection, rows: impl IntoIterator<Item = &'a Self>) -> Result<(), String>
     where
         Self: 'a,
     {
         let into = format!("{}({})", Self::NAME, Self::columns());
         let rows = rows.into_iter().map(|row| params_from_iter(row.values()));
-        fill(tx, &into, rows)
+        fill(conn, &into, rows)
     }
 }
 
 pub(crate) fn fill<P: Params>(
-    tx: &Transaction<'_>,
+    conn: &Connection,
     into: &str,
     rows: impl IntoIterator<Item = P>,
 ) -> Result<(), String> {
     let table = into.split('(').next().unwrap_or(into);
     let places = vec!["?"; into.split(',').count()].join(", ");
     let fill = || {
-        tx.execute(&format!("DELETE FROM {table}"), [])?;
-        let mut insert = tx.prepare(&format!("INSERT INTO {into} VALUES ({places})"))?;
+        conn.execute_batch(&format!(
+            "DROP TABLE IF EXISTS {table}; CREATE TABLE {into};"
+        ))?;
+        let mut insert = conn.prepare(&format!("INSERT INTO {into} VALUES ({places})"))?;
         for row in rows {
             insert.execute(row)?;
         }
@@ -127,45 +127,55 @@ macro_rules! table {
 }
 pub(crate) use table;
 
-pub(crate) struct MapStore {
-    pub(crate) conn: Connection,
+fn path(workspace: &Workspace) -> Result<PathBuf, String> {
+    for file in ["", "-wal", "-shm", "-journal"] {
+        let path = workspace.control().join(format!("map.sqlite{file}"));
+        reject_symlink_components(&path, workspace.control()).map_err(fail)?;
+    }
+    Ok(workspace.control().join("map.sqlite"))
 }
 
-impl MapStore {
-    fn path(workspace: &Workspace) -> Result<PathBuf, String> {
-        for file in ["", "-wal", "-shm", "-journal"] {
-            let path = workspace.control().join(format!("map.sqlite{file}"));
-            reject_symlink_components(&path, workspace.control()).map_err(fail)?;
-        }
-        Ok(workspace.control().join("map.sqlite"))
-    }
+fn connect(path: &Path) -> rusqlite::Result<Connection> {
+    let conn = Connection::open(path)?;
+    conn.busy_timeout(crate::locks::at_most(Duration::from_secs(5)))?;
+    crate::workspace::apply_sync_policy(&conn)?;
+    conn.execute_batch(include_str!("schema.sql"))?;
+    Ok(conn)
+}
 
-    pub(crate) fn open(workspace: &Workspace) -> Result<Self, String> {
-        let path = Self::path(workspace)?;
-        if !path.try_exists().map_err(fail)? {
-            open_private_lock(&path).map_err(fail)?;
-        }
-        Self::open_existing(workspace)?.ok_or_else(|| fail("the store is gone"))
-    }
+pub(crate) fn begin(conn: &mut Connection) -> Result<Transaction<'_>, String> {
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate);
+    tx.map_err(fail)
+}
 
-    pub(crate) fn open_existing(workspace: &Workspace) -> Result<Option<Self>, String> {
-        let path = Self::path(workspace)?;
-        if !path.try_exists().map_err(fail)? {
-            return Ok(None);
+pub(crate) fn open(workspace: &Workspace) -> Result<Connection, String> {
+    let path = path(workspace)?;
+    let there = path.try_exists().map_err(fail)?;
+    if !there {
+        open_private_lock(&path).map_err(fail)?;
+    }
+    let mut conn = connect(&path).map_err(fail)?;
+    if !there {
+        let tx = begin(&mut conn)?;
+        let map = Map::load(&tx)?;
+        if map.revision == 0 {
+            map.save(&tx)?;
         }
-        let open = || {
-            let conn = Connection::open(&path)?;
-            conn.busy_timeout(crate::locks::at_most(Duration::from_secs(5)))?;
-            crate::workspace::apply_sync_policy(&conn)?;
-            conn.execute_batch(include_str!("schema.sql"))?;
-            Ok::<_, rusqlite::Error>(Some(Self { conn }))
-        };
-        open().map_err(fail)
+        tx.commit().map_err(fail)?;
     }
+    Ok(conn)
+}
 
-    pub(crate) fn write(&mut self) -> Result<Transaction<'_>, String> {
-        self.conn
-            .transaction_with_behavior(TransactionBehavior::Immediate)
-            .map_err(fail)
-    }
+pub(crate) fn existing(workspace: &Workspace) -> Result<Option<Connection>, String> {
+    let path = path(workspace)?;
+    let there = path.try_exists().map_err(fail)?;
+    there.then(|| connect(&path)).transpose().map_err(fail)
+}
+
+pub(crate) fn load(workspace: &Workspace) -> Result<Option<(Connection, Map)>, String> {
+    let Some(conn) = existing(workspace)? else {
+        return Ok(None);
+    };
+    let map = Map::load(&conn)?;
+    Ok(Some((conn, map)))
 }

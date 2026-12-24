@@ -3,8 +3,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use rusqlite::{Connection, params};
 use serde_json::{Value, json};
 
-use super::map::Map;
-use super::store::MapStore;
 use crate::sql::Sql;
 use crate::workspace::Workspace;
 
@@ -98,9 +96,9 @@ pub(crate) fn found_on_the_map(
 ) -> Vec<Value> {
     let words = words_of(query);
     let index = crate::workspace::source_index_path(workspace.root());
-    let (false, Ok(Some(store)), Ok(files)) = (
+    let (false, Ok(Some((_, map))), Ok(files)) = (
         words.is_empty(),
-        MapStore::open_existing(workspace),
+        super::store::load(workspace),
         crate::retrieval::indexed_files(&index),
     ) else {
         return Vec::new();
@@ -110,9 +108,6 @@ pub(crate) fn found_on_the_map(
         .filter(|file| !kept_private(file.exclusion_reason.as_deref()))
         .map(|file| file.path)
         .collect();
-    let Ok(map) = Map::load(&store.conn) else {
-        return Vec::new();
-    };
     let prefix = path_prefix.unwrap_or("").trim_end_matches('/');
     let inside = |path: &str| {
         let rest = path.strip_prefix(prefix);

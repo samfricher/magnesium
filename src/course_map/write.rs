@@ -32,40 +32,34 @@ pub(crate) struct Writing<'a> {
 
 #[derive(Default)]
 pub(crate) struct Report {
-    pub(crate) files_added: Vec<Value>,
-    pub(crate) items_added: Vec<Value>,
-    pub(crate) counts: BTreeMap<&'static str, usize>,
-    pub(crate) warnings: Vec<String>,
+    told: serde_json::Map<String, Value>,
     pub(crate) removed: Vec<(String, String)>,
     pub(crate) moved: Vec<(String, String)>,
-    pub(crate) rolled: Vec<Value>,
     pub(crate) owed_and_removed: Vec<(String, LeftOut)>,
 }
 
 impl Report {
-    fn count(&mut self, what: &'static str, n: usize) {
-        if n > 0 {
-            *self.counts.entry(what).or_default() += n;
+    fn count(&mut self, what: &str, more: usize) {
+        let so_far = self.told.get(what).and_then(Value::as_u64);
+        let total = so_far.unwrap_or(0) + more as u64;
+        self.told.insert(what.to_owned(), json!(total));
+    }
+
+    pub(crate) fn list(&mut self, what: &str, one: impl Into<Value>) {
+        let list = self.told.entry(what).or_insert_with(|| json!([]));
+        if let Some(list) = list.as_array_mut() {
+            list.push(one.into());
         }
     }
 
     pub(crate) fn to_json(&self, revision: i64) -> Value {
-        let mut value = json!(self.counts);
+        let mut value = json!(self.told);
         value["revision"] = json!(revision);
-        if !self.files_added.is_empty() {
-            value["files_added"] = json!(self.files_added);
-        }
-        if !self.items_added.is_empty() {
-            value["items_added"] = json!(self.items_added);
-        }
-        if !self.rolled.is_empty() {
+        if let Some(tasks) = self.told.get("rolled_forward") {
             value["rolled_forward"] = json!({
-                "tasks": self.rolled,
+                "tasks": tasks,
                 "note": "These tasks were in a block that is now closed and were never answered, so they moved, with their minutes, to the front of the block named here. Set them there first. If one was answered under another name, say so with move_items: {that name: the task}, and its answers count for the task.",
             });
-        }
-        if !self.warnings.is_empty() {
-            value["warnings"] = json!(self.warnings);
         }
         value
     }
@@ -165,13 +159,13 @@ const FORM_NEEDS_ITS_IDEA: &str = "a form needs parent: the idea it is one way o
 
 impl Writing<'_> {
     pub(crate) fn apply(&mut self, request: &CourseMapRequest) -> Result<(), String> {
+        let slug = request.target.as_deref().map(valid_slug).transpose()?;
         let revision = self.map.revision;
         if let Some(base) = request.base_revision.filter(|base| *base != revision) {
             return Err(format!(
                 "conflict: the map is at revision {revision}, not {base}; read it again and write your change on top of it"
             ));
         }
-        let slug = request.target.as_deref().map(valid_slug).transpose()?;
         if request.items.len() > MAX_ITEMS_PER_WRITE {
             return Err(format!("at most {MAX_ITEMS_PER_WRITE} items in one write"));
         }
@@ -198,13 +192,10 @@ impl Writing<'_> {
         for file in &request.files {
             self.add_file(&file.path, file.code.as_deref())?;
         }
-        for (n, item) in request.items.iter().enumerate() {
-            let done = match &item.id {
-                Some(id) => self.change_item(id, item),
-                None => self.add_item(item),
-            };
-            done.map_err(|e| format!("items[{n}]: {e}"))?;
-        }
+        self.each("items", &request.items, |on, item| match &item.id {
+            Some(id) => on.change_item(id, item),
+            None => on.add_item(item),
+        })?;
         self.map.arrange();
         for id in &request.remove_items {
             self.remove_item(id)?;
@@ -215,33 +206,24 @@ impl Writing<'_> {
             self.report.moved.push(moved);
         }
         self.move_in_forecasts();
-        for (n, link) in request.links.iter().enumerate() {
-            let linked = self.link(link, true);
-            linked.map_err(|e| format!("links[{n}]: {e}"))?;
-        }
-        for (n, link) in request.unlink.iter().enumerate() {
-            let unlinked = self.link(link, false);
-            unlinked.map_err(|e| format!("unlink[{n}]: {e}"))?;
-        }
+        self.each("links", &request.links, |on, link| on.link(link, true))?;
+        self.each("unlink", &request.unlink, |on, link| on.link(link, false))?;
         self.apply_scope(&slug, &request.scope)?;
         self.map.arrange();
         if let Some(blocks) = &request.blocks {
-            self.set_blocks(&slug, blocks)
-                .map_err(|e| format!("blocks: {e}"))?;
-            self.report.counts.insert("blocks", blocks.len());
-            let done = self.map.target_mut(&slug).blocks.iter();
-            let done = done.filter(|block| block.done.is_some()).map(|b| b.n);
-            for n in done.collect::<Vec<_>>() {
+            let set = self.set_blocks(&slug, blocks);
+            set.map_err(|e| format!("blocks: {e}"))?;
+            self.report.count("blocks", blocks.len());
+            for n in 1..=blocks.len() as i64 {
                 self.roll_forward(&slug, n, true);
             }
         }
         for done in &request.blocks_done {
             let day = valid_day(&done.done)?;
-            let target = self.map.target_mut(&slug);
-            let mut blocks = target.blocks.iter_mut();
-            let block = blocks
-                .find(|block| block.n == i64::from(done.n))
-                .ok_or_else(|| format!("blocks_done: {slug} has no block {}", done.n))?;
+            let mut blocks = self.map.target_mut(&slug).blocks.iter_mut();
+            let block = blocks.find(|block| block.n == i64::from(done.n));
+            let block =
+                block.ok_or_else(|| format!("blocks_done: {slug} has no block {}", done.n))?;
             block.done = Some(day);
             block.spent = done.spent.map(i64::from);
         }
@@ -252,19 +234,26 @@ impl Writing<'_> {
             self.keep_left_out(&slug, owed);
         }
         if let Some(forecast) = &request.forecast {
-            self.set_forecast(&slug, forecast)
-                .map_err(|e| format!("forecast: {e}"))?;
-            let slots = forecast.slots.len();
-            self.report.counts.insert("forecast_slots", slots);
+            let set = self.set_forecast(&slug, forecast);
+            set.map_err(|e| format!("forecast: {e}"))?;
+            self.report.count("forecast_slots", forecast.slots.len());
         }
         if let Some(carried) = &request.carried {
-            self.set_carried(&slug, carried)
-                .map_err(|e| format!("carried: {e}"))?;
-            self.report.counts.insert("carried", carried.len());
+            let set = self.set_carried(&slug, carried);
+            set.map_err(|e| format!("carried: {e}"))?;
+            self.report.count("carried", carried.len());
         }
-        for (n, trace) in request.traces.iter().enumerate() {
-            let traced = self.add_trace(trace);
-            traced.map_err(|e| format!("traces[{n}]: {e}"))?;
+        self.each("traces", &request.traces, Self::add_trace)
+    }
+
+    fn each<T>(
+        &mut self,
+        what: &str,
+        list: &[T],
+        write: impl Fn(&mut Self, &T) -> Result<(), String>,
+    ) -> Result<(), String> {
+        for (n, one) in list.iter().enumerate() {
+            write(self, one).map_err(|e| format!("{what}[{n}]: {e}"))?;
         }
         Ok(())
     }
@@ -338,7 +327,7 @@ impl Writing<'_> {
         let content_sha256 = mapped.and_then(|file| file.content_sha256.clone());
         let position = self.make_room(file.as_deref(), parent.as_deref());
         let added = json!({"id": id, "title": title});
-        self.report.items_added.push(added);
+        self.report.list("items_added", added);
         self.map.add(Item {
             id,
             file,
@@ -620,7 +609,7 @@ impl Writing<'_> {
                     && let Some((copy, original)) = self.sectioned_copy(&reference)?
                 {
                     reference = self.add_file(&copy, None)?;
-                    self.report.warnings.push(format!(
+                    self.report.list("warnings", format!(
                         "{original} has no section titles the runtime could read, and {copy} beside it does: {copy} is in scope in its place"
                     ));
                 }
@@ -728,7 +717,7 @@ impl Writing<'_> {
             blocks.push(block);
         }
         for block in closed {
-            self.report.warnings.push(format!(
+            self.report.list("warnings", format!(
                 "the block \"{}\", done {}, is not in the new schedule; its work stays in the record",
                 block.title,
                 block.done.unwrap_or_default()
@@ -817,13 +806,16 @@ impl Writing<'_> {
         to.tasks = Json(tasks.cloned().collect());
         to.minutes = to.minutes.map(|planned| planned + minutes);
         for (task, title) in moving {
-            self.report.rolled.push(json!({
-                "task": task,
-                "title": title,
-                "from": closed.title,
-                "to_block": to.n,
-                "to": to.title,
-            }));
+            self.report.list(
+                "rolled_forward",
+                json!({
+                    "task": task,
+                    "title": title,
+                    "from": closed.title,
+                    "to_block": to.n,
+                    "to": to.title,
+                }),
+            );
             target.rolled.retain(|row| row.task != task);
             target.rolled.push(Rolled {
                 target: slug.to_owned(),

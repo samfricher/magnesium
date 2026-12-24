@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
+use rusqlite::Connection;
 use serde_json::json;
 
 use super::evidence::Evidence;
@@ -7,8 +8,7 @@ use super::map::{Item, Map, Target};
 use super::plan::{Standing, TaskState};
 use super::request::CourseMapRequest;
 use super::scope::{Scoped, Slot};
-use super::store::MapStore;
-use super::{A_GUESS_WITH_REPAIR, cuts_not_agreed, days_left, today};
+use super::{A_GUESS_WITH_REPAIR, cuts_not_agreed, days_left, store, today};
 use crate::record::PlanEvidence;
 use crate::sql::Sql;
 use crate::workspace::Workspace;
@@ -225,9 +225,9 @@ pub(crate) fn record_view(workspace: &Workspace) -> Option<RecordView> {
 }
 
 pub(crate) fn names_items(workspace: &Workspace) -> bool {
-    let store = MapStore::open_existing(workspace).ok().flatten();
+    let conn = store::existing(workspace).ok().flatten();
     let any = "SELECT EXISTS(SELECT 1 FROM items)";
-    store.is_some_and(|store| store.conn.value(any, []).unwrap_or(false))
+    conn.is_some_and(|conn| conn.value(any, []).unwrap_or(false))
 }
 
 pub(crate) struct PlanBlock {
@@ -272,15 +272,14 @@ impl PlanFacts {
 }
 
 pub(crate) struct Plan {
-    store: MapStore,
+    conn: Connection,
     map: Map,
 }
 
 impl Plan {
     pub(crate) fn load(workspace: &Workspace) -> Option<Self> {
-        let store = MapStore::open_existing(workspace).ok()??;
-        let map = Map::load(&store.conn).ok()?;
-        Some(Self { store, map })
+        let (conn, map) = store::load(workspace).ok()??;
+        Some(Self { conn, map })
     }
 
     pub(crate) fn facts(&self, slug: &str, marks: &PlanEvidence) -> Option<PlanFacts> {
@@ -352,7 +351,7 @@ impl Plan {
     }
 
     pub(crate) fn replan_asked(&self, slug: &str, now_ms: i64) {
-        let _ = self.store.conn.execute(
+        let _ = self.conn.execute(
             "UPDATE schedules SET replan_asked_ms = ?2 WHERE target = ?1",
             rusqlite::params![slug, now_ms],
         );
