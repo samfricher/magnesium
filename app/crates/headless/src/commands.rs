@@ -40,7 +40,7 @@ static STAND_INS: &[(&str, Handler)] = commands![manager;
 
 pub fn call(manager: &Manager, cmd: &str, args: &Value) -> Reply {
     if cmd.starts_with("plugin:dialog|") {
-        return json(());
+        return json(std::env::var("MAGNESIUM_HEADLESS_PICK").ok().map(|path| [path]));
     }
     let own = || STAND_INS.iter().find(|(name, _)| *name == cmd);
     let known = commands::find(cmd).or_else(|| own().map(|(_, handler)| *handler));

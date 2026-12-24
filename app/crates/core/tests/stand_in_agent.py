@@ -184,20 +184,20 @@ def hook(event, **fields):
     subprocess.run(["magnesium", "_internal", "hook"], input=json.dumps(told), text=True, check=True, stdout=subprocess.DEVNULL)
 
 
-def record_turn(arguments):
+def call(tool, arguments):
     asked = [
         {"id": 1, "method": "initialize", "params": {
             "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "stand-in", "version": "1"}}},
         {"method": "notifications/initialized"},
-        {"id": 2, "method": "tools/call", "params": {"name": "turn", "arguments": arguments}},
+        {"id": 2, "method": "tools/call", "params": {"name": tool, "arguments": arguments}},
     ]
     done = subprocess.run(
         ["magnesium", "_internal", "mcp-server"],
         input="".join(json.dumps({"jsonrpc": "2.0", **each}) + "\n" for each in asked),
         env={**os.environ, "CLAUDE_CODE_SESSION_ID": session}, text=True, check=True, stdout=subprocess.PIPE)
     answer = json.loads(done.stdout.splitlines()[-1])["result"]["content"][0]["text"]
-    log("turn", json.loads(answer))
-    use_tool(OWN + "turn", arguments, answer)
+    log(tool, json.loads(answer))
+    use_tool(OWN + tool, arguments, answer)
 
 
 def scripted(text, count):
@@ -208,8 +208,8 @@ def scripted(text, count):
     if count == 1:
         hook("SessionStart", source="startup")
     hook("UserPromptSubmit", prompt=text, prompt_id=f"prompt-{count}")
-    if "turn" in found:
-        record_turn(found["turn"])
+    for tool, arguments in found.get("calls", []):
+        call(tool, arguments)
     if say(found["say"], slow=found.get("pace", 0)):
         hook("Stop", prompt_id=f"prompt-{count}", stop_hook_active=False, last_assistant_message=found["say"])
         result(found["say"])

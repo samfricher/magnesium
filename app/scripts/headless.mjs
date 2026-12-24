@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { createWriteStream, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createWriteStream, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -13,13 +13,28 @@ if (!host || !dist || !program) throw new Error("run sh scripts/check.sh --headl
 const setting = (ref, posed) => ({ reply: { explained: [], task: { ref, items: ["slope"], posed } } });
 const answered = (mark, ref) => ({ message: "answer", answers: [{ items: [{ item: "slope", mark }], help: "none" }], ...setting(ref, "new_setting") });
 const LESSON = [
-  { when: "^/magnesium:learn", say: "A line is $y = mx + b$.\n\n**Task.** What is the slope of $y = \\frac{6}{2}x + 1$?", turn: { message: "talk", ...setting("t1", "as_source") } },
-  { when: "^6/2", say: "Right, the slope is $3$.\n\n**Task.** What is the slope from $(0, 0)$ to $(2, 5)$?", turn: answered("right", "t2") },
-  { when: "^2/5", say: "Not quite: that is run over rise.\n\n**Task.** What is the slope from $(0, 0)$ to $(4, 8)$?", turn: answered("wrong", "t3") },
+  { when: "^/magnesium:learn", say: "A line is $y = mx + b$.\n\n**Task.** What is the slope of $y = \\frac{6}{2}x + 1$?", calls: [["turn", { message: "talk", ...setting("t1", "as_source") }]] },
+  { when: "Expression: 6/2", say: "Right, the slope is $3$.\n\n**Task.** What is the slope from $(0, 0)$ to $(2, 5)$?", calls: [["turn", answered("right", "t2")]] },
+  { when: "Expression: 2/5", say: "Not quite: that is run over rise.\n\n**Task.** What is the slope from $(0, 0)$ to $(4, 8)$?", calls: [["turn", answered("wrong", "t3")]] },
+  {
+    when: "^Plan the midterm",
+    say: "The plan is ready.",
+    calls: [
+      ["course_map", { action: "add_files", files: [{ path: "notes.md" }] }],
+      ["course_map", { action: "write", target: "midterm-1", facts: { label: "Midterm 1", at: "2030-03-01 10:00", length_minutes: 50, hours: 5, hours_said: "about five" }, items: [{ kind: "task", title: "Slope from two points", ref: "two-points" }], scope: [{ ref: "notes.md", state: "in" }] }],
+      ["course_map", { action: "write", target: "midterm-1", blocks: [{ title: "Lines and slopes", tasks: ["task.two-points"], minutes: 30 }, { title: "Practice midterm", minutes: 50 }] }],
+    ],
+  },
+  { when: "^Count slowly", say: Array.from({ length: 60 }, (_, n) => `word${n}`).join(" "), pace: 0.05 },
+  { when: "^/magnesium:papers Mark my Mock A", say: "Handed in: one page." },
 ];
 
 const work = mkdtempSync(join(tmpdir(), "mg-headless-"));
 const { course, magnesium, env } = scratchCourse(work, program, LESSON);
+const photo = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
+const solutions = "%PDF-1.4\nthe slope is 2\n";
+env.MAGNESIUM_HEADLESS_PICK = join(work, "my work.pdf");
+writeFileSync(env.MAGNESIUM_HEADLESS_PICK, solutions);
 const log = createWriteStream(join(work, "host.log"));
 const asked = (...args) => JSON.parse(execFileSync(magnesium, args, { cwd: course, env, encoding: "utf8" }));
 const attempts = () => asked("attempts", "--json").attempts;
@@ -36,25 +51,43 @@ let open = null;
 let page = null;
 
 async function launch() {
-  const kept = open ? { port: Number(new URL(open.url).port), storageState: await open.context.storageState() } : {};
+  const kept = {};
+  if (open) {
+    Object.assign(kept, { port: Number(new URL(open.url).port), storageState: await open.context.storageState() });
+    open.child.kill("SIGKILL");
+    await open.exited;
+    await open.context.close();
+    strays.length = 0;
+  }
   open = await openPage(host, { env, log, ...kept });
   page = open.page;
   page.setDefaultTimeout(15_000);
   page.on("pageerror", (error) => strays.push(`page error: ${error.message}`));
   page.on("console", (message) => message.type() === "error" && strays.push(`console: ${message.text()}`));
-  page.on("request", (request) => request.url().startsWith("http") && new URL(request.url()).hostname !== "127.0.0.1" && strays.push(`request: ${request.url()}`));
+  page.on("request", (request) => !/^(http:\/\/127\.0\.0\.1:|data:|blob:)/.test(request.url()) && strays.push(`request: ${request.url()}`));
 }
 
-const by = (name) => page.locator(`.in-front [data-drive="${name}"]`).first();
-const said = (text) => page.getByText(text, { exact: false }).last().waitFor();
+const by = (name) => page.locator(`.in-front [data-drive="${name}"]`).last();
+const said = (text) => page.getByText(text).filter({ visible: true }).first().waitFor();
 const until = async (what, test) => {
   for (const began = Date.now(); ; await sleep(50)) {
     if (await test()) return;
     if (Date.now() - began > 15_000) throw new Error(`never happened: ${what}`);
   }
 };
+const press = async (control) => {
+  let was = null;
+  await until("the page stands still", async () => {
+    const at = JSON.stringify(await control.boundingBox());
+    if (at === was) return true;
+    was = at;
+    await sleep(150);
+    return false;
+  });
+  await control.click();
+};
 const send = async (text, at = "composer") => {
-  await by(at).click();
+  await press(by(at));
   await page.keyboard.type(text);
   await page.keyboard.press("Enter");
 };
@@ -76,19 +109,162 @@ async function check(name, run) {
 
 await check("a lesson starts, and its formula and its question are drawn", async () => {
   await launch();
-  await by("new-session").click();
+  await press(by("new-session"));
   await send("the slope of a line");
   await said("What is the slope of");
   await by("answer").waitFor();
-  assert.equal(await page.locator(".in-front .formula[data-tex]").count(), 3);
+  assert.equal(await page.locator(".in-front .prose .formula[data-tex]").filter({ visible: true }).count(), 2);
 });
 
 await check("an answer reaches the tutor as typed, and the mark in the record is the mark on the page", async () => {
-  await by("answer").click();
+  await press(by("answer"));
   await page.keyboard.type("6/2");
-  await by("sure-sure").click();
+  await press(by("sure-sure"));
   await page.keyboard.press("Enter");
   await said("Right, the slope is");
-  console.log(heard().at(-1), attempts());
+  assert.equal(heard().at(-1), "$\\frac{6}{2}$\n\n(Study window)\nSent as: answer\nConfidence: sure\nSource: closed\nExpression: 6/2");
+  await until("the mark is drawn", () => page.locator('.in-front [data-drive="margin-mark"]').count());
+  const [kept] = attempts();
+  assert.deepEqual([kept.mark, kept.confidence, kept.help], ["right", "sure", "none"]);
 });
+
+await check("a mark struck as not an answer is struck in the record, and can be put back", async () => {
+  await send("2/5", "answer");
+  await said("Not quite");
+  await press(by("not-answer"));
+  await until("the record strikes it", () => attempts().some((each) => each.struck));
+  await press(by("put-back"));
+  await until("the record takes it back", () => attempts().every((each) => !each.struck));
+  assert.deepEqual(attempts().map((each) => each.mark).sort(), ["right", "wrong"]);
+});
+
+await check("words typed while a reply is written stay, and Escape stops only the reply", async () => {
+  await send("Say it SLOW");
+  await said("word3");
+  await press(by("composer"));
+  await page.keyboard.type("half a thought");
+  await page.keyboard.press("Escape");
+  await said("Stopped.");
+  assert.equal(await by("composer").innerText(), "half a thought");
+});
+
+await check("a reload in the middle keeps the lesson and the half-typed words", async () => {
+  await page.reload();
+  await page.locator('[data-drive="tab-2"]').dispatchEvent("click");
+  await said("Not quite");
+  await until("the words are back", async () => (await by("composer").innerText()) === "half a thought");
+  await until("both marks are back", async () => (await page.locator('.in-front [data-drive="margin-mark"]').count()) === 2);
+});
+
+await check("after the app dies and starts again, the same conversation goes on", async () => {
+  delete env.MAGNESIUM_APP_FOLDER;
+  await launch();
+  await said("Not quite");
+  await until("the words are back", async () => (await by("composer").innerText()) === "half a thought");
+  await page.keyboard.press("Meta+A");
+  await send("HISTORY");
+  await said("This is turn 5 of");
+});
+
+await check("a tutor that dies in the middle of a reply loses no words, and the next message starts it again", async () => {
+  await send("QUITS during");
+  await said("The first words of a reply");
+  await said("Send your message again");
+  await send("HISTORY again");
+  await said("This is turn 7 of");
+});
+
+await check("a tutor's request waits for the learner's word", async () => {
+  await send("PERMISSION once");
+  await said("tectonic paper.tex");
+  await by("allow").press("Enter");
+  await said("The command ran.");
+  await send("QUESTION for you");
+  await said("Which did you have in mind?");
+  await page.getByText("the intercept is 1/Vmax").press("Enter");
+  await said("You chose:");
+});
+
+await check("a plan the tutor writes shows beside the lesson, and on the course page", async () => {
+  await send("Plan the midterm");
+  await said("The plan is ready.");
+  await page.keyboard.press("Meta+P");
+  await said("Lines and slopes");
+  mkdirSync(join(course, "Study/midterm-1/papers"), { recursive: true });
+  writeFileSync(join(course, "Study/midterm-1/papers/Mock A.pdf"), "%PDF-1.4\n");
+  await press(page.locator('[data-drive="crumb"]'));
+  await press(by("your-work"));
+  await said("Slope from two points");
+});
+
+await check("a paper is sat against the clock, and the work handed in reaches the tutor whole", async () => {
+  await press(by("papers"));
+  await press(by("paper-Mock A"));
+  await said("50 minutes left");
+  await launch();
+  await said("50 minutes left");
+  await press(by("sitting-hand-in"));
+  await said("Handed in: one page.");
+  const [, used, path] = /^\/magnesium:papers Mark my Mock A\. I used (\d+) of 50 minutes\. My work: (.+\.pdf)$/m.exec(heard().at(-1));
+  assert.equal(used, "0");
+  assert.equal(readFileSync(join(course, path), "utf8"), solutions);
+});
+
+await check("a picture pasted into the line reaches the tutor with the words", async () => {
+  await press(by("composer"));
+  await page.evaluate((bytes) => {
+    const clipboardData = new DataTransfer();
+    clipboardData.items.add(new File([new Uint8Array(bytes)], "page.png", { type: "image/png" }));
+    document.activeElement.dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }));
+  }, [...photo]);
+  await page.locator(".in-front .attached .file").waitFor();
+  await page.keyboard.type("my page");
+  await page.keyboard.press("Enter");
+  await said("You said: my page");
+  const [path] = /\S+\.(png|jpg)/.exec(heard().at(-1));
+  assert.ok(statSync(join(course, path)).size > 0);
+});
+
+await check("messages sent from both boxes while a reply is written go after it, in order", async () => {
+  await send("Count slowly");
+  await said("word3");
+  await send("my answer", "answer");
+  await send("and then this");
+  await said("goes when the tutor finishes");
+  await said("You said: and then this");
+  assert.deepEqual(heard().slice(-3).map((each) => each.split("\n")[0]), ["Count slowly", "my answer", "and then this"]);
+});
+
+await check("a message the tutor could not take comes back to the line, and can go again", async () => {
+  await send("DROPPED words");
+  await until("the words come back", async () => (await by("composer").innerText()) === "DROPPED words");
+  await press(by("composer"));
+  await page.keyboard.press("Enter");
+  await said("You said: DROPPED words");
+  await send("LIMIT reached");
+  await said("You reached your Claude usage limit.");
+  await until("the words come back", async () => (await by("composer").innerText()) === "LIMIT reached");
+  await press(by("composer"));
+  await page.keyboard.press("Meta+A");
+  await page.keyboard.press("Backspace");
+});
+
+await check("a model chosen in the lesson is the one that answers", async () => {
+  await press(by("more"));
+  await press(by("model"));
+  await press(page.locator('[data-drive="model-row"][data-value="haiku"]'));
+  await page.keyboard.press("Escape");
+  await send("RUNS_ON what");
+  await said("On claude-haiku-5-5 at");
+});
+
+await check("a setting is kept after the app starts again", async () => {
+  await page.keyboard.press("Meta+Comma");
+  await press(page.locator(".in-front").getByText("Dark", { exact: true }));
+  await launch();
+  await until("the window is dark", () => page.evaluate(() => getComputedStyle(document.documentElement).colorScheme === "dark"));
+});
+
+console.log(`${passed.length} checks passed`);
+rmSync(work, { recursive: true, force: true });
 process.exit(0);
