@@ -47,7 +47,6 @@ windows-permissions = "=0.2.4"
 
 [dev-dependencies]
 proptest = { version = "=1.12.0", default-features = false, features = ["std"] }
-rusqlite = { version = "=0.40.2", default-features = false, features = ["trace"] }
 
 [profile.dev]
 debug = "line-tables-only"

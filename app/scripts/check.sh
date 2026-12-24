@@ -25,6 +25,7 @@ if wants --pages; then
   node --test --test-reporter=spec scripts/test-*.mjs
   wait "$TYPES"
   wait "$BUILD"
+  MAGNESIUM_HEADLESS_DIST="$APP/dist"
 fi
 if wants --rust; then
   [ -d dist ] || npx vite build --logLevel warn
@@ -37,9 +38,9 @@ if wants --rust; then
   fi
 fi
 if wants --headless; then
-  npx vite build --logLevel warn
-  cargo build --locked -p mg-headless
-  export MAGNESIUM_HEADLESS_HOST="$APP/target/debug/mg-headless" MAGNESIUM_HEADLESS_DIST="$APP/dist"
+  [ -n "${MAGNESIUM_HEADLESS_DIST:-}" ] || npx vite build --logLevel warn
+  cargo build --locked --workspace --bin mg-headless
+  export MAGNESIUM_HEADLESS_HOST="$APP/target/debug/mg-headless" MAGNESIUM_HEADLESS_DIST="${MAGNESIUM_HEADLESS_DIST:-$APP/dist}"
   node scripts/headless.mjs
   node scripts/pictures.mjs
 fi
