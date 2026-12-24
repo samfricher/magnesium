@@ -5,7 +5,7 @@ use std::process::ExitCode;
 use chrono::{Local, NaiveDate, TimeZone};
 use serde_json::{Value, json};
 
-use crate::course_map::Map;
+use crate::course_map::{Map, Scoped};
 use crate::workspace::Workspace;
 
 mod sessions;
@@ -31,7 +31,7 @@ fn digest_here() -> Result<Value, String> {
     };
     let now_ms = crate::study_day::now_ms();
     let today = local_date(now_ms).ok_or("the clock is out of range")?;
-    let map = crate::course_map::map_now(&workspace);
+    let map = crate::course_map::current(&workspace)?;
     let sessions = recent_sessions(&workspace, map.as_ref(), today)?;
     let mut plans = Vec::new();
     for target in map.iter().flat_map(|map| &map.targets) {
@@ -45,7 +45,6 @@ fn digest_here() -> Result<Value, String> {
                 .map(|index| index + 1)
         };
         let days_left = crate::course_map::days_left(target.at.as_deref(), today);
-        let blocks = map.as_ref().and_then(|map| map.blocks.get(&target.slug));
         plans.push(json!({
             "target": target.slug,
             "path": path,
@@ -53,7 +52,7 @@ fn digest_here() -> Result<Value, String> {
             "when": crate::course_map::when(target),
             "date": days_left.and(target.at.as_deref()).and_then(|at| at.get(..10)),
             "days_left": days_left,
-            "blocks": blocks.into_iter().flatten().map(|block| block.label()).collect::<Vec<_>>(),
+            "blocks": target.blocks.iter().map(|block| block.label()).collect::<Vec<_>>(),
             "planned_sessions_today": planned.today,
             "session": sessions.iter().find(|session| session["target"] == target.slug.as_str()),
             "unreadable": planned.unreadable.iter().map(|(session, reason)| json!({
@@ -90,7 +89,9 @@ fn checks(
     now_ms: i64,
 ) -> Result<Value, String> {
     let schedule = crate::record::schedule_value(workspace, target, now_ms)?;
-    let scope = map.zip(target).map(|(map, target)| map.in_scope(target));
+    let scope = map
+        .and_then(|map| Some((map, map.target(target?)?)))
+        .map(|(map, target)| Scoped::new(map, target));
     let due: Vec<&Value> = schedule
         .iter()
         .filter_map(|schedule| schedule["ranked"].as_array())
@@ -98,7 +99,7 @@ fn checks(
         .filter(|row| row["due_now"] == true)
         .filter(|row| {
             scope.as_ref().is_none_or(|scope| {
-                let has = |ids: &[String]| ids.iter().any(|id| row["item"] == id.as_str());
+                let has = |ids: &[&str]| ids.iter().any(|id| row["item"] == *id);
                 !has(&scope.cut) && (scope.items.is_empty() || has(&scope.items))
             })
         })

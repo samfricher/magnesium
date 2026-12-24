@@ -9,8 +9,6 @@ use std::time::Instant;
 pub(crate) struct OperationCancellation {
     cancelled: Option<Arc<AtomicBool>>,
     deadline: Option<Instant>,
-    #[cfg(test)]
-    test_hook: Option<TestHook>,
 }
 
 thread_local! {
@@ -49,11 +47,6 @@ impl OperationCancellation {
         }
     }
 
-    #[cfg(test)]
-    pub(crate) fn with_deadline(deadline: Instant) -> Self {
-        Self::none().with_earlier_deadline(deadline)
-    }
-
     pub(crate) fn with_earlier_deadline(&self, deadline: Instant) -> Self {
         let deadline = self.deadline.map_or(deadline, |set| set.min(deadline));
         Self {
@@ -72,30 +65,5 @@ impl OperationCancellation {
         self.directly_cancelled()
             || REQUEST_CANCELLATION
                 .with_borrow(|slot| slot.as_ref().is_some_and(Self::directly_cancelled))
-    }
-}
-
-#[cfg(test)]
-#[derive(Clone)]
-struct TestHook(Arc<dyn Fn(&'static str) + Send + Sync>);
-#[cfg(test)]
-impl std::fmt::Debug for TestHook {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("request test hook")
-    }
-}
-#[cfg(test)]
-impl OperationCancellation {
-    pub(crate) fn with_test_hook(mut self, hook: Arc<dyn Fn(&'static str) + Send + Sync>) -> Self {
-        self.test_hook = Some(TestHook(hook));
-        self
-    }
-}
-#[cfg(test)]
-pub(crate) fn test_checkpoint(name: &'static str) {
-    let hook =
-        REQUEST_CANCELLATION.with(|slot| slot.borrow().as_ref().and_then(|c| c.test_hook.clone()));
-    if let Some(hook) = hook {
-        (hook.0)(name);
     }
 }

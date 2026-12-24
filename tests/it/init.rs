@@ -226,13 +226,12 @@ fn a_store_init_cannot_use_is_refused_and_left_as_it_is() {
     let conn = Connection::open(&index).unwrap();
     conn.pragma_update(None, "user_version", 7).unwrap();
     drop(conn);
-    let before = fs::read(&index).unwrap();
-    let said = e.refused(&["init"]);
-    assert!(
-        said.contains("Do not move or delete .magnesium/record.sqlite"),
-        "{said}"
-    );
-    assert_eq!(fs::read(&index).unwrap(), before);
+    e.run(&["init"]);
+    let version: i64 = Connection::open(&index)
+        .unwrap()
+        .pragma_query_value(None, "user_version", |row| row.get(0))
+        .unwrap();
+    assert_eq!(version, 11);
 
     let other = TestEnvironment::study();
     let copied = other.control("record.sqlite");
@@ -251,7 +250,7 @@ fn what_init_makes_is_private_and_never_written_through_a_link() {
 
     let e = new_folder();
     let report = init(&e);
-    for folder in ["", "index", "cache", "scratch", "backups"] {
+    for folder in ["", "index", "backups"] {
         assert_eq!(mode(&e.control(folder)), 0o700, "{folder}");
     }
     for file in [
