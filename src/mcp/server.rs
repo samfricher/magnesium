@@ -144,7 +144,7 @@ fn invoke(cwd: &Path, name: &str, arguments: Value) -> Result<Value, Refusal> {
     if let Some(workspace) = workspace
         && name == "search_sources"
     {
-        retrieval::catch_up::schedule(workspace.root(), false);
+        retrieval::worker::schedule(workspace.root());
     }
     Ok(value)
 }
@@ -152,7 +152,7 @@ fn invoke(cwd: &Path, name: &str, arguments: Value) -> Result<Value, Refusal> {
 fn rescan_once(workspace: &Workspace) {
     static DONE: AtomicBool = AtomicBool::new(false);
     if retrieval::background_indexing_on() && !DONE.swap(true, Ordering::Relaxed) {
-        retrieval::catch_up::start(workspace.root());
+        retrieval::worker::start(workspace.root());
     }
 }
 
@@ -168,7 +168,7 @@ pub(crate) fn run() -> ExitCode {
         .build()
         .expect("the tool server's runtime starts");
     let served = runtime.block_on(serve());
-    retrieval::catch_up::shutdown();
+    retrieval::worker::shutdown();
     if let Err(error) = served {
         eprintln!("Magnesium MCP server failed: {error}");
         return ExitCode::FAILURE;

@@ -42,7 +42,7 @@ impl Writing<'_> {
                 .map_err(fail)?
                 .is_some_and(|why| {
                     use ExclusionReason::{TooLarge, Unreadable, Unsupported};
-                    !matches!(why, TooLarge { .. } | Unsupported | Unreadable(_))
+                    !matches!(why, TooLarge | Unsupported | Unreadable)
                 }),
         };
         if private {

@@ -129,7 +129,7 @@ fn initialize(folder: &Path) -> Result<Value, String> {
     let mut paths = Paths::default();
     let mut warnings = Vec::new();
 
-    for folder in ["", "index", "cache", "scratch", "backups"] {
+    for folder in ["", "index", "backups"] {
         paths.add_file(workspace.private_file(folder), |path, _| {
             create_private_dir_all(path).told("create private directory", path)
         })?;
@@ -146,7 +146,7 @@ fn initialize(folder: &Path) -> Result<Value, String> {
     })?;
     paths.add_file(
         workspace.private_file("index/source-search.sqlite"),
-        prepare_index,
+        |path, _| crate::retrieval::Index::initialize(path).map_err(|error| error.to_string()),
     )?;
     paths.add_file(
         workspace.private_file("magnesiumignore"),
@@ -178,24 +178,6 @@ fn initialize(folder: &Path) -> Result<Value, String> {
         "learner_state": if had_record { "preserved" } else { "empty" },
         "claude": claude,
     }))
-}
-
-fn prepare_index(path: &Path, existed: bool) -> Result<(), String> {
-    use crate::retrieval::{
-        INDEX_DIAGNOSTIC_BUDGET, INDEX_INITIALIZATION_BUDGET, OperationCancellation,
-        initialize_index, validate_index_integrity,
-    };
-    let cancellation = OperationCancellation::none();
-    initialize_index(path, INDEX_INITIALIZATION_BUDGET, &cancellation)
-        .map_err(|error| error.to_string())?;
-    if existed {
-        return validate_index_integrity(path, INDEX_DIAGNOSTIC_BUDGET, &cancellation)
-            .map_err(|error| error.to_string());
-    }
-    #[cfg(unix)]
-    fs::set_permissions(path, std::os::unix::fs::PermissionsExt::from_mode(0o600))
-        .told("restrict source-search database", path)?;
-    Ok(())
 }
 
 fn exclude_from_git(root: &Path, managed: &str, paths: &mut Paths) -> Result<(), String> {

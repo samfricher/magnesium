@@ -1,4 +1,4 @@
-use super::{LineRange, MAX_CHUNK_BYTES, Outline, kept_lines, latex_text, line_at};
+use super::{LineRange, MAX_CHUNK_BYTES, Outline, kept_lines, line_at};
 
 const SECTIONING: &[(&str, usize)] = &[
     ("chapter", 1),
@@ -353,4 +353,48 @@ fn is_macro_parameter(raw: &str) -> bool {
             && bytes.get(index + 1).is_some_and(u8::is_ascii_digit)
             && (index == 0 || bytes[index - 1] != b'\\')
     })
+}
+
+fn latex_text(source: &str) -> String {
+    let mut text = String::new();
+    let mut chars = source.chars().peekable();
+    while let Some(character) = chars.next() {
+        match character {
+            '\\' => {
+                let mut name = String::new();
+                while let Some(next) = chars.peek().copied().filter(char::is_ascii_alphabetic) {
+                    name.push(next);
+                    chars.next();
+                }
+                if name.is_empty() {
+                    if let Some(next) = chars.next()
+                        && next != '\\'
+                    {
+                        text.push(next);
+                    }
+                    text.push(' ');
+                } else if name == "label" {
+                    let mut depth = 0_usize;
+                    for next in chars.by_ref() {
+                        match next {
+                            '{' => depth += 1,
+                            '}' => {
+                                depth = depth.saturating_sub(1);
+                                if depth == 0 {
+                                    break;
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                } else {
+                    text.push(' ');
+                }
+            }
+            '{' | '}' => {}
+            '~' => text.push(' '),
+            _ => text.push(character),
+        }
+    }
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
 }

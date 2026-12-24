@@ -27,7 +27,6 @@ pub(crate) fn kept_private(reason: Option<&str>) -> bool {
                 | "sensitive_extracted"
                 | "magnesiumignore"
                 | "symlink"
-                | "private_export"
         )
     )
 }

@@ -16,8 +16,6 @@ pub mod v2;
 
 pub const CONTROL_DIR: &str = ".magnesium";
 
-pub const DEFERRED_RETRY: std::time::Duration = std::time::Duration::from_secs(30);
-
 static NEXT_TEST_ROOT: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Debug)]
