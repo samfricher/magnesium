@@ -6,8 +6,6 @@
 
 .vis {
   --vis-quiet: color-mix(in srgb, var(--text) 45%, var(--ground));
-  --vis-right: var(--vis-third);
-  --vis-wrong: var(--vis-second);
   position: relative;
   contain: layout paint style;
   isolation: isolate;
@@ -35,7 +33,7 @@
 
 .vis-body,
 .vis-column { display: flex; flex-direction: column; gap: 0.8rem; min-width: 0; }
-.vis-body { user-select: none; -webkit-user-select: none; cursor: default; }
+.vis-body { user-select: none; cursor: default; }
 .vis .vis-text { margin: 0; text-wrap: pretty; font-variant-numeric: tabular-nums lining-nums; }
 .vis .vis-words code { padding: 0.06em 0.26em; border-radius: 3px; background: var(--tint); font: 400 0.88em/1 var(--mono); }
 .vis :is(.vis-table, .vis-frame) code { padding: 0; background: none; }
@@ -55,11 +53,9 @@
 .vis-canvas { position: relative; }
 .vis-canvas > svg { position: absolute; inset: 0; display: block; overflow: visible; }
 .vis [data-tone="main"] { --tone: var(--vis-main); }
-.vis [data-tone="second"] { --tone: var(--vis-second); }
-.vis [data-tone="third"] { --tone: var(--vis-third); }
+.vis :is([data-tone="second"], [data-tone="wrong"]) { --tone: var(--vis-second); }
+.vis :is([data-tone="third"], [data-tone="right"]) { --tone: var(--vis-third); }
 .vis [data-tone="quiet"] { --tone: var(--vis-quiet); }
-.vis [data-tone="right"] { --tone: var(--vis-right); }
-.vis [data-tone="wrong"] { --tone: var(--vis-wrong); }
 .vis [data-tone="line"] { --tone: var(--line); }
 
 .vis .vis-legend { display: flex; flex-wrap: wrap; gap: 0.1rem 1.1rem; margin: 0 0 0.35rem; font: 400 0.824rem/1.5 var(--read); font-variant-numeric: tabular-nums lining-nums; }
@@ -67,7 +63,7 @@
 .vis-swatch { flex: none; align-self: center; width: 15px; height: 2px; border-radius: 1px; background: var(--tone); }
 .vis-swatch.dashed { background: linear-gradient(to right, var(--tone) 6px, transparent 6px 9px, var(--tone) 9px); }
 .vis-swatch.area { height: 10px; width: 12px; border-radius: 2px; background: color-mix(in srgb, var(--tone) 34%, transparent); }
-.vis-swatch.bar { height: 10px; width: 10px; border-radius: 2px; }
+.vis-swatch.bars { height: 10px; width: 10px; border-radius: 2px; }
 .vis-swatch.dot { height: 8px; width: 8px; border-radius: 50%; }
 .vis-grid { stroke: var(--edge); stroke-width: 1; }
 .vis-axis { stroke: var(--line); stroke-width: 1; }
@@ -191,7 +187,6 @@
 .vis-slider > i { position: absolute; z-index: 1; top: 5px; left: calc((100% - 14px) * var(--at)); width: 14px; height: 14px; border-radius: 50%; background: var(--ink); box-shadow: 0 0 0 2px var(--ground); }
 .vis-slider[aria-disabled="true"] { cursor: default; }
 .vis-slider[aria-disabled="true"] > i { background: var(--off); }
-.vis-slider:focus,
 :root[data-input="key"] .vis-slider:focus-visible { outline: none; }
 :root[data-input="key"] .vis-slider:focus-visible > i { outline: 2px solid var(--ink); outline-offset: 3px; }
 
@@ -208,9 +203,8 @@
 
 .vis-predict { display: grid; gap: 0.5rem; margin: 0.85rem 0 0; padding-top: 0.75rem; border-top: 1px solid var(--edge); }
 .vis-predict label { display: grid; gap: 0.35rem; font: 400 0.941rem/1.5 var(--read); }
-.vis-field { font: 400 0.882rem/1.5 var(--read); color: var(--text); background: transparent; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; padding: 0.15rem 0; outline: none; caret-color: var(--ink); }
+.vis-field { padding: 0.15rem 0; border-bottom: 1px solid var(--line); font: 400 0.882rem/1.5 var(--read); }
 .vis-field:focus { border-bottom-color: var(--ink); }
-.vis-field::placeholder { color: var(--quiet); opacity: 1; }
 .vis-acts { display: flex; gap: 1.2rem; }
 .vis .vis-said { margin: 0 0 0.1rem; font: 400 0.882rem/1.5 var(--read); }
 .vis-said > span { font: 400 0.765rem/1.5 var(--app); color: var(--quiet); margin-right: 0.35em; }
