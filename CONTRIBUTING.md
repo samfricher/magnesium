@@ -5,7 +5,7 @@ You need the Rust toolchain that `rust-toolchain.toml` pins, Python 3.11 or late
 ```sh
 python3 ci/check.py              # the core (fmt, clippy, tests), the Python tools and the docs
 sh app/scripts/check.sh          # the study window; --pages, --rust, --headless or --window for one part
-sh scripts/fast-check.sh         # quick checks of what you changed
+sh scripts/gate.sh --fast        # quick checks of what you changed
 sh scripts/gate.sh               # everything your changes need before a merge
 ```
 
