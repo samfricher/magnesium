@@ -145,6 +145,22 @@ impl Course {
         open_index(&self.environment)
     }
 
+    pub fn word_counts_match_the_passages(&self) {
+        let index = Connection::open(self.index().path().unwrap()).unwrap();
+        for table in ["source_search", "source_search_ranked"] {
+            let totals = format!("SELECT block FROM {table}_data WHERE id = 1");
+            let totals = || index.query_row(&totals, [], |row| row.get::<_, Vec<u8>>(0));
+            let kept = totals().unwrap();
+            index
+                .execute(
+                    &format!("INSERT INTO {table}({table}) VALUES ('rebuild')"),
+                    [],
+                )
+                .unwrap();
+            assert_eq!(totals().unwrap(), kept, "{table}");
+        }
+    }
+
     pub fn close(self) {
         self.client.close_cleanly();
     }

@@ -57,8 +57,7 @@ const LONGEST_OPERATOR: usize = 4;
 pub(super) struct SearchWords {
     pub(super) path: String,
     pub(super) title: Option<String>,
-    pub(super) body: String,
-    pub(super) plain_body: String,
+    pub(super) body: Option<String>,
     pub(super) names: String,
     pub(super) symbols: String,
 }
@@ -92,11 +91,11 @@ pub(super) fn search_words(
         symbols.push(' ');
         symbols.push_str(&operator);
     }
+    let as_stored = body.lines().eq(plain_letters(&passage.body).lines());
     SearchWords {
         path: path_words(path),
         title,
-        body,
-        plain_body: plain_letters(&passage.body).into_owned(),
+        body: (!as_stored).then_some(body),
         names,
         symbols,
     }

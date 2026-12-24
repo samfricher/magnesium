@@ -255,6 +255,7 @@ fn an_edited_renamed_ignored_or_deleted_file_is_never_answered_from_its_old_text
     let mut found = course.found("otter");
     found.sort();
     assert_eq!(found, ["case.md", "deleted.md", "ignored.md", "moved.md"]);
+    course.word_counts_match_the_passages();
 
     course.write(".magnesium/magnesiumignore", "a/../b\n");
     let error = course
@@ -511,7 +512,11 @@ fn several_conversations_index_and_search_one_folder_at_once() {
             .query_row(sql, [], |row| row.get::<_, u32>(0))
             .unwrap() as usize
     };
-    for table in ["source_candidates", "source_search", "source_search_ranked"] {
+    for table in [
+        "source_candidates",
+        "source_search_docsize",
+        "source_search_ranked_docsize",
+    ] {
         let rows = count(&format!("SELECT count(*) FROM {table}"));
         assert_eq!(rows, count("SELECT count(*) FROM source_candidates"));
         assert!(rows > PAGES, "{table}: {rows}");
