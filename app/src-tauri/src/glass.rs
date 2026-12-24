@@ -1,12 +1,12 @@
-use std::sync::atomic::{AtomicBool, Ordering};
-
+use objc2::msg_send;
+use objc2::runtime::AnyClass;
+use objc2_app_kit::{NSColor, NSWorkspace};
+use objc2_foundation::{ns_string, NSNumber};
 use serde::{Deserialize, Serialize};
+use tauri::window::{Effect, EffectsBuilder};
+use tauri::{Theme, WebviewWindow};
 
-static GLASSY: AtomicBool = AtomicBool::new(false);
-
-pub fn glassy() -> bool {
-    GLASSY.load(Ordering::SeqCst)
-}
+use crate::{plain, webkit};
 
 #[derive(Deserialize, Clone, Copy)]
 #[serde(rename_all = "lowercase")]
@@ -24,31 +24,27 @@ pub struct GlassState {
 
 #[tauri::command]
 pub fn glass_state() -> GlassState {
+    let workspace = NSWorkspace::sharedWorkspace();
     GlassState {
-        can: cfg!(target_os = "macos"),
-        liquid: has_liquid_glass(),
-        reduce: reduce_transparency(),
+        can: true,
+        liquid: AnyClass::get(c"NSGlassEffectView").is_some(),
+        reduce: workspace.accessibilityDisplayShouldReduceTransparency()
+            || workspace.accessibilityDisplayShouldIncreaseContrast(),
     }
 }
 
 #[tauri::command]
 pub fn set_glass(
-    window: tauri::WebviewWindow,
+    window: WebviewWindow,
     material: Option<Material>,
     dark: Option<bool>,
 ) -> Result<(), String> {
-    use tauri::window::{Effect, EffectsBuilder};
-    use tauri::Theme;
-
-    GLASSY.store(material.is_some(), Ordering::SeqCst);
     let Some(material) = material else {
-        window.set_effects(None).map_err(|e| e.to_string())?;
+        plain(window.set_effects(None))?;
         clear(&window, false)?;
-        return window.set_theme(None).map_err(|e| e.to_string());
+        return plain(window.set_theme(None));
     };
-    window
-        .set_theme(dark.map(|dark| if dark { Theme::Dark } else { Theme::Light }))
-        .map_err(|e| e.to_string())?;
+    plain(window.set_theme(dark.map(|dark| if dark { Theme::Dark } else { Theme::Light })))?;
     clear(&window, true)?;
     let glass = match material {
         Material::Frosted => Effect::LiquidGlassRegular,
@@ -57,58 +53,20 @@ pub fn set_glass(
     let effects = EffectsBuilder::new()
         .effect(glass)
         .effect(Effect::UnderWindowBackground);
-    window
-        .set_effects(effects.build())
-        .map_err(|e| e.to_string())
+    plain(window.set_effects(effects.build()))
 }
 
-#[cfg(target_os = "macos")]
-fn clear(window: &tauri::WebviewWindow, see_through: bool) -> Result<(), String> {
-    use objc2::msg_send;
-    use objc2::runtime::AnyObject;
-    use objc2_app_kit::{NSColor, NSWindow};
-    use objc2_foundation::{ns_string, NSNumber};
-
-    window
-        .with_webview(move |webview| unsafe {
-            let ns_window: &NSWindow = &*(webview.ns_window() as *const NSWindow);
-            ns_window.setOpaque(!see_through);
-            let ground = if see_through {
-                NSColor::clearColor()
-            } else {
-                NSColor::windowBackgroundColor()
-            };
-            ns_window.setBackgroundColor(Some(&ground));
-            let view: &AnyObject = &*(webview.inner() as *const AnyObject);
-            let draws = NSNumber::new_bool(!see_through);
-            let _: () = msg_send![view, setValue: &*draws, forKey: ns_string!("drawsBackground")];
-        })
-        .map_err(|e| e.to_string())
-}
-
-#[cfg(not(target_os = "macos"))]
-fn clear(_window: &tauri::WebviewWindow, _see_through: bool) -> Result<(), String> {
-    Ok(())
-}
-
-#[cfg(target_os = "macos")]
-fn has_liquid_glass() -> bool {
-    objc2::runtime::AnyClass::get(c"NSGlassEffectView").is_some()
-}
-
-#[cfg(not(target_os = "macos"))]
-fn has_liquid_glass() -> bool {
-    false
-}
-
-#[cfg(target_os = "macos")]
-fn reduce_transparency() -> bool {
-    let workspace = objc2_app_kit::NSWorkspace::sharedWorkspace();
-    workspace.accessibilityDisplayShouldReduceTransparency()
-        || workspace.accessibilityDisplayShouldIncreaseContrast()
-}
-
-#[cfg(not(target_os = "macos"))]
-fn reduce_transparency() -> bool {
-    false
+fn clear(window: &WebviewWindow, see_through: bool) -> Result<(), String> {
+    webkit::on_view(window, move |view, window| {
+        let ground = if see_through {
+            NSColor::clearColor()
+        } else {
+            NSColor::windowBackgroundColor()
+        };
+        window.setOpaque(!see_through);
+        window.setBackgroundColor(Some(&ground));
+        let draws = NSNumber::new_bool(!see_through);
+        let _: () =
+            unsafe { msg_send![view, setValue: &*draws, forKey: ns_string!("drawsBackground")] };
+    })
 }
