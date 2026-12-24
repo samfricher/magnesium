@@ -28,8 +28,6 @@ static STAND_INS: &[(&str, Handler)] = commands![manager;
     show_window() => json(());
     visual_memory() => json(());
     first_frame() => json(());
-    camera_devices() => json(json!([]));
-    take_photo() => Err("Photos from an iPhone or iPad can be taken on a Mac only.".into());
     open_url(url: String) => {
         note(json!({"opened_url": url}));
         json(())

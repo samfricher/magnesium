@@ -6,7 +6,7 @@ use serde_json::Value;
 
 use crate::agent::{AgentError, Answer, Decision, Payment, Permissions, Signals};
 use crate::runtime::{self, StandingChange};
-use crate::study::{self, Paper};
+use crate::study;
 use crate::{Manager, files, find, material, paths, plan, workspace};
 
 #[derive(Debug)]
@@ -145,11 +145,6 @@ pub static SHARED: &[(&str, Handler)] = commands![manager;
     answer(id: String, answers: Vec<Answer>) => json(manager.answer(&id, &answers)?);
     stop(stoppedAt: Option<String>) => json(manager.stop(stoppedAt.as_deref())?);
     plan(folder: Option<String>) => json(plan::read(&at(manager, folder)?));
-    set_block_minutes(minutes: u32) => {
-        let minutes = Some(minutes.clamp(5, 240));
-        manager.store().set(|all| all.block_minutes = minutes);
-        json(())
-    };
     attach(folder: Option<String>, path: PathBuf, group: String) =>
         json(files::hand_in(&at(manager, folder)?, &group, &path)?);
     attach_bytes(folder: Option<String>, name: String, bytes: Vec<u8>, group: String) =>
@@ -178,10 +173,6 @@ pub static SHARED: &[(&str, Handler)] = commands![manager;
         json(files::open(&root(manager, folder)?, &path)?);
     image(folder: Option<String>, path: String) =>
         json(files::image(&at(manager, folder)?, &path)?);
-    paper_start(folder: Option<String>, paper: Paper, minutes: u32) =>
-        json(manager.paper_start(&at(manager, folder)?, paper, minutes));
-    paper_end(folder: Option<String>, files: Vec<PathBuf>) =>
-        json(manager.paper_end(&at(manager, folder)?, &files)?);
 ];
 
 pub fn find(name: &str) -> Option<Handler> {

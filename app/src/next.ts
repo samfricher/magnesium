@@ -5,13 +5,13 @@ export function namedSessions(sessions: LessonInfo[], goal: string | null): { in
   return sessions.map((info) => ({ info, title: sessionName(info, info.current ? goal : null) }));
 }
 
-export const checksAlone = (home: Pick<Home, "checks_alone" | "sitting"> | null): number => (home?.sitting ? 0 : (home?.checks_alone ?? 0));
+export const checksAlone = (home: Pick<Home, "checks_alone"> | null): number => home?.checks_alone ?? 0;
 
 export function startsOn(
-  home: Pick<Home, "next_up" | "sitting" | "checks_due"> | null,
+  home: Pick<Home, "next_up" | "checks_due"> | null,
   item: Pick<PlanItem, "title"> | null,
 ): { next: string; where: string | null } | null {
-  const first = home?.sitting ? null : home?.next_up;
+  const first = home?.next_up;
   const about = home?.next_up?.block ?? item?.title ?? null;
   if (first) {
     const from = first.day ? `, from ${shortDay(first.day)}` : "";

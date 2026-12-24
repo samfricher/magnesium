@@ -2,7 +2,7 @@ import { api } from "./bridge";
 import { putOnLine } from "./lineWords";
 import { checksAlone } from "./next";
 import { applyPrefs, panelWidthKept, placeKey, savePrefs, type Prefs } from "./prefs";
-import { keepKnown, knownOf, widenPanel } from "./space";
+import { keepKnown, widenPanel } from "./space";
 import { attempt, change, note, state, type HomeTab, type LessonNow, type Tab } from "./state";
 import type { Pending, SessionHandle, SessionTab } from "./surface/Session";
 import type { Account, Added, AgentEvent, MenuChoice, Payment, Permissions, Setup, Workspace } from "./types";
@@ -140,8 +140,6 @@ export function openSession(folder: string, session: string, title: string): voi
   else addSession(folder, { session, title });
 }
 
-export const handedIn = (folder: string, words: { shown: string; sent: string }, title: string) => addSession(folder, { title, pending: { kind: "paper", ...words } });
-
 export function setNext(folder: string, words: string): void {
   const here = state.tabs.filter(isSession).filter((tab) => tab.folder === folder);
   const open = here.find((tab) => tab.key === state.live) ?? here.at(-1);
@@ -225,7 +223,6 @@ async function justChecks(folder = folderInFront()): Promise<void> {
   if (!folder) return note("Open a space first.");
   const home = await api.home(folder).catch(() => null);
   if (home) keepKnown(folder, { home });
-  if (home?.sitting) return note(`A paper is running in ${folderName(folder)}. Hand it in or end it first.`);
   if (checksAlone(home) === 0) return note(`No quick check is due in ${folderName(folder)} now.`);
   newSession(folder, { kind: "checks" });
 }
@@ -349,7 +346,6 @@ function dropped(paths: string[]): void {
   if (isSession(tab)) return handles[tab.key]?.drop(paths);
   const folder = isHome(tab) && tab.folder;
   if (!folder) note("Open a space, then drop its files on its page.");
-  else if (knownOf(folder).home?.sitting) note("While a paper runs, nothing is added to the material. Your working goes in when you hand the paper in.");
   else void addMaterial(() => api.addMaterial(paths, folder));
 }
 

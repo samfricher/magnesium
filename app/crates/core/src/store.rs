@@ -18,22 +18,12 @@ const MOST_TURNS: usize = 400;
 
 pub const HOME_ENV: &str = "MAGNESIUM_APP_HOME";
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct PaperSitting {
-    pub target: String,
-    pub name: String,
-    pub path: Option<String>,
-    pub minutes: u32,
-    pub started_ms: i64,
-}
-
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct FolderState {
     pub session_id: Option<String>,
     pub stopped_at: Option<String>,
     pub stopped_ms: Option<i64>,
-    pub paper: Option<PaperSitting>,
     pub prepared_by: Option<String>,
     pub opened_ms: Option<i64>,
     pub sessions: BTreeMap<String, SessionNote>,
@@ -92,7 +82,6 @@ struct Data {
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
-    pub block_minutes: Option<u32>,
     pub payment: Option<Payment>,
     pub permissions: Permissions,
     pub pick: Option<Pick>,

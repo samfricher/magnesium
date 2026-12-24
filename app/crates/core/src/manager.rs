@@ -9,7 +9,7 @@ use serde_json::json;
 
 use crate::agent::{
     Account, AgentError, AgentEvent, AgentResult, Answer, Decision, EventSink, NoticeKind, Payment,
-    Permissions, Signals, SourceSeen, StartOptions, WINDOW_SAYS, lock,
+    Permissions, Signals, StartOptions, WINDOW_SAYS, lock,
 };
 use crate::claude::{ClaudeCode, Conversation};
 use crate::clock::now_ms;
@@ -18,8 +18,8 @@ use crate::install::{self, RuntimeSetup};
 use crate::models::{self, ModelOption, Pick};
 use crate::plan::{self, Plan};
 use crate::runtime::{self, Mark, OpenTask};
-use crate::store::{FolderState, NotedTask, PaperSitting, SessionNote, Store, Turn};
-use crate::study::{self, Home, Paper};
+use crate::store::{FolderState, NotedTask, SessionNote, Store, Turn};
+use crate::study::{self, Home};
 
 const MARK_LOOKS_MS: [u64; 6] = [0, 1_000, 2_500, 5_000, 10_000, 20_000];
 const QUIET: Duration = Duration::from_secs(60 * 60);
@@ -129,12 +129,6 @@ pub struct On {
     pub model: String,
     pub effort: Option<String>,
     pub live: bool,
-}
-
-#[derive(Serialize)]
-pub struct Words {
-    pub shown: String,
-    pub sent: String,
 }
 
 fn trimmed(text: Option<&str>) -> Option<String> {
@@ -1175,49 +1169,5 @@ impl Manager {
 
     pub fn shut_down(&self) {
         self.close_conversation(&mut self.inner());
-    }
-
-    pub fn paper_start(&self, folder: &Path, paper: Paper, minutes: u32) -> PaperSitting {
-        let root = study::enclosing_root(folder);
-        let path = paper.path.clone();
-        let sitting = PaperSitting {
-            target: paper.target,
-            name: paper.name,
-            path: Some(paper.path),
-            minutes: minutes.clamp(1, 600),
-            started_ms: now_ms(),
-        };
-        self.store()
-            .update(folder, |state| state.paper = Some(sitting.clone()));
-        let _ = files::open(&root, &path);
-        sitting
-    }
-
-    pub fn paper_end(&self, folder: &Path, work: &[PathBuf]) -> Result<Option<Words>, String> {
-        let Some(sitting) = self.store().folder(folder).paper else {
-            return Ok(None);
-        };
-        let copied = work
-            .iter()
-            .map(|source| files::hand_in(folder, &sitting.name, source))
-            .collect::<Result<Vec<_>, _>>()?;
-        self.store().update(folder, |state| state.paper = None);
-        if copied.is_empty() {
-            return Ok(None);
-        }
-        let used = ((now_ms() - sitting.started_ms) / 60_000).max(0);
-        let shown = format!(
-            "Mark my {}. I used {} of {} minutes. My work: {}",
-            sitting.name,
-            used.min(i64::from(sitting.minutes) * 3),
-            sitting.minutes,
-            copied.join(", ")
-        );
-        let closed = Signals {
-            source: Some(SourceSeen::Closed),
-            ..Signals::default()
-        };
-        let sent = closed.after(&format!("/magnesium:papers {shown}"));
-        Ok(Some(Words { shown, sent }))
     }
 }

@@ -20,7 +20,6 @@ const wish = (id, every_course, at_ms) => ({ id, words: id, every_course, at_ms 
 const groups = wishGroups([wish("e1", true, 1), wish("s1", false, 2)], [wish("s1", false, 2), wish("e2", true, 5)]);
 assert.deepEqual(groups.map(({ every, rows }) => [every, rows.map((row) => [row.id, row.gone])]), [[true, [["e2", true], ["e1", false]]], [false, [["s1", false]]]]);
 
-assert.equal(checksAlone({ checks_alone: 3, sitting: null }), 3);
-assert.equal(checksAlone({ checks_alone: 3, sitting: { name: "Midterm 2023" } }), 0, "no tutor while a paper runs");
+assert.equal(checksAlone({ checks_alone: 3 }), 3);
 
 console.log("the record on the page: ok");

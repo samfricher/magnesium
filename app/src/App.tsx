@@ -57,7 +57,7 @@ export function App() {
           return (
             <TabPage key={tab.key} tab={tab.key} front={here}>
               {tab.kind === "settings" ? (
-                settings && <settings.SettingsPage front={here} />
+                settings && <settings.SettingsPage />
               ) : tab.folder ? (
                 <WorkspacePage key={tab.folder} folder={tab.folder} front={here} focus={here && !covered} />
               ) : (

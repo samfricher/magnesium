@@ -14,6 +14,7 @@ if (!host || !dist || !program) throw new Error("run sh scripts/check.sh --headl
 const setting = (ref, posed) => ({ reply: { explained: [], task: { ref, items: ["slope"], posed } } });
 const answered = (mark, ref) => ({ message: "answer", answers: [{ items: [{ item: "slope", mark }], help: "none" }], ...setting(ref, "new_setting") });
 const LESSON = [
+  { when: "Mark my Mock A", say: "Handed in: one page." },
   { when: "^/magnesium:learn", say: "A line is $y = mx + b$.\n\n**Task.** What is the slope of $y = \\frac{6}{2}x + 1$?", calls: [["turn", { message: "talk", ...setting("t1", "as_source") }]] },
   { when: "^\\$\\\\frac\\{6\\}", say: "Right, the slope is $3$.\n\n**Task.** What is the slope from $(0, 0)$ to $(2, 5)$?", calls: [["turn", answered("right", "t2")]] },
   { when: "^\\$\\\\frac\\{2\\}", say: "Not quite: that is run over rise.\n\n**Task.** What is the slope from $(0, 0)$ to $(4, 8)$?", calls: [["turn", answered("wrong", "t3")]] },
@@ -29,7 +30,6 @@ const LESSON = [
   { when: "^Another one", say: "**Task.** What is the slope from $(0, 0)$ to $(5, 5)$?", calls: [["turn", { message: "talk", ...setting("t4", "new_setting") }]] },
   { when: "^Where is it said", say: "On [Week 4 slides, p. 3](slides.pdf#page=3)." },
   { when: "^Count slowly", say: Array.from({ length: 60 }, (_, n) => `word${n}`).join(" "), pace: 0.05 },
-  { when: "^/magnesium:papers Mark my Mock A", say: "Handed in: one page." },
 ];
 
 const work = mkdtempSync(join(tmpdir(), "mg-headless-"));
@@ -246,16 +246,15 @@ await check("a plan the tutor writes shows beside the lesson, and on the course 
   await said("Slope from two points");
 });
 
-await check("a paper is sat against the clock, and the work handed in reaches the tutor whole", async () => {
-  await press(by("papers"));
-  await press(by("paper-Mock A"));
-  await said("50 minutes left");
-  await launch();
-  await said("50 minutes left");
-  await press(by("sitting-hand-in"));
+await check("a paper attached as a file reaches the tutor whole", async () => {
+  await press(by("new-session"));
+  await press(by("composer"));
+  await page.keyboard.press("Meta+U");
+  await page.locator(".in-front .attached .file").waitFor();
+  await page.keyboard.type("Mark my Mock A");
+  await page.keyboard.press("Enter");
   await said("Handed in: one page.");
-  const [, used, path] = /^\/magnesium:papers Mark my Mock A\. I used (\d+) of 50 minutes\. My work: (.+\.pdf)$/m.exec(heard().at(-1));
-  assert.equal(used, "0");
+  const [path] = /\S+\.pdf/.exec(heard().at(-1));
   assert.equal(readFileSync(join(course, path), "utf8"), solutions);
 });
 

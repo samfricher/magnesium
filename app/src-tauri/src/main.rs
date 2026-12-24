@@ -18,7 +18,6 @@ mod webkit;
 mod window;
 
 #[cfg(target_os = "macos")]
-mod camera;
 #[cfg(target_os = "macos")]
 mod drive;
 #[cfg(target_os = "macos")]
@@ -90,8 +89,6 @@ fn native() -> impl Fn(Invoke) -> bool {
         window::show_window,
         webkit::visual_memory,
         share::share_file,
-        camera::camera_devices,
-        camera::take_photo,
     ]
 }
 

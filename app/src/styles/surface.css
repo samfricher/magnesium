@@ -20,7 +20,6 @@
   --shadow: 0 18px 50px rgba(20, 22, 26, 0.13), 0 2px 6px rgba(20, 22, 26, 0.06);
   --ink-soft: color-mix(in srgb, var(--ink) 12%, transparent);
   --well: color-mix(in srgb, var(--text) 5%, var(--ground));
-  --disc-wash: 34%;
 
   --read: Charter, "Iowan Old Style", Georgia, serif;
   --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace;
@@ -43,7 +42,6 @@
     --quiet: color-mix(in srgb, var(--text) 62%, var(--ground));
     --shadow: 0 18px 50px rgba(0, 0, 0, 0.45), 0 2px 6px rgba(0, 0, 0, 0.3);
     --well: var(--raised);
-    --disc-wash: 70%;
     color-scheme: dark;
   }
 }
@@ -55,7 +53,6 @@
   --quiet: color-mix(in srgb, var(--text) 62%, var(--ground));
   --shadow: 0 18px 50px rgba(0, 0, 0, 0.45), 0 2px 6px rgba(0, 0, 0, 0.3);
   --well: var(--raised);
-  --disc-wash: 70%;
   color-scheme: dark;
 }
 
@@ -102,7 +99,6 @@ button {
 .maths-find,
 .paste-field,
 .request-line,
-.text-field,
 .vis-field {
   padding: 0;
   border: 0;
@@ -110,7 +106,7 @@ button {
   color: var(--text);
   caret-color: var(--ink);
 }
-:is(.field, .layer-line input, .text-field, .maths-find, .request-line, .vis-field)::placeholder { color: var(--quiet); }
+:is(.field, .layer-line input, .maths-find, .request-line, .vis-field)::placeholder { color: var(--quiet); }
 
 :is(.plain, .back, .crumb, .tab-close, .choice, .take-off, .maths-find-open, .add-space, .add-choice, .side-tab, .side-tab-name, .side-close, .side-open):hover,
 :is(.bar-act, .memory-switch, .space-link):is(:hover, .on),
@@ -179,17 +175,14 @@ button.next:hover { color: color-mix(in srgb, var(--text) 82%, var(--ink)); }
   flex-direction: column;
   gap: 2px;
 }
-.choice-rest,
-.paper-hand-in {
+.choice-rest {
   padding: 0.38rem var(--hang);
   border-radius: 4px;
   font: 400 0.941rem/1.4 var(--app);
 }
-.choice-rest:hover,
-.paper-hand-in:hover:not(:disabled) { background: var(--tint); }
-.choice-rest:focus,
-.paper-hand-in:focus { box-shadow: inset 2px 0 0 var(--ink); border-radius: 0 4px 4px 0; }
-:root[data-input="key"] :is(.choice-rest, .paper-hand-in):focus-visible { outline: none; }
+.choice-rest:hover { background: var(--tint); }
+.choice-rest:focus { box-shadow: inset 2px 0 0 var(--ink); border-radius: 0 4px 4px 0; }
+:root[data-input="key"] .choice-rest:focus-visible { outline: none; }
 
 .plain { color: var(--quiet); margin-left: 0.4rem; }
 .plain.skip { margin-left: 0; }

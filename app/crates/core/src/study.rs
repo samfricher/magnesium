@@ -3,11 +3,11 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use chrono::{Local, NaiveDate};
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use serde_json::Value;
 
 use crate::runtime::{self, text};
-use crate::store::{PaperSitting, Store};
+use crate::store::Store;
 use crate::{keys, plan};
 
 #[derive(Debug, Serialize)]
@@ -16,9 +16,8 @@ pub struct Last {
     pub stopped_at: Option<String>,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize)]
 pub struct Paper {
-    pub target: String,
     pub name: String,
     pub path: String,
     pub minutes: Option<u32>,
@@ -45,8 +44,6 @@ pub struct Home {
     #[serde(flatten)]
     pub checks: runtime::Checks,
     pub papers: Vec<Paper>,
-    pub sitting: Option<PaperSitting>,
-    pub block_minutes: u32,
 }
 
 pub fn enclosing_root(folder: &Path) -> PathBuf {
@@ -78,8 +75,6 @@ pub fn home(folder: &Path, store: &Store) -> Home {
         last: None,
         checks: runtime::Checks::default(),
         papers: Vec::new(),
-        sitting: store.folder(folder).paper,
-        block_minutes: store.settings().block_minutes.unwrap_or(50),
     };
     let closed = |home: Home, state, message: String| Home {
         state,
@@ -166,7 +161,6 @@ fn papers(folder: &Path, target: &str) -> Vec<Paper> {
         .map(|path| {
             let name = path.file_stem().unwrap_or_default().to_string_lossy();
             Paper {
-                target: target.to_owned(),
                 path: format!("{place}/{}", named(path)),
                 minutes,
                 sat: answered.contains(&plain(&name)),

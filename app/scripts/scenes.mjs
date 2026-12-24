@@ -121,8 +121,6 @@ const HOME = {
   checks_alone: 0,
   next_up: null,
   papers: [paper("Paper B", false), paper("Paper A", true)],
-  sitting: null,
-  block_minutes: 50,
 };
 const ACCOUNT = { name: "Claude Code", installed: true, signed_in: true, detail: "your Claude Max plan", problem: null, install_page: null };
 const SETUP = { runtime: { state: "ready", version: "0.3.0+4f1c2ad9e0b7", message: null }, account: ACCOUNT, payment: "plan", permissions: "auto" };
@@ -194,7 +192,6 @@ const COURSE = {
   material_list: () => ({ names: ["Week 4 slides.pdf", "enzyme-kinetics-notes.md", "Problem set 3.pdf"], files: 7, keys: 1 }),
   standing: () => [],
   answers_only: () => false,
-  camera_devices: () => [],
   source: ({ path }) => ({ name: path.split("/").pop(), kind: "pdf", text: null, truncated: false, image: null }),
   source_pdf: () => Buffer.from(pdf(["The rate equation", "Where the line meets the y-axis: 1/Vmax", "The slope: Km/Vmax"])),
   attach: ({ path, group }) => `Study/handed-in/${group}/2026-11-12/${path.split("/").pop()}`,
@@ -245,7 +242,6 @@ const opened = (on) => on.page.locator('.in-front [data-drive="composer"]').wait
 const lesson = (...steps) => ({ ...inLesson, steps: [opened, ...steps] });
 const answered = (...steps) => lesson(answers, ...steps);
 const fresh = (...steps) => ({ ...inCourse, steps: [click("new-session"), ...steps] });
-const sitting = (minutes, name = "Paper B") => ({ ...inCourse, home: () => ({ ...HOME, sitting: { ...paper("Paper B"), name, started_ms: Date.now() - minutes * 60_000 } }) });
 const without = (account) => ({ ...atHome, setup: () => ({ ...SETUP, account: { ...ACCOUNT, signed_in: false, detail: null, ...account } }) });
 const NO_MODELS = { models: [], failed: true };
 const refuses = () => {
@@ -315,12 +311,6 @@ const SCENES = {
     await on.say({ type: "notice", kind: "model_unavailable", text: "Opus 4.6 isn’t available to you. Pick another model, then send your message again." });
     await on.say({ type: "turn_ended", ok: false, interrupted: false, error: null });
   }),
-  paper: sitting(12),
-  "paper-last": sitting(49.5),
-  "paper-over": sitting(64),
-  "paper-hours": sitting(240),
-  "paper-days": sitting(50 + 2 * 1440 + 30),
-  "paper-long": sitting(12, "Paper B, the full midterm from last year with every part of question four"),
   "not-set-up": {
     ...inCourse,
     home: () => ({ ...HOME, state: "not_set_up", message: "This space isn’t set up for Magnesium yet. Setting it up adds a hidden folder for the record of your answers and leaves your own files as they are." }),

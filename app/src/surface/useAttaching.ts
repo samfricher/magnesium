@@ -1,5 +1,3 @@
-import { useEffect, useState } from "react";
-
 import { api } from "../bridge";
 import { useStable } from "../stable";
 import type { ComposerHandle } from "./Composer";
@@ -9,13 +7,12 @@ const groupOf = (working: boolean) => (working ? "working" : "attached");
 
 type Given = {
   folder: string;
-  active: boolean;
   boxInFront: () => () => ComposerHandle | null;
   toWorking: () => boolean;
   onNote: (text: string) => void;
 };
 
-export function useAttaching({ folder, active, boxInFront, toWorking, onNote }: Given) {
+export function useAttaching({ folder, boxInFront, toWorking, onNote }: Given) {
   const onPick = useStable(() => api.pickFiles());
   const onAttach = useStable(async (paths: string[], working: boolean) => {
     const saved: string[] = [];
@@ -29,26 +26,6 @@ export function useAttaching({ folder, active, boxInFront, toWorking, onNote }: 
     return saved;
   });
   const onPasteImage = useStable((name: string, bytes: Uint8Array, working: boolean) => api.attachBytes(name, bytes, groupOf(working), folder));
-
-  const [camera, setCamera] = useState(false);
-  const lookForCamera = useStable(() => {
-    void api.cameraDevices().then(
-      (devices) => setCamera(devices.length > 0),
-      () => setCamera(false),
-    );
-  });
-  useEffect(() => {
-    if (!active) return;
-    const later = window.setTimeout(lookForCamera, 1500);
-    return () => window.clearTimeout(later);
-  }, [active]);
-  const takePhoto = useStable((at: { x: number; y: number }, working: boolean) => {
-    const to = boxInFront();
-    void api.takePhoto(at, groupOf(working), folder).then(
-      (paths) => to()?.add(paths),
-      (problem) => onNote(String(problem)),
-    );
-  });
 
   const drop = (paths: string[]) => {
     const own = paths.filter((path) => KINDS.test(path));
@@ -65,5 +42,5 @@ export function useAttaching({ folder, active, boxInFront, toWorking, onNote }: 
     }
   };
 
-  return { drop, tools: { onPick, onAttach, onPasteImage, onTakePhoto: camera ? takePhoto : undefined, onMenuOpened: lookForCamera } };
+  return { drop, tools: { onPick, onAttach, onPasteImage } };
 }

@@ -55,8 +55,6 @@ type Props = {
   shown: boolean;
   cardWaits?: boolean;
   onModel?: () => void;
-  onMenuOpened: () => void;
-  onTakePhoto?: (at: { x: number; y: number }, working: boolean) => void;
   onSend: (sending: Sending) => void;
   onQueue?: (waiting: boolean) => void;
   onNote: (text: string) => void;
@@ -439,17 +437,11 @@ export const Composer = memo(
       if (back) box.current?.focus();
     };
     const openMore = () => {
-      props.onMenuOpened();
       const line = moreButton.current?.closest(".line")?.getBoundingClientRect();
       const page = moreButton.current?.closest(".surface")?.getBoundingClientRect();
       const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 17;
       setCramped(line !== undefined && page !== undefined && line.left - MARGIN.plus + MARGIN.menus * rem > page.right - MARGIN.edge);
       setMenu("more");
-    };
-    const takePhoto = () => {
-      const at = moreButton.current?.getBoundingClientRect();
-      props.onTakePhoto?.({ x: at?.left ?? 0, y: at?.top ?? 0 }, isWorking());
-      box.current?.focus();
     };
     const help = (which: keyof typeof STUCK) => {
       setMenu(null);
@@ -472,7 +464,6 @@ export const Composer = memo(
       };
       const symbols = built ? (field ? "Back to words" : finder ? "Hide the symbol finder" : "Find a symbol") : finder ? "Hide symbols" : "Symbols";
       const rows: (LineRow | false | undefined)[] = [
-        props.onTakePhoto && { id: "take-photo", label: "Take photo", icon: "camera", group: "attach", run: closing(takePhoto) },
         { id: "attach", label: "Photo or file", icon: "photo", keys: keyFor("attach"), group: "attach", run: closing(() => void pick()) },
         props.onModel && { id: "model", label: "Model", icon: "model", detail: props.model ?? undefined, leads: true, group: "session", run: props.onModel },
         { id: "symbols", label: symbols, icon: "symbols", keys: keyFor("symbols"), group: "line", run: closing(toggleMaths, !built) },

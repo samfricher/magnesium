@@ -1,13 +1,5 @@
 
-export type Paper = { target: string; name: string; path: string; minutes: number | null; sat: boolean };
-
-export type PaperSitting = {
-  target: string;
-  name: string;
-  path: string | null;
-  minutes: number;
-  started_ms: number;
-};
+export type Paper = { name: string; path: string; minutes: number | null; sat: boolean };
 
 export type Home = {
   folder: string;
@@ -19,8 +11,6 @@ export type Home = {
   checks_alone: number | null;
   next_up: { name: string; day: string | null; block: string | null } | null;
   papers: Paper[];
-  sitting: PaperSitting | null;
-  block_minutes: number;
 };
 
 export type Signals = {
@@ -130,7 +120,6 @@ export type AgentEvent =
   | { type: "closing"; lines: string[] }
   | { type: "settled" };
 
-export type Words = { shown: string; sent: string };
 
 export type Added = { saved: string[]; keys: number; lines: string[] };
 

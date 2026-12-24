@@ -6,8 +6,7 @@ import { fileStatus } from "../courseMap";
 import { fitPanelWidth, tellLooked, withClosed } from "../docs";
 import { loadSide, useKit } from "../later";
 import { namedSessions } from "../next";
-import { addMaterial, folderName, forgetFolder, goWorkspace, handedIn, newSession, openSession, spacePanel } from "../shell";
-import { sourceRef } from "../sources";
+import { addMaterial, folderName, forgetFolder, goWorkspace, newSession, openSession, spacePanel } from "../shell";
 import { docsBeside, keepKnown, knownOf, onPanelWidth, openBeside, readHome, readMap, readMaterials, readSessions, setDocsBeside, widenPanel } from "../space";
 import { attempt, change, note, useShell } from "../state";
 import type { DocHandle } from "../surface/DocView";
@@ -17,7 +16,6 @@ import { materialKind, materialTitle, openedDay, withoutPaths } from "../words";
 import { Beside, CourseMapParts } from "./CourseMap";
 import { Act, More, Part, stepRows, useFirst, useMargin, usePlacesFocus } from "./Margin";
 import { Requests } from "./Requests";
-import { RunningPaper } from "./RunningPaper";
 
 const SESSIONS_SHOWN = 8;
 const MATERIAL = "Study/materials/";
@@ -94,7 +92,7 @@ function Work({ folder }: { folder: string }) {
   );
 }
 
-function Papers({ papers, folder, reading, disabled, onSit }: { papers: Paper[]; folder: string; reading: string | null; disabled: boolean; onSit: (paper: Paper) => void }) {
+function Papers({ papers, folder, reading }: { papers: Paper[]; folder: string; reading: string | null }) {
   return (
     <Part head="Papers" className="mg-papers space-part">
       <div role="list">
@@ -112,11 +110,6 @@ function Papers({ papers, folder, reading, disabled, onSit }: { papers: Paper[];
                 {paper.name}
               </button>
               {(paper.sat || paper.minutes) && <span className="mg-inline">{paper.sat ? "sat before" : `${paper.minutes} min`}</span>}
-            </span>
-            <span className="mg-row-end">
-              <Act drive={`paper-${paper.name}`} disabled={disabled} onClick={() => onSit(paper)}>
-                Sit it
-              </Act>
             </span>
           </div>
         ))}
@@ -174,7 +167,6 @@ export function WorkspacePage({ folder, front, focus }: { folder: string; front:
   const side = useKit(loadSide, withDocs);
   const hung = useMargin(column, ".page-scroll", [withDocs, sessions !== undefined]);
 
-  const sitting = home?.sitting ?? null;
   const papers = home?.papers ?? [];
   const blocked = home != null && ["not_set_up", "no_runtime", "unreadable"].includes(home.state);
   const usable = home != null && ["ready", "empty"].includes(home.state);
@@ -223,13 +215,6 @@ export function WorkspacePage({ folder, front, focus }: { folder: string; front:
   useLayoutEffect(() => {
     if (front && focus && !page.current?.contains(document.activeElement)) focusFirst();
   }, [front]);
-  const sat = useRef(false);
-  useLayoutEffect(() => {
-    const at = document.activeElement;
-    if (sat.current && !sitting && front && (at === null || at === document.body || page.current?.contains(at))) focusFirst();
-    sat.current = sitting !== null;
-  }, [sitting !== null, front]);
-
   const readPart = (part: string) => {
     if (part === "material") void readMaterials(folder);
     if (part === "work" || part === "material") void readMap(folder);
@@ -259,14 +244,6 @@ export function WorkspacePage({ folder, front, focus }: { folder: string; front:
       const picked = await api.pickMaterial();
       if (picked.length > 0) await addMaterial(() => api.addMaterial(picked, folder));
     });
-  const sit = (paper: Paper) => act(() => api.paperStart(paper, paper.minutes ?? home!.block_minutes, folder));
-  const handIn = () =>
-    act(async () => {
-      const files = await api.pickFiles();
-      const words = files.length > 0 && (await api.paperEnd(files, folder));
-      if (words) handedIn(folder, words, sitting!.name);
-    });
-  const openPaper = (path: string) => (sourceRef(path) ? openBeside(folder, path) : void attempt(() => api.openFile(path, folder)));
   const running = state.tabs.some((tab) => tab.kind === "session" && tab.folder === folder && state.lessons[tab.key]?.open);
 
   const link = (part: string, label: string, drive: string) => {
@@ -313,53 +290,39 @@ export function WorkspacePage({ folder, front, focus }: { folder: string; front:
             {blocked && home.state !== "not_set_up" && start("Check again", () => read(false))}
           </header>
 
-          {sitting ? (
-            <RunningPaper
-              key={`${sitting.name}@${sitting.started_ms}`}
-              sitting={sitting}
-              busy={busy}
-              focus={focus}
-              onHandIn={() => void handIn()}
-              onOpen={sitting.path ? () => openPaper(sitting.path!) : null}
-              onEnd={() => void act(() => api.paperEnd([], folder))}
-            />
-          ) : (
-            <>
-              <Sessions folder={folder} blocked={blocked} />
-              {sessions && (
-                <nav className="space-links" aria-label="More about this space">
-                  {link("work", "Your work", "your-work")}
-                  {papers.length > 0 && link("papers", "Papers", "papers")}
-                  {link("material", "Material", "material-part")}
-                  {usable && link("requests", "Your requests", "requests-part")}
-                </nav>
-              )}
-              {parts.includes("work") && (
-                <div className="space-part" data-part="work">
-                  <Work folder={folder} />
-                </div>
-              )}
-              {parts.includes("papers") && papers.length > 0 && <Papers papers={papers} folder={folder} reading={docs.shown} disabled={busy || !ready} onSit={(paper) => void sit(paper)} />}
-              {usable && parts.includes("requests") && <Requests folder={folder} front={front} />}
-              {parts.includes("material") && (
-                <Part head="Material" className="mg-material space-part">
-                  {materials === undefined && <p className="mg-cue">&nbsp;</p>}
-                  {materials === "none" && <p className="mg-cue">The material folder could not be read.</p>}
-                  {materials && materials !== "none" && <Files folder={folder} reading={docs.shown} materials={materials} open={filesOpen} onOpen={setFilesOpen} />}
-                  <p className="mg-controls mg-material-acts">
-                    <Act drive="add-material" disabled={!ready || busy || !materials || materials === "none"} onClick={addFiles}>
-                      Add files…
-                    </Act>
-                    <Act disabled={!ready} onClick={() => change({ overlay: { kind: "paste", folder } })}>
-                      Paste text…
-                    </Act>
-                    <Act disabled={running} title={running ? "Close its running session first" : "Its folder and sessions stay as they are"} onClick={() => forgetFolder(folder)}>
-                      Take this space off the list
-                    </Act>
-                  </p>
-                </Part>
-              )}
-            </>
+          <Sessions folder={folder} blocked={blocked} />
+          {sessions && (
+            <nav className="space-links" aria-label="More about this space">
+              {link("work", "Your work", "your-work")}
+              {papers.length > 0 && link("papers", "Papers", "papers")}
+              {link("material", "Material", "material-part")}
+              {usable && link("requests", "Your requests", "requests-part")}
+            </nav>
+          )}
+          {parts.includes("work") && (
+            <div className="space-part" data-part="work">
+              <Work folder={folder} />
+            </div>
+          )}
+          {parts.includes("papers") && papers.length > 0 && <Papers papers={papers} folder={folder} reading={docs.shown} />}
+          {usable && parts.includes("requests") && <Requests folder={folder} front={front} />}
+          {parts.includes("material") && (
+            <Part head="Material" className="mg-material space-part">
+              {materials === undefined && <p className="mg-cue">&nbsp;</p>}
+              {materials === "none" && <p className="mg-cue">The material folder could not be read.</p>}
+              {materials && materials !== "none" && <Files folder={folder} reading={docs.shown} materials={materials} open={filesOpen} onOpen={setFilesOpen} />}
+              <p className="mg-controls mg-material-acts">
+                <Act drive="add-material" disabled={!ready || busy || !materials || materials === "none"} onClick={addFiles}>
+                  Add files…
+                </Act>
+                <Act disabled={!ready} onClick={() => change({ overlay: { kind: "paste", folder } })}>
+                  Paste text…
+                </Act>
+                <Act disabled={running} title={running ? "Close its running session first" : "Its folder and sessions stay as they are"} onClick={() => forgetFolder(folder)}>
+                  Take this space off the list
+                </Act>
+              </p>
+            </Part>
           )}
         </div>
       </div>

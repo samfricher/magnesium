@@ -38,7 +38,7 @@ import { useBoxes } from "./useBoxes";
 import { useKeptTurns } from "./useKeptTurns";
 import { useTurnSizes } from "./useTurnSizes";
 
-export type Pending = { kind: "start" } | { kind: "checks" } | { kind: "paper"; shown: string; sent: string };
+export type Pending = { kind: "start" } | { kind: "checks" };
 
 export type SessionTab = { key: string; kind: "session"; folder: string; session: string | null; title: string; pending?: Pending };
 
@@ -189,7 +189,6 @@ export function Session({ tab }: { tab: SessionTab }) {
   const kept = useKeptTurns({ folder, session: tab.session, turns, view, reads: inLesson && active && !folded, panel, dispatch });
   const attaching = useAttaching({
     folder,
-    active,
     boxInFront: boxes.boxInFront,
     toWorking: () => boxes.onCard() || (!cards && task !== null),
     onNote: note,
@@ -655,8 +654,7 @@ export function Session({ tab }: { tab: SessionTab }) {
     if (!pending || phase === "loading") return;
     onStarted(tab.key);
     if (pending.kind === "start") void start();
-    else if (pending.kind === "checks") void checks();
-    else void begin({ resume: true, shown: pending.shown, title: title || "The paper", send: () => api.sendShown(pending.shown, pending.sent) });
+    else void checks();
   }, [phase, tab.pending]);
 
   const close = async () => {

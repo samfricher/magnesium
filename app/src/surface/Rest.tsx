@@ -7,25 +7,11 @@ import { Line } from "./Rich";
 
 export type Resting = { next: string; where: string | null; line: boolean; begins: boolean; unread: boolean; checksDue: boolean };
 
-const clock = (ms: number) => {
-  const when = new Date(ms);
-  return `${String(when.getHours()).padStart(2, "0")}:${String(when.getMinutes()).padStart(2, "0")}`;
-};
-
 export const upNext = (plan: Plan | null) => plan?.items.find((each) => each.status === "todo") ?? null;
 
 export function restingOn(home: Home | null, plan: Plan | null): Resting {
   const still = { line: false, begins: false, unread: false, checksDue: false };
   if (!home) return { ...still, next: "Reading this space…", where: null };
-  if (home.sitting) {
-    const { name, minutes, started_ms } = home.sitting;
-    const until = clock(started_ms + minutes * 60_000);
-    return {
-      ...still,
-      next: name,
-      where: `Started at ${clock(started_ms)}, for ${minutes} minutes, until ${until}. Write ? where you are stuck, and S, U or G after each answer for sure, unsure or a guess. Hand it in from the space’s page.`,
-    };
-  }
   if (home.state === "no_runtime" || home.state === "unreadable") return { ...still, next: displayName(home.name), where: home.message && withoutPaths(home.message), unread: true };
   const open = { ...still, line: true, checksDue: (home.checks_due ?? 0) > 0 };
   const begins = startsOn(home, upNext(plan));

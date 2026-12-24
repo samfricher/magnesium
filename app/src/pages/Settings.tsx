@@ -1,6 +1,5 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, type ReactNode } from "react";
 
-import { api } from "../bridge";
 import { fixedKeys } from "../fixedKeys";
 import { DEFAULTS, keyName, KEYS, type Prefs } from "../prefs";
 import { checkAgain, choosePayment, choosePermissions, prefer, signIn } from "../shell";
@@ -10,7 +9,6 @@ import type { Payment, Permissions } from "../types";
 
 type Options = Record<string, string>;
 
-const PAPER_MINUTES: Options = { 25: "25", 50: "50", 90: "90" };
 function Setting({ name, id, className = "", children }: { name: string; id?: string; className?: string; children: ReactNode }) {
   const made = useId();
   return (
@@ -77,43 +75,7 @@ function FixedKeys({ answer }: { answer: Prefs["answer"] }) {
   );
 }
 
-function PaperTime({ front }: { front: boolean }) {
-  const { spaces } = useShell();
-  const [minutes, setMinutes] = useState(50);
-  const own = minutes in PAPER_MINUTES ? "" : String(minutes);
-  const [typed, setTyped] = useState(own);
-  useEffect(() => setTyped(own), [minutes]);
-  useEffect(() => {
-    if (front && spaces[0]) void api.home(spaces[0].folder).then((home) => setMinutes(home.block_minutes), () => {});
-  }, [front, spaces]);
-  const choose = (value: number) => {
-    setMinutes(value);
-    void api.setBlockMinutes(value);
-  };
-  const leave = () => {
-    const value = Math.round(Number(typed));
-    if (value >= 5 && value <= 240) choose(value);
-    else setTyped(own);
-  };
-  return (
-    <Choice name="A paper’s time" options={PAPER_MINUTES} value={String(minutes)} onPick={(value) => choose(Number(value))}>
-      <input
-        className="text-field number"
-        type="number"
-        min={5}
-        max={240}
-        aria-label="A paper’s time in minutes"
-        placeholder="other"
-        value={typed}
-        onChange={(event) => setTyped(event.target.value)}
-        onBlur={leave}
-      />
-      <span className="setting-note">minutes, when a paper names none</span>
-    </Choice>
-  );
-}
-
-function Lessons({ front }: { front: boolean }) {
+function Lessons() {
   const { setup } = useShell();
   return (
     <Section id="lessons" head="Lessons">
@@ -150,7 +112,6 @@ function Lessons({ front }: { front: boolean }) {
       ) : (
         <Setting name="Paid with">{null}</Setting>
       )}
-      <PaperTime front={front} />
     </Section>
   );
 }
@@ -182,7 +143,7 @@ function Section({ id, head, children }: { id: string; head: string; children: R
   );
 }
 
-export function SettingsPage({ front }: { front: boolean }) {
+export function SettingsPage() {
   const { prefs, section } = useShell();
   const page = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -232,7 +193,7 @@ export function SettingsPage({ front }: { front: boolean }) {
           <FixedKeys answer={prefs.answer} />
         </Section>
 
-        <Lessons front={front} />
+        <Lessons />
         <About />
       </div>
     </div>
