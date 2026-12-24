@@ -8,21 +8,26 @@ import { sourceRef } from "./sources";
 
 type Formula = { tex: string; display: boolean };
 
-const SET = "equation\\*?|align\\*?|aligned|gather\\*?|gathered|cases|array|[pbvBV]?matrix|split|multline\\*?";
+const either = (...parts: RegExp[]) => parts.map((part) => part.source).join("|");
+
+const ENVIRONMENT = "equation\\*?|align\\*?|aligned|gather\\*?|gathered|cases|array|[pbvBV]?matrix|split|multline\\*?";
+const OPENS = either(
+  /\$(?=\$)/,
+  new RegExp(`\\\\(?=[[(]|begin\\{(?:${ENVIRONMENT})\\})`),
+  /\$(?=\S[^]{0,198}(?![^]))(?=(?:\\[^]?|(?!\n\n)[^\\$])*(?![^]))/,
+);
 const PIECES = new RegExp(
-  [
+  either(
     FENCED,
     /(?<ticks>`+)(?:[^]*?\k<ticks>)?/,
     /\\\$/,
     /\$\$(?<dollars>[^]*?)\$\$/,
     /\\\[(?<square>[^]*?)\\\]/,
-    new RegExp(`(?<block>\\\\begin\\{(?<set>${SET})\\}[^]*?\\\\end\\{\\k<set>\\})`),
+    new RegExp(`(?<block>\\\\begin\\{(?<named>${ENVIRONMENT})\\}[^]*?\\\\end\\{\\k<named>\\})`),
     /\\\((?<round>[^]*?)\\\)/,
     /\$(?!\s)(?<dollar>(?:\\[^]|(?!\n\n)[^\\$])+)(?<!\s)\$(?!\d)/,
-    new RegExp(`(?<open>\\$(?=\\$)|\\\\(?=[[(]|begin\\{(?:${SET})\\})|\\$(?=\\S[^]{0,198}(?![^]))(?=(?:\\\\[^]?|(?!\\n\\n)[^\\\\$])*(?![^])))`),
-  ]
-    .map((each) => each.source)
-    .join("|"),
+    new RegExp(`(?<open>${OPENS})`),
+  ),
   "gm",
 );
 const LINK = /!?\[([^\]]*\](?:\([^)]*\)|(?=[^(])))?/g;
@@ -52,10 +57,11 @@ function unfinished(src: string): { open: number; hold: number } {
   });
   const from = words.lastIndexOf("\n\n") + 1;
   const last = words.slice(from);
-  const bold = Array.from(last.matchAll(/\*\*/g));
-  const starts = [bold.length % 2 === 1 ? bold.at(-1) : undefined, Array.from(last.matchAll(LINK)).find((link) => link[1] === undefined)];
-  const held = starts.flatMap((start) => (start && words.length - from - start.index <= HOLD_LIMIT ? [from + start.index] : []));
-  return { open, hold: Math.min(open, ...held) };
+  const bold = Array.from(last.matchAll(/\*\*/g), (mark) => mark.index);
+  const link = Array.from(last.matchAll(LINK)).find((each) => each[1] === undefined);
+  const begun = [bold.length % 2 === 1 ? bold[bold.length - 1] : -1, link?.index ?? -1];
+  const holds = begun.filter((at) => at >= 0 && last.length - at <= HOLD_LIMIT).map((at) => from + at);
+  return { open, hold: Math.min(open, ...holds) };
 }
 
 const upTo = (src: string, end: number) => (end === src.length ? src : src.slice(0, end).trimEnd());
@@ -102,7 +108,7 @@ const REACH_EM = 50;
 const EM_PER: Record<string, number> = { em: 1, rem: 1, ex: 0.5, ch: 0.5, mu: 1 / 18, px: 1 / 16, pt: 1 / 12, bp: 1 / 12, pc: 1, in: 6, cm: 6 / 2.54, mm: 0.6 / 2.54, q: 0.15 / 2.54 };
 const LENGTH = /(\d+\.?\d*(?:e[+-]?\d+)?|\.\d+(?:e[+-]?\d+)?)(em|rem|ex|ch|mu|px|pt|bp|pc|in|cm|mm|q)(?![a-z])(?=[^<>]*>)/gi;
 
-export function drawFormula(tex: string, display: boolean): string {
+function drawFormula(tex: string, display: boolean): string {
   if (tex.length > TEX_AT_MOST) throw new Error("too long");
   const drawn = closeScripts(temml.renderToString(tex, { displayMode: display, wrap: display ? "none" : "tex", throwOnError: true, trust: false }));
   return drawn.replace(LENGTH, (length, size: string, unit: string) => {

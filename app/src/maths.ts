@@ -595,9 +595,9 @@ const PY: { [K in keyof Nodes]: (node: Nodes[K], need: number) => string } = {
   },
 };
 
-export type MathsPart = { from: number; src: string; tex: string | null };
+type MathsPart = { from: number; src: string; tex: string | null };
 
-export type MathsLine = { parts: MathsPart[]; any: boolean; expr: string | null };
+type MathsLine = { parts: MathsPart[]; any: boolean; expr: string | null };
 
 function trimmed(run: Placed[], first: boolean): Placed[] {
   let end = run.length;
@@ -664,7 +664,7 @@ export function readLine(src: string, open = false): MathsLine {
   return { parts, any: parts.some((part) => part.tex !== null), expr };
 }
 
-export type TexSpan = { from: number; to: number; tex: string; display: boolean };
+type TexSpan = { from: number; to: number; tex: string; display: boolean };
 
 const SPAN = /\\.|\$\$([^]*?)\$\$|\$(?!\s)((?:\\.|[^\\$\n])*)(?<!\s)\$(?!\d)/g;
 
