@@ -7,11 +7,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 MARKS = ("right", "partly", "wrong", "blank")
-NAMES = ("right", "partly", "wrong", "spread", "taught", "mended", "passed", "fade", "shown", "turned")
-GAINS = ("taught", "mended", "passed", "shown")
 DEFAULTS = {"right": 0.6, "partly": -1.6, "wrong": -2.8, "spread": 0.9, "taught": 0.9, "mended": 0.7, "passed": 1.4,
             "fade": 0.35, "crowd": 0.5, "kept": 0.0, "shown": 0.5, "turned": 0.5, "minutes": {"idea": [11.0, 1.0], "problem": [30.0, 0.8]}}
-NODES = [(-1.9, 0.09), (-1.1, 0.2), (-0.4, 0.21), (0.4, 0.21), (1.1, 0.2), (1.9, 0.09)]
 HOUR = 3_600_000
 PROBLEMS = {"task", "question", "exercise", "example"}
 
@@ -99,53 +96,3 @@ class Learner:
     def minutes(self, kind: str) -> float:
         middle, width = self.params["minutes"]["problem" if kind in PROBLEMS else "idea"]
         return min(120.0, max(1.0, self.dice.lognormvariate(math.log(middle * self.pace), width)))
-
-
-def likelihood(params: dict, sequences: list[list[dict]], trust: float = 0.02) -> float:
-    if params["spread"] < 0.05 or params["fade"] < 0.01 or params["fade"] > 1.5 or not params["right"] > params["partly"] > params["wrong"]:
-        return 1e9
-    if any(params[k] < 0 or params[k] > 6 for k in GAINS):
-        return 1e9
-    total = 0.0
-    for sequence in sequences:
-        traced = [(trace(params, step["before"], step["at"]) - (params["turned"] if step["turned"] else 0), step["mark"]) for step in sequence]
-        joint = 0.0
-        for node, weight in NODES:
-            p = weight
-            for value, mark in traced:
-                p *= max(1e-6, chances(params, value - node * params["spread"])[MARKS.index(mark)])
-            joint += p
-        total -= math.log(joint)
-    return total + 0.02 * sum(params[k] ** 2 for k in NAMES) + trust * sum((params[k] - DEFAULTS[k]) ** 2 for k in GAINS)
-
-
-def fit(sequences: list[list[dict]], rounds: int = 600, start: dict | None = None, trust: float = 0.02) -> dict:
-    first = [dict(start or DEFAULTS)[n] for n in NAMES]
-    size = len(first)
-
-    def cost(point):
-        return likelihood({**DEFAULTS, **dict(zip(NAMES, point))}, sequences, trust)
-
-    corners = [first] + [[v + (0.4 if i == j else 0) for j, v in enumerate(first)] for i in range(size)]
-    scored = sorted(((cost(p), p) for p in corners), key=lambda x: x[0])
-    for _ in range(rounds):
-        middle = [sum(p[j] for _, p in scored[:-1]) / size for j in range(size)]
-        worst = scored[-1][1]
-        away = [m + (m - w) for m, w in zip(middle, worst)]
-        value = cost(away)
-        if value < scored[0][0]:
-            far = [m + 2 * (m - w) for m, w in zip(middle, worst)]
-            reached = cost(far)
-            scored[-1] = (reached, far) if reached < value else (value, away)
-        elif value < scored[-2][0]:
-            scored[-1] = (value, away)
-        else:
-            near = [m + 0.5 * (w - m) for m, w in zip(middle, worst)]
-            value = cost(near)
-            if value < scored[-1][0]:
-                scored[-1] = (value, near)
-            else:
-                best = scored[0][1]
-                scored = [scored[0]] + [(cost(q), q) for q in ([b + 0.5 * (v - b) for b, v in zip(best, p)] for _, p in scored[1:])]
-        scored.sort(key=lambda x: x[0])
-    return {**DEFAULTS, **dict(zip(NAMES, scored[0][1]))}

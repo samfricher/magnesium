@@ -1,0 +1,142 @@
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
+GH = f'''#!{sys.executable}
+import json, os, subprocess, sys
+
+def git(*args):
+    return subprocess.run(["git", "--git-dir", os.environ["ORIGIN"], *args], capture_output=True, text=True, check=True).stdout.strip()
+
+def option(name):
+    return sys.argv[sys.argv.index(name) + 1]
+
+if sys.argv[1] == "api":
+    sys.exit(print(os.environ["STUB_HOSTED"]))
+verb, number = sys.argv[2:4]
+pulls = json.load(open(os.environ["PULLS"]))
+pull = pulls[number]
+head = git("rev-parse", pull["headRefName"])
+if verb == "view":
+    value = {{"headRefOid": head, "mergeable": "MERGEABLE", **pull}}[option("--json")]
+    print(json.dumps(value) if isinstance(value, bool) else value)
+else:
+    assert option("--match-head-commit") == head
+    tree = git("merge-tree", "--write-tree", "rebuild", head).split()[0]
+    message = option("--subject") + "\\n\\n" + open(option("--body-file")).read()
+    git("update-ref", "refs/heads/rebuild", git("commit-tree", tree, "-p", "rebuild", "-m", message))
+    json.dump(pulls | {{number: pull | {{"state": "MERGED"}}}}, open(os.environ["PULLS"], "w"))
+'''
+CHECK = '''import os, pathlib, subprocess, sys
+open(os.environ["GATED"], "a").write("ran\\n")
+subprocess.run(os.environ.get("MEANWHILE", "true"), shell=True, check=True)
+sys.exit(pathlib.Path("docs/broken.md").exists())
+'''
+
+
+class Gates(unittest.TestCase):
+    def setUp(self):
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.top = Path(scratch.name).resolve()
+        self.origin, self.repo, self.pulls = self.top / "origin.git", self.top / "repo", {}
+        (self.top / "bin").mkdir()
+        (self.top / "bin/gh").write_text(GH)
+        (self.top / "bin/gh").chmod(0o755)
+        (self.top / "gitconfig").write_text("[user]\n\tname = t\n\temail = t@example.com\n")
+        kept = {name: value for name, value in os.environ.items() if not name.startswith(("GIT_", "MAGNESIUM_"))}
+        self.env = kept | {"PATH": f"{self.top / 'bin'}{os.pathsep}{kept['PATH']}", "GIT_CONFIG_GLOBAL": str(self.top / "gitconfig"), "ORIGIN": str(self.origin),
+                           "PULLS": str(self.top / "pulls.json"), "GATED": str(self.top / "gated"), "STUB_HOSTED": "success  Core (Linux x64)\ncancelled  Core (macOS ARM64)"}
+        self.git("init", "-q", "--bare", str(self.origin), where=self.top)
+        self.git("clone", "-q", str(self.origin), str(self.repo), where=self.top)
+        self.git("checkout", "-q", "-b", "rebuild")
+        shutil.copytree(SCRIPTS, self.repo / "scripts")
+        self.write({"ci/check.py": CHECK, "app/scripts/prove.sh": "exit ${WINDOW_FAILS:-0}\n", "scripts/working-branch": "rebuild\n", ".gitignore": "/.worktrees\n", "docs/a.md": "a\n"})
+        self.git("push", "-q", "origin", "HEAD")
+
+    def git(self, *args, where=None):
+        return subprocess.run(["git", *args], cwd=where or self.repo, env=self.env, capture_output=True, text=True, check=True).stdout.strip()
+
+    def write(self, files):
+        for name, text in files.items():
+            (self.repo / name).parent.mkdir(parents=True, exist_ok=True)
+            (self.repo / name).write_text(text)
+        self.git("add", "-A")
+        self.git("commit", "-qm", "change")
+
+    def pull(self, number, start, files):
+        self.git("checkout", "-q", "-B", f"p{number}", start)
+        self.write(files)
+        self.git("push", "-q", "-f", "origin", "HEAD")
+        self.pulls[number] = {"title": f"Title {number}", "body": "## Why\nbecause\n## Testing\nran it\n", "headRefName": f"p{number}", "baseRefName": "rebuild", "state": "OPEN", "isCrossRepository": False}
+        Path(self.env["PULLS"]).write_text(json.dumps(self.pulls))
+        self.git("checkout", "-q", "rebuild")
+
+    def script(self, name, *args, **env):
+        done = subprocess.run(["sh", f"scripts/{name}.sh", *args], cwd=self.repo, env=self.env | env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+        return done.returncode, done.stdout + done.stderr
+
+    def landed(self):
+        return self.git("log", "--format=%s", "rebuild", where=self.origin).splitlines()
+
+    def gated(self):
+        path = Path(self.env["GATED"])
+        return path.read_text().count("ran") if path.exists() else 0
+
+    def test_a_stack_lands_as_the_files_that_were_gated(self):
+        self.pull("1", "rebuild", {"docs/a.md": "one\n"})
+        self.pull("2", "p1", {"docs/a.md": "two\n", "docs/b.md": "b\n"})
+        self.assertEqual(self.script("land", "--dry-run", "1", "2")[0], 0)
+        self.assertEqual(self.landed(), ["change"])
+        code, said = self.script("land", "1", "2")
+        self.assertEqual((code, self.landed()), (0, ["Title 2 (#2)", "Title 1 (#1)", "change"]), said)
+        self.assertEqual(self.gated(), 1)
+        self.assertEqual(self.git("show", "rebuild:docs/a.md", where=self.origin), "two")
+        self.assertEqual(self.git("log", "-1", "--format=%b", "rebuild", where=self.origin), "## Why\nbecause")
+        self.assertEqual(len(self.git("worktree", "list").splitlines()), 1)
+
+    def test_nothing_lands_when_the_gate_is_red_or_a_branch_moved_during_it(self):
+        self.pull("1", "rebuild", {"docs/a.md": "one\n"})
+        self.pull("2", "rebuild", {"docs/broken.md": "x\n"})
+        self.assertEqual(self.script("land", "1", "2")[0], 1)
+        for moved in ("rebuild", "p1"):
+            code, said = self.script("land", "1", MEANWHILE=f'git push -q origin "$(git commit-tree origin/{moved}^{{tree}} -p origin/{moved} -m moved):refs/heads/{moved}"')
+            self.assertEqual(code, 1)
+            self.assertIn("moved since the gate", said)
+        self.assertNotIn("Title 1 (#1)", self.landed())
+
+    def test_a_pull_request_that_conflicts_is_named_and_leaves_nothing_behind(self):
+        self.pull("1", "rebuild", {"docs/a.md": "one\n"})
+        self.pull("2", "rebuild", {"docs/a.md": "two\n"})
+        code, said = self.script("land", "1", "2")
+        self.assertEqual((code, self.gated(), self.landed()), (1, 0, ["change"]))
+        self.assertIn("#2 conflicts", said)
+        self.assertEqual(len(self.git("worktree", "list").splitlines()), 1)
+
+    def test_the_changed_files_choose_the_parts_and_an_unknown_file_chooses_all(self):
+        everything = {"npm-ci", "words", "pages", "smoke", "rust", "core", "headless"}
+        for name, parts in {"docs/b.md": {"words"}, "app/src/x.ts": {"npm-ci", "pages", "smoke", "headless"}, "app/crates/x.rs": {"npm-ci", "rust", "headless"},
+                            "src/x.rs": {"npm-ci", "core", "rust", "headless"}, "LICENSE": everything}.items():
+            self.git("checkout", "-q", "-B", "try", "origin/rebuild")
+            self.write({name: "x\n"})
+            said = self.script("gate", "--list")[1]
+            self.assertEqual({line.split(":")[0] for line in said.splitlines()} - {"gate"}, parts, name)
+
+    def test_an_install_needs_green_hosted_checks_and_the_real_window(self):
+        for code, env in ((1, {"STUB_HOSTED": "failure  Core (Linux x64)"}), (75, {"STUB_HOSTED": "success  Docs\nin_progress  Core (Linux x64)"}), (75, {"STUB_HOSTED": ""}), (1, {"WINDOW_FAILS": "1"})):
+            got, said = self.script("install-gate", **env)
+            self.assertEqual(got, code, said)
+        stamp = self.repo / ".git/magnesium-install-gate" / self.git("rev-parse", "HEAD")
+        self.assertFalse(stamp.exists())
+        self.assertEqual(self.script("install-gate")[0], 0)
+        self.assertTrue(stamp.exists())
+
+
+if __name__ == "__main__":
+    unittest.main()

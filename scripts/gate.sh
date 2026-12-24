@@ -1,151 +1,109 @@
 #!/bin/sh
 set -eu
-USAGE="usage: scripts/gate.sh [--list] [base]
-       holds off idle sleep with caffeinate -i while it runs; a closed lid still sleeps the Mac, and a failure the Mac slept through exits 75: run it again"
-LIST=0
-case "${1:-}" in
-  --list) LIST=1; shift ;;
-  -*) echo "$USAGE" >&2; exit 64 ;;
-esac
-[ $# -le 1 ] || { echo "$USAGE" >&2; exit 64; }
-HERE=$(cd "$(dirname "$0")" && pwd)
-BASE=${1:-origin/$(cat "$HERE/working-branch")}
-ROOT=$(git rev-parse --show-toplevel 2>/dev/null) || { echo "gate: run me inside a checkout of this repository" >&2; exit 1; }
-cd "$ROOT"
-
-BASE_COMMIT=$(git rev-parse -q --verify "$BASE^{commit}") || { echo "gate: no commit named $BASE (try: git fetch origin)" >&2; exit 1; }
-FROM=$(git merge-base HEAD "$BASE_COMMIT") || { echo "gate: HEAD shares no history with $BASE" >&2; exit 1; }
-DIFFER=$(git diff --name-only --no-renames "$BASE_COMMIT")
-CHANGED=$( (git diff --name-only --no-renames "$FROM" | grep -Fx -e "$DIFFER" || true; git ls-files -o --exclude-standard) | sort -u)
-has() { printf '%s\n' "$CHANGED" | grep -Eq "$1"; }
-
-WANT=" "
-want() { for part in "$@"; do case "$WANT" in *" $part "*) ;; *) WANT="$WANT$part " ;; esac; done; }
-
-PAGES_RULE='^app/src/|^app/scripts/|^app/package|^app/index\.html$|^app/vite'
-APP_RUST_RULE='^app/(crates/|src-tauri/|Cargo\.)'
-CORE_RULE='^src/|^tests/|^Cargo\.|^build\.rs$|^claude-plugin/'
-WORDS_RULE='^ci/|^scripts/|^yardstick/|^workers/|^docs/|\.md$|^\.github/'
-if has "$PAGES_RULE"; then want pages smoke headless; fi
-if has "$APP_RUST_RULE"; then want rust headless; fi
-if has "$CORE_RULE"; then want core rust headless; fi
-if has "$WORDS_RULE"; then want words; fi
-UNRULED=$(printf '%s\n' "$CHANGED" | grep -v '^$' | grep -Ev "$PAGES_RULE|$APP_RUST_RULE|$CORE_RULE|$WORDS_RULE" || true)
-UNRULED_LINE=""
-if [ -n "$UNRULED" ]; then
-  want words pages smoke rust core headless
-  UNRULED_LINE="gate: every part runs because no rule covers $(printf '%s\n' "$UNRULED" | grep -c .) changed file(s), such as: $(printf '%s\n' "$UNRULED" | head -n 5 | tr '\n' ' ')"
-fi
-case "$WANT" in
-  *" pages "*|*" smoke "*|*" rust "*|*" headless "*)
-    if [ ! -d app/node_modules ] || has '^app/package'; then want npm-ci; fi ;;
-esac
-
-ORDER="npm-ci words pages smoke rust core headless"
-PARTS=""
-for part in $ORDER; do
-  case "$WANT" in *" $part "*) PARTS="$PARTS $part" ;; esac
+USAGE="usage: scripts/gate.sh [--list | --fast] [base]
+       runs the checks that the files changed since base need, and stamps the exact tree when they pass
+       --list  only show them
+       --fast  leave out clippy, tests/it and the headless window, and stamp nothing
+       exits 75 when the Mac slept through a failure: run it again with the lid open"
+MODE=gate
+while :; do
+  case "${1:-}" in
+    --list) MODE=list; shift ;;
+    --fast) MODE=fast; shift ;;
+    -h|--help) echo "$USAGE"; exit 0 ;;
+    -*) echo "$USAGE" >&2; exit 64 ;;
+    *) break ;;
+  esac
 done
-PARTS=${PARTS# }
+HERE=$(cd "$(dirname "$0")" && pwd)
+cd "$(git rev-parse --show-toplevel)"
+NAMED=${1:-origin/$(cat "$HERE/working-branch")}
+BASE=$(git rev-parse -q --verify "$NAMED^{commit}") || { echo "gate: no commit named $NAMED (try: git fetch origin)" >&2; exit 1; }
+CHANGED=$(git diff --name-only --no-renames "$(git merge-base HEAD "$BASE")"; git ls-files -o --exclude-standard)
+
+PAGES='^app/(src/|scripts/|package|index\.html$|vite)'
+APP_RUST='^app/(crates/|src-tauri/|Cargo\.)'
+CORE='^(src/|tests/|Cargo\.|build\.rs$|claude-plugin/)'
+WORDS='^(ci/|scripts/|yardstick/|docs/|\.github/)|\.md$'
+PARTS=" "
+want() { PARTS="$PARTS$* "; }
+wanted() { case "$PARTS" in *" $1 "*) return 0 ;; esac; return 1; }
+touched() { printf '%s\n' "$CHANGED" | grep -Eq "$1"; }
+if touched "$WORDS"; then want words; fi
+if touched "$PAGES"; then want pages smoke headless; fi
+if touched "$APP_RUST"; then want rust headless; fi
+if touched "$CORE"; then
+  want core
+  [ "$MODE" = fast ] || want rust headless
+fi
+OTHER=$(printf '%s\n' "$CHANGED" | grep -Ev "^$|$WORDS|$PAGES|$APP_RUST|$CORE" | head -n 5 || true)
+if [ -n "$OTHER" ] && [ "$MODE" != fast ]; then
+  echo "gate: every part runs, because no rule covers" $OTHER
+  want words pages smoke rust core headless
+fi
+if wanted headless && { [ ! -d app/node_modules ] || touched '^app/package'; }; then want npm-ci; fi
 
 command_of() {
-  case "$1" in
-    npm-ci) echo 'cd app && npm ci --cache "${MAGNESIUM_DEV_CACHE:-$HOME/Library/Caches/magnesium-dev}/npm" --prefer-offline --no-audit --no-fund' ;;
-    words) echo "python3 ci/check.py --fast python docs" ;;
-    pages) echo "sh app/scripts/check.sh --pages" ;;
-    smoke) echo "node app/scripts/webkit-check.mjs --smoke" ;;
-    rust) echo "sh app/scripts/check.sh --rust" ;;
-    core) echo "python3 ci/check.py core" ;;
-    headless) echo "sh app/scripts/check.sh --headless" ;;
+  case "$MODE $1" in
+    *" npm-ci") echo 'cd app && npm ci --cache "${MAGNESIUM_DEV_CACHE:-$HOME/Library/Caches/magnesium-dev}/npm" --prefer-offline --no-audit --no-fund' ;;
+    *" words") echo "python3 ci/check.py python docs" ;;
+    *" pages") echo "sh app/scripts/check.sh --pages" ;;
+    *" smoke") echo "node app/scripts/webkit-check.mjs --smoke" ;;
+    *" rust") echo "sh app/scripts/check.sh --rust" ;;
+    "fast core") echo "cargo fmt --all --check && PROPTEST_CASES=16 cargo test --locked --lib" ;;
+    *" core") echo "python3 ci/check.py core" ;;
+    *" headless") echo "sh app/scripts/check.sh --headless" ;;
   esac
 }
 
-NEVER="gate: never runs the real window (check.sh --window, prove.sh, selftest.sh) or the hosted checks; those gate the install, not the merge"
-COUNT=$(printf '%s\n' "$CHANGED" | grep -c . || true)
-
-if [ "$LIST" = 1 ]; then
-  [ -z "$UNRULED_LINE" ] || echo "$UNRULED_LINE"
-  for part in $PARTS; do echo "$part: $(command_of "$part")"; done
-  [ -n "$PARTS" ] || echo "gate: $COUNT file(s) differ from $BASE and none needs a part, so nothing would run"
+if [ "$MODE" = list ]; then
+  for part in npm-ci words pages smoke rust core headless; do
+    if wanted "$part"; then echo "$part: $(command_of "$part")"; fi
+  done
   exit 0
 fi
 
-if command -v caffeinate >/dev/null 2>&1; then caffeinate -i -w $$ >/dev/null 2>&1 & fi
-
+if command -v caffeinate >/dev/null 2>&1; then caffeinate -i -w $$ & fi
 for name in $(env | grep -E '^(CLAUDE|ANTHROPIC)[A-Za-z0-9_]*=' | cut -d= -f1); do unset "$name"; done
-
-TREE=$(git rev-parse 'HEAD^{tree}')
-CLEAN=1
-[ -z "$(git status --porcelain)" ] || CLEAN=0
-echo "gate: tree $TREE against $BASE ($BASE_COMMIT), $COUNT file(s) differ"
-[ "$CLEAN" = 1 ] || echo "gate: the worktree has uncommitted changes, so a pass writes no stamp; commit them first to get one"
-[ -z "$UNRULED_LINE" ] || echo "$UNRULED_LINE"
-echo "$NEVER"
-
-LOGS=$(mktemp -d "${TMPDIR:-/tmp}/mg-gate.XXXXXX")
-STARTED=$(date +%s)
+clean_tree() { [ -z "$(git status --porcelain)" ] && git rev-parse 'HEAD^{tree}'; }
+TREE=$(clean_tree) || TREE=""
 SINCE=$(date '+%Y-%m-%d %H:%M:%S')
-FAIL=0
-DONE=""
+LOGS=$(mktemp -d "${TMPDIR:-/tmp}/mg-gate.XXXXXX")
 
-launch() {
-  (
-    s=$(date +%s)
-    code=0
-    sh -c "$(command_of "$1")" >"$LOGS/$1.log" 2>&1 </dev/null || code=$?
-    echo "$code $(( $(date +%s) - s ))" >"$LOGS/$1.code"
-    exit "$code"
-  ) &
-  PIDS="$PIDS $!:$1"
+run() {
+  wanted "$1" || return 0
+  if [ -e "$LOGS/failed" ]; then echo "gate: $1 skipped after a failure"; return 0; fi
+  began=$(date +%s)
+  if sh -c "$(command_of "$1")" >"$LOGS/$1.log" 2>&1 </dev/null; then
+    echo "gate: $1 passed in $(($(date +%s) - began)) s"
+  else
+    : >"$LOGS/failed"
+    { echo "gate: $1 FAILED; the end of $LOGS/$1.log:"; tail -n 35 "$LOGS/$1.log"; } >&2
+  fi
 }
+run npm-ci
+run words & words=$!
+run pages & pages=$!
+run smoke & wait "$words" "$pages" $!
+run rust
+run core
+[ "$MODE" = fast ] || run headless
 
-collect() {
-  for entry in $PIDS; do
-    wait "${entry%%:*}" || true
-    name=${entry#*:}
-    read -r code took <"$LOGS/$name.code"
-    echo "gate: $name exit $code in $took s"
-    DONE="$DONE $name:$took"
-    if [ "$code" != 0 ]; then
-      FAIL=1
-      tail -35 "$LOGS/$name.log" >&2
-      echo "gate: the whole log of $name is $LOGS/$name.log" >&2
-    fi
-  done
-  PIDS=""
-}
-
-skip() { echo "gate: $1 skipped after an earlier failure"; }
-
-PIDS=""
-for wave in "npm-ci" "words pages smoke" "rust" "core" "headless"; do
-  for part in $wave; do
-    case " $PARTS " in *" $part "*) ;; *) continue ;; esac
-    if [ "$FAIL" = 0 ]; then launch "$part"; else skip "$part"; fi
-  done
-  collect
-done
-
-ELAPSED=$(( $(date +%s) - STARTED ))
-if [ -z "$PARTS" ]; then
-  echo "gate: $COUNT file(s) differ from $BASE and none needs a part, so nothing ran"
-fi
-if [ "$FAIL" != 0 ]; then
-  if SLEPT=$(sh "$HERE/slept-since.sh" "$SINCE"); then
-    echo "gate: the Mac went to sleep during the run ($SLEPT), so this result means nothing and nothing was stamped; run the gate again with the lid open" >&2
+if [ -e "$LOGS/failed" ]; then
+  if slept=$(sh "$HERE/slept-since.sh" "$SINCE"); then
+    echo "gate: the Mac went to sleep $slept, so this result means nothing; run it again with the lid open" >&2
     exit 75
   fi
-  echo "gate: FAILED in $ELAPSED s; nothing was stamped" >&2
   exit 1
 fi
 rm -rf "$LOGS"
-
-if [ "$CLEAN" = 1 ] && [ -z "$(git status --porcelain)" ] && [ "$(git rev-parse 'HEAD^{tree}')" = "$TREE" ]; then
-  STAMPS="$(cd "$(git rev-parse --git-common-dir)" && pwd)/magnesium-gate"
+if [ "$MODE" = fast ]; then
+  echo "gate: the quick checks passed; clippy, tests/it and the headless window did not run"
+elif [ -n "$TREE" ] && [ "$(clean_tree)" = "$TREE" ]; then
+  STAMPS=$(git rev-parse --path-format=absolute --git-common-dir)/magnesium-gate
   mkdir -p "$STAMPS"
-  printf 'tree %s\nbase %s\nparts%s\nseconds %s\n' "$TREE" "$BASE_COMMIT" "$(for each in $DONE; do printf ' %s' "$each"; done)" "$ELAPSED" >"$STAMPS/$TREE.tmp"
-  mv "$STAMPS/$TREE.tmp" "$STAMPS/$TREE"
-  echo "gate: passed in $ELAPSED s; stamped $STAMPS/$TREE"
+  echo "$BASE" >"$STAMPS/$TREE"
+  echo "gate: passed; stamped $STAMPS/$TREE"
 else
-  echo "gate: passed in $ELAPSED s; no stamp, because the worktree was not clean or changed during the gate"
+  echo "gate: passed, with no stamp, because the worktree is not clean"
 fi

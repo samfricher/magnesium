@@ -10,12 +10,9 @@ import urllib.request
 from datetime import datetime, timedelta
 from pathlib import Path
 
-import claude_code
-import judge
-import score_course
-from adapter import outside_instructions, sign_in, sign_out
-from common import load, save, table
-from course_world import World, courses
+import model
+from common import load, opened, save
+from course_world import World, courses, outside_instructions
 
 APP = Path(__file__).resolve().parents[1] / "app"
 LONG = 1500
@@ -46,7 +43,7 @@ class Play:
         self.root = Path(root).resolve()
         self.told = load(self.root / "play.json")
         self.course = courses(Path(self.told["courses"]))[self.told["course"]]
-        self.world = World.again(self.course, self.root / "world", Path(self.told["binary"]))
+        self.world = World(self.course, self.root / "world", Path(self.told["binary"]))
 
     def ask(self, move: str, limit: float = LONG, **more) -> dict:
         port = load(self.root / "player.json")["port"]
@@ -122,16 +119,16 @@ class Play:
 
     def rows(self) -> list[dict]:
         found: dict[int, dict] = {}
-        for number, ref, helped, source, guess, at, item, mark in self.world.query(
+        with opened(self.world.store / "record.sqlite") as db:
+            answers = db.execute(
                 "SELECT a.answer_no, COALESCE(k.ref, a.ref), a.help, a.source, a.guess, a.at_ms, i.item, i.mark FROM answers a JOIN answer_items i USING(answer_no)"
-                " LEFT JOIN tasks k USING(task_no) WHERE a.kind = 'practice' AND a.at_ms >= ? ORDER BY a.at_ms, a.answer_no", self.told["from_ms"]):
+                " LEFT JOIN tasks k USING(task_no) WHERE a.kind = 'practice' AND a.at_ms >= ? ORDER BY a.at_ms, a.answer_no", [self.told["from_ms"]]).fetchall()
+        for number, ref, helped, source, guess, at, item, mark in answers:
             row = found.setdefault(number, {"at": datetime.fromtimestamp(at / 1000).astimezone().isoformat(timespec="minutes"), "ref": ref or item, "marks": {},
                                             "clean": helped == "none" and source != "open" and not guess})
             if mark in ("right", "partly", "wrong", "blank"):
                 row["marks"][item] = mark
-        read = [{"ref": item, "read": True, "items": [item]} for item, in self.world.query(
-            "SELECT DISTINCT x.item FROM touches x JOIN turns t USING(turn_no) WHERE x.how IN ('worked', 'read') AND t.at_ms >= ?", self.told["from_ms"])]
-        return [r for r in found.values() if r["marks"]] + read
+        return [row for row in found.values() if row["marks"]]
 
     def ran_on(self) -> dict[str, int]:
         found: dict[str, set] = {}
@@ -141,26 +138,6 @@ class Play:
                 if message.get("role") == "assistant" and message.get("model"):
                     found.setdefault(message["model"], set()).add(message.get("id"))
         return {model: len(ids) for model, ids in found.items()}
-
-    def score(self, holdouts: bool, model: str) -> str:
-        rows, items = self.rows(), self.world.items()
-        marker, out = None, []
-        try:
-            for exam in self.course.exams:
-                if exam["holdout"] and not holdouts:
-                    continue
-                kept = self.course.path / "links"
-                if not score_course.kept_link(items, exam, kept) and marker is None:
-                    marker = judge.ClaudeCode(self.root / "judge", model, "medium")
-                links = score_course.link(items, exam, kept, marker and marker.ask)
-                out.append(score_course.reach(score_course.met({"log": rows}), exam, links))
-        finally:
-            if marker:
-                marker.close()
-        save(self.root / "score.json", {"answers": rows, "exams": out})
-        heads = ("on_map", "practised", "same", "ready")
-        shown = [[e["exam"], *[f"{e[h]:g}" for h in heads]] for e in out]
-        return table(["real test", "on the plan %", "practised %", "same question %", "last answer right %"], shown) + f"\n\n{sum(bool(r.get('marks')) for r in rows)} answers since the start."
 
 
 def start(args) -> str:
@@ -175,35 +152,32 @@ def start(args) -> str:
     at = datetime.fromisoformat(args.at).astimezone()
     test = (at + timedelta(days=args.days)).replace(hour=course.test_at.hour, minute=course.test_at.minute, second=0, microsecond=0)
     root.mkdir(parents=True)
-    world = World(course, root / "world", args.binary, at, test, materials=True)
-    sign_in(world.home)
+    world = World(course, root / "world", args.binary).begin(at, test, materials=True)
+    world.sign_in()
     player = None
     try:
-        player = opened(args, root, world, test)
+        player = shown(args, root, world, test)
         first = answered(root, player)
         if not first.get("ok"):
             raise SystemExit(f"the window opened but: {first.get('error')}")
     except BaseException:
         if player and player.poll() is None:
             player.terminate()
-        sign_out(world.home)
+        world.sign_out()
         raise
     note = f" Left out, as gone or changed since the plan was made: {', '.join(world.left_out)}." if world.left_out else ""
     return f"Open on {at:%A %-d %B %Y, %H:%M}; {course.data.get('label', course.name)} is on {test:%A %-d %B, %H:%M}.{note}"
 
 
-def opened(args, root: Path, world: World, test: datetime) -> subprocess.Popen:
-    bin = root / "bin"
-    bin.mkdir()
-    (bin / "magnesium").symlink_to(args.binary.resolve())
+def shown(args, root: Path, world: World, test: datetime) -> subprocess.Popen:
     agent = root / "tutor"
-    agent.write_text(AGENT.format(ahead=str(world.ahead), claude=claude_code.program(), model=args.model, effort=args.effort))
+    agent.write_text(AGENT.format(ahead=str(world.ahead), claude=model.program(), model=args.model, effort=args.effort))
     agent.chmod(0o755)
     folder = os.path.realpath(world.folder)
-    save(root / "app" / "state.json", {"recent": [folder], "folders": {}, "engine": "plugin", "permissions": "auto", "payment": "plan",
+    save(root / "app" / "state.json", {"recent": [folder], "folders": {}, "permissions": "auto", "payment": "plan",
                                        "pick": {"model": args.model, "name": args.model, "effort": args.effort}})
-    env = {k: v for k, v in world.env().items() if k not in ("MAGNESIUM_SESSION", "CLAUDE_CODE_SESSION_ID")}
-    env |= {"PATH": f"{bin}:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin", "MAGNESIUM_APP_HOME": str(root / "app"), "MAGNESIUM_APP_RUNTIME": str(args.binary.resolve()),
+    env = world.env()
+    env |= {"PATH": f"{world.root / 'bin'}:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin", "MAGNESIUM_APP_HOME": str(root / "app"), "MAGNESIUM_APP_RUNTIME": str(args.binary.resolve()),
             "MAGNESIUM_APP_AGENT": str(agent), "MAGNESIUM_APP_FOLDER": folder}
     save(root / "window.json", {"ahead": str(world.ahead), "env": env})
     save(root / "play.json", {"courses": str(args.courses.resolve()), "course": args.course, "binary": str(args.binary.resolve()), "model": args.model,
@@ -254,9 +228,6 @@ def options() -> argparse.Namespace:
     n.add_argument("--at", default="15:00")
     n.add_argument("--days", type=int, default=1)
     move("do", "Send any move of the window's own test driver, as JSON").add_argument("op")
-    g = move("score", "Compare what was practised so far with the real tests")
-    g.add_argument("--holdouts", action="store_true")
-    g.add_argument("--judge-model", default="claude-sonnet-5-6")
     move("stop", "Close the window; the folder stays")
     return p.parse_args()
 
@@ -269,13 +240,13 @@ def main():
     play = Play(args.play)
     if args.move == "stop":
         play.ask("stop")
-        sign_out(play.world.home)
+        play.world.sign_out()
         used = ", ".join(f"{model} ({calls} calls)" for model, calls in play.ran_on().items()) or "no model"
         print(f"Closed. The tutor ran on {used}. The record is in {play.world.folder}/.magnesium")
         return
     made = {"say": lambda: play.say(args.words), "answer": lambda: play.say(args.words, "answer"), "click": lambda: play.clicked(args.target, args.by), "look": lambda: play.look(args.to), "why": play.why,
             "later": lambda: play.later(args.minutes), "next-day": lambda: play.next_day(args.at, args.days),
-            "do": lambda: json.dumps(play.op(**json.loads(args.op)), indent=1, ensure_ascii=False), "score": lambda: play.score(args.holdouts, args.judge_model)}
+            "do": lambda: json.dumps(play.op(**json.loads(args.op)), indent=1, ensure_ascii=False)}
     print(made[args.move]())
 
 

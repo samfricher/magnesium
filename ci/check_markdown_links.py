@@ -3,44 +3,22 @@
 from pathlib import Path
 import re
 import subprocess
-import sys
 from urllib.parse import unquote
 
-
 ROOT = Path(__file__).resolve().parents[1]
-LINK = re.compile(r"!?\[[^\]]*\]\(([^)]+)\)")
+LINK = re.compile(r"\]\(<?([^)#>\s]+)")
 
 
-def local_target(raw_target: str) -> str | None:
-    target = raw_target.strip().strip("<>").split(maxsplit=1)[0]
-    if not target or target.startswith(("#", "http://", "https://", "mailto:")):
-        return None
-    return unquote(target.split("#", 1)[0])
-
-
-def tracked_markdown(root: Path):
-    listing = subprocess.run(["git", "ls-files", "-z", "--", "*.md"], cwd=root, check=True, capture_output=True).stdout
-    for name in sorted(filter(None, listing.decode().split("\0"))):
-        path = root / name
-        if path.is_file():
-            yield path
-
-
-def main(root: Path = ROOT) -> int:
-    failures: list[str] = []
-    for markdown in tracked_markdown(root):
-        for line_number, line in enumerate(markdown.read_text(encoding="utf-8").splitlines(), 1):
-            for match in LINK.finditer(line):
-                target = local_target(match.group(1))
-                if target and not (markdown.parent / target).resolve().exists():
-                    failures.append(
-                        f"{markdown.relative_to(root)}:{line_number}: missing {target}"
-                    )
-    if failures:
-        print("\n".join(failures), file=sys.stderr)
-        return 1
-    return 0
+def missing() -> list[str]:
+    found = []
+    for name in subprocess.run(["git", "ls-files", "*.md"], cwd=ROOT, check=True, capture_output=True, text=True).stdout.splitlines():
+        page = ROOT / name
+        for number, line in enumerate(page.read_text(encoding="utf-8").splitlines() if page.is_file() else [], 1):
+            for target in LINK.findall(line):
+                if "://" not in target and not target.startswith("mailto:") and not (page.parent / unquote(target)).exists():
+                    found.append(f"{name}:{number}: missing {target}")
+    return found
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit("\n".join(missing()) or 0)
