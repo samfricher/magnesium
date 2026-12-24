@@ -7,7 +7,6 @@ use serde_json::Value;
 
 use crate::Manager;
 use crate::agent::{Answer, Decision, Payment, Permissions, Signals};
-use crate::drive;
 use crate::runtime::{LineStruck, StandingChange};
 use crate::study::Paper;
 
@@ -213,10 +212,6 @@ pub static SHARED: &[(&str, Handler)] = commands![manager;
     paper_end(folder: Option<String>, files: Vec<String>) =>
         plain(manager.paper_end_at(named(&folder), &self::files(files))
             .map(|words| words.map(|(shown, sent)| Words { shown, sent })));
-    harness_next() => json(drive::next());
-    harness_done(id: u64, result: Value) => plain(drive::done(id, &result));
-    harness_write(name: String, value: Value) => plain(drive::write(&name, &value));
-    harness_idle() => json(drive::dir().is_none() || !manager.busy());
 ];
 
 pub fn find(name: &str) -> Option<Handler> {

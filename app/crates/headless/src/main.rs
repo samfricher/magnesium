@@ -8,18 +8,16 @@ use std::net::{TcpListener, TcpStream};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::Duration;
 
 use mg_core::agent::AgentEvent;
 use mg_core::claude::ClaudeCode;
 use mg_core::commands::Out;
-use mg_core::{Manager, Store, drive, visual};
+use mg_core::{Manager, Store, visual};
 use serde_json::{Value, json};
 
 use commands::Host;
 
 const CONFIG: &str = include_str!("../../../src-tauri/tauri.conf.json");
-const SELFTEST_LIMIT: Duration = Duration::from_secs(240);
 
 struct Served {
     dist: PathBuf,
@@ -43,7 +41,6 @@ fn refuse(why: String) -> ! {
 }
 
 fn main() {
-    drive::mark_start();
     let mut dist = None;
     let mut port = 0u16;
     let mut args = std::env::args().skip(1);
@@ -98,15 +95,6 @@ fn main() {
             host.manager.ask_models();
         }
     });
-    if let Some(path) = std::env::var_os(commands::SELFTEST_ENV).filter(|p| !p.is_empty()) {
-        std::thread::spawn(move || {
-            std::thread::sleep(SELFTEST_LIMIT);
-            let _ = std::fs::write(&path, r#"{"ok":false,"error":"the page never reported"}"#);
-            if let Some(host) = HOST.get() {
-                host.exit(1);
-            }
-        });
-    }
 
     let frame_served = Arc::clone(&served);
     std::thread::spawn(move || {

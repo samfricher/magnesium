@@ -3,10 +3,9 @@ use std::sync::{Condvar, Mutex};
 use std::time::Duration;
 
 use mg_core::commands::{Handler, Reply, json, named};
-use mg_core::{Manager, commands, drive};
+use mg_core::{Manager, commands};
 use serde_json::{Value, json};
 
-pub use mg_core::drive::SELFTEST_ENV;
 const FOLDER_ENV: &str = "MAGNESIUM_APP_FOLDER";
 const NOTED_ENV: &str = "MAGNESIUM_HEADLESS_NOTED";
 const FIRST_FRAME_AT_MOST: Duration = Duration::from_millis(500);
@@ -61,10 +60,6 @@ fn initial_folder() -> Option<String> {
         .filter(|arg| !arg.starts_with('-') && Path::new(arg).is_dir())
 }
 
-fn off() -> Reply {
-    Err("the headless window has no native menu, keys or frame".into())
-}
-
 static STAND_INS: &[(&str, Handler<Host>)] = commands![host;
     initial_folder() => json(initial_folder());
     share_file(folder: Option<String>, path: String) => {
@@ -94,32 +89,8 @@ static STAND_INS: &[(&str, Handler<Host>)] = commands![host;
         note(json!({"opened_url": url}));
         json(())
     };
-    selftest() => json(std::env::var_os(SELFTEST_ENV).is_some_and(|path| !path.is_empty()));
-    selftest_report(report: Value) => {
-        if let Some(path) = std::env::var_os(SELFTEST_ENV) {
-            let text = serde_json::to_string_pretty(&report).unwrap_or_default();
-            let _ = std::fs::write(path, text);
-        }
-        host.exit(0)
-    };
     glass_state() => json(json!({"can": true, "liquid": false, "reduce": false}));
     set_glass() => json(());
-    harness_config() => {
-        let mut config = json!(drive::config());
-        config["headless"] = true.into();
-        json(config)
-    };
-    harness_quit() => match drive::dir() {
-        Some(_) => host.exit(0),
-        None => json(()),
-    };
-    harness_menu() => off();
-    harness_menu_replaced() => off();
-    harness_menu_native() => off();
-    harness_menu_click() => off();
-    harness_press() => off();
-    harness_frame() => off();
-    harness_camera() => Err("on the Mac only".into());
 ];
 
 pub fn call(host: &Host, cmd: &str, args: &Value) -> Reply {
@@ -157,7 +128,7 @@ mod tests {
             .filter(|name| !name.is_empty())
             .collect();
         assert!(
-            names.len() > 15,
+            names.len() > 10,
             "the window's list was not read: {names:?}"
         );
         names
@@ -203,7 +174,7 @@ mod tests {
                 asked.extend(call.and_then(|(_, name)| Some(name.split_once('"')?.0.to_owned())));
             }
         }
-        assert!(asked.len() > 80, "the pages were not read: {asked:?}");
+        assert!(asked.len() > 60, "the pages were not read: {asked:?}");
         asked.retain(|name| !known.contains(name.as_str()));
         assert!(asked.is_empty(), "no host answers: {asked:?}");
     }

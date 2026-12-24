@@ -1115,10 +1115,7 @@ impl Manager {
                 turns,
             });
         }
-        let lesson = saved_state
-            .session_id
-            .clone()
-            .filter(|_| resume);
+        let lesson = saved_state.session_id.clone().filter(|_| resume);
         if !resume {
             self.store.update(&folder, |state| {
                 state.session_id = None;
@@ -1419,12 +1416,7 @@ impl Manager {
         if goal.is_empty() {
             return Ok(());
         }
-        self.send_as(
-            goal,
-            &self.harness.new_lesson(goal),
-            false,
-            None,
-        )
+        self.send_as(goal, &self.harness.new_lesson(goal), false, None)
     }
 
     pub fn wait_saved(&self, limit: Duration) -> bool {
@@ -1836,7 +1828,7 @@ fn settle(
                 if look >= BUSY_LOOKS {
                     release(&mut counted);
                 }
-                let at = crate::drive::scaled_ms(*at);
+                let at = *at;
                 std::thread::sleep(Duration::from_millis(at - waited));
                 waited = at;
                 if lock(&settling.watch).seq != seq || !live() {

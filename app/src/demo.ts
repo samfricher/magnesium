@@ -620,8 +620,6 @@ export function demoCore(): Core {
         emit = () => {};
       };
     },
-    selftest: async () => false,
-    selftestReport: async () => {},
     glassState: async () => ({ can: false, liquid: false, reduce: false }),
     setGlass: async () => {},
   };

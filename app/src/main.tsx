@@ -3,25 +3,11 @@ import { createRoot } from "react-dom/client";
 
 import { App } from "./App";
 import { core } from "./bridge";
-import { mark } from "./boot";
 import { applyPrefs, loadPrefs } from "./prefs";
 import "./styles/surface.css";
 import "./styles/prose.css";
 import "./styles/window.css";
 import "./styles/side.css";
-
-declare global {
-  interface Window {
-    __mgErrors: string[];
-  }
-}
-window.__mgErrors = [];
-mark("script");
-window.addEventListener("error", (event) => window.__mgErrors.push(`error: ${event.message}`));
-window.addEventListener("unhandledrejection", (event) => window.__mgErrors.push(`rejection: ${String(event.reason)}`));
-document.addEventListener("securitypolicyviolation", (event) =>
-  window.__mgErrors.push(`blocked by the content policy: ${event.violatedDirective} ${event.blockedURI}`),
-);
 
 applyPrefs(loadPrefs());
 
@@ -67,7 +53,7 @@ class Kept extends Component<{ children: ReactNode }, { failed: string | null }>
     return { failed: String(error) };
   }
   componentDidCatch(error: unknown, info: { componentStack?: string | null }) {
-    window.__mgErrors.push(`render: ${String(error)} ${(info.componentStack ?? "").split("\n").slice(0, 4).join(" ")}`);
+    console.error(`render: ${String(error)} ${(info.componentStack ?? "").split("\n").slice(0, 4).join(" ")}`);
     void core().then((api) => api.showWindow()).catch(() => {});
   }
   render() {

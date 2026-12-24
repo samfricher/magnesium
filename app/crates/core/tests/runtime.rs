@@ -303,7 +303,6 @@ fn the_readers_follow_what_the_runtime_in_this_checkout_writes() {
     );
     assert_eq!(digest["record"]["checks"]["due"], 0, "{digest}");
 
-
     let home = study::home(&scratch.folder, &store);
     let exam = home.exam.as_ref().expect("the plan's exam");
     assert_eq!(

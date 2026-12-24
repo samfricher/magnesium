@@ -11,7 +11,6 @@ use serde_json::{Value, json};
 
 use crate::agent::{AgentError, AgentResult, Applied};
 
-
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ModelOption {
     pub value: String,
@@ -443,7 +442,10 @@ pub(crate) mod tests {
             ["default", "opus", "claude-fable-5-2", "sonnet", "haiku"]
         );
         assert_eq!(models.iter().filter(|m| !m.current).count(), 9);
-        assert_eq!(find(&models, "claude-fable-5-2").unwrap().value, "claude-fable-5-2");
+        assert_eq!(
+            find(&models, "claude-fable-5-2").unwrap().value,
+            "claude-fable-5-2"
+        );
     }
 
     #[test]

@@ -326,8 +326,6 @@ export interface Core {
   setMenu(spec: MenuSpec): Promise<void>;
   onMenu(handler: (choice: MenuChoice) => void): Promise<() => void>;
   onEvent(handler: (event: AgentEvent) => void): Promise<() => void>;
-  selftest(): Promise<boolean>;
-  selftestReport(report: unknown): Promise<void>;
   glassState(): Promise<GlassState>;
   setGlass(material: GlassMaterial | null, dark: boolean | null): Promise<void>;
 }

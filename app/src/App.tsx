@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { core, isDemo } from "./bridge";
-import { harnessOn, mark, ready, setProbe } from "./boot";
 import { whenBuilt, whenDrawn } from "./reveal";
 import { HomePage, mostRecent, setupStep } from "./pages/Home";
 import { putOnLine } from "./lineWords";
@@ -426,9 +425,7 @@ export function App() {
     let alive = true;
     const stops: (() => void)[] = [];
     void (async () => {
-      mark("page");
       const api = await core();
-      mark("core");
       const [offEvents, offMenu, initial, kept, found] = await Promise.all([
         api.onEvent((event: AgentEvent) => onEventRef.current(event)),
         api.onMenu((choice: MenuChoice) => onMenuRef.current(choice)),
@@ -436,7 +433,6 @@ export function App() {
         api.windowState().catch(() => null),
         api.workspaces().catch(() => [] as Workspace[]),
       ]);
-      mark("first-calls");
       stops.push(offEvents, offMenu);
       if (!alive) return stops.forEach((stop) => stop());
       now.current.api = api;
@@ -491,12 +487,6 @@ export function App() {
       if (isDemo) {
         await (await import("./demo")).startFromAddress(actions);
         document.documentElement.dataset.shot = "ready";
-      } else if (await api.selftest()) {
-        try {
-          await (await import("./selftest")).run(api, actions);
-        } catch (problem) {
-          await api.selftestReport({ ok: false, failure: `the check could not start: ${String(problem)}`, errors: [...window.__mgErrors], steps: {} });
-        }
       }
     })();
     return () => {
@@ -534,7 +524,6 @@ export function App() {
     shown.current = true;
     void whenBuilt().then(() => now.current.api?.firstFrame().catch(() => {}));
     void whenDrawn().then(() => {
-      ready();
       void now.current.api?.showWindow().catch(() => {});
       setFirstScreen(true);
     });
@@ -840,27 +829,6 @@ export function App() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, []);
-
-  useEffect(() => {
-    setProbe({
-      session: () => {
-        const tab = now.current.tabs.find((each) => each.key === now.current.active);
-        return tab?.kind === "session" ? (handles.current[tab.key]?.probe() ?? null) : null;
-      },
-      attach: (paths) => {
-        if (!harnessOn()) return false;
-        const tab = now.current.tabs.find((each) => each.key === now.current.active);
-        const handle = tab?.kind === "session" ? handles.current[tab.key] : null;
-        handle?.drop(paths);
-        return Boolean(handle);
-      },
-      prefer: (change) => {
-        if (!harnessOn()) return false;
-        changePrefs(change as Partial<Prefs>);
-        return true;
-      },
-    });
   }, []);
 
   const dropRef = useRef<(paths: string[]) => void>(() => {});

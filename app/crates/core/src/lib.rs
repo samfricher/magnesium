@@ -4,7 +4,6 @@ pub mod asks;
 pub mod claude;
 pub mod clock;
 pub mod commands;
-pub mod drive;
 pub mod files;
 pub mod find;
 pub mod gaplog;

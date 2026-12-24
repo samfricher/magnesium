@@ -8,7 +8,6 @@ import { askInShort } from "../taskLine";
 import type { Answer, Decision, Mark } from "../types";
 import { firstWords, markWords, passDay, passDaySpoken, passDaysNeeded, passWords, withoutPaths, type PlanDiff } from "../words";
 import { boxOf } from "../lineBox";
-import { scaled } from "../clock";
 import { Line, Rich } from "./Rich";
 
 const ONE_FORMULA = /^\$([^$]+)\$$/;
@@ -369,7 +368,7 @@ let lastKeyAt = -Infinity;
 if (typeof window !== "undefined") window.addEventListener("keydown", () => (lastKeyAt = performance.now()), true);
 
 function mayTakeKeys(): boolean {
-  if (performance.now() - lastKeyAt < scaled(TYPING_MS)) return false;
+  if (performance.now() - lastKeyAt < TYPING_MS) return false;
   const at = document.activeElement;
   if (!at || at === document.body) return true;
   const line = at instanceof HTMLElement && (at.dataset.drive === "composer" || at.dataset.drive === "answer") ? boxOf(at) : null;

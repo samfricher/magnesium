@@ -1,10 +1,9 @@
-import { logged } from "./ipcLog";
 import type { Core } from "./types";
 
 const inWindow = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
 async function tauriCore(): Promise<Core> {
-  const invoke = logged((await import("@tauri-apps/api/core")).invoke);
+  const { invoke } = await import("@tauri-apps/api/core");
   const { listen } = await import("@tauri-apps/api/event");
   const dialog = await import("@tauri-apps/plugin-dialog");
   const list = (picked: string | string[] | null): string[] =>
@@ -106,8 +105,6 @@ async function tauriCore(): Promise<Core> {
     setMenu: (spec) => invoke("set_menu", { spec }),
     onMenu: (handler) => listen("menu", (event) => handler(event.payload as never)),
     onEvent: (handler) => listen("agent", (event) => handler(event.payload as never)),
-    selftest: () => invoke("selftest"),
-    selftestReport: (report) => invoke("selftest_report", { report }),
     glassState: () => invoke("glass_state"),
     setGlass: (material, dark) => invoke("set_glass", { material, dark }),
   };

@@ -1,6 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
-import { mark } from "../boot";
 import { Part, useMargin } from "./Margin";
 import { readAheadSpace } from "./Workspace";
 import type { Core, Setup, Workspace } from "../types";
@@ -120,10 +119,6 @@ export function HomePage(props: Props) {
   const [adding, setAdding] = useState(false);
   const hung = useMargin(column, ".home-scroll", [workspaces.length, props.step !== null]);
   const here = chosen !== null && workspaces.some((each) => each.folder === chosen) ? chosen : (lead?.folder ?? null);
-
-  useEffect(() => {
-    if (props.workspaces !== null) mark("home");
-  }, [props.workspaces !== null]);
 
   useLayoutEffect(() => {
     if (!props.focus || props.step || workspaces.length === 0) return;
