@@ -86,10 +86,6 @@ pub(crate) struct Sent<'a> {
 }
 
 impl Task {
-    pub(super) fn is(&self, thread: &str, reference: &str, posed: Posed) -> bool {
-        self.thread == thread && self.reference == reference && self.posed == posed
-    }
-
     pub(super) fn takes(&self, conn: &Connection, named: Option<&str>) -> Done<bool> {
         let Some(named) = named.map(|named| named.trim().to_lowercase()) else {
             return Ok(true);
@@ -369,7 +365,7 @@ fn write_answers(
             parts: Vec::new(),
         };
         tx.execute(
-            "INSERT INTO main.answers(answer_id, turn_no, task_no, kind, test, posed, help, confidence, source, at_ms, day, ref, guess)
+            "INSERT INTO answers(answer_id, turn_no, task_no, kind, test, posed, help, confidence, source, at_ms, day, ref, guess)
              VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
             params![
                 answer.id, answer.turn, answer.task, answer.kind, answer.test, posed, answer.help, answer.sure,
@@ -382,13 +378,13 @@ fn write_answers(
         for part in &marked.items {
             let verdict = past.mark(answer.no, &part.item, part.mark, part.error, sent.now_ms);
             tx.execute(
-                "INSERT INTO main.answer_items(answer_no, item, mark, outcome, why, error) VALUES(?1, ?2, ?3, ?4, ?5, ?6)",
+                "INSERT INTO answer_items(answer_no, item, mark, outcome, why, error) VALUES(?1, ?2, ?3, ?4, ?5, ?6)",
                 params![answer.no, part.item, part.mark, verdict.outcome, verdict.why, verdict.error],
             )?;
             let beside = || request.noticed_beside(part, named.filter(|_| !single));
             if let Some(note) = kept_words(part.note.as_deref()).or_else(beside) {
                 tx.execute(
-                    "INSERT INTO main.notes(answer_no, item, text) VALUES(?1, ?2, ?3)",
+                    "INSERT INTO notes(answer_no, item, text) VALUES(?1, ?2, ?3)",
                     params![answer.no, part.item, note],
                 )?;
             }
@@ -406,7 +402,7 @@ fn write_answers(
     }
     if let Some(task) = closes {
         tx.execute(
-            "UPDATE main.tasks SET closed_turn = ?2 WHERE task_no = ?1 AND closed_turn IS NULL",
+            "UPDATE tasks SET closed_turn = ?2 WHERE task_no = ?1 AND closed_turn IS NULL",
             params![task.no, turn.no],
         )?;
     }
@@ -450,18 +446,18 @@ fn write_reply(tx: &Connection, sent: &Sent, turn_no: i64) -> Done<Option<i64>> 
         task_no
     } else {
         tx.execute(
-            "UPDATE main.tasks SET closed_turn = ?1 WHERE closed_turn IS NULL AND thread = ?2",
+            "UPDATE tasks SET closed_turn = ?1 WHERE closed_turn IS NULL AND thread = ?2",
             params![turn_no, sent.thread],
         )?;
         tx.execute(
-            "INSERT INTO main.tasks(turn_no, thread, ref, posed) VALUES(?1, ?2, ?3, ?4)",
+            "INSERT INTO tasks(turn_no, thread, ref, posed) VALUES(?1, ?2, ?3, ?4)",
             params![turn_no, sent.thread, task.reference.trim(), task.posed],
         )?;
         tx.last_insert_rowid()
     };
     for item in &task.items {
         tx.execute(
-            "INSERT OR IGNORE INTO main.task_items(task_no, item) VALUES(?1, ?2)",
+            "INSERT OR IGNORE INTO task_items(task_no, item) VALUES(?1, ?2)",
             params![task_no, item],
         )?;
     }
@@ -486,15 +482,7 @@ fn correct(
     for fix in &sent.request.correct {
         let (id, item) = (fix.answer.trim(), fix.item.trim());
         let Some(answer) = book.answers.iter().find(|answer| answer.id == id) else {
-            let struck = "SELECT EXISTS(SELECT 1 FROM main.answers WHERE answer_id = ?1)";
-            return Err(match tx.value(struck, [id])? {
-                true => format!(
-                    "turn: the learner said {} was no answer, so it has no mark to correct",
-                    fix.answer
-                ),
-                false => format!("turn: no answer {} to correct", fix.answer),
-            }
-            .into());
+            return Err(format!("turn: no answer {} to correct", fix.answer).into());
         };
         if !answer.parts.iter().any(|part| part.item == item) {
             return Err(format!("turn: answer {} did not use {item}", fix.answer).into());
@@ -518,7 +506,7 @@ fn correct(
     let mut corrected = Vec::new();
     for ((fix, verdict), note) in past.correct(&fixes).into_iter().zip(notes) {
         tx.execute(
-            "INSERT INTO main.corrections(answer_no, item, turn_no, mark, outcome, why, note, at_ms, error, source)
+            "INSERT INTO corrections(answer_no, item, turn_no, mark, outcome, why, note, at_ms, error, source)
              VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
             params![
                 fix.answer, fix.item, turn_no, fix.mark, verdict.outcome, verdict.why, note,
@@ -550,7 +538,7 @@ fn dispute(tx: &Connection, sent: &Dispute, turn_no: i64, now_ms: i64) -> Done<O
         return Ok(None);
     };
     tx.execute(
-        "INSERT INTO main.disputes(turn_no, answer_no, item, at_ms) VALUES(?1, ?2, ?3, ?4)",
+        "INSERT INTO disputes(turn_no, answer_no, item, at_ms) VALUES(?1, ?2, ?3, ?4)",
         params![turn_no, answer_no, item, now_ms],
     )?;
     Ok(Some(Disputed {
@@ -601,7 +589,7 @@ pub(crate) fn write(
     let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
     let rows = match read.still_current(&tx)? {
         true => read,
-        false => Rows::read(&tx, "", FOREVER)?,
+        false => Rows::read(&tx, FOREVER)?,
     };
     let book = Book::of(&tx, &rows, view, FOREVER);
     let mut past = Past::of(&book);
@@ -830,7 +818,7 @@ fn record(
     }
     let thread = thread_key(host);
     let conn = store::open(workspace)?;
-    let rows = Rows::read(&conn, "", FOREVER)?;
+    let rows = Rows::read(&conn, FOREVER)?;
     let marks = adapt::read(&rows, None);
     let view = record_view(workspace, Some(&marks)).unwrap_or_default();
     let book = Book::of(&conn, &rows, &view, now_ms);
@@ -892,7 +880,7 @@ fn record(
     cut_from_plans(workspace, &mut committed);
     let closing =
         request.end_sitting && crate::closing::end_sitting(workspace, &host.host_thread_id, now_ms);
-    let rows = Rows::read(&conn, "", now_ms)?;
+    let rows = Rows::read(&conn, now_ms)?;
     let Committed {
         answers,
         corrected,

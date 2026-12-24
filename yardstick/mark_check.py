@@ -74,7 +74,7 @@ def passes(folder: Path) -> list[dict]:
             return [{**case_of(db, folder, row), "idea": names.get(row["item"], row["item"])} for row in db.execute(
                 "SELECT a.answer_no, a.task_no, a.day, a.at_ms, m.item, n.learner_event AS heard, k.turn_no AS set_turn, s.at_ms AS set_ms, s.day AS set_day, s.learner_event AS set_after, s.reply_event AS set_in, w.text AS words, n.thread "
                 "FROM answers a JOIN marks m USING(answer_no) JOIN turns n ON n.turn_no = a.turn_no JOIN tasks k ON k.task_no = a.task_no JOIN turns s ON s.turn_no = k.turn_no LEFT JOIN task_words w ON w.task_no = k.task_no "
-                "WHERE m.outcome = 'pass' AND a.help = 'none' AND coalesce((SELECT x.struck FROM answer_strikes x WHERE x.answer_no = a.answer_no ORDER BY x.strike_no DESC LIMIT 1), 0) = 0 ORDER BY a.at_ms, m.item")]
+                "WHERE m.outcome = 'pass' AND a.help = 'none' ORDER BY a.at_ms, m.item")]
 
 
 def titles(path: Path) -> dict[str, str]:

@@ -16,7 +16,7 @@ const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? on
 const times = (n: number) => ["", "once", "twice"][n] ?? `${n} times`;
 
 const passesOf = (e: MapEvidence) => e.passes + (e.steps ?? 0);
-const noticedOn = (e: MapEvidence) => (e.noticed ?? []).some((line) => !line.struck);
+const noticedOn = (e: MapEvidence) => (e.noticed ?? []).length > 0;
 
 export function stateOf(e: MapEvidence): ItemState {
   if (e.choice === "cut") return "cut";

@@ -51,7 +51,7 @@ export const readMaterials = (folder: string) =>
 
 const mapReads = new Map<string, number>();
 
-export async function readMapAgain(folder: string, target = knownOf(folder).map?.target ?? null): Promise<void> {
+async function readMapAgain(folder: string, target = knownOf(folder).map?.target ?? null): Promise<void> {
   const mine = (mapReads.get(folder) ?? 0) + 1;
   mapReads.set(folder, mine);
   const fresh = await api.courseMap(folder, target).then((map): Known => ({ map, mapFailed: false }), (): Known => ({ mapFailed: true }));

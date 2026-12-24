@@ -25,12 +25,11 @@ CREATE TABLE task_words(task_no INTEGER PRIMARY KEY, text TEXT);
 CREATE TABLE answers(answer_no INTEGER PRIMARY KEY, task_no INTEGER, turn_no INTEGER, day TEXT, at_ms INTEGER, help TEXT, guess INTEGER DEFAULT 0);
 CREATE TABLE marks(answer_no INTEGER, item TEXT, outcome TEXT, mark TEXT, source TEXT DEFAULT 'closed');
 CREATE TABLE touches(turn_no INTEGER, item TEXT, how TEXT);
-CREATE TABLE answer_strikes(strike_no INTEGER PRIMARY KEY, answer_no INTEGER, struck INTEGER);
 """
 
 
 class Forecasts(unittest.TestCase):
-    def found(self, answers, touches=(), strikes=()):
+    def found(self, answers, touches=()):
         with tempfile.TemporaryDirectory() as root:
             with closing(sqlite3.connect(Path(root) / "record.sqlite")) as db, db:
                 db.executescript(SCHEMA)
@@ -40,7 +39,6 @@ class Forecasts(unittest.TestCase):
                     db.execute("INSERT INTO answers(answer_no, turn_no, day, at_ms, help) VALUES (?, ?, ?, ?, ?)", (n, at, day, at, helped))
                     db.execute("INSERT INTO marks(answer_no, item, mark) VALUES (?, 'add', ?)", (n, mark))
                 db.executemany("INSERT INTO touches VALUES (?, 'add', 'explained')", [(at,) for at, _ in touches])
-                db.executemany("INSERT INTO answer_strikes(answer_no, struck) VALUES (?, ?)", strikes)
             return [(a["day"], a["right"]) for a in forecast_check.later_day_answers(Path(root))]
 
     def test_only_the_first_unaided_answer_of_a_later_day_is_recall(self):
@@ -48,7 +46,6 @@ class Forecasts(unittest.TestCase):
         self.assertEqual(self.found([first, morning, (101, "2027-01-02", "wrong", "none")]), [("2027-01-02", True)])
         self.assertEqual(self.found([first, (100, "2027-01-02", "right", "hint"), (101, "2027-01-02", "right", "none")]), [])
         self.assertEqual(self.found([first, morning], touches=[(99, "2027-01-02")]), [])
-        self.assertEqual(self.found([first, morning], strikes=[(2, 1)]), [])
 
     def test_the_closer_scheduler_is_named_and_two_mornings_settle_nothing(self):
         def said(days):
@@ -71,9 +68,8 @@ class Marks(unittest.TestCase):
                 db.executemany("INSERT INTO messages(event_id, thread, speaker, text, occurred_ms, captured_ms) VALUES (?, 't', ?, ?, ?, 0)", said)
                 db.executemany("INSERT INTO turns VALUES (?, 't', ?, ?, ?, ?)", [(1, "m2", "m3", 101 * HOUR, DAY), (2, "m4", "m5", 102 * HOUR, DAY)])
                 db.execute("INSERT INTO tasks VALUES (1, 1)")
-                db.executemany("INSERT INTO answers(answer_no, task_no, turn_no, day, at_ms, help) VALUES (?, 1, 2, 'd', ?, ?)", [(n, 102 * HOUR, "hint" if n == 2 else "none") for n in (1, 2, 3, 4)])
-                db.executemany("INSERT INTO marks(answer_no, item, outcome) VALUES (?, ?, ?)", [(1, "rate", "pass"), (2, "helped", "pass"), (3, "struck", "pass"), (4, "missed", "miss")])
-                db.execute("INSERT INTO answer_strikes(answer_no, struck) VALUES (3, 1), (1, 1), (1, 0)")
+                db.executemany("INSERT INTO answers(answer_no, task_no, turn_no, day, at_ms, help) VALUES (?, 1, 2, 'd', ?, ?)", [(n, 102 * HOUR, "hint" if n == 2 else "none") for n in (1, 2, 3)])
+                db.executemany("INSERT INTO marks(answer_no, item, outcome) VALUES (?, ?, ?)", [(1, "rate", "pass"), (2, "helped", "pass"), (3, "missed", "miss")])
             with closing(sqlite3.connect(store / "map.sqlite")) as db, db:
                 db.execute("CREATE TABLE items(id TEXT, title TEXT, parent TEXT)")
                 db.executemany("INSERT INTO items VALUES (?, ?, ?)", [("top", "Rates", None), ("rate", "Find one", "top")])

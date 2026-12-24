@@ -9,7 +9,6 @@ use rusqlite::{Connection, Result, Transaction};
 use super::noticed::{self, Form, Row};
 use super::rules;
 use super::state::{self, History, ItemState, Moves};
-use super::strikes;
 use super::turn::{AnswerKind, Choice, ErrorKind, Help, Mark, Posed, SourceState, Sureness};
 use crate::course_map::{RecordTarget, RecordView};
 use crate::sql::{Sql, rows_of};
@@ -162,16 +161,15 @@ pub(crate) struct Unsure<'a> {
 }
 
 impl Rows {
-    pub(super) fn read(conn: &Connection, of: &str, now: i64) -> Result<Self> {
+    pub(super) fn read(conn: &Connection, now: i64) -> Result<Self> {
         let alone = conn.is_autocommit().then(|| conn.unchecked_transaction());
         let alone = alone.transpose()?;
-        let rows = Self::read_at_once(conn, of, now)?;
+        let rows = Self::read_at_once(conn, now)?;
         alone.map_or(Ok(()), Transaction::commit)?;
         Ok(rows)
     }
 
-    fn read_at_once(conn: &Connection, of: &str, now: i64) -> Result<Self> {
-        strikes::leave_out(conn)?;
+    fn read_at_once(conn: &Connection, now: i64) -> Result<Self> {
         let mut rows = Self {
             version: version(conn)?,
             moves: Moves::load(conn)?,
@@ -184,13 +182,11 @@ impl Rows {
                 [],
             )?,
             tasks: conn.rows(
-                &format!(
-                    "SELECT task_no AS no, turn_no AS turn, thread, ref AS reference, posed, closed_turn AS closed
-                       FROM {of}tasks ORDER BY task_no"
-                ),
+                "SELECT task_no AS no, turn_no AS turn, thread, ref AS reference, posed, closed_turn AS closed
+                   FROM tasks ORDER BY task_no",
                 [],
             )?,
-            answers: answers(conn, of, &format!("a.at_ms <= {now}"))?,
+            answers: answers(conn, now)?,
             choices: conn.rows(
                 "SELECT item, target, choice, holds, at_ms AS at FROM choices WHERE at_ms <= ?1 ORDER BY choice_no",
                 [now],
@@ -349,28 +345,24 @@ impl<'a> Book<'a> {
     }
 }
 
-pub(super) fn answers(conn: &Connection, of: &str, which: &str) -> Result<Vec<Answer>> {
+fn answers(conn: &Connection, now: i64) -> Result<Vec<Answer>> {
     let mut answers: Vec<Answer> = conn.rows(
-        &format!(
-            "SELECT a.answer_no AS no, a.answer_id AS id, a.turn_no AS turn, a.task_no AS task, a.kind, a.test,
+        "SELECT a.answer_no AS no, a.answer_id AS id, a.turn_no AS turn, a.task_no AS task, a.kind, a.test,
                     coalesce(a.posed, 'as_source') AS posed, a.help, a.confidence AS sure,
-                    (SELECT m.source FROM {of}marks m WHERE m.answer_no = a.answer_no LIMIT 1) AS source,
+                    (SELECT m.source FROM marks m WHERE m.answer_no = a.answer_no LIMIT 1) AS source,
                     a.at_ms AS at, a.day, a.ref AS reference, coalesce(a.guess, 0) AS guess
-               FROM {of}answers a WHERE {which} ORDER BY a.answer_no"
-        ),
-        [],
+               FROM answers a WHERE a.at_ms <= ?1 ORDER BY a.answer_no",
+        [now],
     )?;
     let parts = conn.rows::<Part>(
-        &format!(
-            "SELECT m.answer_no AS answer, m.item, m.mark, m.outcome, m.error, n.text AS note,
-                    (SELECT i.rowid FROM main.answer_items i WHERE i.answer_no = m.answer_no AND i.item = m.item) AS sent,
-                    (SELECT c.note FROM {of}corrections c
+        "SELECT m.answer_no AS answer, m.item, m.mark, m.outcome, m.error, n.text AS note,
+                    (SELECT i.rowid FROM answer_items i WHERE i.answer_no = m.answer_no AND i.item = m.item) AS sent,
+                    (SELECT c.note FROM corrections c
                       WHERE c.answer_no = m.answer_no AND c.item = m.item AND c.note IS NOT NULL
                       ORDER BY c.correction_no DESC LIMIT 1) AS fix_note,
                     m.corrected_turn IS NOT NULL AS corrected
-               FROM {of}marks m LEFT JOIN {of}notes n ON n.answer_no = m.answer_no AND n.item = m.item
-              ORDER BY m.answer_no, m.item"
-        ),
+               FROM marks m LEFT JOIN notes n ON n.answer_no = m.answer_no AND n.item = m.item
+              ORDER BY m.answer_no, m.item",
         [],
     )?;
     for part in parts {

@@ -12,7 +12,7 @@ pub(crate) const STORE_FILE: &str = "record.sqlite";
 pub(crate) const VERSION: i64 = 10;
 const WAIT: Duration = Duration::from_secs(5);
 const SCHEMA: &str = include_str!("schema.sql");
-const WRITTEN_ONCE: [&str; 26] = [
+const WRITTEN_ONCE: [&str; 23] = [
     "touches",
     "task_items",
     "answers",
@@ -29,10 +29,7 @@ const WRITTEN_ONCE: [&str; 26] = [
     "standing",
     "standing_ends",
     "observations",
-    "observation_strikes",
     "explained_as",
-    "explained_strikes",
-    "answer_strikes",
     "task_words",
     "checks",
     "answer_checks",
@@ -253,7 +250,6 @@ pub(super) fn prepare(conn: Connection) -> Done<Connection> {
     if !made {
         create(&conn)?;
     }
-    super::strikes::leave_out(&conn)?;
     Ok(conn)
 }
 

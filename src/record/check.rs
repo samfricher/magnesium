@@ -367,7 +367,7 @@ impl Prepared {
                     why,
                 } = judged;
                 tx.execute(
-                    "INSERT INTO main.answer_checks(answer_no, check_no, given, verdict, expected, why, at_ms)
+                    "INSERT INTO answer_checks(answer_no, check_no, given, verdict, expected, why, at_ms)
                      VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7)",
                     params![answered.answer.no, check_no, expr, verdict, expected, why, now_ms],
                 )?;

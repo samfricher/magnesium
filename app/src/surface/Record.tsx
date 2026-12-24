@@ -4,7 +4,6 @@ import type { LessonTurn } from "../lesson";
 import { askInShort } from "../taskLine";
 import type { Mark } from "../types";
 import { firstWords, markWords, passDay, passDaySpoken, passDaysNeeded, passWords, type PlanDiff } from "../words";
-import { NotAnswer, type Strike } from "./Conversation";
 import { Line } from "./Rich";
 
 const arrived = new Set<string>();
@@ -24,17 +23,16 @@ function PassDays({ mark, day }: { mark: Mark; day: number }) {
   );
 }
 
-type MarkProps = { mark: Mark; asked: boolean; onDispute: (mark: Mark) => void; onStrike: Strike };
+type MarkProps = { mark: Mark; asked: boolean; onDispute: (mark: Mark) => void };
 
-function MarkLine({ mark, asked, onDispute, onStrike }: MarkProps) {
-  const struck = mark.struck === true;
-  const day = struck ? null : passDay(mark);
-  const spoken = struck ? null : passDaySpoken(mark);
-  const pass = struck ? null : passWords(mark);
+function MarkLine({ mark, asked, onDispute }: MarkProps) {
+  const day = passDay(mark);
+  const spoken = passDaySpoken(mark);
+  const pass = passWords(mark);
   return (
-    <p className={`record mark${asked ? " asked" : ""}${struck ? " struck" : ""}`} data-mark={mark.mark} data-id={mark.id}>
+    <p className={`record mark${asked ? " asked" : ""}`} data-mark={mark.mark} data-id={mark.id}>
       {day !== null && <PassDays mark={mark} day={day} />}
-      {struck ? <s>{markWords(mark)}</s> : markWords(mark)}
+      {markWords(mark)}
       {mark.corrected && <span className="record-corrected"> Corrected.</span>}
       {spoken && <span className="visually-hidden"> {spoken}</span>}
       {pass && <span className="record-pass"> {pass}</span>}
@@ -46,12 +44,9 @@ function MarkLine({ mark, asked, onDispute, onStrike }: MarkProps) {
       )}
       {mark.record && (
         <span className="mark-acts">
-          {!struck && (
-            <button type="button" className="plain mark-act" data-drive="dispute" title="Ask the tutor to look at this mark again" onClick={() => onDispute(mark)}>
-              Disagree
-            </button>
-          )}
-          <NotAnswer marks={[mark]} onStrike={onStrike} says />
+          <button type="button" className="plain mark-act" data-drive="dispute" title="Ask the tutor to look at this mark again" onClick={() => onDispute(mark)}>
+            Disagree
+          </button>
         </span>
       )}
     </p>
@@ -83,9 +78,9 @@ function PlanChange({ change }: { change: PlanDiff }) {
   );
 }
 
-type Props = { turns: LessonTurn[]; asked: string | null; onDispute: (mark: Mark) => void; onStrike: Strike };
+type Props = { turns: LessonTurn[]; asked: string | null; onDispute: (mark: Mark) => void };
 
-export const SessionRecord = memo(function SessionRecord({ turns, asked, onDispute, onStrike }: Props) {
+export const SessionRecord = memo(function SessionRecord({ turns, asked, onDispute }: Props) {
   const box = useRef<HTMLElement>(null);
   const kept = turns.filter(({ marks, closing, change }) => [marks, closing, change?.changes].some((each) => each && each.length > 0));
 
@@ -105,7 +100,7 @@ export const SessionRecord = memo(function SessionRecord({ turns, asked, onDispu
             </p>
           )}
           {marks.map((mark) => (
-            <MarkLine key={mark.id} mark={mark} asked={asked === mark.id} onDispute={onDispute} onStrike={onStrike} />
+            <MarkLine key={mark.id} mark={mark} asked={asked === mark.id} onDispute={onDispute} />
           ))}
           {change && <PlanChange change={change} />}
           {closing && (

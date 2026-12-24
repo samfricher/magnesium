@@ -1,5 +1,5 @@
 import type { Memory } from "./prefs";
-import type { AgentEvent, Answer, Mark, NoticeKind, Signals, Struck } from "./types";
+import type { AgentEvent, Answer, Mark, NoticeKind, Signals } from "./types";
 import type { PlanDiff } from "./words";
 
 export type Card = Extract<AgentEvent, { type: "permission" | "question" }>;
@@ -50,7 +50,6 @@ export type Action =
   | { type: "shown"; turns: LessonTurn[]; task?: TaskTold }
   | { type: "older"; turns: LessonTurn[] }
   | { type: "marks"; turns: LessonTurn[] }
-  | { type: "struck"; marks: Mark[]; task: Struck["task"] }
   | { type: "opened" }
   | { type: "reopened" }
   | { type: "released" }
@@ -189,11 +188,6 @@ export function reduce(state: SessionState, action: Action): SessionState {
       const found = new Map(action.turns.map((turn) => [turn.ms, turn.marks]));
       const withMarks = <T extends LessonTurn>(turn: T): T => (!turn.marks && found.get(turn.ms) ? { ...turn, marks: found.get(turn.ms) } : turn);
       return { ...state, earlier: state.earlier.map(withMarks), live: state.live?.status === "idle" ? withMarks(state.live) : state.live };
-    }
-    case "struck": {
-      const now = new Map(action.marks.map((mark) => [mark.id, mark]));
-      const again = <T extends LessonTurn>(turn: T): T => (turn.marks ? { ...turn, marks: turn.marks.map((mark) => now.get(mark.id) ?? mark) } : turn);
-      return { ...state, task: action.task ?? state.task, earlier: state.earlier.map(again), live: state.live && again(state.live) };
     }
     case "opened":
       return { ...state, open: true, earlier: [], live: null, cards: [] };

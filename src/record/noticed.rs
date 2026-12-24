@@ -8,16 +8,10 @@ use super::book::{Answer, Book};
 use super::commit::Answered;
 use super::rules::Past;
 use super::state::{Event, History, ItemState, Kind};
-use super::store::Done;
 use super::turn::{Help, Noticed, Posed, SourceState};
 use crate::sql::{Sql, rows_of};
 
 pub(crate) use super::turn::Saw;
-
-const STRUCK: &str = "coalesce((SELECT s.struck FROM observation_strikes s
-   WHERE s.observation_no = o.observation_no ORDER BY s.strike_no DESC LIMIT 1), 0)";
-const FORM_STRUCK: &str = "coalesce((SELECT s.struck FROM explained_strikes s
-   WHERE s.turn_no = x.turn_no AND s.item = x.item ORDER BY s.strike_no DESC LIMIT 1), 0)";
 
 rows_of! {
     struct Row {
@@ -28,7 +22,6 @@ rows_of! {
         saw: Saw,
         words: String,
         at: i64,
-        struck: bool,
     } and {
         day: NaiveDate,
         barred: Option<&'static str>,
@@ -38,7 +31,6 @@ rows_of! {
         turn: i64,
         item: String,
         form: String,
-        struck: bool,
     } and {
         after: &'static str,
     }
@@ -50,7 +42,7 @@ impl Row {
     }
 
     fn credit(&self, events: &[Event]) -> Option<&'static str> {
-        if self.saw == Saw::Gap || self.struck || self.answer.is_none() {
+        if self.saw == Saw::Gap || self.answer.is_none() {
             return None;
         }
         let passes = || events.iter().filter(|event| event.kind == Kind::Pass);
@@ -77,22 +69,18 @@ fn barred(answer: &Answer) -> Option<&'static str> {
 
 pub(super) fn remarks(conn: &Connection, now: i64) -> rusqlite::Result<Vec<Row>> {
     conn.rows(
-        &format!(
-            "SELECT o.observation_no AS no, o.turn_no AS turn, o.answer_no AS answer, o.item, o.kind AS saw,
-                    o.text AS words, o.at_ms AS at, {STRUCK} AS struck
-               FROM observations o JOIN turns t ON t.turn_no = o.turn_no WHERE t.at_ms <= ?1 ORDER BY o.turn_no, o.observation_no"
-        ),
+        "SELECT o.observation_no AS no, o.turn_no AS turn, o.answer_no AS answer, o.item, o.kind AS saw,
+                o.text AS words, o.at_ms AS at
+           FROM observations o JOIN turns t ON t.turn_no = o.turn_no WHERE t.at_ms <= ?1 ORDER BY o.turn_no, o.observation_no",
         [now],
     )
 }
 
 pub(super) fn told(conn: &Connection, now: i64) -> rusqlite::Result<Vec<Form>> {
     conn.rows(
-        &format!(
-            "SELECT x.turn_no AS turn, x.item, x.form, {FORM_STRUCK} AS struck
-               FROM explained_as x JOIN turns t ON t.turn_no = x.turn_no
-              WHERE t.at_ms <= ?1 ORDER BY x.turn_no"
-        ),
+        "SELECT x.turn_no AS turn, x.item, x.form
+           FROM explained_as x JOIN turns t ON t.turn_no = x.turn_no
+          WHERE t.at_ms <= ?1 ORDER BY x.turn_no",
         [now],
     )
 }
@@ -119,9 +107,7 @@ pub(super) fn rows(book: &Book) -> BTreeMap<String, Vec<Row>> {
 pub(super) fn steps(book: &Book, rows: &BTreeMap<String, Vec<Row>>) -> Vec<(String, Event)> {
     let mut used: Vec<(&String, &Row, &Answer)> = Vec::new();
     for (home, rows) in rows {
-        let kept = rows
-            .iter()
-            .filter(|row| row.saw == Saw::Used && !row.struck);
+        let kept = rows.iter().filter(|row| row.saw == Saw::Used);
         used.extend(kept.filter_map(|row| Some((home, row, book.answer(row.answer?)?))));
     }
     if used.is_empty() {
@@ -137,7 +123,7 @@ pub(super) fn steps(book: &Book, rows: &BTreeMap<String, Vec<Row>>) -> Vec<(Stri
 }
 
 pub(super) fn gaps(rows: &[Row], events: &[Event], state: &mut ItemState) {
-    let kept = |saw: Saw| rows.iter().filter(move |row| !row.struck && row.saw == saw);
+    let kept = |saw: Saw| rows.iter().filter(move |row| row.saw == saw);
     let used = || kept(Saw::Used);
     let recalled = || used().filter(|row| row.answer.is_some() && row.barred.is_none());
     let gap = kept(Saw::Gap).map(|row| (row.at, row.day)).max();
@@ -195,51 +181,6 @@ pub(super) fn write(
     Ok(())
 }
 
-pub(crate) fn strike(
-    conn: &Connection,
-    observation: i64,
-    struck: bool,
-    now_ms: i64,
-) -> Done<String> {
-    let found = conn.row::<(String, bool)>(
-        &format!("SELECT o.item, {STRUCK} FROM observations o WHERE o.observation_no = ?1"),
-        [observation],
-    );
-    let Some((item, already)) = found? else {
-        return Err(format!("no line {observation} in this record").into());
-    };
-    if already != struck {
-        conn.execute(
-            "INSERT INTO observation_strikes(observation_no, struck, at_ms) VALUES(?1, ?2, ?3)",
-            params![observation, struck, now_ms],
-        )?;
-    }
-    Ok(item)
-}
-
-pub(crate) fn strike_form(
-    conn: &Connection,
-    turn: i64,
-    item: &str,
-    struck: bool,
-    now_ms: i64,
-) -> Done<String> {
-    let already = conn.row::<(bool,)>(
-        &format!("SELECT {FORM_STRUCK} FROM explained_as x WHERE x.turn_no = ?1 AND x.item = ?2"),
-        params![turn, item],
-    );
-    let Some((already,)) = already? else {
-        return Err(format!("no explanation of {item} in turn {turn} of this record").into());
-    };
-    if already != struck {
-        conn.execute(
-            "INSERT INTO explained_strikes(turn_no, item, struck, at_ms) VALUES(?1, ?2, ?3, ?4)",
-            params![turn, item, struck, now_ms],
-        )?;
-    }
-    Ok(item.to_owned())
-}
-
 pub(crate) fn forms(book: &Book) -> BTreeMap<String, Vec<Form>> {
     let mut out: BTreeMap<String, Vec<Form>> = BTreeMap::new();
     for form in &book.told {
@@ -258,15 +199,14 @@ pub(crate) fn forms(book: &Book) -> BTreeMap<String, Vec<Form>> {
             .items()
             .get(item)
             .map_or(&[][..], |history| &history.seen);
-        let counts = |row: &&Row| !row.struck && (row.saw == Saw::Gap || row.own_work());
+        let counts = |row: &&Row| row.saw == Saw::Gap || row.own_work();
         evidence.extend(
             seen.iter()
                 .filter(counts)
                 .map(|row| (row.turn, row.saw == Saw::Used)),
         );
         evidence.sort_unstable();
-        let kept = list.iter().filter(|form| !form.struck);
-        let turns: Vec<i64> = kept.map(|form| form.turn).collect();
+        let turns: Vec<i64> = list.iter().map(|form| form.turn).collect();
         for form in list {
             let next = turns.iter().copied().find(|turn| *turn > form.turn);
             let shown = evidence.iter().find(|(turn, _)| *turn > form.turn);
@@ -305,7 +245,6 @@ pub(crate) fn to_json(book: &Book, history: &History, forms: &[Form]) -> Value {
             "credit": row.credit(&history.events),
             "thread": turn.thread,
             "event": late.then(own_message).flatten().or_else(|| turn.learner_event.clone()),
-            "struck": row.struck,
         });
         (row.turn, 0, line)
     });
@@ -321,7 +260,6 @@ pub(crate) fn to_json(book: &Book, history: &History, forms: &[Form]) -> Value {
             "after": form.after,
             "thread": turn.thread,
             "event": turn.reply_event.as_ref().or(turn.learner_event.as_ref()),
-            "struck": form.struck,
         });
         (form.turn, 1, line)
     });

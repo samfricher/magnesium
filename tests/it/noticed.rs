@@ -29,7 +29,7 @@ fn answered(l: &Lesson, item: &str, how: Value, saw: &str) -> Value {
 }
 
 #[test]
-fn a_gap_shown_in_talk_brings_an_idea_back_tomorrow_and_a_strike_on_the_page_takes_it_out_again() {
+fn a_gap_shown_in_talk_brings_an_idea_back_tomorrow() {
     let l = mapped();
     l.says("/magnesium:learn counting");
     let gap = json!([{"item": "outline.pairs", "saw": "gap", "words": "why divide by two?"}]);
@@ -43,18 +43,6 @@ fn a_gap_shown_in_talk_brings_an_idea_back_tomorrow_and_a_strike_on_the_page_tak
     let event = shown[1]["event"].as_str().unwrap();
     let opened = l.prints(&["_internal", "message", &format!("--event={event}")]);
     assert!(opened.contains("counting"), "{opened}");
-    let line = format!("--line={}", shown[1]["line"]);
-    l.prints(&["_internal", "strike", &line]);
-    assert_eq!(l.plan("outline.pairs"), Value::Null);
-    let turn = format!("--explained={}", shown[0]["turn"]);
-    l.prints(&["_internal", "strike", &turn, "--item=outline.pairs"]);
-    let struck = lines(&l, "outline.pairs");
-    assert!(
-        struck.iter().all(|line| line["struck"] == true),
-        "{struck:?}"
-    );
-    l.prints(&["_internal", "strike", &line, "--back"]);
-    assert_eq!(l.due_in("outline.pairs"), 1);
 }
 
 #[test]
@@ -82,9 +70,6 @@ fn a_step_done_right_inside_a_larger_answer_counts_only_when_that_answer_was_the
                 .len()
         };
         assert_eq!(held(), usize::from(credit == "pass"), "{how}");
-        let line = format!("--line={}", lines(&l, "outline.pairs")[0]["line"]);
-        l.prints(&["_internal", "strike", &line]);
-        assert_eq!(held(), 0, "struck out on the page: {how}");
     }
 }
 

@@ -8,8 +8,8 @@ use super::book::{Answer, Book, Chosen, Part, Task};
 use super::commit::{Answered, Committed};
 use super::rules::{SOURCE_NOT_SAID, Verdict};
 use super::schedule::Schedule;
+use super::standing;
 use super::turn::{AnswerKind, Choice, IF_FROM_MEMORY, Mark, Sureness, TurnRequest, wire};
-use super::{standing, strikes};
 use crate::sql::{Sql, rows_of};
 
 const LISTED: usize = 6;
@@ -342,7 +342,6 @@ pub(crate) fn turn_facts(
         facts.push(("the open task", line));
         facts.extend(steps_to_watch(book, task).map(|line| ("the steps to watch", line)));
     }
-    facts.extend(strikes::news(book.conn, thread).map(|line| ("the struck marks", line)));
     if answers_only(book) {
         facts.push(("answers only", " Answers only: on.".into()));
     }

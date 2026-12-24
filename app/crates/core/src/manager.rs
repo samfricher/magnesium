@@ -107,13 +107,6 @@ pub struct Manager {
 }
 
 #[derive(Serialize)]
-pub struct Struck {
-    pub session: Option<String>,
-    pub marks: Option<Vec<Mark>>,
-    pub task: Option<NotedTask>,
-}
-
-#[derive(Serialize)]
 pub struct Setup {
     pub runtime: RuntimeSetup,
     pub account: Account,
@@ -852,30 +845,6 @@ impl Manager {
         std::fs::create_dir_all(path)
             .map_err(|e| AgentError(format!("The folder could not be made: {e}.")))?;
         self.open_folder(path)
-    }
-
-    pub fn strike(
-        &self,
-        folder: &Path,
-        session: Option<String>,
-        answer: &str,
-        struck: bool,
-    ) -> AgentResult<Struck> {
-        let answered_in = runtime::strike(folder, answer, struck).map_err(AgentError)?;
-        let session = session.or(answered_in);
-        let task = session.as_deref().and_then(|session| {
-            let noted = noted(runtime::lesson(folder, Some(session))?.open_task);
-            if let Some(turn) = self.store().turns(folder, session).last() {
-                let line = task_line(&noted, turn.posed && turn.task == noted.task);
-                self.store().note_turn(folder, session, turn.ms, line);
-            }
-            Some(noted)
-        });
-        Ok(Struck {
-            marks: runtime::marks(folder),
-            session,
-            task,
-        })
     }
 
     pub fn setup(&self) -> Setup {

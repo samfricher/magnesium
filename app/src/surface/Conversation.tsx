@@ -11,42 +11,16 @@ import { Line, Rich } from "./Rich";
 
 const TYPING_MS = 2000;
 const ONE_FORMULA = /^\$([^$]+)\$$/;
-const NOT_COUNTED = "Not counted as an answer";
 
-export type Strike = (marks: Mark[], struck: boolean) => void;
-
-const allStruck = (marks: Mark[]) => marks.length > 0 && marks.every((mark) => mark.struck);
 const keepKeys = (event: React.MouseEvent) => event.preventDefault();
-
-export function NotAnswer({ marks, onStrike, says }: { marks: Mark[]; onStrike: Strike; says?: boolean }) {
-  const recorded = marks.filter((mark) => mark.record);
-  if (recorded.length === 0) return null;
-  const struck = allStruck(recorded);
-  return (
-    <span className={`not-answer${struck ? " struck" : ""}`} data-role="not-answer">
-      {struck && says && <span className="not-answer-said">{NOT_COUNTED}</span>}
-      <button
-        type="button"
-        className="plain mark-act"
-        data-drive={struck ? "put-back" : "not-answer"}
-        title={struck ? "Count the mark again" : "Take the mark out of your record. You can put it back"}
-        onMouseDown={keepKeys}
-        onClick={() => onStrike(recorded, !struck)}
-      >
-        {struck ? "Put it back" : "Not an answer"}
-      </button>
-    </span>
-  );
-}
 
 function MarginMark({ marks, onMark }: { marks: Mark[]; onMark: (mark: Mark) => void }) {
   const mark = marks[marks.length - 1];
-  const struck = allStruck(marks);
-  const words = `${struck ? "Not counted: " : ""}${marks.map(markWords).join(" ")}`;
+  const words = marks.map(markWords).join(" ");
   return (
     <button
       type="button"
-      className={`margin-mark${struck ? " struck" : ""}`}
+      className="margin-mark"
       data-mark={mark.mark}
       data-role="margin-mark"
       data-drive="margin-mark"
@@ -58,9 +32,9 @@ function MarginMark({ marks, onMark }: { marks: Mark[]; onMark: (mark: Mark) => 
   );
 }
 
-type LearnerProps = { turn: LessonTurn; showQuestion: boolean; onMark: (mark: Mark) => void; onStrike: Strike };
+type LearnerProps = { turn: LessonTurn; showQuestion: boolean; onMark: (mark: Mark) => void };
 
-function Learner({ turn, showQuestion, onMark, onStrike }: LearnerProps) {
+function Learner({ turn, showQuestion, onMark }: LearnerProps) {
   const { learner, marks = [], question } = turn;
   if (learner.trim() === "" || turn.said === "opening" || opening(learner)) return null;
   const { quote, text } = splitQuote(learner);
@@ -70,10 +44,9 @@ function Learner({ turn, showQuestion, onMark, onStrike }: LearnerProps) {
   const sure = turn.signals?.confidence;
   const mark = marks.at(-1);
   const margin = mark && <MarginMark marks={marks} onMark={onMark} />;
-  const notAnswer = <NotAnswer marks={marks} onStrike={onStrike} says={!sure} />;
   const saidHow = sure && (
     <span className="said-sure" data-role="said-how">
-      {allStruck(marks.filter((each) => each.record)) ? `${sure}, ${NOT_COUNTED.toLowerCase()}` : sure}
+      {sure}
     </span>
   );
   return (
@@ -92,7 +65,6 @@ function Learner({ turn, showQuestion, onMark, onStrike }: LearnerProps) {
             data-mark={mark?.mark}
             dangerouslySetInnerHTML={{ __html: renderPlain(formula ? `$${largeTex(formula[1])}$` : words) }}
           />
-          {notAnswer}
         </div>
       )}
       {wrote && saidHow}
@@ -106,7 +78,6 @@ function Learner({ turn, showQuestion, onMark, onStrike }: LearnerProps) {
       {!wrote && mark && (
         <p className="marked-alone">
           {margin}
-          {notAnswer}
         </p>
       )}
     </>
@@ -122,11 +93,11 @@ type TurnProps = LearnerProps & {
   task?: string;
 } & Pick<ComponentProps<typeof Rich>, "linksOpen" | "opensNow" | "onSource" | "onNote" | "place">;
 
-export const Turn = memo(function Turn({ turn, first, last, open, writing, divider, task, showQuestion, onMark, onStrike, ...reply }: TurnProps) {
+export const Turn = memo(function Turn({ turn, first, last, open, writing, divider, task, showQuestion, onMark, ...reply }: TurnProps) {
   return (
     <article className={`turn${open ? " open" : ""}${first ? " first" : ""}${last ? " last" : ""}`} data-ms={turn.ms}>
       {divider && <hr className="sitting-rule" />}
-      <Learner turn={turn} showQuestion={showQuestion} onMark={onMark} onStrike={onStrike} />
+      <Learner turn={turn} showQuestion={showQuestion} onMark={onMark} />
       {turn.tutor.trim() !== "" && (
         <div className="tutor">
           <Rich text={turn.tutor} final={!writing} stopped={turn.interrupted} task={task ?? turn.posed} caret={writing} {...reply} />

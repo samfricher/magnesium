@@ -502,8 +502,6 @@ button.key-cap { min-width: 3.2rem; margin-left: -0.5rem; padding: 0.05rem 0.5re
 .map-mark-words { color: var(--text); }
 .map-noticed-gap { word-spacing: 0.45em; }
 .map-noticed-day { white-space: nowrap; }
-:is(.map-noticed-item, .map-mark).struck :is(.map-noticed-words, .map-mark-words) { color: var(--quiet); text-decoration: line-through; text-decoration-color: currentColor; }
-.struck .map-link-label { color: var(--quiet); }
 .map-message { margin: 0.35rem 0 0.9rem; padding-left: 0.9rem; border-left: 1px solid var(--faint); }
 .map-message-who { margin: 0 0 0.25rem; font: 400 0.765rem/1.5 var(--app); color: var(--quiet); }
 .map-message-words { font: 400 0.941rem/1.5 var(--read); overflow-wrap: break-word; }
@@ -513,7 +511,6 @@ button.key-cap { min-width: 3.2rem; margin-left: -0.5rem; padding: 0.05rem 0.5re
 
 .map-marks { margin: 0.35rem 0 0.5rem; }
 .map-mark-day,
-.map-mark-said { margin-left: 0.5em; white-space: nowrap; }
 .map-tests,
 .map-beside,
 .map-cuts { margin-top: 2.6rem; }

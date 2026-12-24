@@ -4,8 +4,7 @@ import { hasTask, poses } from "./render";
 export type OpenTask = { text: string; at: number; check: boolean; known: boolean };
 
 function closesTask(turn: LessonTurn): boolean {
-  if (turn.marks && turn.marks.length > 0) return turn.marks.some((mark) => !mark.struck);
-  return turn.said === "answer";
+  return turn.said === "answer" || (turn.marks ?? []).length > 0;
 }
 
 function leftAt(turns: LessonTurn[], noneOnRecord: boolean): number {

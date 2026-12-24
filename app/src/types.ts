@@ -89,7 +89,6 @@ export type On = { model: string; effort?: string | null; live: boolean };
 
 export type ModelAt = { folder: string; session: string | null; live: boolean };
 
-
 export type PlanItem = {
   id: string;
   title: string;
@@ -137,10 +136,7 @@ export type Words = { shown: string; sent: string };
 
 export type Added = { saved: string[]; keys: number; lines: string[] };
 
-export type Struck = { session: string | null; marks: Mark[] | null; task: { task: string | null; check?: boolean } | null };
-
 export type Mark = {
-  struck?: boolean;
   id: string;
   at: string;
   label: string;
@@ -193,7 +189,6 @@ export type Setup = { runtime: RuntimeSetup; account: Account; payment: Payment;
 
 export type About = { version: string; commit: string | null };
 
-
 export type GlassState = { can: boolean; liquid: boolean; reduce: boolean };
 export type GlassMaterial = "frosted" | "liquid";
 
@@ -225,12 +220,9 @@ export type NoticedLine = {
   after?: "right" | "broke" | "again" | "nothing";
   credit?: "pass" | "once" | "soon" | "helped" | "open" | "unsaid" | "guess" | "supplied" | null;
   event: string | null;
-  struck: boolean;
 };
 
 export type NoticedBeside = { id: string; title: string | null; noticed: NoticedLine[] };
-
-export type LineStruck = { line?: number; turn?: number; item?: string; struck: boolean };
 
 export type StandingWish = { id: string; words: string; every_course: boolean; at_ms: number };
 

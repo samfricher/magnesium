@@ -89,8 +89,6 @@ pub struct Mark {
     pub record: bool,
     #[serde(default)]
     pub corrected: bool,
-    #[serde(default)]
-    pub struck: bool,
 }
 
 fn on_record() -> bool {
@@ -111,12 +109,6 @@ impl Mark {
 pub fn marks(folder: &Path) -> Option<Vec<Mark>> {
     let mut printed = asked(folder, &["attempts", "--json"]).ok()?;
     serde_json::from_value(printed["attempts"].take()).ok()
-}
-
-pub fn strike(folder: &Path, answer: &str, struck: bool) -> Result<Option<String>, String> {
-    let back: &[&str] = if struck { &[] } else { &["--back"] };
-    let args = [&["_internal", "strike-answer"], back, &[answer]].concat();
-    Ok(text(&asked(folder, &args)?["conversation"]))
 }
 
 #[derive(Debug, Default, PartialEq, Serialize)]
@@ -179,28 +171,6 @@ pub fn course_map(folder: &Path, target: Option<&str>) -> Option<Value> {
     let mut view = asked(folder, &args).ok()?;
     view["targets"] = targets;
     Some(view)
-}
-
-#[derive(Debug, Deserialize)]
-pub struct LineStruck {
-    line: Option<i64>,
-    turn: Option<i64>,
-    item: Option<String>,
-    struck: bool,
-}
-
-pub fn strike_line(folder: &Path, asked: &LineStruck) -> Result<(), String> {
-    let mut named = match (asked.line, asked.turn, &asked.item) {
-        (Some(line), _, _) => vec![format!("--line={line}")],
-        (None, Some(turn), Some(item)) => {
-            vec![format!("--explained={turn}"), format!("--item={item}")]
-        }
-        _ => return Err("nothing was named to strike".to_owned()),
-    };
-    if !asked.struck {
-        named.push("--back".to_owned());
-    }
-    by_hand(folder, "strike", named).map(drop)
 }
 
 #[derive(Debug, Default, Deserialize)]

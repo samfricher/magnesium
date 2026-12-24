@@ -42,11 +42,10 @@ def copied(folder: Path, into: Path) -> Path:
 def later_day_answers(store: Path) -> list[dict]:
     with closing(sqlite3.connect(store / "record.sqlite")) as db:
         moves = dict(db.execute("SELECT item, moved_to FROM item_moves ORDER BY move_no")) if has(db, "item_moves") else {}
-        struck = {n for n, off in dict(db.execute("SELECT answer_no, struck FROM answer_strikes ORDER BY strike_no")).items() if off} if has(db, "answer_strikes") else set()
         events = [(at, 1, day, item, None) for at, day, item in db.execute("SELECT t.at_ms, t.day, x.item FROM touches x JOIN turns t USING(turn_no)")]
-        for number, at, day, item, mark, helped, source, guess in db.execute(
-                "SELECT a.answer_no, a.at_ms, a.day, m.item, m.mark, a.help, m.source, a.guess FROM answers a JOIN marks m USING(answer_no)"):
-            alone = number not in struck and helped == "none" and source not in ("open", "peeked") and mark in MARKS
+        for at, day, item, mark, helped, source, guess in db.execute(
+                "SELECT a.at_ms, a.day, m.item, m.mark, a.help, m.source, a.guess FROM answers a JOIN marks m USING(answer_no)"):
+            alone = helped == "none" and source not in ("open", "peeked") and mark in MARKS
             events.append((at, 0, day, item, mark == "right" and not guess if alone else None))
         old = dict(db.execute("SELECT answer, answered_ms FROM earlier_answers")) if has(db, "earlier_answers") else {}
     with closing(sqlite3.connect(store / "map.sqlite")) as db:

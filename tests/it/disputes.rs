@@ -1,5 +1,5 @@
 use crate::support::lesson::{Lesson, marked, task, with};
-use serde_json::{Value, json};
+use serde_json::json;
 
 fn a_marked_lesson(mark: &str) -> (Lesson, String) {
     let l = Lesson::in_the_window();
@@ -15,61 +15,8 @@ fn a_marked_lesson(mark: &str) -> (Lesson, String) {
     (l, answer)
 }
 
-fn strike(l: &Lesson, arguments: &[&str]) {
-    let arguments: Vec<&str> = ["_internal", "strike-answer"]
-        .iter()
-        .chain(arguments)
-        .copied()
-        .collect();
-    l.prints(&arguments);
-}
-
 fn ask_again(answer: &str) -> String {
     format!("I think this mark is wrong.\n\n(Study window)\nMark disputed: {answer}:roots")
-}
-
-#[test]
-fn a_strike_takes_the_mark_out_of_everything_opens_the_task_again_and_can_be_taken_back() {
-    let (l, answer) = a_marked_lesson("wrong");
-    let seen = || {
-        let open = l.read(&["lesson"])["lesson"]["open_task"]["text"].clone();
-        (
-            l.plan("roots"),
-            open,
-            l.read(&["attempts"])["attempts"].clone(),
-        )
-    };
-    let before = seen();
-    assert_eq!(
-        (&before.0["due_now"], &before.1),
-        (&json!(false), &Value::Null)
-    );
-    strike(&l, &[&answer]);
-    let (plan, open, attempts) = seen();
-    assert_eq!((plan, open), (Value::Null, json!("Solve it.")));
-    assert_eq!(
-        (&attempts[0]["struck"], &attempts[0]["mark"]),
-        (&json!(true), &json!("wrong"))
-    );
-    assert_eq!(attempts[0]["outcome"], Value::Null);
-    let page = l.prints(&["attempts"]);
-    assert!(page.contains("struck out, not an answer"), "{page}");
-    strike(&l, &["--back", &answer]);
-    assert_eq!(seen(), before);
-
-    strike(&l, &[&answer]);
-    let told = l.says("x = 2 or x = 5\n\n(Study window)\nSent as: answer\nSource: closed");
-    assert!(
-        told.contains("count for nothing"),
-        "the tutor is told: {told}"
-    );
-    l.answers(marked("roots", "right"));
-    assert_eq!(l.outcome("roots"), "pass");
-    let answers = l.read(&["attempts"])["attempts"].clone();
-    assert_eq!(answers.as_array().unwrap().len(), 2, "{answers}");
-    l.replies("Right.");
-    let told = l.says("next\n\n(Study window)");
-    assert!(!told.contains("count for nothing"), "once: {told}");
 }
 
 #[test]
@@ -102,14 +49,6 @@ fn a_mark_looked_at_again_is_corrected_and_the_same_work_is_never_marked_twice()
     assert!(refused.contains("no answer for the same work"), "{refused}");
     l.turn(again);
     assert_eq!(count(), 2, "the new answer beside it is marked");
-
-    let corrections = || {
-        let sql = "SELECT count(*) FROM corrections";
-        l.tool("record", json!({"action": "query", "sql": sql}))["rows"][0][0].clone()
-    };
-    assert_eq!(corrections(), 1);
-    strike(&l, &[&answer]);
-    assert_eq!(corrections(), 0, "the tutor's own query leaves it out too");
 }
 
 #[test]

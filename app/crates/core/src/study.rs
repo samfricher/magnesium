@@ -158,7 +158,6 @@ fn papers(folder: &Path, target: &str) -> Vec<Paper> {
     let answered: BTreeSet<String> = runtime::marks(folder)
         .into_iter()
         .flatten()
-        .filter(|mark| !mark.struck)
         .filter_map(|mark| mark.paper)
         .map(|paper| plain(&paper))
         .collect();

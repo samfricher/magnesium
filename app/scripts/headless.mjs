@@ -133,13 +133,9 @@ await check("an answer reaches the tutor as typed, and the mark in the record is
   assert.deepEqual([kept.mark, kept.confidence, kept.help], ["right", "sure", "none"]);
 });
 
-await check("a mark struck as not an answer is struck in the record, and can be put back", async () => {
+await check("a wrong answer is marked wrong in the record", async () => {
   await send("2/5", "answer");
   await said("Not quite");
-  await press(by("not-answer"));
-  await until("the record strikes it", () => attempts().some((each) => each.struck));
-  await press(by("put-back"));
-  await until("the record takes it back", () => attempts().every((each) => !each.struck));
   assert.deepEqual(attempts().map((each) => each.mark).sort(), ["right", "wrong"]);
 });
 

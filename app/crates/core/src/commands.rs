@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::agent::{AgentError, Answer, Decision, Payment, Permissions, Signals};
-use crate::runtime::{self, LineStruck, StandingChange};
+use crate::runtime::{self, StandingChange};
 use crate::study::{self, Paper};
 use crate::{Manager, files, find, material, paths, plan, workspace};
 
@@ -159,12 +159,8 @@ pub static SHARED: &[(&str, Handler)] = commands![manager;
     add_pasted_text(folder: Option<String>, text: String) =>
         json(material::add_text(&root(manager, folder)?, &text)?);
     marks(folder: Option<String>) => json(runtime::marks(&at(manager, folder)?));
-    strike(folder: Option<String>, session: Option<String>, answer: String, struck: bool) =>
-        json(manager.strike(&at(manager, folder)?, session, &answer, struck)?);
     course_map(folder: Option<String>, target: Option<String>) =>
         json(runtime::course_map(&at(manager, folder)?, target.as_deref()));
-    strike_line(folder: Option<String>, asked: LineStruck) =>
-        json(runtime::strike_line(&at(manager, folder)?, &asked)?);
     standing(folder: Option<String>, change: Option<StandingChange>) =>
         json(runtime::standing(&at(manager, folder)?, &change.unwrap_or_default())?);
     logged_message(folder: Option<String>, event: String) =>

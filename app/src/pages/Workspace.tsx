@@ -4,12 +4,11 @@ import { readAheadTurns } from "../ahead";
 import { api } from "../bridge";
 import { fileStatus } from "../courseMap";
 import { fitPanelWidth, tellLooked, withClosed } from "../docs";
-import { onStruck } from "../itemMarks";
 import { loadSide, useKit } from "../later";
 import { namedSessions } from "../next";
 import { addMaterial, folderName, forgetFolder, goWorkspace, handedIn, newSession, openSession, spacePanel } from "../shell";
 import { sourceRef } from "../sources";
-import { docsBeside, keepKnown, knownOf, onPanelWidth, openBeside, readHome, readMap, readMapAgain, readMaterials, readSessions, setDocsBeside, widenPanel } from "../space";
+import { docsBeside, keepKnown, knownOf, onPanelWidth, openBeside, readHome, readMap, readMaterials, readSessions, setDocsBeside, widenPanel } from "../space";
 import { attempt, change, note, useShell } from "../state";
 import type { DocHandle } from "../surface/DocView";
 import { Line } from "../surface/Line";
@@ -243,15 +242,6 @@ export function WorkspacePage({ folder, front, focus }: { folder: string; front:
   useEffect(() => {
     if (front) read(true);
   }, [front, state.readAgain]);
-  useEffect(
-    () =>
-      onStruck(folder, () => {
-        void readMapAgain(folder);
-        void readHome(folder);
-      }),
-    [folder],
-  );
-
   const reading = front && withDocs ? (docs.shown ?? docs.open[0]?.path ?? null) : null;
   const readingNotes = reading !== null && !isPaper(reading) && !papers.some((paper) => paper.path === reading);
   useEffect(() => {

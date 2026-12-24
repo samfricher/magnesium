@@ -98,7 +98,6 @@ const ended = { type: "turn_ended", ok: true, interrupted: false, error: null };
   assert.equal(answered({}), 0, "words on the line close nothing until the tutor has marked them");
   assert.equal(answered({ said: "answer" }), undefined);
   assert.equal(answered({ marks: [mark] }), undefined);
-  assert.equal(answered({ said: "answer", marks: [{ ...mark, struck: true }] }), 0, "a mark taken out opens the task again");
 }
 
 {
@@ -111,8 +110,6 @@ const ended = { type: "turn_ended", ok: true, interrupted: false, error: null };
   assert.equal(corrected.live.marks, undefined);
   assert.deepEqual(marked("a0:z").live.marks.map((each) => each.id), ["a0:z"], "one no drawn turn holds shows under the message that asked");
   assert.equal(marked("a0:z", {}, true).live.marks, undefined, "a change that only follows from another answer is not a new mark");
-  const struck = reduce(talking, { type: "struck", marks: [mark("a1:b", { struck: true }), mark("a2:c")], task: { task: "Find b." } });
-  assert.deepEqual([struck.earlier[0].marks.map((each) => each.struck === true), struck.task], [[true, false], { task: "Find b." }]);
 }
 
 {

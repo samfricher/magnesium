@@ -18,7 +18,6 @@ mod shape;
 mod standing;
 mod state;
 pub(crate) mod store;
-mod strikes;
 mod turn;
 mod untried;
 
@@ -56,7 +55,7 @@ fn read_in<T>(
     now_ms: i64,
     then: impl FnOnce(&Book) -> T,
 ) -> Done<T> {
-    let rows = Rows::read(conn, "", now_ms)?;
+    let rows = Rows::read(conn, now_ms)?;
     let view = view.unwrap_or(&NO_MAP);
     Ok(then(&Book::of(conn, &rows, view, now_ms)))
 }
@@ -78,7 +77,7 @@ fn read_on<T>(
     now_ms: i64,
     then: impl FnOnce(&Book) -> T,
 ) -> Done<T> {
-    let rows = Rows::read(conn, "", now_ms)?;
+    let rows = Rows::read(conn, now_ms)?;
     let view = record_view(workspace, Some(&adapt::read(&rows, None))).unwrap_or_default();
     Ok(then(&Book::of(conn, &rows, &view, now_ms)))
 }
@@ -483,22 +482,6 @@ pub(crate) fn by_hand(change: impl FnOnce(&Workspace, i64) -> Result<Value, Stri
     crate::cli::show(done, true, |_| String::new())
 }
 
-pub(crate) fn strike_by_hand(
-    workspace: &Workspace,
-    line: Option<i64>,
-    explained: Option<(i64, String)>,
-    struck: bool,
-    now_ms: i64,
-) -> Result<Value, String> {
-    let conn = store::open(workspace)?;
-    let item = match (line, explained) {
-        (Some(line), _) => noticed::strike(&conn, line, struck, now_ms)?,
-        (None, Some((turn, item))) => noticed::strike_form(&conn, turn, &item, struck, now_ms)?,
-        (None, None) => return Err("name a line, or a turn and its item".to_owned()),
-    };
-    Ok(json!({"item": item, "struck": struck}))
-}
-
 pub(crate) fn message_by_hand(workspace: &Workspace, event: &str) -> Result<Value, String> {
     store::open_read(workspace)?
         .and_then(|conn| log::kept(&conn, event))
@@ -538,23 +521,6 @@ pub(crate) fn standing_by_hand(
 pub(crate) fn attempts(workspace: &Workspace) -> Done<Vec<Value>> {
     let found = read(workspace, now_ms(), attempts::rows)?;
     found.unwrap_or_else(|| Ok(Vec::new()))
-}
-
-pub(crate) fn print_strike(answer: &str, struck: bool) -> ExitCode {
-    by_hand(|workspace, now_ms| {
-        let mut conn = store::open(workspace)?;
-        let changed = strikes::strike(&mut conn, answer, struck, now_ms)?;
-        let thread = conn.row::<(String,)>(
-            "SELECT t.thread FROM main.answers a JOIN main.turns t ON t.turn_no = a.turn_no WHERE a.answer_id = ?1",
-            [answer.trim()],
-        );
-        let thread = thread.ok().flatten();
-        let conversation = thread
-            .as_ref()
-            .and_then(|(thread,)| thread.rsplit_once(':'));
-        let conversation = conversation.map(|(_, id)| id);
-        Ok(json!({"struck": struck, "changed": changed, "conversation": conversation}))
-    })
 }
 
 pub(crate) struct Conversation {

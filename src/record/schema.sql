@@ -198,14 +198,6 @@ CREATE TABLE observations(
 ) STRICT;
 CREATE INDEX observations_item ON observations(item, observation_no);
 
-CREATE TABLE observation_strikes(
-  strike_no INTEGER PRIMARY KEY,
-  observation_no INTEGER NOT NULL REFERENCES observations(observation_no),
-  struck INTEGER NOT NULL CHECK (struck IN (0,1)),
-  at_ms INTEGER NOT NULL
-) STRICT;
-CREATE INDEX observation_strikes_row ON observation_strikes(observation_no, strike_no);
-
 CREATE TABLE explained_as(
   turn_no INTEGER NOT NULL REFERENCES turns(turn_no),
   item TEXT NOT NULL CHECK (length(trim(item)) > 0),
@@ -214,36 +206,12 @@ CREATE TABLE explained_as(
 ) STRICT;
 CREATE INDEX explained_as_item ON explained_as(item, turn_no);
 
-CREATE TABLE explained_strikes(
-  strike_no INTEGER PRIMARY KEY,
-  turn_no INTEGER NOT NULL,
-  item TEXT NOT NULL,
-  struck INTEGER NOT NULL CHECK (struck IN (0,1)),
-  at_ms INTEGER NOT NULL,
-  FOREIGN KEY(turn_no, item) REFERENCES explained_as(turn_no, item)
-) STRICT;
-CREATE INDEX explained_strikes_row ON explained_strikes(turn_no, item, strike_no);
-
 CREATE VIEW noticed AS
   SELECT o.turn_no, o.item, o.kind AS saw, o.text AS words, o.at_ms
     FROM observations o
-   WHERE coalesce((SELECT s.struck FROM observation_strikes s
-                    WHERE s.observation_no = o.observation_no ORDER BY s.strike_no DESC LIMIT 1), 0) = 0
-     AND coalesce((SELECT s.struck FROM answer_strikes s
-                    WHERE s.answer_no = o.answer_no ORDER BY s.strike_no DESC LIMIT 1), 0) = 0
   UNION ALL
   SELECT e.turn_no, e.item, 'explained', e.form, t.at_ms
-    FROM explained_as e JOIN turns t ON t.turn_no = e.turn_no
-   WHERE coalesce((SELECT s.struck FROM explained_strikes s
-                    WHERE s.turn_no = e.turn_no AND s.item = e.item ORDER BY s.strike_no DESC LIMIT 1), 0) = 0;
-
-CREATE TABLE answer_strikes(
-  strike_no INTEGER PRIMARY KEY,
-  answer_no INTEGER NOT NULL REFERENCES answers(answer_no),
-  struck INTEGER NOT NULL CHECK (struck IN (0,1)),
-  at_ms INTEGER NOT NULL
-) STRICT;
-CREATE INDEX answer_strikes_answer ON answer_strikes(answer_no, strike_no);
+    FROM explained_as e JOIN turns t ON t.turn_no = e.turn_no;
 
 CREATE TABLE task_words(
   task_no INTEGER PRIMARY KEY REFERENCES tasks(task_no),

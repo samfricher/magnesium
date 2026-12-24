@@ -5,7 +5,6 @@ use serde_json::{Value, json};
 use super::book::{Answer, Book, Part, Task};
 use super::schedule::{Schedule, current_target, pass_days};
 use super::store::Done;
-use super::strikes;
 use super::turn::Mark;
 use crate::attempts::local_time;
 use crate::course_map::RecordView;
@@ -112,13 +111,6 @@ pub(super) fn rows(book: &Book) -> Done<Vec<Value>> {
         last["next_day"] = json!(plan.due.to_string());
         last["settled"] = json!(plan.settled);
         last["new_setting"] = json!(plan.new_setting_needed);
-    }
-    for answer in &strikes::struck(book.conn)? {
-        for part in &answer.parts {
-            let mut row = row(view, answer, part, None);
-            row["struck"] = json!(true);
-            rows.push(row);
-        }
     }
     rows.sort_by(|a, b| a["answered_at"].as_str().cmp(&b["answered_at"].as_str()));
     Ok(rows)

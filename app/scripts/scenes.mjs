@@ -142,7 +142,7 @@ const mapItem = (id, parent, title, evidence, more = {}) => ({
   evidence: { answers: 0, passes: 0, shown: 0, due: false, ...evidence },
   ...more,
 });
-const noticed = (line, saw, words, more = {}) => ({ line, saw, words, day: "2026-11-05", event: `e${line}`, struck: false, ...more });
+const noticed = (line, saw, words, more = {}) => ({ line, saw, words, day: "2026-11-05", event: `e${line}`, ...more });
 const untried = (n, coming_up = null) => ({ item: `q${n}`, title: `Problem ${n}: read $K_m$ from the slope`, kind: "form", idea: null, section: null, file: "Study/materials/Problem set 3.pdf", page: n, coming_up });
 const MAP = {
   target: "midterm-1",
@@ -152,7 +152,7 @@ const MAP = {
   cuts: [{ ref: "c1", title: "Hanes–Woolf plots", reason: "not on this test", agreed: true }, { ref: "c2", title: "Study/materials/week-9.pdf", reason: null, agreed: false }],
   items: [
     mapItem("w4", null, "Week 4: the Lineweaver–Burk plot"),
-    mapItem("recip", "w4", "taking reciprocals of $v = \\frac{V_{max}[S]}{K_m + [S]}$", { answers: 4, passes: 2, helped: 1, missed: 1, last_day: "2026-11-05", due: true, note: "dropped the constant", noticed: [noticed(1, "gap", "why divide by $V_{max}$?"), noticed(2, "used", "split the fraction", { in_an_answer: true, credit: "pass" }), noticed(3, "explained", "the intercept is $1/V_{max}$", { struck: true })] }, { used_by: ["slope"] }),
+    mapItem("recip", "w4", "taking reciprocals of $v = \\frac{V_{max}[S]}{K_m + [S]}$", { answers: 4, passes: 2, helped: 1, missed: 1, last_day: "2026-11-05", due: true, note: "dropped the constant", noticed: [noticed(1, "gap", "why divide by $V_{max}$?"), noticed(2, "used", "split the fraction", { in_an_answer: true, credit: "pass" }), noticed(3, "explained", "the intercept is $1/V_{max}$")] }, { used_by: ["slope"] }),
     mapItem("slope", "w4", "what the slope means", { answers: 1, missed: 1, last_day: "2026-11-05", tests: [{ test: "Paper A", mark: "partly", day: "2026-11-02" }] }, { uses: ["recip", "gone"] }),
     mapItem("inhibit", "w4", "competitive inhibitors", { shown: 2, last_shown_day: "2026-11-05" }),
     mapItem("hill", "w4", "the Hill equation", { choice: "cut" }),
@@ -167,7 +167,7 @@ const MAP = {
 };
 const RECORD = {
   course_map: () => MAP,
-  marks: () => [1, 2, 3, 4, 5].map((n) => markOf({ ms: ago(n), session: "demo" }, { id: `e${n}:recip`, record: true, struck: n === 4, mark: ["right", "partly", "wrong", "declined", "right"][n - 1] })),
+  marks: () => [1, 2, 3, 4, 5].map((n) => markOf({ ms: ago(n), session: "demo" }, { id: `e${n}:recip`, record: true, mark: ["right", "partly", "wrong", "declined", "right"][n - 1] })),
   standing: () => [{ id: "r1", words: "Show me where a formula comes from before we use it", every_course: true, at_ms: ago(3) }, { id: "r2", words: "Units every time", every_course: false, at_ms: ago(1) }],
   logged_message: () => ({ speaker: "learner", text: "why divide by V_max?" }),
 };

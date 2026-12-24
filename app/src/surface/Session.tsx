@@ -5,7 +5,6 @@ import { api } from "../bridge";
 import { fitPanelWidth } from "../docs";
 import { keptAmong, markedSince, marksSoFar, NO_DRAFT, type Draft, type Sent } from "../draft";
 import { answerLabel } from "../formats";
-import { onStruck, tellStruck } from "../itemMarks";
 import { busy as isReplying, CHECKS_WORDS, disputeWords, emptySession, joinDiffs, opening, openingWords, pickedWords, reduce, STUCK, unanswered, withMark, type LessonTurn, type Live, type Said, type SessionState } from "../lesson";
 import { openTaskOf, taskText, type OpenTask } from "../openTask";
 import { actionOf, keepChange, keepPlace, keyName, movePlace, placeKey, placeOf, type KeyAction } from "../prefs";
@@ -19,7 +18,7 @@ import { useLatest, useMoved, useStable } from "../stable";
 import { useShell } from "../state";
 import { askInShort, askOf, parkedAsk } from "../taskLine";
 import { liftTask, setDown, taskBox } from "../taskRule";
-import type { AgentEvent, Home, Mark, Plan, Signals, Struck } from "../types";
+import type { AgentEvent, Home, Mark, Plan, Signals } from "../types";
 import { visualNews, type News } from "../visual/store";
 import { displayName, firstWords, markWords, passDaySpoken, passWords, planDiff, withoutPaths, type PlanDiff } from "../words";
 import { wordsBatch } from "../wordsBatch";
@@ -651,32 +650,6 @@ export function Session({ tab }: { tab: SessionTab }) {
   const dispute = useStable((mark: Mark) => {
     if (!replying) void say(disputeWords(mark), { signals: { dispute: mark.id } });
   });
-  const struck = useStable((after: Struck) => {
-    if (!after.marks) return;
-    kept.setMarks(after.marks);
-    dispatch({ type: "struck", marks: after.marks, task: after.session !== null && after.session === tab.session && !replying ? after.task : null });
-  });
-  useEffect(() => onStruck(folder, struck), [folder]);
-  const striking = useRef(false);
-  const strike = useStable(async (marks: Mark[], out: boolean) => {
-    if (striking.current) return;
-    if (replying) return note("The mark can be changed when the reply ends.");
-    const answers = new Set(marks.filter((mark) => mark.record).map((mark) => mark.id.split(":")[0]));
-    let after: Struck | null = null;
-    striking.current = true;
-    try {
-      for (const answer of answers) after = await api.strike(folder, tab.session, answer, out);
-      setMarkSaid(out ? "Not an answer. The mark no longer counts." : "The mark counts again.");
-    } catch (problem) {
-      note(String(problem));
-    } finally {
-      striking.current = false;
-    }
-    if (!after) return;
-    tellStruck(folder, after);
-    void refreshHome();
-  });
-
   useEffect(() => {
     const { pending } = tab;
     if (!pending || phase === "loading") return;
@@ -842,7 +815,6 @@ export function Session({ tab }: { tab: SessionTab }) {
         task={at === task?.at ? task.text : undefined}
         showQuestion={!questionShown}
         onMark={openMark}
-        onStrike={strike}
         place={placeOfTurn(at)}
         {...links}
         linksOpen={beside.linksOpen || task === null}
@@ -1012,7 +984,7 @@ export function Session({ tab }: { tab: SessionTab }) {
         <SidePanel
           plan={
             <PlanPanel plan={plan} changed={changed}>
-              <SessionRecord turns={kept.recorded} asked={askedMark} onDispute={dispute} onStrike={strike} />
+              <SessionRecord turns={kept.recorded} asked={askedMark} onDispute={dispute} />
             </PlanPanel>
           }
           folder={folder}

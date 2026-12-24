@@ -38,10 +38,6 @@ fn option(name: &'static str, value: &'static str, help: &'static str) -> Arg {
     Arg::new(name).long(name).value_name(value).help(help)
 }
 
-fn number(name: &'static str) -> Arg {
-    Arg::new(name).long(name).value_parser(value_parser!(i64))
-}
-
 fn public() -> [Command; 9] {
     let json = |help| flag("json", help);
     let target = || {
@@ -111,11 +107,6 @@ fn internal() -> Command {
             Command::new("mcp-server"),
             Command::new("extract-pdf"),
             Command::new("index"),
-            Command::new("strike")
-                .arg(number("line").required_unless_present("explained"))
-                .arg(number("explained").requires("item").conflicts_with("line"))
-                .arg(Arg::new("item").long("item"))
-                .arg(flag("back", "")),
             Command::new("message").arg(Arg::new("event").long("event").required(true)),
             Command::new("standing")
                 .arg(Arg::new("add").long("add").allow_hyphen_values(true))
@@ -126,9 +117,6 @@ fn internal() -> Command {
                         .conflicts_with_all(["add", "end"]),
                 )
                 .arg(flag("every-course", "")),
-            Command::new("strike-answer")
-                .arg(flag("back", ""))
-                .arg(Arg::new("answer").required(true)),
             Command::new("hook").allow_external_subcommands(true),
         ])
 }
@@ -200,22 +188,11 @@ pub fn run() -> ExitCode {
 fn run_internal(name: &str, given: &ArgMatches) -> ExitCode {
     let text = |name: &str| given.get_one::<String>(name).map(String::as_str);
     let needed = |name: &str| text(name).expect("clap requires it");
-    let number = |name: &str| given.get_one::<i64>(name).copied();
-    let owned = |name: &str| given.get_one::<String>(name).cloned();
     match name {
         "call" => adapter::run_cli_call(needed("operation")),
         "mcp-server" => mcp::run(),
         "extract-pdf" => retrieval::run_pdf_extractor(),
         "index" => retrieval::run_index(),
-        "strike" => record::by_hand(|workspace, now_ms| {
-            record::strike_by_hand(
-                workspace,
-                number("line"),
-                number("explained").zip(owned("item")),
-                !given.get_flag("back"),
-                now_ms,
-            )
-        }),
         "message" => {
             record::by_hand(|workspace, _| record::message_by_hand(workspace, needed("event")))
         }
@@ -229,7 +206,6 @@ fn run_internal(name: &str, given: &ArgMatches) -> ExitCode {
                 now_ms,
             )
         }),
-        "strike-answer" => record::print_strike(needed("answer"), !given.get_flag("back")),
         _ => hooks::run(),
     }
 }

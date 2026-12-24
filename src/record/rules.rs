@@ -160,10 +160,6 @@ impl Past {
         self.marks.get(item)?.get(&(at, answer))
     }
 
-    pub(super) fn has(&self, answer: i64, item: &str) -> bool {
-        self.marked(answer, item).is_some()
-    }
-
     fn meetings(&self, item: &str) -> &[Meeting] {
         self.met.get(item).map_or(&[], Vec::as_slice)
     }

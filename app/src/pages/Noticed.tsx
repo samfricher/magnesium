@@ -2,10 +2,10 @@ import { useEffect, useState } from "react";
 
 import { api } from "../bridge";
 import { splitAttached, splitQuote } from "../lesson";
-import { noticedAfter, noticedKey, noticedLabel, strikeOf } from "../noticed";
+import { noticedAfter, noticedKey, noticedLabel } from "../noticed";
 import { renderPlain } from "../render";
-import { openBeside, readHome, readMapAgain } from "../space";
-import { attempt, note } from "../state";
+import { openBeside } from "../space";
+import { note } from "../state";
 import { Line, Rich } from "../surface/Rich";
 import type { LoggedMessage, NoticedLine } from "../types";
 import { shortDay } from "../words";
@@ -46,20 +46,8 @@ function Message({ folder, event, day }: { folder: string; event: string; day: s
 }
 
 function NoticedRow({ folder, line, open, onOpen }: { folder: string; line: NoticedLine; open: boolean; onOpen: () => void }) {
-  const [asked, setAsked] = useState<boolean | null>(null);
-  const struck = asked ?? line.struck;
   const key = noticedKey(line);
-  const after = struck ? null : noticedAfter(line);
-  const strike = async () => {
-    if (asked !== null) return;
-    setAsked(!struck);
-    await attempt(async () => {
-      await api.strikeLine(folder, strikeOf(line, !struck));
-      await readMapAgain(folder);
-      void readHome(folder);
-    });
-    setAsked(null);
-  };
+  const after = noticedAfter(line);
   const words = (
     <>
       <span className="map-link-label">{noticedLabel(line)}</span>
@@ -71,7 +59,7 @@ function NoticedRow({ folder, line, open, onOpen }: { folder: string; line: Noti
     </>
   );
   return (
-    <div role="listitem" className={`map-noticed-item${struck ? " struck" : ""}`} data-noticed={key}>
+    <div role="listitem" className="map-noticed-item" data-noticed={key}>
       <div className="mg-row map-noticed-row">
         <span className="mg-row-name">
           {line.event ? (
@@ -81,19 +69,6 @@ function NoticedRow({ folder, line, open, onOpen }: { folder: string; line: Noti
           ) : (
             words
           )}
-          {struck && <span className="visually-hidden">, struck: it counts for nothing</span>}
-        </span>
-        <span className="mg-row-end">
-          <button
-            type="button"
-            className="mg-act"
-            data-drive={`noticed-strike-${key}`}
-            title={struck ? "It counts again" : "It is not right: it stops counting"}
-            aria-disabled={asked !== null}
-            onClick={() => void strike()}
-          >
-            {struck ? "Put it back" : "Strike"}
-          </button>
         </span>
       </div>
       {open && line.event && <Message folder={folder} event={line.event} day={line.day} />}

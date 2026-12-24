@@ -254,29 +254,9 @@ button.next:hover { color: color-mix(in srgb, var(--text) 82%, var(--ink)); }
 .margin-mark[data-mark="wrong"]::before { content: "✗"; font-family: var(--app); color: var(--quiet); }
 .margin-mark[data-mark="declined"]::before { content: "–"; font-family: var(--app); }
 .margin-mark:hover::before { color: var(--text); }
-.margin-mark.struck::before { color: var(--quiet); text-decoration: line-through; }
 .marked-alone { position: relative; margin: 0; height: 0; }
 .marked-alone .margin-mark { top: -1.4rem; }
 :root[data-input="key"] .margin-mark:focus-visible { outline-offset: 0; border-radius: 4px; }
-
-.not-answer { white-space: nowrap; }
-.not-answer .plain { margin-left: 0; }
-.not-answer.struck .mark-act { color: var(--text); text-decoration: underline; text-decoration-color: var(--quiet); text-decoration-thickness: 1px; text-underline-offset: 3px; }
-.not-answer.struck .mark-act:hover { text-decoration-color: currentColor; }
-:is(.you-row, .marked-alone) > .not-answer {
-  position: absolute;
-  top: 100%;
-  right: 0;
-  font: 400 0.765rem/1.35 var(--app);
-  color: var(--quiet);
-}
-:is(.you-row, .marked-alone) > .not-answer.struck { left: 0; display: flex; flex-wrap: wrap; justify-content: flex-end; column-gap: 1rem; }
-:is(.you-row, .marked-alone) > .not-answer.struck > .not-answer-said { margin-right: auto; }
-.you-row.tagged > .not-answer { top: calc(100% + 4px); }
-.you-row > .not-answer:not(.struck) { opacity: 0; }
-.turn.last .you-row > .not-answer,
-.you-row:hover > .not-answer,
-.you-row > .not-answer:focus-within { opacity: 1; }
 
 .record {
   margin: 0.3rem 0 0;
@@ -306,7 +286,6 @@ button.next:hover { color: color-mix(in srgb, var(--text) 82%, var(--ink)); }
 .record.mark { position: relative; margin: 0; font-size: 0.882rem; }
 .record.mark:is([data-mark="wrong"], [data-mark="partly"], [data-mark="declined"]) { color: var(--text); }
 .record.mark.asked { color: var(--ink); }
-.record.mark.struck > s,
 .record-corrected { color: var(--quiet); }
 .record-pass,
 .record-receipt { display: block; font-size: 0.765rem; color: var(--quiet); }
@@ -320,7 +299,6 @@ button.next:hover { color: color-mix(in srgb, var(--text) 82%, var(--ink)); }
 }
 .mark-acts { display: flex; flex-wrap: wrap; gap: 0 0.9rem; margin-top: 0.1rem; font-size: 0.765rem; line-height: 1.6; color: var(--quiet); }
 .mark-acts .mark-act { margin-left: 0; }
-.mark-acts .not-answer.struck { display: inline-flex; flex-wrap: wrap; gap: 0 0.9rem; }
 
 .record.closing { margin: 0.6rem 0 0; font-size: 0.882rem; }
 .record.closing p { margin: 0; }

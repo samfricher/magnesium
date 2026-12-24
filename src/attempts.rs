@@ -19,12 +19,7 @@ fn render(attempt: &Value) -> String {
         (paper, "") => format!("{paper}: {}", text("question")),
         (paper, number) => format!("{paper} Q{number}: {}", text("question")),
     };
-    let mut facts = Vec::new();
-    if has("struck") {
-        facts.push("struck out, not an answer".to_owned());
-    }
-    facts.push(text("mark").to_owned());
-    facts.push(format!("help {}", text("help")));
+    let mut facts = vec![text("mark").to_owned(), format!("help {}", text("help"))];
     let confidence = attempt["confidence"].as_str().unwrap_or("none");
     facts.push(format!("confidence {confidence}"));
     facts.push(if has("cold") { "cold" } else { "not cold" }.to_owned());
