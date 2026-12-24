@@ -22,7 +22,7 @@ fi
 if wants --pages; then
   npx tsc --noEmit & TYPES=$!
   npx vite build --logLevel warn & BUILD=$!
-  node --test --test-reporter=dot scripts/test-*.mjs
+  node --test --test-reporter=spec scripts/test-*.mjs
   wait "$TYPES"
   wait "$BUILD"
 fi

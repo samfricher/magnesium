@@ -45,7 +45,7 @@ for n in $PRS; do
   git cat-file -e "$(cat "$WORK/$n.head")^{commit}" || die "the head of #$n is not on origin"
 done
 
-BRANCH="land/$(date +%Y%m%d-%H%M%S)"
+BRANCH="land/$(date +%Y%m%d-%H%M%S)-$$"
 SCRATCH=$(sh scripts/worktree-new.sh "$BRANCH" "$BASE" | tail -n 1)
 [ -d "$SCRATCH" ] || die "the scratch worktree could not be made"
 drop_scratch() { git worktree remove --force "$SCRATCH" && git branch --quiet -D "$BRANCH"; }
