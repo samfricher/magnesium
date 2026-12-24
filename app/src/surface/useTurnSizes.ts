@@ -1,20 +1,39 @@
 import { useEffect, useLayoutEffect, useRef, type RefObject } from "react";
 
-import { useLatest } from "../stable";
+import { useLatest, useStable } from "../stable";
 
-const SIZING_MS = 6;
+const SLICE_MS = 6;
 
+const frame = () => new Promise((done) => requestAnimationFrame(done));
 const turnsIn = (section: HTMLElement) => Array.from(section.querySelectorAll<HTMLElement>(":scope > article.turn"));
 
-function sizeBefore(turns: HTMLElement[], end: number, room: number): void {
+function heightOf(turn: HTMLElement): number {
+  turn.dataset.sizing = "";
+  return turn.offsetHeight;
+}
+
+const letGo = (turns: HTMLElement[]) => turns.forEach((turn) => delete turn.dataset.sizing);
+
+async function sizeAbove(turns: HTMLElement[], room: number): Promise<void> {
   const sized: HTMLElement[] = [];
-  let height = 0;
-  for (let n = end - 1; n >= 0 && height < room; n--) {
-    turns[n].dataset.sizing = "";
-    height += turns[n].offsetHeight;
-    sized.push(turns[n]);
+  for (let height = 0; turns.length > 0 && height < room; ) {
+    const turn = turns.pop()!;
+    height += heightOf(turn);
+    sized.push(turn);
   }
-  if (sized.length > 0) requestAnimationFrame(() => requestAnimationFrame(() => sized.forEach((turn) => delete turn.dataset.sizing)));
+  await frame();
+  await frame();
+  letGo(sized);
+}
+
+function outOfView(section: HTMLElement, view: HTMLElement): HTMLElement[] {
+  const seen = view.getBoundingClientRect();
+  const turns = turnsIn(section).map((turn, n) => ({ turn, n, box: turn.getBoundingClientRect() }));
+  const reading = Math.max(0, turns.findIndex(({ box }) => box.bottom > seen.top));
+  return turns
+    .filter(({ box }) => box.bottom <= seen.top || box.top >= seen.bottom)
+    .sort((a, b) => Math.abs(a.n - reading) - Math.abs(b.n - reading))
+    .map(({ turn }) => turn);
 }
 
 type Shown = { inLesson: boolean; active: boolean; folded: boolean; drawn: boolean };
@@ -35,103 +54,65 @@ export function useTurnSizes(view: RefObject<HTMLElement>, section: RefObject<HT
     const grewAbove = was !== null && was !== firstMs.current && inLesson && active && !folded;
     if (!grewAbove && !unfolded) return;
     const room = view.current.clientHeight * 1.5;
-    if (unfolded) sizeBefore(turns, turns.length, room);
-    else if (view.current.scrollTop <= room) sizeBefore(turns, turns.findIndex((turn) => turn.dataset.ms === was), room);
+    if (unfolded) void sizeAbove(turns, room);
+    else if (view.current.scrollTop <= room) void sizeAbove(turns.slice(0, Math.max(0, turns.findIndex((turn) => turn.dataset.ms === was))), room);
   });
 
-  const wake = useRef(() => {});
+  const sizedFor = useRef("");
+  const newest = useRef(0);
+  const size = useStable(async () => {
+    const page = section.current;
+    if (!page || !view.current || !drawn) return;
+    const first = !("measured" in page.dataset);
+    if (folded) return void (page.dataset.measured = "");
+    if (!active && !first) return;
+    const looks = `${page.clientWidth} ${getComputedStyle(page).fontSize} ${document.documentElement.style.cssText}`;
+    if (looks === sizedFor.current) return;
+    sizedFor.current = looks;
+    const run = ++newest.current;
+    const stopped = () => {
+      if (run !== newest.current) return true;
+      const away = now.current.folded || (!first && !now.current.active);
+      if (away) sizedFor.current = "";
+      return away;
+    };
+    if (first) {
+      await frame();
+      await frame();
+      if (!stopped()) page.dataset.measured = "";
+      return;
+    }
+    const waiting = outOfView(page, view.current);
+    for (let slice: HTMLElement[] = []; waiting.length + slice.length > 0; ) {
+      await frame();
+      letGo(slice);
+      slice = [];
+      if (stopped()) return;
+      const until = performance.now() + SLICE_MS;
+      while (waiting.length > 0 && (slice.length === 0 || performance.now() < until)) {
+        const turn = waiting.shift()!;
+        heightOf(turn);
+        slice.push(turn);
+      }
+    }
+  });
+
   useEffect(() => {
     const page = section.current;
     if (!page) return;
     delete page.dataset.measured;
+    sizedFor.current = "";
     if (!drawn) return;
-    let frame = 0;
-    let waiting: HTMLElement[] = [];
-    let sizing: HTMLElement[] = [];
-    let owed = true;
-    const letGo = () => {
-      for (const turn of sizing) delete turn.dataset.sizing;
-      sizing = [];
-      frame = 0;
-    };
-    const halt = () => {
-      cancelAnimationFrame(frame);
-      letGo();
-      waiting = [];
-    };
-    const sizeNext = () => {
-      letGo();
-      if (!now.current.active || now.current.folded) {
-        waiting = [];
-        owed = true;
-        return;
-      }
-      const until = performance.now() + SIZING_MS;
-      while (waiting.length > 0 && (sizing.length === 0 || performance.now() < until)) {
-        const turn = waiting.shift()!;
-        turn.dataset.sizing = "";
-        void turn.offsetHeight;
-        sizing.push(turn);
-      }
-      if (sizing.length > 0) frame = requestAnimationFrame(sizeNext);
-    };
-    const sizeAway = () => {
-      const seen = view.current?.getBoundingClientRect();
-      if (!seen) return;
-      const turns = turnsIn(page).map((turn, n) => ({ turn, n, box: turn.getBoundingClientRect() }));
-      const reading = Math.max(0, turns.findIndex(({ box }) => box.bottom > seen.top));
-      waiting = turns
-        .filter(({ box }) => box.bottom <= seen.top || box.top >= seen.bottom)
-        .sort((a, b) => Math.abs(a.n - reading) - Math.abs(b.n - reading))
-        .map(({ turn }) => turn);
-      frame = requestAnimationFrame(sizeNext);
-    };
-    const measured = () => {
-      page.dataset.measured = "";
-      frame = 0;
-    };
-    const measure = () => {
-      if (!owed) return;
-      if (now.current.folded) {
-        halt();
-        return measured();
-      }
-      const whole = !("measured" in page.dataset);
-      if (!now.current.active && !whole) return;
-      owed = false;
-      halt();
-      if (!whole) return sizeAway();
-      frame = requestAnimationFrame(() => (frame = requestAnimationFrame(measured)));
-    };
-    const at = () => `${page.clientWidth} ${getComputedStyle(page).fontSize} ${document.documentElement.style.cssText}`;
-    let measuredAt = at();
-    const check = () => {
-      if (!now.current.active) return;
-      const here = at();
-      if (here === measuredAt) return;
-      measuredAt = here;
-      owed = true;
-      measure();
-    };
-    wake.current = () => {
-      if (!now.current.folded) check();
-      else if (frame !== 0) owed = true;
-      measure();
-    };
-    const sized = new ResizeObserver(check);
+    void size();
+    const sized = new ResizeObserver(size);
     sized.observe(page);
-    const styled = new MutationObserver(check);
+    const styled = new MutationObserver(size);
     styled.observe(document.documentElement, { attributes: true, attributeFilter: ["style", "class"] });
-    measure();
     return () => {
-      halt();
+      newest.current += 1;
       sized.disconnect();
       styled.disconnect();
-      wake.current = () => {};
     };
   }, [drawn]);
-
-  useEffect(() => {
-    if (active || folded) wake.current();
-  }, [active, folded]);
+  useEffect(() => void size(), [active, folded]);
 }

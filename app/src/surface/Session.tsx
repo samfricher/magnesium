@@ -755,7 +755,6 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
         if (!replying) askHelp(STUCK[name], { help: true, ...(beside.source ? { source: beside.source } : {}) });
         return true;
       case "attach":
-      case "photo":
         boxes.front()?.pick();
         return true;
       case "symbols":
