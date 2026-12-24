@@ -253,7 +253,7 @@ fn what_the_start_said_comes_again_once_it_is_old_or_was_never_said() {
         let second = Chat { e: &e, id: SECOND };
         if let Some(hours) = hours {
             second.started();
-            let told = std::fs::read_dir(e.workspace.join(".magnesium/cache/carried-sessions"))
+            let told = std::fs::read_dir(e.workspace.join(".magnesium/sessions"))
                 .unwrap()
                 .map(|entry| entry.unwrap().path())
                 .find(|path| path.extension().is_some_and(|x| x == "told"))

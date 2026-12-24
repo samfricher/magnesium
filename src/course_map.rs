@@ -20,7 +20,9 @@ use sha2::{Digest, Sha256};
 
 use crate::workspace::{Workspace, reject_symlink_components, source_index_path};
 pub(crate) use facts::Slot;
-use facts::{Counts, Evidence, Map, days_left, planned, reach_of};
+use facts::{Counts, Evidence, planned, reach_of};
+pub(crate) use facts::{Map, days_left};
+pub(crate) use render::when;
 pub(crate) use request::CourseMapRequest;
 use request::MapAction;
 use store::MapStore;
@@ -154,77 +156,6 @@ fn write_pages(
     (pages, problems)
 }
 
-fn carry_hand_plan(
-    workspace: &Workspace,
-    store: &MapStore,
-    request: &mut CourseMapRequest,
-) -> Result<Option<Value>, String> {
-    let Some(slug) = request.target.as_deref().map(valid_slug).transpose()? else {
-        return Ok(None);
-    };
-    let known: bool = store
-        .conn
-        .query_row(
-            "SELECT EXISTS(SELECT 1 FROM targets WHERE slug = ?1)",
-            [&slug],
-            |r| r.get(0),
-        )
-        .map_err(store::fail)?;
-    let relative = format!("Study/{slug}/plan.md");
-    if known || store.page_hash(&relative)?.is_some() {
-        return Ok(None);
-    }
-    let path = workspace.root().join(&relative);
-    reject_symlink_components(&path, workspace.root()).map_err(|e| e.to_string())?;
-    let Some(text) = crate::digest::read_small(&path) else {
-        return Ok(None);
-    };
-    let facts_table = crate::digest::Table::parse(crate::digest::section(&text, "Facts"));
-    let fact = |name: &str| {
-        facts_table
-            .rows
-            .iter()
-            .find(|row| {
-                facts_table
-                    .cell(row, "Item")
-                    .is_some_and(|c| c.eq_ignore_ascii_case(name))
-            })
-            .and_then(|row| facts_table.cell(row, "Value"))
-            .filter(|value| !crate::digest::is_placeholder(value))
-            .map(str::to_owned)
-    };
-    let sessions = crate::digest::section(&text, "Sessions")
-        .text
-        .lines()
-        .map(|line| line.trim().trim_start_matches(['-', '*']).trim())
-        .filter(|line| line.starts_with("If "))
-        .map(str::to_owned)
-        .collect::<Vec<_>>();
-    let mut carried = Vec::new();
-    let facts = request.facts.get_or_insert_with(Default::default);
-    if facts.label.is_none()
-        && let Some(label) = fact("Target")
-    {
-        facts.label = Some(label);
-        carried.push("its title");
-    }
-    if facts.at.is_none()
-        && let Some(date) = fact("When").as_deref().and_then(crate::digest::first_date)
-    {
-        facts.at = Some(date.to_string());
-        carried.push("the test date");
-    }
-    if facts.sessions.is_none() && !sessions.is_empty() {
-        facts.sessions = Some(sessions);
-        carried.push("its session lines");
-    }
-    Ok(Some(json!({
-        "page": relative,
-        "carried": carried,
-        "note": "This target had a plan.md written before the course map. Magnesium kept what is listed here, saved the old page under .magnesium/backups/map/, and writes plan.md from the map from now on. Its blocks, gap tags and graph.yaml are not carried: tell the learner, and plan them again on the map.",
-    })))
-}
-
 fn noticed_beside(map: Option<&Map>, evidence: &Evidence) -> Value {
     let shown = map
         .into_iter()
@@ -294,8 +225,6 @@ fn act(workspace: &Workspace, request: CourseMapRequest) -> Result<Value, String
                 now_ms: now_ms(),
                 marks: crate::record::plan_evidence(workspace).unwrap_or_default(),
             };
-            let mut request = request;
-            let carried = carry_hand_plan(workspace, &store, &mut request)?;
             let tx = store.write()?;
             let (report, revision) = write::apply(&tx, &source, &request)?;
             history::keep_rollover(&tx, workspace.rollover().hour(), source.now_ms)?;
@@ -369,9 +298,6 @@ fn act(workspace: &Workspace, request: CourseMapRequest) -> Result<Value, String
             }
             if !problems.is_empty() {
                 value["page_warnings"] = json!(problems);
-            }
-            if let Some(carried) = carried {
-                value["carried_from_hand_plan"] = carried;
             }
             value["pages"] = json!(pages);
             Ok(value)
@@ -1794,10 +1720,13 @@ pub(crate) fn names_items(workspace: &Workspace) -> bool {
         })
 }
 
-pub(crate) fn record_view(workspace: &Workspace) -> Option<RecordView> {
+pub(crate) fn map_now(workspace: &Workspace) -> Option<Map> {
     let store = MapStore::open_existing(workspace).ok()??;
-    let map = Map::load(&store.conn).ok()?;
-    Some(view_now(workspace, &map))
+    Map::load(&store.conn).ok()
+}
+
+pub(crate) fn record_view(workspace: &Workspace) -> Option<RecordView> {
+    Some(view_now(workspace, &map_now(workspace)?))
 }
 
 fn view_now(workspace: &Workspace, map: &Map) -> RecordView {

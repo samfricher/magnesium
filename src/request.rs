@@ -5,7 +5,7 @@ use std::sync::{
 };
 use std::time::Instant;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub(crate) struct OperationCancellation {
     cancelled: Option<Arc<AtomicBool>>,
     deadline: Option<Instant>,
@@ -39,65 +39,39 @@ pub(crate) fn enter_request_cancellation(
 
 impl OperationCancellation {
     pub(crate) fn none() -> Self {
-        Self {
-            cancelled: None,
-            deadline: None,
-            #[cfg(test)]
-            test_hook: None,
-        }
+        Self::default()
     }
 
     pub(crate) fn with_flag(flag: Arc<AtomicBool>) -> Self {
         Self {
             cancelled: Some(flag),
-            deadline: None,
-            #[cfg(test)]
-            test_hook: None,
+            ..Self::default()
         }
     }
 
     #[cfg(test)]
     pub(crate) fn with_deadline(deadline: Instant) -> Self {
-        Self {
-            cancelled: None,
-            deadline: Some(deadline),
-            test_hook: None,
-        }
+        Self::none().with_earlier_deadline(deadline)
     }
 
     pub(crate) fn with_earlier_deadline(&self, deadline: Instant) -> Self {
+        let deadline = self.deadline.map_or(deadline, |set| set.min(deadline));
         Self {
-            cancelled: self.cancelled.clone(),
-            #[cfg(test)]
-            test_hook: self.test_hook.clone(),
-            deadline: Some(
-                self.deadline
-                    .map_or(deadline, |existing| existing.min(deadline)),
-            ),
+            deadline: Some(deadline),
+            ..self.clone()
         }
     }
 
     fn directly_cancelled(&self) -> bool {
-        if self
-            .cancelled
-            .as_deref()
-            .is_some_and(|flag| flag.load(Ordering::Relaxed))
-        {
-            return true;
-        }
-        self.deadline
-            .is_some_and(|deadline| Instant::now() >= deadline)
+        let raised = |flag: &Arc<AtomicBool>| flag.load(Ordering::Relaxed);
+        self.cancelled.as_ref().is_some_and(raised)
+            || self.deadline.is_some_and(|at| Instant::now() >= at)
     }
 
     pub(crate) fn is_cancelled(&self) -> bool {
-        if self.directly_cancelled() {
-            return true;
-        }
-        REQUEST_CANCELLATION.with(|slot| {
-            slot.borrow()
-                .as_ref()
-                .is_some_and(OperationCancellation::directly_cancelled)
-        })
+        self.directly_cancelled()
+            || REQUEST_CANCELLATION
+                .with_borrow(|slot| slot.as_ref().is_some_and(Self::directly_cancelled))
     }
 }
 

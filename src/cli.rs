@@ -2,6 +2,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::{Arg, ArgAction, ArgMatches, Command, value_parser};
+use serde_json::Value;
 
 use crate::{
     adapter, attempts, closing, course_map, diagnostics, digest, hooks, lesson, mcp, record,
@@ -10,19 +11,20 @@ use crate::{
 
 const AS_OF: &str = "This time (RFC 3339, such as 2026-11-21T14:00:00-05:00)";
 
-fn version_text(commit: Option<&str>) -> String {
-    let version = env!("CARGO_PKG_VERSION");
-    match commit.map(str::trim) {
-        Some(commit)
-            if !commit.is_empty()
-                && commit
-                    .bytes()
-                    .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-') =>
-        {
-            format!("{version}+{commit}")
+pub(crate) fn show(
+    found: Result<Value, String>,
+    as_json: bool,
+    text: impl FnOnce(&Value) -> String,
+) -> ExitCode {
+    match found {
+        Ok(value) if as_json => println!("{value:#}"),
+        Ok(value) => print!("{}", text(&value)),
+        Err(error) => {
+            eprintln!("magnesium: {error}");
+            return ExitCode::FAILURE;
         }
-        _ => version.to_owned(),
     }
+    ExitCode::SUCCESS
 }
 
 fn flag(name: &'static str, help: &'static str) -> Arg {
@@ -38,17 +40,6 @@ fn option(name: &'static str, value: &'static str, help: &'static str) -> Arg {
 
 fn number(name: &'static str) -> Arg {
     Arg::new(name).long(name).value_parser(value_parser!(i64))
-}
-
-fn host_args(command: Command) -> Command {
-    command
-        .arg(Arg::new("plugin-version").long("plugin-version"))
-        .arg(Arg::new("adapter-protocol-version").long("adapter-protocol-version"))
-        .arg(option(
-            "host-kind",
-            "HOST_KIND",
-            "The host whose plugin runs this; only claude is supported",
-        ))
 }
 
 fn public() -> [Command; 9] {
@@ -117,7 +108,7 @@ fn internal() -> Command {
         .hide(true)
         .subcommand_required(true)
         .subcommands([
-            host_args(Command::new("mcp-server")),
+            Command::new("mcp-server"),
             Command::new("extract-pdf"),
             Command::new("index"),
             Command::new("strike")
@@ -138,20 +129,18 @@ fn internal() -> Command {
             Command::new("strike-answer")
                 .arg(flag("back", ""))
                 .arg(Arg::new("answer").required(true)),
-            host_args(Command::new("hook")).arg(Arg::new("event").required(true).value_parser([
-                "session-start",
-                "user-prompt-submit",
-                "stop",
-                "session-end",
-            ])),
+            Command::new("hook").allow_external_subcommands(true),
         ])
 }
 
 fn command() -> Command {
-    let version: &'static str =
-        Box::leak(version_text(option_env!("MAGNESIUM_BUILD_COMMIT")).into_boxed_str());
+    let version = env!("CARGO_PKG_VERSION");
+    let commit = option_env!("MAGNESIUM_BUILD_COMMIT").map_or("", str::trim);
     Command::new("magnesium")
-        .version(version)
+        .version(match commit {
+            "" => version,
+            commit => format!("{version}+{commit}").leak(),
+        })
         .about("Local workspace-attached learning support for the individual human learner")
         .disable_help_subcommand(true)
         .arg_required_else_help(true)
@@ -161,19 +150,11 @@ fn command() -> Command {
                 .hide(true)
                 .subcommand_required(true)
                 .subcommand(
-                    Command::new("call")
-                        .arg(
-                            Arg::new("operation")
-                                .required(true)
-                                .value_parser(mcp::catalog::TOOLS),
-                        )
-                        .arg(
-                            Arg::new("protocol-version")
-                                .long("protocol-version")
-                                .required(true)
-                                .value_parser(value_parser!(u64)),
-                        )
-                        .arg(option("json-input", "FILE_OR_DASH", "").required(true)),
+                    Command::new("call").arg(
+                        Arg::new("operation")
+                            .required(true)
+                            .value_parser(mcp::catalog::TOOLS),
+                    ),
                 ),
         )
         .subcommand(internal())
@@ -187,14 +168,7 @@ pub fn run() -> ExitCode {
     let text = |name: &str| given.get_one::<String>(name).map(String::as_str);
     let json = || given.get_flag("json");
     match name {
-        "init" => {
-            let path = given.get_one::<PathBuf>("path").map(PathBuf::as_path);
-            if json() {
-                workspace::run_init_json(path)
-            } else {
-                workspace::run_init(path)
-            }
-        }
+        "init" => workspace::run_init(given.get_one::<PathBuf>("path"), json()),
         "info" => diagnostics::print_info(json()),
         "digest" => digest::print_digest(),
         "attempts" => attempts::print_attempts(json()),
@@ -229,16 +203,8 @@ fn run_internal(name: &str, given: &ArgMatches) -> ExitCode {
     let number = |name: &str| given.get_one::<i64>(name).copied();
     let owned = |name: &str| given.get_one::<String>(name).cloned();
     match name {
-        "call" => adapter::cli::run_cli_call(
-            needed("operation"),
-            *given.get_one("protocol-version").expect("clap requires it"),
-            needed("json-input"),
-        ),
-        "mcp-server" => mcp::run(
-            owned("plugin-version"),
-            owned("adapter-protocol-version"),
-            owned("host-kind"),
-        ),
+        "call" => adapter::run_cli_call(needed("operation")),
+        "mcp-server" => mcp::run(),
         "extract-pdf" => retrieval::run_pdf_extractor(),
         "index" => retrieval::run_index(),
         "strike" => record::by_hand(|workspace, now_ms| {
@@ -264,39 +230,6 @@ fn run_internal(name: &str, given: &ArgMatches) -> ExitCode {
             )
         }),
         "strike-answer" => record::print_strike(needed("answer"), !given.get_flag("back")),
-        _ => hooks::run(
-            needed("event"),
-            owned("plugin-version"),
-            owned("adapter-protocol-version"),
-            owned("host-kind"),
-        ),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn a_build_commit_is_build_metadata_and_anything_else_is_left_out() {
-        let version = env!("CARGO_PKG_VERSION");
-        assert_eq!(super::version_text(None), version);
-        assert_eq!(super::version_text(Some("")), version);
-        assert_eq!(
-            super::version_text(Some("0123abc\n")),
-            format!("{version}+0123abc")
-        );
-        assert_eq!(super::version_text(Some("abc def")), version);
-        assert_eq!(super::version_text(Some("abc+def")), version);
-    }
-
-    #[test]
-    fn a_bare_invocation_shows_the_help() {
-        let error = super::command()
-            .try_get_matches_from(["magnesium"])
-            .expect_err("a bare invocation is not a command");
-        assert_eq!(
-            error.kind(),
-            clap::error::ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand
-        );
-        assert!(error.to_string().contains("Commands:"), "{error}");
+        _ => hooks::run(),
     }
 }

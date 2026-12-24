@@ -1,4 +1,4 @@
-use chrono::{Days, Local, LocalResult, NaiveDateTime, TimeDelta, TimeZone};
+use chrono::{DateTime, Days, Local, NaiveDateTime, TimeDelta, TimeZone};
 
 pub fn study_day(hours_ago: i64) -> chrono::NaiveDate {
     (Local::now().naive_local() - TimeDelta::hours(hours_ago + 4)).date()
@@ -37,21 +37,13 @@ pub fn days_earlier(ms: i64, days: u64) -> i64 {
     at_wall(wall).timestamp_millis()
 }
 
-fn at_wall(wall: NaiveDateTime) -> chrono::DateTime<Local> {
-    match Local.from_local_datetime(&wall) {
-        LocalResult::Single(time) => time,
-        LocalResult::Ambiguous(first, _) => first,
-        LocalResult::None => {
-            let mut later = wall;
-            loop {
-                later += TimeDelta::minutes(1);
-                if let Some(time) = Local.from_local_datetime(&later).earliest() {
-                    break time;
-                }
-                assert!(later - wall <= TimeDelta::hours(2), "no gap is this long");
-            }
-        }
-    }
+fn at_wall(wall: NaiveDateTime) -> DateTime<Local> {
+    (0..=120)
+        .find_map(|minutes| {
+            let later = wall + TimeDelta::minutes(minutes);
+            Local.from_local_datetime(&later).earliest()
+        })
+        .expect("no gap is longer than two hours")
 }
 
 pub fn move_column(conn: &rusqlite::Connection, table: &str, column: &str, days: u64) {

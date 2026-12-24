@@ -5,21 +5,23 @@ use serde_json::{Value, json};
 use crate::adapter::host::HostIdentity;
 use crate::workspace::Workspace;
 
-fn lesson(workspace: &Workspace, conversation: Option<&str>) -> Result<Option<Value>, String> {
+fn lesson_here(conversation: Option<&str>) -> Result<Value, String> {
+    let workspace = Workspace::needed_here()?;
     let thread = conversation
         .map(|native| {
-            HostIdentity::claude(native)
-                .map(|host| crate::record::thread_key(&crate::adapter::host_context(&host)))
-                .map_err(|e| format!("not a conversation id: {e}"))
+            HostIdentity::new(native)
+                .map(|host| crate::record::thread_key(&host.context()))
+                .map_err(|error| format!("not a conversation id: {error}"))
         })
         .transpose()?;
-    crate::record::lesson_value(workspace, thread.as_deref())
+    crate::record::lesson_value(&workspace, thread.as_deref())
+        .map(|lesson| json!({"lesson": lesson}))
 }
 
-fn render(lesson: Option<&Value>) -> String {
-    let Some(lesson) = lesson else {
+fn render(lesson: &Value) -> String {
+    if lesson.is_null() {
         return "No lesson yet.\n".into();
-    };
+    }
     let mut text = lesson["goal"].as_str().unwrap_or("").to_owned();
     if let Some(day) = lesson["last_day"].as_str() {
         text.push_str(&format!("\n    Last studied {day}."));
@@ -33,35 +35,7 @@ fn render(lesson: Option<&Value>) -> String {
 }
 
 pub(crate) fn print_lesson(conversation: Option<&str>, as_json: bool) -> ExitCode {
-    let found = std::env::current_dir()
-        .map_err(|e| e.to_string())
-        .and_then(|cwd| Workspace::discover(&cwd).map_err(|e| e.to_string()));
-    let workspace = match found {
-        Ok(Some(workspace)) => workspace,
-        Ok(None) => {
-            eprintln!("magnesium: this folder is not a Magnesium study folder");
-            return ExitCode::FAILURE;
-        }
-        Err(error) => {
-            eprintln!("magnesium: {error}");
-            return ExitCode::FAILURE;
-        }
-    };
-    match lesson(&workspace, conversation) {
-        Ok(value) => {
-            if as_json {
-                println!(
-                    "{}",
-                    serde_json::to_string_pretty(&json!({ "lesson": value })).unwrap_or_default()
-                );
-            } else {
-                print!("{}", render(value.as_ref()));
-            }
-            ExitCode::SUCCESS
-        }
-        Err(error) => {
-            eprintln!("magnesium: {error}");
-            ExitCode::FAILURE
-        }
-    }
+    crate::cli::show(lesson_here(conversation), as_json, |value| {
+        render(&value["lesson"])
+    })
 }
