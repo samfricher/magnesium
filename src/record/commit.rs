@@ -14,7 +14,7 @@ use super::store::{self, Done};
 use super::turn::*;
 use super::{adapt, facts, log, noticed, standing};
 use crate::adapter::{host as hosts, native_capture};
-use crate::course_map::RecordView;
+use crate::course_map::{RecordView, record_view};
 use crate::mcp::catalog::{guided_by_the_window, window_surface};
 use crate::message::{HostContext, MESSAGE, NewMessage, Origin, Speaker};
 use crate::sql::Sql;
@@ -832,7 +832,7 @@ fn record(
     let conn = store::open(workspace)?;
     let rows = Rows::read(&conn, "", FOREVER)?;
     let marks = adapt::read(&rows, None);
-    let view = crate::course_map::record_view(workspace, Some(&marks)).unwrap_or_default();
+    let view = record_view(workspace, Some(&marks)).unwrap_or_default();
     let book = Book::of(&conn, &rows, &view, now_ms);
     let unplaced = place_items(&book, &mut request)?;
     let request = &request;
@@ -893,6 +893,16 @@ fn record(
     let closing =
         request.end_sitting && crate::closing::end_sitting(workspace, &host.host_thread_id, now_ms);
     let rows = Rows::read(&conn, "", now_ms)?;
+    let Committed {
+        answers,
+        corrected,
+        cuts,
+        ..
+    } = &committed;
+    let view = match answers.is_empty() && corrected.is_empty() && cuts.is_empty() {
+        true => view,
+        false => record_view(workspace, Some(&adapt::read(&rows, None))).unwrap_or_default(),
+    };
     let book = Book::of(&conn, &rows, &view, now_ms);
     let schedule = Schedule::of(&book, committed.target.as_deref());
     let mut out = facts::result(&schedule, &committed, request);

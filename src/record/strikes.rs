@@ -134,6 +134,11 @@ impl Log {
             rows: Rows::read(conn, "main.", FOREVER)?,
             calls: BTreeMap::new(),
         };
+        let given = "SELECT answer_no, source FROM main.answers";
+        let mut given: BTreeMap<i64, _> = conn.rows(given, [])?.into_iter().collect();
+        for answer in &mut log.rows.answers {
+            answer.source = given.remove(&answer.no).flatten();
+        }
         for (turn, at_ms, sent) in conn.rows::<(i64, i64, String)>(
             "SELECT turn_no, at_ms, record_json FROM (
                SELECT turn_no, 0 AS nth, at_ms, record_json FROM main.turns
@@ -350,7 +355,6 @@ pub(crate) fn strike(conn: &mut Connection, answer: &str, struck: bool, now_ms: 
     let replaced = now.replace(&was, &log, &tx);
     written_once(true)?;
     replaced?;
-    leave_out(&tx)?;
     tx.commit()?;
     Ok(true)
 }

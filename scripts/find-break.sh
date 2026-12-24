@@ -9,7 +9,7 @@ BAD=$(git rev-parse HEAD)
 shift 2
 
 TREE=$(mktemp -d "${TMPDIR:-/tmp}/mg-find-break.XXXXXX")/tree
-trap 'git -C "$ROOT" worktree remove --force "$TREE"' EXIT
+trap 'git -C "$ROOT" worktree remove --force "$TREE"; rm -rf "${TREE%/tree}"' EXIT
 trap 'exit 130' INT TERM
 git worktree add --quiet --detach "$TREE" "$BAD"
 for kept in target app/target app/node_modules; do

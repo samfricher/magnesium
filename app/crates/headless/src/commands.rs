@@ -40,11 +40,11 @@ static STAND_INS: &[(&str, Handler)] = commands![manager;
 
 pub fn call(manager: &Manager, cmd: &str, args: &Value) -> Reply {
     if cmd.starts_with("plugin:dialog|") {
-        return json(
-            std::env::var("MAGNESIUM_HEADLESS_PICK")
-                .ok()
-                .map(|path| [path]),
-        );
+        let picked = std::env::var("MAGNESIUM_HEADLESS_PICK").ok();
+        return match args["options"]["multiple"] == true {
+            true => json(picked.map(|path| [path])),
+            false => json(picked),
+        };
     }
     let own = || STAND_INS.iter().find(|(name, _)| *name == cmd);
     let known = commands::find(cmd).or_else(|| own().map(|(_, handler)| *handler));

@@ -11,6 +11,7 @@ use rmcp::model::{
 use rmcp::service::RequestContext;
 use rmcp::{RoleServer, ServerHandler, ServiceExt};
 use serde_json::{Value, json};
+use tokio::sync::Semaphore;
 
 use super::catalog::{TOOLS, get_tool, structured};
 use crate::adapter::{self, Refusal};
@@ -20,6 +21,7 @@ use crate::workspace::Workspace;
 
 const CALLS_AT_ONCE: usize = 8;
 const READING_AND_WRITING: usize = 2;
+static ROOM: Semaphore = Semaphore::const_new(CALLS_AT_ONCE);
 
 fn failed(text: impl Into<String>) -> CallToolResponse {
     CallToolResult::error(vec![ContentBlock::text(text)]).into()
@@ -59,6 +61,7 @@ impl ServerHandler for MagnesiumServer {
         let cancelled = Arc::new(AtomicBool::new(false));
         let _raise = RaiseOnDrop(Arc::clone(&cancelled));
         let cancellation = OperationCancellation::with_flag(Arc::clone(&cancelled));
+        let _room = ROOM.acquire().await;
         let mut answer = tokio::task::spawn_blocking(move || {
             answer(
                 &request.name,

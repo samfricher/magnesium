@@ -47,6 +47,7 @@ pub(crate) struct Judged {
 
 #[derive(Default)]
 pub(crate) struct Prepared {
+    on: Option<i64>,
     pub(super) task: Option<Kept>,
     pub(super) openings: Vec<Option<Kept>>,
     judged: Vec<Option<(i64, String, Judged)>>,
@@ -300,6 +301,7 @@ pub(crate) fn prepare(book: &Book, open: Option<&Task>, request: &TurnRequest) -
         .collect::<Result<_, _>>()?;
     let mut judge = |(expr, check): (_, Check)| (check.no, expr, judged(&next()));
     Ok(Prepared {
+        on: open.map(|task| task.no),
         task,
         openings,
         judged: asked.into_iter().map(|one| one.map(&mut judge)).collect(),
@@ -356,7 +358,9 @@ impl Prepared {
     ) -> Done<Option<String>> {
         let mut clashes = Vec::new();
         for (answered, judged) in answers.iter().zip(&self.judged) {
-            if let Some((check_no, expr, judged)) = judged {
+            if let Some((check_no, expr, judged)) = judged
+                && answered.answer.task == self.on
+            {
                 let Judged {
                     verdict,
                     expected,

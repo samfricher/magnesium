@@ -34,6 +34,7 @@ struct Given {
     slip: bool,
     helped: bool,
     named: bool,
+    source: &'static str,
     showed: Option<(usize, &'static str)>,
     struck: Struck,
 }
@@ -45,7 +46,7 @@ struct Step {
     answers: Vec<Given>,
     task: Option<(usize, usize, usize)>,
     explained: Option<usize>,
-    fix: Option<(usize, &'static str)>,
+    fix: Option<(usize, &'static str, Option<&'static str>)>,
     reply_later: bool,
 }
 
@@ -61,23 +62,29 @@ fn given() -> impl Strategy<Value = Given> {
     let struck = prop_oneof![3 => Just(Struck::Never), 1 => Just(Struck::AtOnce), 1 => Just(Struck::AtTheEnd)];
     let how = (any::<bool>(), proptest::bool::weighted(0.15), any::<bool>());
     let showed = proptest::option::weighted(0.4, (0..2_usize, saw));
-    (0..4_usize, mark, how, showed, struck).prop_map(
-        |(item, mark, (slip, helped, named), showed, struck)| Given {
+    (0..4_usize, mark, how, source(), showed, struck).prop_map(
+        |(item, mark, (slip, helped, named), source, showed, struck)| Given {
             item,
             mark,
             slip,
             helped,
             named,
+            source,
             showed,
             struck,
         },
     )
 }
 
+fn source() -> impl Strategy<Value = &'static str> {
+    prop_oneof![3 => Just("closed"), 1 => Just("open")]
+}
+
 fn step() -> impl Strategy<Value = Step> {
     let thread = prop_oneof![4 => Just(0_usize), 1 => Just(1)];
     let task = proptest::option::of((0..3_usize, 0..4_usize, 0..2_usize));
-    let fix = (0..12_usize, prop_oneof![Just("right"), Just("wrong")]);
+    let mark = prop_oneof![Just("right"), Just("wrong")];
+    let fix = (0..12_usize, mark, proptest::option::of(source()));
     (
         thread,
         0..WAITS.len(),
@@ -171,7 +178,7 @@ impl Lesson {
             };
             let list = request["answers"].as_array_mut().unwrap();
             list.push(json!({
-                "ref": named, "posed": "as_source", "source": "closed",
+                "ref": named, "posed": "as_source", "source": given.source,
                 "help": if given.helped { "hint" } else { "none" },
                 "items": [{"item": ITEMS[given.item], "mark": given.mark, "error": error}],
             }));
@@ -185,11 +192,12 @@ impl Lesson {
         }
         let fixed = step
             .fix
-            .and_then(|(nth, mark)| Some((self.answers.get(nth)?.as_ref()?, mark)));
-        if let Some(((id, given), mark)) = fixed
+            .and_then(|(nth, mark, source)| Some((self.answers.get(nth)?.as_ref()?, mark, source)));
+        if let Some(((id, given), mark, source)) = fixed
             && matches!(given.struck, Struck::Never)
         {
-            request["correct"] = json!([{"answer": id, "item": ITEMS[given.item], "mark": mark}]);
+            request["correct"] =
+                json!([{"answer": id, "item": ITEMS[given.item], "mark": mark, "source": source}]);
         }
         let made = if step.reply_later {
             let made = send(&self.conn, thread, false, request, at);
@@ -307,4 +315,42 @@ fn a_turn_kept_by_another_process_while_an_answer_is_checked_counts_for_its_mark
     let outcome: String = ours.value("SELECT outcome FROM marks", []).unwrap();
     std::fs::remove_dir_all(folder).unwrap();
     assert_eq!(outcome, "practised");
+}
+
+#[test]
+fn a_strike_judges_later_marks_by_the_source_known_when_they_were_given() {
+    let mut conn = store::in_memory().unwrap();
+    let answer = |day: i64, mark: &str, source: &str| {
+        let error = (mark == "wrong").then_some("slip");
+        let answers = json!([{"ref": "own", "items": [{"item": "a", "mark": mark, "error": error}],
+            "help": "none", "source": source, "posed": "as_source"}]);
+        let request = json!({"message": "answer", "answers": answers});
+        let made = send(&conn, THREADS[0], false, request, NOON + day * DAY);
+        made.answers[0].answer.id.clone()
+    };
+    let first = answer(0, "wrong", "closed");
+    let second = answer(3, "right", "open");
+    answer(6, "wrong", "closed");
+    let last = "SELECT error FROM marks ORDER BY answer_no DESC LIMIT 1";
+    assert_eq!(conn.value::<String>(last, []).unwrap(), "gap");
+    let fix = json!([{"answer": second, "item": "a", "mark": "right", "source": "closed"}]);
+    let request = json!({"message": "talk", "correct": fix});
+    send(&conn, THREADS[0], false, request, NOON + 7 * DAY);
+    strike(&mut conn, &first, true, NOON + 8 * DAY).unwrap();
+    assert_eq!(conn.value::<String>(last, []).unwrap(), "slip");
+}
+
+#[test]
+fn the_first_strike_of_a_record_counts_in_a_connection_opened_before_it() {
+    let folder = std::env::temp_dir().join(crate::ids::new_id("first-strike").unwrap());
+    std::fs::create_dir(&folder).unwrap();
+    let open = || store::prepare(Connection::open(folder.join("record.sqlite")).unwrap()).unwrap();
+    let (ours, mut theirs) = (open(), open());
+    let answered = json!({"message": "answer", "answers": [
+        {"ref": "own", "items": [{"item": "c", "mark": "right"}], "help": "none", "source": "closed", "posed": "as_source"}]});
+    let made = send(&ours, THREADS[0], false, answered, NOON);
+    strike(&mut theirs, &made.answers[0].answer.id, true, NOON + MINUTE).unwrap();
+    let left = Rows::read(&ours, "", FOREVER).unwrap().answers.len();
+    std::fs::remove_dir_all(folder).unwrap();
+    assert_eq!(left, 0);
 }

@@ -218,7 +218,7 @@ fn list_files(index: &Index) -> Result<Vec<IndexedFile>, SourceError> {
                     CASE WHEN index_status != 'pending' THEN content_sha256 END,
                     (SELECT count(DISTINCT structural_path) FROM source_candidates candidate
                      WHERE candidate.manifest_id = manifest.manifest_id
-                       AND structural_path NOT LIKE 'page %'),
+                       AND structural_path != 'page ' || anchor_start),
                     EXISTS(SELECT 1 FROM source_candidates candidate
                      WHERE candidate.manifest_id = manifest.manifest_id
                        AND length(trim(body)) > 0)

@@ -265,8 +265,6 @@ pub(super) fn refresh_file(
     relative: &Path,
 ) -> Result<(), SourceError> {
     let mut look = Look::new(policy, index, Some(&native_path_key(relative)))?;
-    look.known
-        .retain(|_, known| known.reason.as_deref() != Some("unreadable"));
     let path = policy.root.join(relative);
     match fs::symlink_metadata(&path).map_err(|error| SourceError::io("inspect", &path, error)) {
         Ok(metadata) if metadata.is_dir() => {
@@ -275,7 +273,11 @@ pub(super) fn refresh_file(
                 relative.display()
             )));
         }
-        Ok(metadata) if !metadata.is_symlink() => look.note(relative, &metadata),
+        Ok(metadata) if !metadata.is_symlink() => {
+            look.known
+                .retain(|_, known| known.reason.as_deref() != Some("unreadable"));
+            look.note(relative, &metadata);
+        }
         Err(error) if !error.is_missing_file() => return Err(error),
         _ => {}
     }

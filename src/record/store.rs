@@ -244,12 +244,13 @@ fn keep_a_write_ahead_log(conn: &Connection) -> rusqlite::Result<()> {
 
 pub(super) fn prepare(conn: Connection) -> Done<Connection> {
     crate::locks::wait(&conn, WAIT)?;
+    let made = version(&conn)? == VERSION;
     keep_a_write_ahead_log(&conn)?;
     conn.execute_batch(
         "PRAGMA foreign_keys=ON; PRAGMA recursive_triggers=ON; PRAGMA synchronous=NORMAL; PRAGMA temp_store=MEMORY;",
     )?;
     crate::workspace::apply_sync_policy(&conn)?;
-    if version(&conn)? != VERSION {
+    if !made {
         create(&conn)?;
     }
     super::strikes::leave_out(&conn)?;

@@ -1,4 +1,4 @@
-use rusqlite::{Connection, OpenFlags, params};
+use rusqlite::{Connection, OpenFlags, Transaction, TransactionBehavior, params};
 
 use crate::sql::Sql;
 use crate::study_day::SITTING_GAP_MS;
@@ -39,7 +39,8 @@ fn open(workspace: &Workspace) -> Result<Connection, String> {
 
 pub(crate) fn learner_wrote(workspace: &Workspace, now_ms: i64) -> Result<bool, String> {
     let conn = open(workspace)?;
-    let goes_on = conn
+    let tx = Transaction::new_unchecked(&conn, TransactionBehavior::Immediate).map_err(error)?;
+    let goes_on = tx
         .execute(
             &format!(
                 "UPDATE sitting SET last_message_ms=?1, ended_ms=NULL, ended_by=NULL, shown_ms=NULL
@@ -49,12 +50,13 @@ pub(crate) fn learner_wrote(workspace: &Workspace, now_ms: i64) -> Result<bool, 
         )
         .map_err(error)?;
     if goes_on == 0 {
-        conn.execute(
+        tx.execute(
             "INSERT INTO sitting(started_ms, last_message_ms) VALUES(?1, ?1)",
             [now_ms],
         )
         .map_err(error)?;
     }
+    tx.commit().map_err(error)?;
     Ok(goes_on == 0)
 }
 
@@ -90,7 +92,7 @@ pub(crate) fn claim_end_shown(workspace: &Workspace, now_ms: i64) -> Result<bool
         .execute(
             &format!(
                 "UPDATE sitting SET shown_ms=?1
-                 WHERE {LATEST} AND (shown_ms IS NULL OR shown_ms < ended_ms)"
+                 WHERE {LATEST} AND coalesce(shown_ms, 0) < ended_ms"
             ),
             [now_ms],
         )

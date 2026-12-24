@@ -381,7 +381,7 @@ function restore(saved: Saved, asked: string | null): void {
   const tabs: Tab[] = [];
   let front: Tab | undefined;
   saved.tabs.forEach((tab, at) => {
-    if (tab.kind === "settings") tabs.push(tab);
+    if (tab.kind === "settings") tabs.push({ key: "settings", kind: "settings" });
     else if (tab.kind === "session") {
       if (tab.session && listed(tab.folder)) tabs.push(tab);
     } else if (recently || !tabs.some(isHome)) tabs.push({ key: newKey(), kind: "home", folder: recently && listed(tab.folder) ? tab.folder : null });

@@ -154,6 +154,9 @@ fn every_turn_keeps_its_own_marks_and_task_through_a_torn_file_and_a_restart() {
     course.marks(&["a-1", "a-2", "a-3", "a-4"].map(row));
     assert_eq!(events.marked(), ["a-4"]);
 
+    let page = course.store().page(&course.folder, "another", None, 40);
+    let page = json!(page);
+    assert_eq!(page, json!({"total": 0, "from": 0, "turns": []}));
     let kept = course.store().turns(&course.folder, &session);
     let kept: Vec<_> = kept
         .iter()

@@ -105,6 +105,8 @@ fn native() -> impl Fn(Invoke) -> bool {
     fn share_file() -> Result<(), &'static str> {
         Err("Sharing is on the Mac only.")
     }
+    #[tauri::command]
+    fn visual_memory() {}
     tauri::generate_handler![
         initial_folder,
         close_window,
@@ -113,6 +115,7 @@ fn native() -> impl Fn(Invoke) -> bool {
         menu::set_menu,
         window::first_frame,
         window::show_window,
+        visual_memory,
         share_file,
     ]
 }

@@ -38,7 +38,7 @@ fn a_record_from_a_later_version_or_of_another_kind_is_refused_and_left_as_it_is
         ),
         ("DROP TABLE meta", "not a Magnesium record"),
     ] {
-        let settled = format!("{change}; PRAGMA wal_checkpoint(TRUNCATE);");
+        let settled = format!("{change}; PRAGMA journal_mode=DELETE;");
         v2::record(&e).execute_batch(&settled).unwrap();
         let before = fs::read(e.control("record.sqlite")).unwrap();
         let said = e.refused(&["info", "--json"]);

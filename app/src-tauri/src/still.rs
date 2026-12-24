@@ -101,11 +101,11 @@ fn read() -> Option<Picture> {
         let _ = std::fs::remove_file(path);
         bytes
     };
-    let (facts, image) = (take(FACTS)?, take(IMAGE)?);
-    let decoded = NSBitmapImageRep::imageRepWithData(&NSData::with_bytes(&image))?;
+    let (facts, image) = (take(FACTS), take(IMAGE));
+    let decoded = NSBitmapImageRep::imageRepWithData(&NSData::with_bytes(&image?))?;
     let _ = decoded.bitmapData();
     Some(Picture {
-        facts: serde_json::from_slice(&facts).ok()?,
+        facts: serde_json::from_slice(&facts?).ok()?,
         image: decoded.CGImage()?,
     })
 }

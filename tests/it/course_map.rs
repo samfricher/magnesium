@@ -768,10 +768,22 @@ fn a_plan_written_during_a_lesson_reaches_its_next_turn_once() {
 }
 
 #[test]
+fn a_cut_made_in_the_turn_that_hears_of_a_new_plan_changes_what_is_next() {
+    let study = Study::estimators(30, &["task.d1", "task.d2"]);
+    study.turn(json!({"message": "talk", "target": "m"}));
+    study.write(json!({"blocks": [block("Estimators", 20, &["task.d2", "task.d3"])]}));
+    let cut = json!([{"item": "outline.bias", "choice": "cut"}]);
+    let next = study.turn(json!({"message": "talk", "leave": cut}));
+    let told = next["plan_written"].as_str().unwrap_or_default();
+    assert!(told.contains("Next in line: new task.d3"), "{next}");
+}
+
+#[test]
 fn a_map_this_version_cannot_read_stops_the_lesson_and_is_left_as_it_is() {
     for unreadable in [
         "ALTER TABLE targets DROP COLUMN forecast",
         "UPDATE targets SET sessions = '{\"another\": \"shape\"}'",
+        "DROP VIEW facts_now; DROP VIEW facts_valid; DROP TABLE meta; DROP TABLE pages",
     ] {
         let study = Study::estimators(30, &["task.d1"]);
         let map = study.e.control("map.sqlite");

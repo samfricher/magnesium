@@ -4,6 +4,7 @@ import "./resolve-ts.mjs";
 
 const { fieldFromLine, fieldMaths, findSymbols, lineFromTex, mathsAmongWords, sentMaths, typeOnto, wordsFor } = await import("../src/maths.ts");
 const { sentWords } = await import("../src/lesson.ts");
+const { wholeTex } = await import("../src/visual/tex.ts");
 const { answers } = JSON.parse(readFileSync(new URL("../../tests/fixtures/typed-maths-answers.json", import.meta.url), "utf8"));
 
 const typedOut = (keys) => typeOnto("", `${keys} `).trimEnd();
@@ -85,5 +86,7 @@ const answer = { text: "$\\frac{1}{2}$", files: [], quote: null, confidence: nul
 const checked = (over) => sentWords({ ...answer, ...over }).signals?.expr;
 assert.equal(checked({}), "1/2");
 for (const over of [{ role: "chat" }, { role: "line", taskOpen: false }, { files: ["a.png"] }, { expr: "μ".repeat(201) }]) assert.equal(checked(over), undefined, JSON.stringify(over).slice(0, 60));
+
+for (const before of ["", "const x = 1 /* can't */ + ", "f(x) // can't\n + ", "a / b + ", "s.replace(/'/g, b) + "]) assert.equal(wholeTex(`${before}'$\\beta$'`), `${before}'$\\\\beta$'`, before);
 
 console.log("maths: ok");

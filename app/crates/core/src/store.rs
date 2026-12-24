@@ -118,8 +118,11 @@ pub struct LessonPage {
     pub total: usize,
     pub from: usize,
     pub turns: Vec<Turn>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub before_ms: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub open_task: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub last_noted: Option<NotedTask>,
 }
 
@@ -209,7 +212,7 @@ impl Store {
 
     pub fn at(root: PathBuf) -> Self {
         let file = root.join("state.json");
-        let data = match fs::read_to_string(&file).map(|text| serde_json::from_str(&text)) {
+        let data = match fs::read(&file).map(|text| serde_json::from_slice(&text)) {
             Ok(Ok(data)) => data,
             Ok(Err(error)) => {
                 eprintln!("the window's state could not be read and was set aside: {error}");

@@ -133,8 +133,13 @@ fn connect(path: &Path) -> rusqlite::Result<Connection> {
     let conn = Connection::open(path)?;
     conn.busy_timeout(crate::locks::at_most(Duration::from_secs(5)))?;
     crate::workspace::apply_sync_policy(&conn)?;
-    conn.execute_batch(include_str!("schema.sql"))?;
+    conn.pragma_update(None, "foreign_keys", false)?;
     Ok(conn)
+}
+
+fn is_blank(conn: &Connection) -> Result<bool, String> {
+    conn.value("SELECT NOT EXISTS(SELECT 1 FROM sqlite_master)", [])
+        .map_err(fail)
 }
 
 pub(crate) fn begin(conn: &mut Connection) -> Result<Transaction<'_>, String> {
@@ -144,13 +149,14 @@ pub(crate) fn begin(conn: &mut Connection) -> Result<Transaction<'_>, String> {
 
 pub(crate) fn open(workspace: &Workspace) -> Result<Connection, String> {
     let path = path(workspace);
-    let there = private_database(&path, workspace.control()).map_err(fail)?;
+    private_database(&path, workspace.control()).map_err(fail)?;
     let mut conn = connect(&path).map_err(fail)?;
-    if !there {
+    if is_blank(&conn)? {
         let tx = begin(&mut conn)?;
-        let map = read(&tx)?;
-        if map.revision == 0 {
-            map.save(&tx).map_err(fail)?;
+        if is_blank(&tx)? {
+            tx.execute_batch(include_str!("schema.sql"))
+                .and_then(|()| Map::default().save(&tx))
+                .map_err(fail)?;
         }
         tx.commit().map_err(fail)?;
     }

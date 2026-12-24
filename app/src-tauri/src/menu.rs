@@ -197,9 +197,6 @@ fn wanted(spec: &Spec) -> Menus {
         (
             "Window",
             vec![
-                Standard(Native::minimize),
-                Standard(Native::maximize),
-                Line,
                 command("previous-tab", "Show Previous Tab", "cmd+shift+["),
                 command("next-tab", "Show Next Tab", "cmd+shift+]"),
             ],
@@ -221,6 +218,8 @@ fn wanted(spec: &Spec) -> Menus {
         menus[WINDOW].1.push(Line);
         menus[WINDOW].1.extend(tabs);
     }
+    let of_macos = [Line, Standard(Native::minimize), Standard(Native::maximize)];
+    menus[WINDOW].1.extend(of_macos);
     menus
 }
 
@@ -231,12 +230,15 @@ fn change(
     wanted: &[Part],
 ) -> tauri::Result<()> {
     let pairs = || shown.iter().zip(wanted);
-    let same = pairs().take_while(|(a, b)| a.id() == b.id()).count();
-    for at in (same..shown.len()).rev() {
+    let alike = |(a, b): &(&Part, &Part)| a.id() == b.id();
+    let same = pairs().take_while(alike).count();
+    let ends = shown.iter().rev().zip(wanted.iter().rev());
+    let ends = ends.take(pairs().count() - same).take_while(alike).count();
+    for at in (same..shown.len() - ends).rev() {
         menu.remove_at(at)?;
     }
     let items = menu.items()?;
-    for (at, ((old, new), item)) in pairs().zip(&items).enumerate() {
+    for (at, ((old, new), item)) in pairs().take(same).zip(&items).enumerate() {
         let (Part::Choice(old), Part::Choice(choice), MenuItemKind::MenuItem(item)) =
             (old, new, item)
         else {
@@ -254,7 +256,7 @@ fn change(
             item.set_enabled(choice.enabled)?;
         }
     }
-    for (at, part) in wanted.iter().enumerate().skip(same) {
+    for (at, part) in wanted[..wanted.len() - ends].iter().enumerate().skip(same) {
         part.put(app, menu, at)?;
     }
     Ok(())
@@ -273,6 +275,8 @@ impl MenuBar {
             shown.push((menu, parts));
         }
         app.set_menu(bar)?;
+        #[cfg(target_os = "macos")]
+        shown[WINDOW].0.set_as_windows_menu_for_nsapp()?;
         Ok(Self(Mutex::new(shown)))
     }
 

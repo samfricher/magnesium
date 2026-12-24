@@ -1,7 +1,7 @@
 {
   "note": "sha256 of every file in this folder, line ends as LF. After a change made on purpose, write it again with: python3 yardstick/lock.py",
   "sha256": {
-    "README.md": "e02ca810d0ea21fa38c334e1b09e6d80e99360fbdd4408f134e7aca909e5c542",
+    "README.md": "d8e40715dfe5a05e7999fd098b91f1bb12b11407ebed1f22753cd125fa3fce37",
     "fixture.json": "4db95c3752e8e2d01f97bf4b61c41ae941439fe61f8fbadde8c3a9de43ac4d5a",
     "folder/Materials/Exercises/exercise-book.md": "1e33174e672d72a2e606f9cee569d19d1a8764f8a85b65170d010ade2b3a712d",
     "folder/Materials/Exercises/weekly-exercises.md": "62112f2fc07405dc1adfb637546485a46ef7069206c194f164d3134064094d9f",

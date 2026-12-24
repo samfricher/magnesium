@@ -4,11 +4,12 @@ use std::ops::Deref;
 use std::sync::LazyLock;
 
 use chrono::NaiveDate;
-use rusqlite::{Connection, Result};
+use rusqlite::{Connection, Result, Transaction};
 
 use super::noticed::{self, Form, Row};
 use super::rules;
 use super::state::{self, History, ItemState, Moves};
+use super::strikes;
 use super::turn::{AnswerKind, Choice, ErrorKind, Help, Mark, Posed, SourceState, Sureness};
 use crate::course_map::{RecordTarget, RecordView};
 use crate::sql::{Sql, rows_of};
@@ -162,6 +163,15 @@ pub(crate) struct Unsure<'a> {
 
 impl Rows {
     pub(super) fn read(conn: &Connection, of: &str, now: i64) -> Result<Self> {
+        let alone = conn.is_autocommit().then(|| conn.unchecked_transaction());
+        let alone = alone.transpose()?;
+        let rows = Self::read_at_once(conn, of, now)?;
+        alone.map_or(Ok(()), Transaction::commit)?;
+        Ok(rows)
+    }
+
+    fn read_at_once(conn: &Connection, of: &str, now: i64) -> Result<Self> {
+        strikes::leave_out(conn)?;
         let mut rows = Self {
             version: version(conn)?,
             moves: Moves::load(conn)?,
