@@ -1,12 +1,13 @@
 use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
-use rusqlite::params_from_iter;
 use rusqlite::types::ValueRef;
+use rusqlite::{Connection, params_from_iter};
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::log::{IN_PLACE, NEWEST_FIRST, OLDEST_FIRST, place_of};
-use super::store::fail;
+use super::store::Done;
+use crate::attempts::local_time;
+use crate::sql::{Sql, rows_of};
 use crate::workspace::Workspace;
 
 const BYTES_BACK: usize = 32 * 1024;
@@ -43,230 +44,160 @@ pub(crate) struct RecordRequest {
     pub(crate) count: Option<u32>,
     #[serde(default)]
     #[schemars(
-        description = "query: one SELECT. messages is the verbatim log (event_id, thread, speaker, kind, text, captured_ms); turns.learner_event and turns.reply_event are its event_ids. The per-item record is turns, touches, tasks, task_items, answers, answer_items, marks (each answer item's mark and outcome after any correction), corrections, disputes (marks the learner disputed), answer_strikes (latest row struck 1: no answer after all, leave it out), notes, choices, noticed (item, saw, words: what a message showed, gap or used, or how it was explained; none the learner struck). earlier_answers holds the marks from before this record, earlier_corrections their later changes."
+        description = "query: one SELECT. messages is the verbatim log (event_id, thread, speaker, kind, text, captured_ms); turns.learner_event and turns.reply_event are its event_ids. The per-item record is turns, touches, tasks, task_items, answers, answer_items, marks (each answer item's mark and outcome after any correction), corrections, disputes (marks the learner disputed), notes, choices, noticed (item, saw, words: what a message showed, gap or used, or how it was explained)."
     )]
     pub(crate) sql: Option<String>,
 }
 
-fn open_record(workspace: &Workspace) -> Result<super::store::Record, String> {
-    super::store::open_read(workspace)?
-        .ok_or_else(|| "record: nothing is recorded in this study folder yet".to_owned())
+rows_of! {
+    struct Said {
+        event: String,
+        speaker: String,
+        at: i64,
+        text: String,
+    }
 }
 
-fn stamp(ms: i64) -> String {
-    chrono::DateTime::from_timestamp_millis(ms)
-        .map(|t| {
-            t.with_timezone(&chrono::Local)
-                .format("%Y-%m-%d %H:%M")
-                .to_string()
-        })
-        .unwrap_or_default()
-}
+const SAID: &str =
+    "SELECT event_id AS event, speaker, coalesce(occurred_ms, captured_ms) AS at, text
+   FROM messages WHERE kind IN ('message', 'delivery')";
 
 pub(super) fn excerpt(text: &str, word: &str) -> String {
     let mut lower = String::with_capacity(text.len());
     let mut origin = Vec::with_capacity(text.len());
     for (i, c) in text.char_indices() {
-        let before = lower.len();
         lower.extend(c.to_lowercase());
-        origin.resize(origin.len() + lower.len() - before, i);
+        origin.resize(lower.len(), i);
     }
-    let at = lower
-        .find(&word.to_lowercase())
-        .and_then(|b| origin.get(b).copied())
-        .unwrap_or(0);
-    let start = text[..at]
-        .char_indices()
-        .rev()
-        .nth(160)
-        .map_or(0, |(i, _)| i);
-    let piece = text[start..].chars().take(400).collect::<String>();
-    let piece = piece.split_whitespace().collect::<Vec<_>>().join(" ");
-    format!(
-        "{}{piece}{}",
-        if start > 0 { "…" } else { "" },
-        if text[start..].chars().count() > 400 {
-            "…"
-        } else {
-            ""
-        }
-    )
+    let found = lower.find(&word.to_lowercase());
+    let at = found.map_or(0, |at| origin[at]);
+    let before = text[..at].char_indices().rev().nth(160);
+    let start = before.map_or(0, |(i, _)| i);
+    let end = text[start..].char_indices().nth(400);
+    let end = end.map_or(text.len(), |(i, _)| start + i);
+    let piece = text[start..end]
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    let cut = |cut: bool| if cut { "…" } else { "" };
+    format!("{}{piece}{}", cut(start > 0), cut(end < text.len()))
 }
 
 fn like(word: &str) -> String {
-    let escaped = word
-        .replace('\\', "\\\\")
-        .replace('%', "\\%")
-        .replace('_', "\\_");
-    format!("%{escaped}%")
+    let mut pattern = String::from("%");
+    for c in word.chars() {
+        if matches!(c, '\\' | '%' | '_') {
+            pattern.push('\\');
+        }
+        pattern.push(c);
+    }
+    pattern + "%"
 }
 
-fn words_of(text: &str) -> Vec<String> {
-    text.split_whitespace()
-        .map(|w| w.trim_matches(|c: char| !c.is_alphanumeric()).to_owned())
-        .filter(|w| w.chars().count() >= 2)
+fn search(workspace: &Workspace, conn: &Connection, request: &RecordRequest) -> Done<Value> {
+    let words = request.words.as_deref().unwrap_or("").split_whitespace();
+    let words = words.map(|word| word.trim_matches(|c: char| !c.is_alphanumeric()));
+    let words: Vec<&str> = words
+        .filter(|word| word.chars().nth(1).is_some())
         .take(8)
-        .collect()
-}
-
-fn search(workspace: &Workspace, request: &RecordRequest) -> Result<Value, String> {
-    let words = words_of(request.words.as_deref().unwrap_or(""));
+        .collect();
     if words.is_empty() {
         return Err("record: search needs words, such as {\"action\":\"search\",\"words\":\"chi-square interval\"}".into());
     }
-    let count = request.count.unwrap_or(10).clamp(1, 20) as i64;
+    let count = request.count.unwrap_or(10).clamp(1, 20);
     let speaker = match request.speaker.as_deref() {
-        None => None,
-        Some("learner") => Some("learner"),
-        Some("tutor") => Some("tutor"),
-        Some(other) => return Err(format!("record: speaker is learner or tutor, not {other}")),
+        None => String::new(),
+        Some(side @ ("learner" | "tutor")) => format!(" AND speaker = '{side}'"),
+        Some(other) => {
+            return Err(format!("record: speaker is learner or tutor, not {other}").into());
+        }
     };
-    let conn = open_record(workspace)?;
-    let mut sql = format!(
-        "SELECT event_id, speaker, coalesce(occurred_ms, captured_ms), text FROM {IN_PLACE}
-          WHERE kind IN ('message', 'delivery')"
-    );
-    let mut values: Vec<String> = Vec::new();
-    for word in &words {
-        values.push(like(word));
-        sql.push_str(&format!(" AND text LIKE ?{} ESCAPE '\\'", values.len()));
-    }
-    if let Some(speaker) = speaker {
-        values.push(speaker.to_owned());
-        sql.push_str(&format!(" AND speaker = ?{}", values.len()));
-    }
-    sql.push_str(&format!(" ORDER BY {NEWEST_FIRST} LIMIT {count}"));
-    let mut statement = conn.prepare(&sql).map_err(fail)?;
-    let hits = statement
-        .query_map(params_from_iter(values.iter()), |r| {
-            Ok((
-                r.get::<_, String>(0)?,
-                r.get::<_, String>(1)?,
-                r.get::<_, i64>(2)?,
-                r.get::<_, String>(3)?,
-            ))
-        })
-        .map_err(fail)?
-        .flatten()
-        .collect::<Vec<_>>();
-    let oldest = hits.iter().map(|(_, _, at, _)| *at).min();
-    let hits = hits
-        .into_iter()
-        .map(|(event, speaker, at, text)| {
-            json!({"event": event, "speaker": speaker, "at": stamp(at), "excerpt": excerpt(&text, &words[0])})
-        })
-        .collect::<Vec<_>>();
-    let mut sql = "SELECT i.item, n.text, a.answer_id, a.at_ms FROM notes n
-                   JOIN answers a ON a.answer_no = n.answer_no
-                   JOIN answer_items i ON i.answer_no = n.answer_no AND i.item = n.item WHERE 1"
-        .to_owned();
-    let values = words.iter().map(|w| like(w)).collect::<Vec<_>>();
-    for (n, _) in values.iter().enumerate() {
-        sql.push_str(&format!(
-            " AND (n.text LIKE ?{0} ESCAPE '\\' OR i.item LIKE ?{0} ESCAPE '\\')",
-            n + 1
-        ));
-    }
-    sql.push_str(&format!(" ORDER BY a.answer_no DESC LIMIT {count}"));
-    let mut statement = conn.prepare(&sql).map_err(fail)?;
-    let notes: Vec<Value> = statement
-        .query_map(params_from_iter(values.iter()), |r| {
-            Ok(
-                json!({"item": r.get::<_, String>(0)?, "note": r.get::<_, String>(1)?,
-                      "answer": r.get::<_, String>(2)?, "at": stamp(r.get::<_, i64>(3)?)}),
-            )
-        })
-        .map_err(fail)?
-        .flatten()
-        .collect();
-    let mut out = json!({"hits": hits});
+    let every = |holds: &str| -> String {
+        let nth = 1..=words.len();
+        nth.map(|n| format!(" AND ({})", holds.replace('?', &format!("?{n}"))))
+            .collect()
+    };
+    let wanted = || params_from_iter(words.iter().map(|word| like(word)));
+    let holds = every("text LIKE ? ESCAPE '\\'");
+    let hits = conn.rows::<Said>(
+        &format!("{SAID}{holds}{speaker} ORDER BY message_no DESC LIMIT {count}"),
+        wanted(),
+    )?;
+    let holds = every("n.text LIKE ? ESCAPE '\\' OR n.item LIKE ? ESCAPE '\\'");
+    let notes = conn.rows::<(String, String, String, i64)>(
+        &format!(
+            "SELECT n.item, n.text, a.answer_id, a.at_ms FROM notes n
+               JOIN answers a ON a.answer_no = n.answer_no
+              WHERE 1{holds} ORDER BY a.answer_no DESC LIMIT {count}"
+        ),
+        wanted(),
+    )?;
+    let mut out = json!({
+        "hits": hits.iter().map(|Said { event, speaker, at, text }| {
+            json!({"event": event, "speaker": speaker, "at": local_time(*at), "excerpt": excerpt(text, words[0])})
+        }).collect::<Vec<_>>(),
+    });
     if !notes.is_empty() {
-        out["notes"] = json!(notes);
+        let note = |(item, note, answer, at)| json!({"item": item, "note": note, "answer": answer, "at": local_time(at)});
+        out["notes"] = notes.into_iter().map(note).collect();
+    } else if hits.is_empty() {
+        out["empty"] = json!(
+            "No message holds all of those words. Try fewer words, or the learner's own spelling."
+        );
     }
-    if let Some(oldest) = oldest {
+    if let Some(oldest) = hits.iter().map(|hit| hit.at).min() {
         let changed = crate::course_map::facts_changed_since(workspace, oldest);
         if !changed.is_empty() {
             out["changed_since_the_oldest_hit"] = json!(changed);
         }
     }
-    if out["hits"].as_array().is_some_and(Vec::is_empty) && notes.is_empty() {
-        out["empty"] = json!(
-            "No message holds all of those words. Try fewer words, or the learner's own spelling."
-        );
-    }
     Ok(out)
 }
 
-fn read(workspace: &Workspace, request: &RecordRequest) -> Result<Value, String> {
-    let count = request.count.unwrap_or(8).clamp(1, 20) as i64;
-    let conn = open_record(workspace)?;
-    let row = |r: &rusqlite::Row<'_>| {
-        Ok((
-            r.get::<_, String>(0)?,
-            r.get::<_, String>(1)?,
-            r.get::<_, i64>(2)?,
-            r.get::<_, String>(3)?,
-        ))
-    };
-    let rows = match request.from.as_deref() {
-        Some(from) => {
-            let (place, late, number) = place_of(&conn, from)
-                .map_err(fail)?
-                .ok_or_else(|| format!("record: no event {from}"))?;
-            conn.prepare(&format!(
-                "SELECT event_id, speaker, coalesce(occurred_ms, captured_ms), text FROM {IN_PLACE}
-                  WHERE thread = (SELECT thread FROM messages WHERE event_id = ?1)
-                    AND ({OLDEST_FIRST}) >= (?2, ?3, ?4)
-                    AND kind IN ('message', 'delivery')
-                  ORDER BY {OLDEST_FIRST} LIMIT ?5"
-            ))
-            .and_then(|mut statement| {
-                statement
-                    .query_map(rusqlite::params![from, place, late, number, count], row)?
-                    .collect::<Result<Vec<_>, _>>()
-            })
-            .map_err(fail)?
-        }
-        None => {
-            let mut rows = conn
-                .prepare(&format!(
-                    "SELECT event_id, speaker, coalesce(occurred_ms, captured_ms), text FROM {IN_PLACE}
-                      WHERE kind IN ('message', 'delivery')
-                      ORDER BY {NEWEST_FIRST} LIMIT ?1"
-                ))
-                .and_then(|mut statement| {
-                    statement
-                        .query_map([count], row)?
-                        .collect::<Result<Vec<_>, _>>()
-                })
-                .map_err(fail)?;
-            rows.reverse();
-            rows
-        }
+fn read(conn: &Connection, request: &RecordRequest) -> Done<Value> {
+    let count = request.count.unwrap_or(8).clamp(1, 20);
+    let said = if let Some(from) = &request.from {
+        let number = super::log::number_of(conn, from)?;
+        let number = number.ok_or_else(|| format!("record: no event {from}"))?;
+        conn.rows::<Said>(
+            &format!(
+                "{SAID} AND thread = (SELECT thread FROM messages WHERE message_no = ?1)
+                   AND message_no >= ?1 ORDER BY message_no LIMIT ?2"
+            ),
+            [number, count.into()],
+        )?
+    } else {
+        let latest = format!("{SAID} ORDER BY message_no DESC LIMIT ?1");
+        let mut said = conn.rows::<Said>(&latest, [count])?;
+        said.reverse();
+        said
     };
     let mut used = 0;
     let mut turns = Vec::new();
-    for (event, speaker, at, text) in rows {
+    for Said {
+        event,
+        speaker,
+        at,
+        text,
+    } in said
+    {
         let length = text.chars().count();
-        let text = text.chars().take(TEXT_CHARS).collect::<String>();
+        let text: String = text.chars().take(TEXT_CHARS).collect();
         used += text.len();
         if used > BYTES_BACK && !turns.is_empty() {
             break;
         }
-        let mut row = json!({"event": &event, "speaker": speaker, "at": stamp(at), "text": text});
+        let mut row =
+            json!({"event": event, "speaker": speaker, "at": local_time(at), "text": text});
         if length > TEXT_CHARS {
             row["cut"] = json!(format!(
-                "the first {TEXT_CHARS} of {length} characters; read on with query: {}",
-                rest_of(&event, TEXT_CHARS + 1)
+                "the first {TEXT_CHARS} of {length} characters; read on with query: SELECT substr(text, {}, {TEXT_CHARS}) FROM messages WHERE event_id = '{event}'",
+                TEXT_CHARS + 1
             ));
         }
         turns.push(row);
     }
     Ok(json!({"messages": turns}))
-}
-
-fn rest_of(event: &str, start: usize) -> String {
-    format!("SELECT substr(text, {start}, {TEXT_CHARS}) FROM messages WHERE event_id = '{event}'")
 }
 
 pub(super) fn authorize(context: AuthContext<'_>) -> Authorization {
@@ -293,47 +224,33 @@ fn cell(value: ValueRef<'_>, cut: &mut bool) -> Value {
     }
 }
 
-fn query(workspace: &Workspace, request: &RecordRequest) -> Result<Value, String> {
-    let sql = request
-        .sql
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .ok_or("record: query needs sql, one SELECT")?;
+fn query(conn: &Connection, request: &RecordRequest) -> Done<Value> {
+    let sql = super::turn::kept_words(request.sql.as_deref());
+    let sql = sql.ok_or("record: query needs sql, one SELECT")?;
     let limit = request.count.unwrap_or(50).clamp(1, 200) as usize;
-    let conn = open_record(workspace)?;
-    conn.authorizer(Some(authorize)).map_err(fail)?;
+    conn.authorizer(Some(authorize))?;
     let mut statement = conn
         .prepare(sql)
         .map_err(|e| format!("record: {e}. query takes one read-only SELECT"))?;
     if !statement.readonly() {
         return Err("record: query takes one read-only SELECT".into());
     }
-    let columns = statement
-        .column_names()
-        .into_iter()
-        .map(str::to_owned)
-        .collect::<Vec<_>>();
-    let mut rows = statement.query([]).map_err(fail)?;
-    let mut out = Vec::new();
-    let mut used = 0;
-    let mut more = false;
-    let mut cut = false;
-    while let Some(row) = rows.next().map_err(fail)? {
-        if out.len() == limit || used > BYTES_BACK {
-            more = true;
+    let names = statement.column_names().into_iter();
+    let columns: Vec<String> = names.map(str::to_owned).collect();
+    let mut found = statement.query([])?;
+    let mut rows = Vec::new();
+    let (mut used, mut more, mut cut) = (0, false, false);
+    while let Some(row) = found.next()? {
+        more = rows.len() == limit || used > BYTES_BACK;
+        if more {
             break;
         }
-        let values = (0..columns.len())
-            .map(|i| {
-                row.get_ref(i)
-                    .map_or(Value::Null, |value| cell(value, &mut cut))
-            })
-            .collect::<Vec<_>>();
-        used += serde_json::to_string(&values).map(|s| s.len()).unwrap_or(0);
-        out.push(values);
+        let read = (0..columns.len()).map(|at| Ok(cell(row.get_ref(at)?, &mut cut)));
+        let values = Value::Array(read.collect::<rusqlite::Result<_>>()?);
+        used += values.to_string().len();
+        rows.push(values);
     }
-    let mut value = json!({"columns": columns, "rows": out});
+    let mut value = json!({"columns": columns, "rows": rows});
     if more {
         value["more"] = json!(true);
     }
@@ -347,9 +264,13 @@ fn query(workspace: &Workspace, request: &RecordRequest) -> Result<Value, String
 }
 
 pub(crate) fn handle(workspace: &Workspace, request: &RecordRequest) -> Result<Value, String> {
-    match request.action {
-        RecordAction::Search => search(workspace, request),
-        RecordAction::Read => read(workspace, request),
-        RecordAction::Query => query(workspace, request),
-    }
+    let conn = || {
+        super::store::open_read(workspace)?
+            .ok_or_else(|| "record: nothing is recorded in this study folder yet".to_owned())
+    };
+    Ok(match request.action {
+        RecordAction::Search => search(workspace, &*conn()?, request)?,
+        RecordAction::Read => read(&*conn()?, request)?,
+        RecordAction::Query => query(&*conn()?, request)?,
+    })
 }

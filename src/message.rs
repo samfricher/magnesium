@@ -1,8 +1,9 @@
 use serde::{Deserialize, Serialize};
 
+pub(crate) use crate::record::SourceState as SourceSeen;
+
 pub(crate) const TEXT_BYTES: usize = 256 * 1024;
 pub(crate) const KEY_BYTES: usize = 512;
-pub(crate) const KIND_BYTES: usize = 128;
 pub(crate) const METADATA_BYTES: usize = 16 * 1024;
 
 pub(crate) const MESSAGE: &str = "message";
@@ -52,22 +53,6 @@ pub(crate) enum MessageIntent {
     Answer,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum Confidence {
-    Sure,
-    Unsure,
-    Guess,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum SourceSeen {
-    Closed,
-    Open,
-    Peeked,
-}
-
 #[derive(Clone, Debug)]
 pub(crate) struct NewMessage {
     pub(crate) key: String,
@@ -79,25 +64,21 @@ pub(crate) struct NewMessage {
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Metadata {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) delivery: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) intent: Option<MessageIntent>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) said: Option<WindowSaid>,
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct WindowSaid {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) confidence: Option<Confidence>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) source: Option<SourceSeen>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) disputes: Vec<WindowDispute>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) expression: Option<String>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]

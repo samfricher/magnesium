@@ -1,10 +1,3 @@
-export function keptCount(before: string[] | undefined, after: string[], live: number): number {
-  if (!before || before.length !== live) return 0;
-  let same = 0;
-  while (same < before.length && same < after.length && before[same] === after[same]) same += 1;
-  return same;
-}
-
 const drawn = new WeakMap<ParentNode, string[]>();
 
 const written = (node: ChildNode) => (node instanceof Element ? node.outerHTML : `#${node.nodeType}:${node.textContent ?? ""}`);
@@ -12,7 +5,9 @@ const isTask = (node: ChildNode | undefined): node is HTMLElement => node instan
 
 function draw(root: ParentNode, next: ChildNode[], afresh: boolean): void {
   const sources = next.map(written);
-  const same = keptCount(drawn.get(root), sources, root.childNodes.length);
+  const before = drawn.get(root) ?? [];
+  const changed = sources.findIndex((source, n) => source !== before[n]);
+  const same = before.length !== root.childNodes.length ? 0 : changed === -1 ? sources.length : changed;
   const within = (n: number): boolean => {
     const live = root.childNodes[n];
     const fresh = next[n];

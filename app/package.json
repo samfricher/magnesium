@@ -8,9 +8,7 @@
     "build": "tsc --noEmit && vite build",
     "check": "tsc --noEmit",
     "tauri": "tauri",
-    "app": "tauri dev",
-    "shots": "node scripts/shots.mjs",
-    "check:webkit": "node scripts/webkit-check.mjs"
+    "app": "tauri dev"
   },
   "dependencies": {
     "@codemirror/commands": "6.11.2",

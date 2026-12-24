@@ -1,169 +1,317 @@
-import { execFileSync, spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { createWriteStream, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
-import { webkit } from "playwright-core";
+import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 
-import { clean } from "./headless-host.mjs";
+import { openPage, scratchCourse } from "./headless-host.mjs";
+import { pdf } from "./scenes.mjs";
 
-const APP = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const ALL = ["selftest", "visuals.mjs", "visuals-use.mjs", "visuals-locked.mjs"];
-const CLOCK = "0.1";
-const USAGE = "usage: node scripts/headless.mjs all|selftest|script <name.mjs> [--copies N] [--runs <dir>] [--host <mg-headless>] [--dist <dir>] [--runtime <magnesium>] [--only <section>[,<section>...]] [--list] [--keep] [--real-time]";
+const { MAGNESIUM_HEADLESS_HOST: host, MAGNESIUM_HEADLESS_DIST: dist, MAGNESIUM_TEST_BINARY: program } = process.env;
+if (!host || !dist || !program) throw new Error("run sh scripts/check.sh --headless, or set MAGNESIUM_HEADLESS_HOST, MAGNESIUM_HEADLESS_DIST and MAGNESIUM_TEST_BINARY to ready-built parts");
 
-function refuse(words, code = 1) {
-  console.error(words);
-  process.exit(code);
-}
+const setting = (ref, posed) => ({ reply: { explained: [], task: { ref, items: ["slope"], posed } } });
+const answered = (mark, ref) => ({ message: "answer", answers: [{ items: [{ item: "slope", mark }], help: "none" }], ...setting(ref, "new_setting") });
+const LESSON = [
+  { when: "Mark my Mock A", say: "Handed in: one page." },
+  { when: "^/magnesium:learn", say: "A line is $y = mx + b$.\n\n**Task.** What is the slope of $y = \\frac{6}{2}x + 1$?", calls: [["turn", { message: "talk", ...setting("t1", "as_source") }]] },
+  { when: "^\\$\\\\frac\\{6\\}", say: "Right, the slope is $3$.\n\n**Task.** What is the slope from $(0, 0)$ to $(2, 5)$?", calls: [["turn", answered("right", "t2")]] },
+  { when: "^\\$\\\\frac\\{2\\}", say: "Not quite: that is run over rise.\n\n**Task.** What is the slope from $(0, 0)$ to $(4, 8)$?", calls: [["turn", answered("wrong", "t3")]] },
+  {
+    when: "^Plan the midterm",
+    say: "The plan is ready.",
+    calls: [
+      ["course_map", { action: "add_files", files: [{ path: "notes.md" }] }],
+      ["course_map", { action: "write", target: "midterm-1", facts: { label: "Midterm 1", at: "2030-03-01 10:00", length_minutes: 50, hours: 5, hours_said: "about five" }, items: [{ kind: "task", title: "Slope from two points", ref: "two-points" }], scope: [{ ref: "notes.md", state: "in" }] }],
+      ["course_map", { action: "write", target: "midterm-1", blocks: [{ title: "Lines and slopes", tasks: ["task.two-points"], minutes: 30 }, { title: "Practice midterm", minutes: 50 }] }],
+    ],
+  },
+  { when: "^Another one", say: "**Task.** What is the slope from $(0, 0)$ to $(5, 5)$?", calls: [["turn", { message: "talk", ...setting("t4", "new_setting") }]] },
+  { when: "^Where is it said", say: "On [Week 4 slides, p. 3](slides.pdf#page=3)." },
+  { when: "^Count slowly", say: Array.from({ length: 60 }, (_, n) => `word${n}`).join(" "), pace: 0.05 },
+];
 
-function options(argv) {
-  const given = { kinds: [], copies: 1, keep: false, runs: tmpdir() };
-  for (let i = 0; i < argv.length; i++) {
-    const flag = argv[i];
-    if (flag === "all") given.kinds = ALL;
-    else if (flag === "selftest") given.kinds = [flag];
-    else if (flag === "--keep") given.keep = true;
-    else if (flag === "--list") given.list = true;
-    else if (flag === "--real-time") given.realTime = true;
-    else if (!["script", "--copies", "--runs", "--host", "--dist", "--runtime", "--only"].includes(flag)) refuse(`headless: unknown argument ${flag}\n${USAGE}`, 64);
-    else if (!argv[++i]) refuse(`headless: ${flag} needs a value\n${USAGE}`, 64);
-    else if (flag === "script") given.kinds = [argv[i]];
-    else if (flag === "--copies") given.copies = Math.max(1, Number(argv[i]) || 1);
-    else if (flag === "--only") given.only = argv[i];
-    else given[flag.slice(2)] = resolve(argv[i]);
+const work = mkdtempSync(join(tmpdir(), "mg-headless-"));
+const { course, magnesium, env } = scratchCourse(work, program, LESSON);
+const photo = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
+const solutions = "%PDF-1.4\nthe slope is 2\n";
+writeFileSync(join(course, "slides.pdf"), pdf(["The rate equation", "The intercept", "The slope", "Units"]));
+env.MAGNESIUM_HEADLESS_PICK = join(work, "my work.pdf");
+writeFileSync(env.MAGNESIUM_HEADLESS_PICK, solutions);
+const log = createWriteStream(join(work, "host.log"));
+const asked = (...args) => JSON.parse(execFileSync(magnesium, args, { cwd: course, env, encoding: "utf8" }));
+const attempts = () => asked("attempts", "--json").attempts;
+const heard = () =>
+  readFileSync(env.STAND_IN_LOG, "utf8")
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => JSON.parse(line))
+    .filter((each) => each.kind === "received" && each.value.type === "user")
+    .map((each) => each.value.message.content);
+
+const strays = [];
+let open = null;
+let page = null;
+
+async function launch() {
+  const kept = {};
+  if (open) {
+    Object.assign(kept, { port: Number(new URL(open.url).port), storageState: await open.context.storageState() });
+    open.child.kill("SIGKILL");
+    await open.exited;
+    await open.context.close();
+    strays.length = 0;
   }
-  if (given.kinds.length === 0) refuse(USAGE, 64);
-  if ((given.only || given.list) && given.kinds.length !== 1) refuse(`headless: --only and --list name sections of one check, not of all\n${USAGE}`, 64);
-  return given;
+  open = await openPage(host, { env, log, ...kept });
+  page = open.page;
+  page.setDefaultTimeout(15_000);
+  page.on("pageerror", (error) => strays.push(`page error: ${error.message}`));
+  page.on("console", (message) => message.type() === "error" && strays.push(`console: ${message.text()}`));
+  page.on("request", (request) => !/^(http:\/\/127\.0\.0\.1:|data:|blob:)/.test(request.url()) && strays.push(`request: ${request.url()}`));
 }
 
-const running = new Set();
-let stopped = false;
-
-async function clear(group) {
-  for (const began = Date.now(); ; ) {
-    try {
-      process.kill(-group, Date.now() - began > 5000 ? "SIGKILL" : "SIGTERM");
-    } catch {
-      return;
-    }
-    await new Promise((done) => setTimeout(done, 100));
+const by = (name) => page.locator(`.in-front [data-drive="${name}"]`).last();
+const said = (text) => page.getByText(text).filter({ visible: true }).first().waitFor();
+const until = async (what, test) => {
+  for (const began = Date.now(); ; await sleep(50)) {
+    if (await test()) return;
+    if (Date.now() - began > 15_000) throw new Error(`never happened: ${what}`);
   }
-}
-
-async function start(program, args, env = process.env, cwd = APP) {
-  const child = spawn(program, args, { cwd, env, stdio: ["ignore", "pipe", "pipe"], detached: true });
-  running.add(child.pid);
-  let out = "";
-  let err = "";
-  child.stdout.setEncoding("utf8").on("data", (chunk) => (out += chunk));
-  child.stderr.setEncoding("utf8").on("data", (chunk) => (err += chunk));
-  const ended = new Promise((done) => child.on("close", done));
-  const code = await new Promise((done) => child.on("exit", done));
-  await clear(child.pid);
-  await ended;
-  running.delete(child.pid);
-  return { code, out, err };
-}
-
-process.on("exit", () => {
-  for (const group of running) void clear(group);
-});
-for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"])
-  process.on(signal, () => {
-    stopped = true;
-    for (const group of running) void clear(group);
+};
+const press = async (control) => {
+  let was = null;
+  await until("the page stands still", async () => {
+    const at = JSON.stringify(await control.boundingBox());
+    if (at === was) return true;
+    was = at;
+    await sleep(150);
+    return false;
   });
+  await control.click();
+};
+const send = async (text, at = "composer") => {
+  await press(by(at));
+  await page.keyboard.type(text);
+  await page.keyboard.press("Enter");
+};
 
-async function cargo(cwd, name, ...more) {
-  const { code, out, err } = await start("cargo", ["build", "--locked", "--message-format=json-render-diagnostics", ...more], process.env, cwd);
-  const made = out.split("\n").filter((line) => line.includes('"executable":"')).map((line) => JSON.parse(line));
-  return { ok: code === 0, words: err, path: made.find((each) => each.target.name === name)?.executable };
-}
-
-async function pages(path) {
-  const { code, out, err } = await start("npm", ["run", "build", "--", "--outDir", path]);
-  return { ok: code === 0, words: out + err, path };
-}
-
-async function copy(kind, n) {
+const passed = [];
+async function check(name, run) {
   const began = Date.now();
-  const out = join(base, `${kind.replace(/\.mjs$/, "")}-${n}`);
-  mkdirSync(out);
-  const env = { ...clean(process.env), TMPDIR: out, MAGNESIUM_HEADLESS_DIST: given.dist, MAGNESIUM_TEST_CLOCK: given.realTime ? "" : CLOCK };
-  const ran =
-    kind === "selftest"
-      ? await start("sh", [join(APP, "scripts/selftest.sh"), "--quick", ...only], { ...env, MAGNESIUM_KEEP_WORK: "1", MAGNESIUM_TEST_BINARY: given.runtime, MAGNESIUM_APP_BIN: join(APP, "scripts/headless-app.mjs"), MAGNESIUM_HEADLESS_HOST: given.host })
-      : await start(process.execPath, ["--import", join(APP, "scripts/headless-hook.mjs"), join(APP, "scripts", kind), given.host, join(out, "out"), given.runtime, ...only], env);
-  writeFileSync(join(out, "said.log"), ran.out + ran.err);
-  let steps = 0;
-  let skipped = [];
-  let problems = ran.err.split("\n").filter(Boolean).slice(0, 12);
   try {
-    if (kind === "selftest") {
-      const report = JSON.parse(ran.out);
-      steps = Object.keys(report.steps ?? {}).length;
-      skipped = Object.entries(report.steps ?? {}).filter(([, step]) => step?.skipped).map(([name, step]) => `${name}: ${step.skipped}`);
-      problems = [report.failure ?? report.error, ...(report.errors ?? [])].filter(Boolean);
-    } else {
-      const report = JSON.parse(readFileSync(join(out, "out/run.json"), "utf8"));
-      steps = report.steps.length;
-      skipped = (report.skipped ?? []).map((each) => `${each.what}: ${each.why}`);
-      problems = report.problems.length > 0 ? report.problems : problems;
-    }
-  } catch {
+    await run();
+    if (strays.length > 0) throw new Error(strays.join("\n"));
+  } catch (error) {
+    await page?.screenshot({ path: join(work, "failed.png") }).catch(() => {});
+    console.error(`FAILED ${name}\n${error.stack ?? error}\n\npassed before it: ${passed.join("; ") || "nothing"}\nkept in ${work}`);
+    process.exit(1);
   }
-  if (steps === 0) problems.push("it reported no step");
-  const ok = ran.code === 0 && steps > 0;
-  if (ok && !given.keep) rmSync(out, { recursive: true, force: true });
-  return { kind, copy: n, ok, code: ran.code, steps, skipped, problems: ok ? [] : problems, ms: Date.now() - began, ...(existsSync(out) ? { kept: out } : {}) };
+  passed.push(name);
+  console.log(`  ${name} (${Date.now() - began} ms)`);
 }
 
-const given = options(process.argv.slice(2));
-const only = given.only ? ["--only", given.only] : [];
-if (given.list) {
-  const [kind] = given.kinds;
-  const listed = kind === "selftest" ? execFileSync("sh", [join(APP, "scripts/selftest.sh"), "--list"], { cwd: APP, encoding: "utf8" }) : execFileSync(process.execPath, [join(APP, "scripts", kind), "--list"], { cwd: APP, encoding: "utf8" });
-  process.stdout.write(listed);
-  process.exit(0);
-}
-const ready = { host: given.host, pages: given.dist && join(given.dist, "index.html"), runtime: given.runtime };
-for (const [name, path] of Object.entries(ready)) if (path && !existsSync(path)) refuse(`headless: the ${name} given: nothing at ${path}`);
-if (!existsSync(webkit.executablePath())) refuse("headless: Playwright's WebKit is not installed; in app/, run: npx playwright-core install webkit");
-mkdirSync(given.runs, { recursive: true });
-const base = mkdtempSync(join(given.runs, "headless-"));
-const seconds = (from) => `${((Date.now() - from) / 1000).toFixed(1)} s`;
-const tidy = () => rmSync(base, { recursive: true, force: true, maxRetries: 5 });
+await check("a lesson starts, and its formula and its question are drawn", async () => {
+  await launch();
+  await press(by("new-session"));
+  await send("STA237 week 3/4, the slope of a line");
+  await said("What is the slope of");
+  assert.match(heard().at(-1), /STA237 week 3\/4, the slope of a line/);
+  await by("answer").waitFor();
+  assert.equal(await page.locator(".in-front .prose .formula[data-tex]").filter({ visible: true }).count(), 2);
+});
 
-const building = Date.now();
-const built = await Promise.all([
-  given.host ?? cargo(APP, "mg-headless", "-p", "mg-headless"),
-  given.dist ?? pages(join(base, "pages")),
-  given.runtime ?? cargo(resolve(APP, ".."), "magnesium"),
-]);
-const broken = built.filter((each) => each.ok === false);
-if (stopped || broken.length > 0) {
-  tidy();
-  refuse(stopped ? "headless: stopped" : `${broken.map((each) => each.words).join("\n")}\nheadless: the build failed`, stopped ? 130 : 1);
-}
-[given.host, given.dist, given.runtime] = built.map((each) => each.path ?? each);
-const buildTime = seconds(building);
+await check("an answer reaches the tutor as typed, and the mark in the record is the mark on the page", async () => {
+  await press(by("answer"));
+  await page.keyboard.type("6/2");
+  await page.keyboard.press("Enter");
+  await said("Right, the slope is");
+  assert.equal(heard().at(-1), "$\\frac{6}{2}$\n\n(Study window)\nSent as: answer\nSource: closed");
+  await until("the mark is drawn", () => page.locator('.in-front [data-drive="margin-mark"]').count());
+  await until("the tab no longer says the tutor is writing", async () => (await page.locator(".live-dot").count()) === 0);
+  const [kept] = attempts();
+  assert.deepEqual([kept.mark, kept.help], ["right", "none"]);
+});
 
-const began = Date.now();
-const results = await Promise.all(given.kinds.flatMap((kind) => Array.from({ length: given.copies }, (_, n) => copy(kind, n + 1))));
-if (stopped) {
-  tidy();
-  refuse("headless: stopped", 130);
-}
-for (const result of results) console.log(JSON.stringify(result));
-for (const kind of given.kinds) {
-  const own = results.filter((result) => result.kind === kind);
-  console.log(`headless ${kind}: ${own.filter((result) => result.ok).length} of ${own.length} passed, the slowest in ${(Math.max(...own.map((result) => result.ms)) / 1000).toFixed(1)} s`);
-}
-const failed = results.filter((result) => !result.ok);
-for (const result of failed) console.log(`headless: ${result.kind} ${result.copy} failed, kept in ${result.kept}`);
-if (failed.length === 0 && !given.keep) tidy();
-const taken = Object.keys(ready).filter((name) => ready[name]);
-console.log(`headless: built in ${buildTime}, ran in ${seconds(began)}, ${given.realTime ? "in real time" : `timers at ${CLOCK} of real time`}${taken.length > 0 ? `; ${taken.join(", ")} given, not built` : ""}`);
-process.exit(failed.length > 0 ? 1 : 0);
+await check("a wrong answer is marked wrong in the record", async () => {
+  await send("2/5", "answer");
+  await said("Not quite");
+  assert.deepEqual(attempts().map((each) => each.mark).sort(), ["right", "wrong"]);
+});
+
+await check("the lesson makes room when an open panel widens for a mark", async () => {
+  const width = () => page.locator(".in-front .side").evaluate((panel) => panel.getBoundingClientRect().width);
+  await page.keyboard.press("Meta+P");
+  await page.locator(".in-front .side").waitFor();
+  const narrow = await width();
+  await press(page.locator('.in-front [data-drive="margin-mark"]').last());
+  await until("the panel widens", async () => (await width()) > narrow);
+  await until("the lesson ends where the panel begins", () =>
+    page.evaluate(() => {
+      const [lesson, panel] = [".surface", ".side"].map((part) => document.querySelector(`.in-front ${part}`).getBoundingClientRect());
+      return Math.abs(lesson.right - panel.left) <= 1;
+    }),
+  );
+});
+
+await check("a mark the learner disagrees with reaches the tutor by its own id", async () => {
+  await press(by("dispute").last());
+  await until("the tutor hears which mark", () => /^I think this mark is wrong: .+\n\n\(Study window\)\nMark disputed: \S+:\S/.test(heard().at(-1)));
+  await until("the reply is over", async () => (await page.locator(".live-dot").count()) === 0);
+});
+
+await check("words typed while a reply is written stay, and Escape stops only the reply", async () => {
+  await send("Say it SLOW");
+  await said("word3");
+  await press(by("composer"));
+  await page.keyboard.type("half a thought");
+  await page.keyboard.press("Escape");
+  await said("Stopped.");
+  assert.equal(await by("composer").innerText(), "half a thought");
+});
+
+await check("a reload in the middle keeps the lesson, the stopped reply and the half-typed words", async () => {
+  await page.reload();
+  await page.locator('[data-drive="tab-2"]').dispatchEvent("click");
+  await said("Not quite");
+  await said("word3");
+  await until("the words are back", async () => (await by("composer").innerText()) === "half a thought");
+  await until("both marks are back", async () => (await page.locator('.in-front [data-drive="margin-mark"]').count()) === 2);
+});
+
+await check("after the app dies and starts again, the same conversation goes on", async () => {
+  delete env.MAGNESIUM_APP_FOLDER;
+  await launch();
+  await said("Not quite");
+  await until("the words are back", async () => (await by("composer").innerText()) === "half a thought");
+  await page.keyboard.press("Meta+A");
+  await send("HISTORY");
+  await said("This is turn 6 of");
+});
+
+await check("a tutor that dies in the middle of a reply loses no words, and the next message starts it again", async () => {
+  await send("QUITS during");
+  await said("The first words of a reply");
+  await said("Send your message again");
+  await send("HISTORY again");
+  await said("This is turn 8 of");
+});
+
+await check("a tutor's request waits for the learner's word", async () => {
+  await send("PERMISSION once");
+  await said("tectonic paper.tex");
+  await by("allow").press("Enter");
+  await said("The command ran.");
+  await send("QUESTION for you");
+  await said("Which did you have in mind?");
+  await page.getByText("the intercept is 1/Vmax").press("Enter");
+  await said(/^You chose: .*1\/Vmax/);
+});
+
+await check("a half-typed answer moves to the line when its question gives way to another", async () => {
+  await press(by("answer"));
+  await page.keyboard.type("rise over");
+  await send("Another one please");
+  await until("the words are on the line", async () => (await by("composer").innerText()) === "rise over");
+  await press(by("composer"));
+  await page.keyboard.press("Meta+A");
+  await page.keyboard.press("Backspace");
+});
+
+await check("a citation opens its file beside the lesson, at the page it names", async () => {
+  await send("Where is it said?");
+  await press(page.locator(".in-front .tutor a.source").last());
+  await until("page 3 is drawn and in view", () =>
+    page.evaluate(() => {
+      const scroller = document.querySelector('.in-front [data-role="doc-pages"]');
+      const cited = scroller?.querySelector('[data-page="3"]');
+      if (!cited?.querySelector("canvas")?.width) return false;
+      const { top, height } = scroller.getBoundingClientRect();
+      return Math.abs(cited.getBoundingClientRect().top - top) < height / 2;
+    }),
+  );
+  await press(page.locator(".in-front .side-close"));
+  await page.keyboard.press("Meta+P");
+});
+
+await check("a paper attached as a file reaches the tutor whole", async () => {
+  await press(by("composer"));
+  await page.keyboard.press("Meta+U");
+  await page.locator(".in-front .attached .file").waitFor();
+  await page.keyboard.type("Mark my Mock A");
+  await page.keyboard.press("Enter");
+  await said("Handed in: one page.");
+  const [path] = /\S+\.pdf/.exec(heard().at(-1));
+  assert.equal(readFileSync(join(course, path), "utf8"), solutions);
+});
+
+await check("a picture pasted into the line reaches the tutor with the words", async () => {
+  await press(by("composer"));
+  await page.evaluate((bytes) => {
+    const clipboardData = new DataTransfer();
+    clipboardData.items.add(new File([new Uint8Array(bytes)], "page.png", { type: "image/png" }));
+    document.activeElement.dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }));
+  }, [...photo]);
+  await page.locator(".in-front .attached .file").waitFor();
+  await page.keyboard.type("my page");
+  await page.keyboard.press("Enter");
+  await said("You said: my page");
+  const [path] = /\S+\.(png|jpg)/.exec(heard().at(-1));
+  assert.ok(statSync(join(course, path)).size > 0);
+});
+
+await check("messages sent from both boxes while a reply is written go after it, in order", async () => {
+  await send("Count slowly");
+  await said("word3");
+  await send("my answer", "answer");
+  await send("and then this");
+  await said("goes when the tutor finishes");
+  await said("You said: and then this");
+  assert.deepEqual(heard().slice(-3).map((each) => each.split("\n")[0]), ["Count slowly", "my answer", "and then this"]);
+});
+
+await check("a message the tutor could not take comes back to the line, and can go again", async () => {
+  await send("DROPPED words");
+  await until("the words come back", async () => (await by("composer").innerText()) === "DROPPED words");
+  await press(by("composer"));
+  await page.keyboard.press("Enter");
+  await said("You said: DROPPED words");
+  await send("LIMIT reached");
+  await said("You reached your Claude usage limit.");
+  await until("the words come back", async () => (await by("composer").innerText()) === "LIMIT reached");
+  await press(by("composer"));
+  await page.keyboard.press("Meta+A");
+  await page.keyboard.press("Backspace");
+});
+
+await check("a model chosen in the lesson is the one that answers", async () => {
+  await press(by("more"));
+  await press(by("model"));
+  await press(page.locator('[data-drive="model-row"][data-value="haiku"]'));
+  await page.keyboard.press("Escape");
+  await send("RUNS_ON what");
+  await said("On claude-haiku-5-5 at");
+});
+
+await check("a plan the tutor writes shows beside the lesson, and on the course page", async () => {
+  await send("Plan the midterm");
+  await said("The plan is ready.");
+  await page.keyboard.press("Meta+P");
+  await said("Lines and slopes");
+  mkdirSync(join(course, "Study/midterm-1/papers"), { recursive: true });
+  writeFileSync(join(course, "Study/midterm-1/papers/Mock A.pdf"), "%PDF-1.4\n");
+  await press(page.locator('[data-drive="crumb"]'));
+  await press(by("your-work"));
+  await said("Slope from two points");
+});
+
+await check("a setting is kept after the app starts again", async () => {
+  await page.keyboard.press("Meta+Comma");
+  await press(page.locator(".in-front").getByText("Dark", { exact: true }));
+  await launch();
+  await until("the window is dark", () => page.evaluate(() => getComputedStyle(document.documentElement).colorScheme === "dark"));
+});
+
+console.log(`${passed.length} checks passed`);
+rmSync(work, { recursive: true, force: true });
+process.exit(0);

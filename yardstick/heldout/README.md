@@ -1,6 +1,6 @@
 # Held-out fixture
 
-A small made-up chemistry course, kept apart from the fixtures used while tuning. It answers one question: does a change that helped on `dummy/course` also help on a course nobody tuned on?
+A small made-up chemistry course, kept apart from the fixtures used while tuning. It answers one question: does a change that helped on the courses used while tuning also help on a course nobody tuned on?
 
 ## The rule
 
@@ -28,14 +28,7 @@ The reference plan was written by hand to score cleanly. It shows the scorer rea
 
 ## Run it
 
-From the repository root:
-
-```bash
-python3 yardstick/run.py plan-build --fixture yardstick/heldout --binary target/release/magnesium
-python3 yardstick/run.py plan-build --mode live --fixture yardstick/heldout --binary target/release/magnesium --plugin claude-plugin
-```
-
-The first line scores the reference plan with its map. The second has Magnesium build a plan from the materials and scores that.
+`compare.py plans --fixture yardstick/heldout` builds plans for it. First `fixture.json` needs `hours`, how long the learner has, and `plan_request`, what they ask for.
 
 ## The lock
 

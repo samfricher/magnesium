@@ -1,6 +1,4 @@
-import type { LineStruck, NoticedBeside, NoticedLine, StandingWish } from "./types";
-
-export const NOTICED_SHOWN = 5;
+import type { NoticedBeside, NoticedLine, StandingWish } from "./types";
 
 export const noticedKey = (line: NoticedLine): string => (line.line !== undefined ? `n${line.line}` : `x${line.turn}:${line.item}`);
 
@@ -25,16 +23,13 @@ const CREDIT: Record<string, string> = {
 
 export const noticedAfter = (line: NoticedLine): string | null => (line.saw === "explained" ? AFTER[line.after ?? ""] : CREDIT[line.credit ?? ""]) ?? null;
 
-export const strikeOf = (line: NoticedLine, struck: boolean): LineStruck =>
-  line.line !== undefined ? { line: line.line, struck } : { turn: line.turn, item: line.item, struck };
-
 export const besideName = (item: NoticedBeside): string => {
   if (item.title) return item.title;
   const words = item.id.replace(/[-_.]+/g, " ").trim();
   return words.charAt(0).toUpperCase() + words.slice(1);
 };
 
-export type WishRow = StandingWish & { gone: boolean };
+type WishRow = StandingWish & { gone: boolean };
 
 export function wishGroups(kept: StandingWish[], gone: StandingWish[]): { head: string; every: boolean; rows: WishRow[] }[] {
   const ids = new Set(kept.map((wish) => wish.id));

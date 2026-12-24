@@ -43,13 +43,9 @@ fn held_words(days: i64) -> String {
 
 impl Receipt {
     pub(crate) fn text(&self) -> String {
-        let mut said: Vec<String> = Vec::new();
-        if let Some(miss) = &self.miss {
-            said.push(miss_words(miss));
-        }
-        if let Some(days) = self.days {
-            said.push(held_words(days));
-        }
+        let miss = self.miss.as_ref().map(miss_words);
+        let held = self.days.map(held_words);
+        let said: Vec<String> = [miss, held].into_iter().flatten().collect();
         said.join(" ")
     }
 }

@@ -1,90 +1,39 @@
+use std::fs::Metadata;
 use std::io;
 use std::path::{Component, Path, PathBuf};
 
 use directories::BaseDirs;
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug)]
 pub(crate) struct GlobalPaths {
     root: PathBuf,
 }
 
 impl GlobalPaths {
     pub(crate) fn resolve() -> io::Result<Self> {
-        #[cfg(windows)]
-        {
-            if let Some(local_app_data) = std::env::var_os("LOCALAPPDATA") {
-                if !local_app_data.is_empty() {
-                    return Ok(Self::from_data_dir(Path::new(&local_app_data)));
-                }
-            }
-        }
-        if let Some(base) = BaseDirs::new() {
-            return Ok(Self::from_data_dir(base.data_local_dir()));
-        }
-        #[cfg(windows)]
-        {
-            if let Some(app_data) = std::env::var_os("APPDATA") {
-                if !app_data.is_empty() {
-                    return Ok(Self::from_data_dir(Path::new(&app_data)));
-                }
-            }
-            if let Some(user_profile) = std::env::var_os("USERPROFILE") {
-                if !user_profile.is_empty() {
-                    return Ok(Self::from_data_dir(
-                        &Path::new(&user_profile).join("AppData/Local"),
-                    ));
-                }
-            }
-        }
-        Err(io::Error::new(
-            io::ErrorKind::NotFound,
-            "the operating system did not provide a per-user data directory",
-        ))
+        std::env::var_os("LOCALAPPDATA")
+            .filter(|folder| cfg!(windows) && !folder.is_empty())
+            .map(PathBuf::from)
+            .or_else(|| BaseDirs::new().map(|base| base.data_local_dir().to_path_buf()))
+            .map(|data| Self {
+                root: data.join("magnesium"),
+            })
+            .ok_or_else(|| {
+                io::Error::other("the operating system did not provide a per-user data directory")
+            })
     }
 
-    pub(crate) fn from_data_dir(data_dir: &Path) -> Self {
-        Self {
-            root: data_dir.join("magnesium"),
-        }
-    }
-
-    pub(crate) fn installed(&self) -> bool {
-        self.root.exists()
-    }
-
-    #[cfg_attr(test, allow(dead_code))]
     pub(crate) fn root(&self) -> &Path {
         &self.root
-    }
-
-    pub(crate) fn greeted_marker(&self) -> PathBuf {
-        self.root.join("greeted")
     }
 
     pub(crate) fn claude_plugin(&self) -> PathBuf {
         self.root.join("claude-plugin")
     }
-
-    pub(crate) fn compute_venv_python(&self) -> PathBuf {
-        if cfg!(windows) {
-            self.root.join("compute-venv/Scripts/python.exe")
-        } else {
-            self.root.join("compute-venv/bin/python3")
-        }
-    }
 }
 
 pub(crate) fn reject_symlink_components(path: &Path, boundary: &Path) -> io::Result<()> {
-    if path
-        .components()
-        .any(|component| matches!(component, Component::ParentDir))
-    {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            format!("managed path {} contains parent traversal", path.display()),
-        ));
-    }
-    if !path.starts_with(boundary) {
+    if !path.starts_with(boundary) || path.components().any(|part| part == Component::ParentDir) {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             format!(
@@ -94,50 +43,44 @@ pub(crate) fn reject_symlink_components(path: &Path, boundary: &Path) -> io::Res
             ),
         ));
     }
-    let mut current = path;
-    loop {
-        match std::fs::symlink_metadata(current) {
-            Ok(metadata) if metadata.file_type().is_symlink() => {
-                return Err(io::Error::new(
-                    io::ErrorKind::PermissionDenied,
-                    format!(
-                        "managed path {} contains a symbolic link",
-                        current.display()
-                    ),
-                ));
-            }
-            Ok(_) => {}
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-            Err(error) => return Err(error),
+    for part in path
+        .ancestors()
+        .take_while(|part| part.starts_with(boundary))
+    {
+        if found(part)?.is_some_and(|found| found.is_symlink()) {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                format!("managed path {} contains a symbolic link", part.display()),
+            ));
         }
-        if current == boundary {
-            return Ok(());
-        }
-        current = current.parent().ok_or_else(|| {
-            io::Error::new(
-                io::ErrorKind::InvalidInput,
-                format!("managed path {} has no boundary", path.display()),
-            )
-        })?;
+    }
+    Ok(())
+}
+
+pub(super) fn found(path: &Path) -> io::Result<Option<Metadata>> {
+    use io::ErrorKind::{NotADirectory, NotFound};
+    match std::fs::symlink_metadata(path) {
+        Err(error) if matches!(error.kind(), NotFound | NotADirectory) => Ok(None),
+        found => found.map(Some),
     }
 }
 
 #[cfg(unix)]
-pub(crate) fn encode_path(path: &Path) -> Vec<u8> {
+pub(crate) fn native_path_key(path: &Path) -> Vec<u8> {
     use std::os::unix::ffi::OsStrExt;
 
     path.as_os_str().as_bytes().to_vec()
 }
 
 #[cfg(unix)]
-pub(crate) fn decode_path(bytes: &[u8]) -> Result<PathBuf, String> {
-    use std::os::unix::ffi::OsStringExt;
+pub(crate) fn decode_native_path(bytes: &[u8]) -> Result<PathBuf, String> {
+    use std::os::unix::ffi::OsStrExt;
 
-    Ok(PathBuf::from(std::ffi::OsString::from_vec(bytes.to_vec())))
+    Ok(PathBuf::from(std::ffi::OsStr::from_bytes(bytes)))
 }
 
 #[cfg(windows)]
-pub(crate) fn encode_path(path: &Path) -> Vec<u8> {
+pub(crate) fn native_path_key(path: &Path) -> Vec<u8> {
     use std::os::windows::ffi::OsStrExt;
 
     path.as_os_str()
@@ -147,27 +90,12 @@ pub(crate) fn encode_path(path: &Path) -> Vec<u8> {
 }
 
 #[cfg(windows)]
-pub(crate) fn decode_path(bytes: &[u8]) -> Result<PathBuf, String> {
+pub(crate) fn decode_native_path(bytes: &[u8]) -> Result<PathBuf, String> {
     use std::os::windows::ffi::OsStringExt;
 
-    if !bytes.len().is_multiple_of(2) {
+    let (pairs, []) = bytes.as_chunks::<2>() else {
         return Err("Windows native path has an odd byte length".to_owned());
-    }
-    let wide: Vec<u16> = bytes
-        .chunks_exact(2)
-        .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
-        .collect();
+    };
+    let wide: Vec<u16> = pairs.iter().copied().map(u16::from_le_bytes).collect();
     Ok(PathBuf::from(std::ffi::OsString::from_wide(&wide)))
-}
-
-#[cfg(not(any(unix, windows)))]
-pub(crate) fn encode_path(path: &Path) -> Vec<u8> {
-    path.as_os_str().to_string_lossy().as_bytes().to_vec()
-}
-
-#[cfg(not(any(unix, windows)))]
-pub(crate) fn decode_path(bytes: &[u8]) -> Result<PathBuf, String> {
-    String::from_utf8(bytes.to_vec())
-        .map(PathBuf::from)
-        .map_err(|_| "native path is not valid UTF-8".to_owned())
 }

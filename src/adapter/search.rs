@@ -1,56 +1,63 @@
 use super::helpers::resolve_workspace;
 use super::types::SearchRequest;
 use crate::retrieval::{
-    CoordinatorBudget, FolderFiles, RetrievalRequest, SourceSearchRequest, folder_files,
-    retrieve_workspace_sources,
+    FolderFiles, MAX_SEARCH_RESULTS, SourceSearchRequest, folder_files, plain_letters, query_words,
+    search_sources,
 };
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 
 pub(crate) fn handle_search(cwd: &Path, request: &SearchRequest) -> Result<Value, String> {
+    let limit = request.limit.unwrap_or(10);
     if request.query.is_empty()
         || request.query.len() > 4096
-        || request
-            .limit
-            .is_some_and(|n| n == 0 || n > crate::retrieval::MAX_SEARCH_RESULTS)
+        || !(1..=MAX_SEARCH_RESULTS).contains(&limit)
     {
         return Err("invalid source search bounds".into());
     }
     let resolved = resolve_workspace(cwd)?.ok_or("workspace_not_initialized")?;
     let root = resolved.workspace().root();
-    let workspace_id = resolved.workspace_id().to_owned();
-    let index_path = crate::workspace::source_index_path(root);
-    let report = retrieve_workspace_sources(
-        root,
-        &index_path,
-        Path::new(""),
-        &RetrievalRequest {
-            active_workspace_id: workspace_id.clone(),
-            lexical: SourceSearchRequest {
-                query: request.query.clone(),
-                path_prefix: request.path_prefix.as_deref().map(PathBuf::from),
-                limit: request.limit.unwrap_or(10),
-            },
-        },
-        CoordinatorBudget::for_search(&index_path),
-    )
-    .map_err(|e| e.to_string())?;
-    let hits:Vec<_>=report.hits.iter().map(|hit|json!({
-        "candidate_id":hit.candidate.candidate_id,"path":hit.candidate.path,
-        "content_sha256":hit.candidate.content_sha256,"anchor_kind":hit.candidate.anchor_kind.as_str(),
-        "anchor_start":hit.candidate.anchor_start,"anchor_end":hit.candidate.anchor_end,
-        "snippet":source_snippet(&hit.candidate.body,&request.query),"workspace_id":workspace_id,
-        "authority":"original_source"
-    })).collect();
-    let files = folder_files(&index_path)
+    let workspace_id = resolved.workspace_id();
+    let lexical = SourceSearchRequest {
+        query: request.query.clone(),
+        path_prefix: request.path_prefix.as_deref().map(PathBuf::from),
+        limit,
+    };
+    let report = search_sources(root, &lexical).map_err(|error| error.to_string())?;
+    let hits = report
+        .hits
+        .iter()
+        .map(|hit| {
+            json!({
+                "candidate_id": hit.candidate_id,
+                "path": hit.path,
+                "content_sha256": hit.content_sha256,
+                "anchor_kind": hit.anchor_kind,
+                "anchor_start": hit.anchor_start,
+                "anchor_end": hit.anchor_end,
+                "snippet": source_snippet(&hit.body, &request.query),
+                "workspace_id": workspace_id,
+                "authority": "original_source",
+            })
+        })
+        .collect::<Vec<_>>();
+    let files = folder_files(&crate::workspace::source_index_path(root))
         .ok()
-        .map(|files| files_view(&files));
+        .map(|files| files_view(&files, !report.walked && files.first_scan_done));
     let on_the_map = crate::course_map::found_on_the_map(
         resolved.workspace(),
         &request.query,
         request.path_prefix.as_deref(),
     );
-    let mut found = json!({"workspace_id":workspace_id,"generation":report.generation,"coverage":report.coverage.as_str(),"reconciliation":report.reconciliation.diagnostic(),"hits":hits,"coverage_meaning":"bounded source indexing, not semantic completeness","files":files});
+    let mut found = json!({
+        "workspace_id": workspace_id,
+        "generation": report.generation,
+        "coverage": report.coverage,
+        "reconciliation": report.deferred,
+        "hits": hits,
+        "coverage_meaning": "bounded source indexing, not semantic completeness",
+        "files": files,
+    });
     if !on_the_map.is_empty() {
         found["on_the_map"] = json!(on_the_map);
     }
@@ -87,13 +94,12 @@ fn kind_words(kind: &str) -> &'static str {
         }
         "password_like" => "files left out because their text looks like it holds a password",
         "too_large" => "files too large to read",
-        "link" => "links, which search does not follow",
         "unreadable" => "files that could not be opened",
         _ => "files of a kind search does not read",
     }
 }
 
-pub(super) fn indexed_summary(files: &FolderFiles) -> String {
+pub(super) fn indexed_summary(files: &FolderFiles, rechecking: bool) -> String {
     let mut summary = if files.first_scan_done {
         format!(
             "{} of {} are indexed",
@@ -110,21 +116,21 @@ pub(super) fn indexed_summary(files: &FolderFiles) -> String {
     if files.waiting > 0 {
         summary.push_str(&format!("; {} waiting to be read", count(files.waiting)));
     }
-    if files.rechecking && files.first_scan_done {
+    if rechecking {
         summary.push_str("; the folder is being rechecked for changes");
     }
     summary.push('.');
     summary
 }
 
-fn files_view(files: &FolderFiles) -> Value {
+fn files_view(files: &FolderFiles, rechecking: bool) -> Value {
     let cannot = files
         .unreadable
         .iter()
         .filter(|group| !matches!(group.kind, "no_titles"))
         .map(|group| group.count)
         .sum::<usize>();
-    let mut summary = indexed_summary(files);
+    let mut summary = indexed_summary(files, rechecking);
     if cannot > 0 {
         summary.push_str(&format!(
             " {} cannot be read as text.",
@@ -137,7 +143,7 @@ fn files_view(files: &FolderFiles) -> Value {
         "readable": files.readable,
         "waiting": files.waiting,
         "first_scan_done": files.first_scan_done,
-        "rechecking": files.rechecking,
+        "rechecking": rechecking,
         "left_out_by_ignore_list": files.ignored,
         "cannot_read": files.unreadable.iter().map(|group| json!({
             "kind": group.kind,
@@ -194,12 +200,12 @@ fn stretches(body: &str) -> Vec<(usize, &str)> {
 }
 
 fn source_snippet(body: &str, query: &str) -> String {
-    let asked = crate::retrieval::query_words(query);
+    let asked = query_words(query);
     let stretches = stretches(body);
     let found = stretches
         .iter()
         .map(|(_, stretch)| {
-            let stretch = crate::retrieval::plain_letters(stretch).to_lowercase();
+            let stretch = plain_letters(stretch).to_lowercase();
             let words = stretch
                 .split(|character: char| !character.is_alphanumeric() && character != '_')
                 .filter(|word| !word.is_empty())

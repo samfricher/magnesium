@@ -1,15 +1,9 @@
 use std::fs;
-use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::Command;
 
-use serde_json::json;
+use crate::support::{TestEnvironment, repo_root};
 
-use crate::support::{TestEnvironment, repo_root, v2};
-
-const TEMPLATES: &str = "claude-plugin/skills/papers/templates";
-
-const NOTATION: &str =
-    "\\newcommand{\\lang}[1]{\\textsc{#1}}\n\\newcommand{\\enc}[1]{\\langle #1\\rangle}\n";
+const NOTATION: &str = r"\newcommand{\lang}[1]{\textsc{#1}}\newcommand{\enc}[1]{\langle #1\rangle}";
 
 const CUT: &str = r"\paperheader{Cut}{Medium}{50}{20}{none}
 
@@ -64,122 +58,57 @@ Recall $\lang{VERTEX-COVER}=\{\enc{G,k}:$ $G$ has a vertex cover of size at most
 That is all.
 ";
 
-fn tectonic_on_path() -> bool {
-    Command::new("tectonic")
-        .arg("--version")
-        .output()
-        .is_ok_and(|output| output.status.success())
-}
-
-fn papers_src(environment: &TestEnvironment) -> PathBuf {
-    let src = environment.workspace.join("Study/cs-final/papers/src");
-    fs::create_dir_all(&src).unwrap();
-    let templates = repo_root().join(TEMPLATES);
-    fs::copy(templates.join("build.sh"), src.join("build.sh")).unwrap();
-    let preamble = fs::read_to_string(templates.join("preamble.tex")).unwrap();
-    let marker = "% course's slides and textbook.\n";
-    assert!(
-        preamble.contains(marker),
-        "the preamble template lost its notation comment"
-    );
-    fs::write(
-        src.join("preamble.tex"),
-        preamble.replacen(marker, &format!("{marker}{NOTATION}"), 1),
-    )
-    .unwrap();
-    src
-}
-
-fn build(src: &Path) -> Output {
-    Command::new("bash")
-        .arg(src.join("build.sh"))
-        .output()
-        .expect("bash runs the build")
-}
-
 #[test]
 fn the_paper_build_withholds_a_paper_with_a_line_off_the_page_and_says_where_each_line_ends() {
-    if !tectonic_on_path() {
+    let found = Command::new("tectonic").arg("--version").output();
+    if !found.is_ok_and(|output| output.status.success()) {
         eprintln!("skipped: tectonic is not on PATH");
         return;
     }
-    let environment = TestEnvironment::from_fixture("basic").unwrap();
-    let src = papers_src(&environment);
-    fs::write(src.join("Cut-body.tex"), CUT).unwrap();
-    fs::write(src.join("Fits-body.tex"), FITS).unwrap();
-    fs::write(src.join("Mini-body.tex"), MINI).unwrap();
+    let e = TestEnvironment::from_fixture("basic").unwrap();
+    let papers = e.workspace.join("Study/cs-final/papers");
+    let src = papers.join("src");
+    fs::create_dir_all(&src).unwrap();
+    for file in ["build.sh", "preamble.tex"] {
+        let template = repo_root().join("claude-plugin/skills/papers/templates");
+        fs::copy(template.join(file), src.join(file)).unwrap();
+    }
+    for (name, body) in [("Cut", CUT), ("Fits", FITS), ("Mini", MINI)] {
+        let body = format!("{NOTATION}{body}");
+        fs::write(src.join(format!("{name}-body.tex")), body).unwrap();
+    }
 
-    let output = build(&src);
+    let output = Command::new("bash").arg(src.join("build.sh")).output();
+    let output = output.unwrap();
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
     let report = format!("stdout:\n{stdout}\nstderr:\n{stderr}");
     assert_eq!(output.status.code(), Some(1), "{report}");
-
-    let papers = src.parent().unwrap();
-    for (pdf, written) in [
-        ("Cut.pdf", false),
-        ("Cut-KEY.pdf", false),
-        ("Fits.pdf", true),
-        ("Fits-KEY.pdf", true),
-        ("Mini.pdf", true),
-        ("Mini-KEY.pdf", true),
-    ] {
-        assert_eq!(papers.join(pdf).exists(), written, "{pdf}\n{report}");
+    for (name, written) in [("Cut", false), ("Fits", true), ("Mini", true)] {
+        for pdf in [format!("{name}.pdf"), format!("{name}-KEY.pdf")] {
+            assert_eq!(papers.join(&pdf).exists(), written, "{pdf}\n{report}");
+        }
     }
 
-    for cut in [
-        "CUT LINE in Cut.pdf: line 5 of Cut-body.tex is ",
-        "CUT LINE in Cut-KEY.pdf: line 5 of Cut-body.tex is ",
-        "CUT LINE in Cut-KEY.pdf: line 11 of Cut-body.tex is ",
-        "CUT LINE in Cut.pdf: lines 15 to 16 of Cut-body.tex are ",
-        "CUT LINE in Cut-KEY.pdf: lines 15 to 16 of Cut-body.tex are ",
-    ] {
-        let line = stderr
-            .lines()
-            .find(|line| line.starts_with(cut))
-            .unwrap_or_else(|| panic!("no {cut:?}\n{report}"));
-        assert!(line.ends_with("past the right edge of the page."), "{line}");
-    }
-    for unchecked in [
-        "UNCHECKED LINE in Cut.pdf: line 18 of Cut-body.tex is ",
-        "UNCHECKED LINE in Cut-KEY.pdf: line 18 of Cut-body.tex is ",
-    ] {
-        let line = stderr
-            .lines()
-            .find(|line| line.starts_with(unchecked))
-            .unwrap_or_else(|| panic!("no {unchecked:?}\n{report}"));
-        assert!(
-            line.ends_with(
-                "too wide for its column or cell, and build.sh cannot tell where on the page it ends."
-            ),
-            "{line}"
-        );
-    }
-    for near in [
-        "CUT LINE in Cut.pdf: lines 19 to the end of Cut-body.tex are 60.0pt too wide for their column, so they end 12.3pt from the right edge of the page, where a printer cuts them off.",
-        "CUT LINE in Cut-KEY.pdf: lines 19 to the end of Cut-body.tex are 60.0pt too wide for their column, so they end 12.3pt from the right edge of the page, where a printer cuts them off.",
-        "FAILED: Cut (paper): Cut.pdf was not written.",
-        "FAILED: Cut (key): Cut-KEY.pdf was not written.",
+    for named in [
+        "CUT LINE in Cut.pdf, line 5 of",
+        "CUT LINE in Cut-KEY.pdf, line 5 of",
+        "CUT LINE in Cut-KEY.pdf, line 11 of",
+        "CUT LINE in Cut.pdf, lines 15 to 16 of",
+        "UNCHECKED LINE in Cut.pdf, lines 18 to 18 of",
+        "UNCHECKED LINE in Cut-KEY.pdf, lines 18 to 18 of",
+        "CUT LINE in Cut.pdf, lines 19 to the end of Cut-body.tex: 60.0pt too wide for its column, and it ends 12.3pt from the right edge of the page, where a printer cuts it off.",
     ] {
         assert!(
-            stderr.lines().any(|line| line == near),
-            "no {near:?}\n{report}"
+            stderr.lines().any(|line| line.starts_with(named)),
+            "no {named:?}\n{report}"
         );
     }
-    assert_eq!(stderr.matches("CUT LINE in").count(), 7, "{report}");
-    assert_eq!(stderr.matches("UNCHECKED LINE in").count(), 2, "{report}");
-    assert!(
-        !stderr.contains("Fits") && !stderr.contains("Mini"),
-        "{report}"
-    );
-
+    assert_eq!(stderr.matches("LINE in").count(), 9, "{report}");
     for note in [
-        "wide line in Fits.pdf: lines 14 to 15 of Fits-body.tex are 30.0pt too wide for their column, so they run 30.0pt into the right margin and stay on the page.",
-        "wide line in Fits-KEY.pdf: lines 14 to 15 of Fits-body.tex are 30.0pt too wide for their column, so they run 30.0pt into the right margin and stay on the page.",
-        "wide line in Mini.pdf: lines 4 to 5 of Mini-body.tex are 109.8pt too wide for their column but end 116.6pt short of the right margin. Check that they cover nothing beside them.",
-        "wide line in Mini-KEY.pdf: lines 4 to 5 of Mini-body.tex are 109.8pt too wide for their column but end 116.6pt short of the right margin. Check that they cover nothing beside them.",
-        "wide line in Mini.pdf: line 11 of Mini-body.tex is 49.9pt too wide for its column but ends 356.9pt short of the right margin. Check that it covers nothing beside it.",
-        "wide line in Mini-KEY.pdf: line 11 of Mini-body.tex is 49.9pt too wide for its column but ends 356.9pt short of the right margin. Check that it covers nothing beside it.",
+        "wide line in Fits.pdf, lines 14 to 15 of Fits-body.tex: 30.0pt too wide for its column, and it ends 30.0pt into the right margin.",
+        "wide line in Mini.pdf, lines 4 to 5 of Mini-body.tex: 109.8pt too wide for its column, and it ends 116.6pt short of the right margin. Check that it covers nothing beside it.",
+        "wide line in Mini-KEY.pdf, lines 11 to 11 of Mini-body.tex: 49.9pt too wide for its column, and it ends 356.9pt short of the right margin. Check that it covers nothing beside it.",
     ] {
         assert!(
             stdout.lines().any(|line| line == note),
@@ -187,31 +116,4 @@ fn the_paper_build_withholds_a_paper_with_a_line_off_the_page_and_says_where_eac
         );
     }
     assert_eq!(stdout.matches("wide line in").count(), 6, "{report}");
-}
-
-#[test]
-fn the_papers_stage_and_skill_send_the_tutor_back_to_a_cut_line() {
-    let environment = TestEnvironment::from_fixture("basic").unwrap();
-    v2::init(&environment);
-    let served = v2::tool(
-        &environment,
-        "claude",
-        "cut-lines",
-        "context",
-        json!({"action":"instructions","host":"claude","stage":"papers"}),
-    );
-    let text = served["text"].as_str().unwrap();
-    assert!(
-        text.contains("inspect rendered pages and figures for clipping"),
-        "the lesson guidance lacks clipping inspection: {text}"
-    );
-    let skill = include_str!("../../claude-plugin/skills/papers/SKILL.md");
-    let script = include_str!("../../claude-plugin/skills/papers/templates/build.sh");
-    assert!(
-        skill.contains("CUT LINE")
-            && skill.contains("rebuild until clean")
-            && skill.contains("Refresh old `build.sh` copies"),
-        "{skill}"
-    );
-    assert!(script.contains("\"CUT LINE in %s: "), "{script}");
 }

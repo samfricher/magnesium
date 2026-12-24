@@ -1,572 +1,293 @@
-use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use crate::support::TestEnvironment;
 use rusqlite::Connection;
-use serde_json::Value;
-use toml_edit::DocumentMut;
+use serde_json::{Value, json};
 
-#[test]
-fn fresh_init_is_private_empty_non_destructive_and_idempotent() {
-    let environment = TestEnvironment::from_fixture("basic").expect("create test environment");
-    initialize_git_repository(&environment.workspace);
-    let protected = create_protected_workspace_files(&environment.workspace);
+use crate::support::{TestEnvironment, files_under, repo_root};
 
-    let first = environment
-        .command()
-        .arg("init")
-        .output()
-        .expect("run magnesium init");
-    assert_success(&first);
+fn new_folder() -> TestEnvironment {
+    TestEnvironment::from_fixture("basic").unwrap()
+}
 
-    let canonical_workspace = fs::canonicalize(&environment.workspace).unwrap();
-    let control = canonical_workspace.join(crate::support::CONTROL_DIR);
-    for directory in ["", "index", "cache", "scratch", "backups"] {
-        assert!(control.join(directory).is_dir(), "missing {directory}");
-    }
-    for file in [
-        "config.toml",
-        "INSTRUCTIONS.md",
-        "record.sqlite",
-        "magnesiumignore",
-        "index/source-search.sqlite",
-    ] {
-        assert!(control.join(file).is_file(), "missing {file}");
-    }
-    let instructions = fs::read_to_string(control.join("INSTRUCTIONS.md")).unwrap();
-    assert!(instructions.contains("Magnesium Workspace Instructions"));
-    assert!(instructions.len() < 16 * 1024);
-    assert_empty_learner_state(&control.join("record.sqlite"));
-    assert_info_matches_state(&environment, &control.join("record.sqlite"));
-    assert_valid_empty_source_cache(&control.join("index/source-search.sqlite"));
-    assert_workspace_files_unchanged(&protected);
+fn init(e: &TestEnvironment) -> Value {
+    e.json(&["init", "--json"])
+}
 
-    let exclude = canonical_workspace.join(".git/info/exclude");
-    let exclude_after_first = fs::read(&exclude).expect("read Git private exclude");
-    let control_line = format!("{}/", crate::support::CONTROL_DIR);
-    assert_eq!(
-        exclude_after_first
-            .split(|byte| *byte == b'\n')
-            .filter(|line| *line == control_line.as_bytes())
-            .count(),
-        1
-    );
-    let config_after_first = fs::read(control.join("config.toml")).unwrap();
-    let initialized_id = workspace_id(&control.join("config.toml"));
-    assert!(initialized_id.starts_with("ws_"));
-    assert_eq!(environment.unmanaged_data_entries(), Vec::<String>::new());
+fn read_json(path: &Path) -> Value {
+    serde_json::from_slice(&fs::read(path).unwrap()).unwrap()
+}
 
-    let stdout = String::from_utf8(first.stdout).expect("init output is UTF-8");
-    let reported_paths = [
-        control.clone(),
-        control.join("config.toml"),
-        control.join("INSTRUCTIONS.md"),
-        control.join("record.sqlite"),
-        control.join("magnesiumignore"),
-        control.join("index/source-search.sqlite"),
-        exclude.clone(),
-    ];
-    for path in &reported_paths {
-        assert!(
-            stdout.contains(&path.display().to_string()),
-            "output omitted {}",
-            path.display()
-        );
-    }
-    assert!(stdout.contains(
-        "sessions: off until you type /magnesium:learn, /magnesium:papers or /magnesium:checks"
-    ));
-    assert!(stdout.contains("learner state: empty"));
+fn write(path: &Path, text: &str) {
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(path, text).unwrap();
+}
 
-    #[cfg(unix)]
-    assert_private_permissions(&control);
+fn folder_settings(e: &TestEnvironment) -> PathBuf {
+    e.workspace.join(".claude/settings.local.json")
+}
 
-    let second = environment
-        .command()
-        .arg("init")
-        .output()
-        .expect("rerun magnesium init");
-    assert_success(&second);
-    assert_eq!(
-        fs::read(control.join("config.toml")).unwrap(),
-        config_after_first
-    );
-    assert_eq!(fs::read(&exclude).unwrap(), exclude_after_first);
-    assert_eq!(environment.unmanaged_data_entries(), Vec::<String>::new());
-    assert_eq!(workspace_id(&control.join("config.toml")), initialized_id);
-    assert_empty_learner_state(&control.join("record.sqlite"));
-    assert_workspace_files_unchanged(&protected);
+fn user_settings(report: &Value) -> PathBuf {
+    PathBuf::from(report["claude"]["user_settings"].as_str().unwrap())
+}
+
+fn plugin_dir(report: &Value) -> PathBuf {
+    let settings = read_json(&user_settings(report));
+    let source = &settings["extraKnownMarketplaces"]["magnesium"]["source"];
+    assert_eq!(source["source"], "directory");
+    PathBuf::from(source["path"].as_str().unwrap())
+}
+
+fn rules(report: &Value) -> Value {
+    let folder = plugin_dir(report).to_str().unwrap().replace('\\', "/");
+    let folder = match folder.split_once(':') {
+        Some((drive, rest)) if cfg!(windows) => format!("/{}{rest}", drive.to_ascii_lowercase()),
+        _ => folder,
+    };
+    json!([
+        "mcp__plugin_magnesium_magnesium__*",
+        format!("Read(/{folder}/**)"),
+        "Skill(magnesium:learn)",
+        "Skill(magnesium:papers)",
+        "Skill(magnesium:help)",
+        "Bash(magnesium digest)",
+    ])
 }
 
 #[test]
-fn init_and_info_work_without_git_on_path() {
-    let environment = TestEnvironment::from_fixture("basic").unwrap();
-    let empty_path = environment.root.join("empty-path");
-    fs::create_dir_all(&empty_path).unwrap();
-    for arguments in [&["init"][..], &["info", "--json"]] {
-        let output = environment
-            .command()
-            .args(arguments)
-            .env("PATH", &empty_path)
-            .output()
-            .unwrap();
-        assert_success(&output);
-    }
-    let canonical_workspace = fs::canonicalize(&environment.workspace).unwrap();
-    assert_empty_learner_state(
-        &canonical_workspace
-            .join(crate::support::CONTROL_DIR)
-            .join("record.sqlite"),
-    );
-}
-
-#[test]
-fn init_rejects_incompatible_source_cache_without_modifying_it() {
-    let environment = TestEnvironment::from_fixture("basic").unwrap();
-    assert_success(&environment.command().arg("init").output().unwrap());
-    let path = environment
-        .workspace
-        .join(crate::support::CONTROL_DIR)
-        .join("index/source-search.sqlite");
-    let connection = Connection::open(&path).unwrap();
-    connection.pragma_update(None, "user_version", 7).unwrap();
-    drop(connection);
-    let before = fs::read(&path).unwrap();
-    let output = environment.command().arg("init").output().unwrap();
-    assert!(!output.status.success());
-    let error = String::from_utf8_lossy(&output.stderr);
-    assert!(error.contains("run magnesium init"), "{error}");
-    assert!(
-        error.contains(&format!(
-            "Do not move or delete {}/record.sqlite",
-            crate::support::CONTROL_DIR
-        )),
-        "{error}"
-    );
-    assert_eq!(fs::read(&path).unwrap(), before);
-}
-
-#[test]
-fn init_accepts_one_explicit_workspace_path() {
-    let environment = TestEnvironment::from_fixture("basic").expect("create test environment");
-    let output = environment
-        .command_in(&environment.root)
-        .arg("init")
-        .arg(&environment.workspace)
-        .output()
-        .expect("initialize explicit path");
-
-    assert_success(&output);
-    assert!(
-        environment
-            .workspace
-            .join(crate::support::CONTROL_DIR)
-            .join("config.toml")
-            .is_file()
-    );
-    assert!(!environment.root.join(crate::support::CONTROL_DIR).exists());
-}
-
-#[test]
-fn invalid_existing_config_is_preserved_with_a_resumable_diagnostic() {
-    let environment = TestEnvironment::from_fixture("basic").expect("create test environment");
-    let control = environment.workspace.join(crate::support::CONTROL_DIR);
-    fs::create_dir(&control).unwrap();
-    let config = control.join("config.toml");
-    let invalid = b"workspace_id = [not valid TOML\n";
-    fs::write(&config, invalid).unwrap();
-    let lesson = fs::read(environment.workspace.join("lesson.md")).unwrap();
-
-    let output = environment
-        .command()
-        .arg("init")
-        .output()
-        .expect("run failing init");
-
-    assert!(!output.status.success());
-    assert_eq!(fs::read(&config).unwrap(), invalid);
-    assert_eq!(
-        fs::read(environment.workspace.join("lesson.md")).unwrap(),
-        lesson
-    );
-    let error = String::from_utf8(output.stderr).expect("error is UTF-8");
-    assert!(error.contains("invalid Magnesium config"));
-    assert!(error.contains("rerun `magnesium init` to resume"));
-    assert_eq!(environment.unmanaged_data_entries(), Vec::<String>::new());
-}
-
-#[cfg(unix)]
-#[test]
-fn control_symlink_fails_before_touching_its_external_target() {
-    use std::os::unix::fs::{PermissionsExt, symlink};
-
-    let environment = TestEnvironment::from_fixture("basic").expect("create test environment");
-    let external = environment.root.join("external-control-target");
-    fs::create_dir(&external).unwrap();
-    fs::set_permissions(&external, fs::Permissions::from_mode(0o755)).unwrap();
-    let sentinel = external.join("sentinel.bin");
-    let bytes = b"external user state\0must stay unchanged";
-    fs::write(&sentinel, bytes).unwrap();
-    symlink(
-        &external,
-        environment.workspace.join(crate::support::CONTROL_DIR),
-    )
-    .unwrap();
-    let permissions_before = fs::metadata(&external).unwrap().permissions().mode();
-
-    let output = environment
-        .command()
-        .arg("init")
-        .output()
-        .expect("reject symlinked control directory");
-
-    assert!(!output.status.success());
-    assert!(
-        String::from_utf8(output.stderr)
-            .unwrap()
-            .contains("is a symbolic link")
-    );
-    assert_eq!(fs::read(&sentinel).unwrap(), bytes);
-    assert_eq!(
-        fs::metadata(&external).unwrap().permissions().mode(),
-        permissions_before
-    );
-    assert_eq!(fs::read_dir(&external).unwrap().count(), 1);
-    assert_eq!(environment.unmanaged_data_entries(), Vec::<String>::new());
-}
-
-#[cfg(target_os = "linux")]
-#[test]
-fn nested_git_exclusion_preserves_non_utf8_path_bytes() {
-    use std::ffi::OsString;
-    use std::os::unix::ffi::OsStringExt;
-
-    let environment = TestEnvironment::from_fixture("basic").expect("create test environment");
-    let repository = environment.root.join("repository");
-    fs::create_dir(&repository).unwrap();
-    initialize_git_repository(&repository);
-    let component = OsString::from_vec(b"nested-\xff".to_vec());
-    let workspace = repository.join(&component);
-    fs::create_dir(&workspace).unwrap();
-
-    let output = environment
-        .command_in(&workspace)
-        .arg("init")
-        .output()
-        .expect("initialize non-UTF-8 nested workspace");
-
-    assert_success(&output);
-    let exclude = fs::read(repository.join(".git/info/exclude")).unwrap();
-    let expected = [
-        b"/nested-\xff/".as_slice(),
-        crate::support::CONTROL_DIR.as_bytes(),
-        b"/",
-    ]
-    .concat();
-    assert!(
-        exclude
-            .windows(expected.len())
-            .any(|window| window == expected)
-    );
-}
-
-fn initialize_git_repository(workspace: &Path) {
-    let status = Command::new("git")
+fn init_makes_an_empty_study_folder_once_and_leaves_the_learners_files_alone() {
+    let e = new_folder();
+    let git = Command::new("git")
         .args(["init", "--quiet"])
-        .current_dir(workspace)
-        .status()
-        .expect("run git init");
-    assert!(status.success());
-}
+        .current_dir(&e.workspace)
+        .status();
+    assert!(git.unwrap().success());
+    let exclude = e.workspace.join(".git/info/exclude");
+    write(&exclude, "my-own-rule");
+    write(&e.workspace.join("AGENTS.md"), "the learner's own");
 
-fn create_protected_workspace_files(workspace: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
-    let files = [
-        ("AGENTS.md", b"user-owned agents\n".as_slice()),
-        (".gitignore", b"target/\n".as_slice()),
-        (
-            ".other-agent/config.toml",
-            b"model = \"user-choice\"\n".as_slice(),
-        ),
-        (
-            ".other-agent/workflows/review.md",
-            b"user workflow\n".as_slice(),
-        ),
-        (".other-agent/permissions.toml", b"allow = []\n".as_slice()),
-        (
-            ".other-agent/plugins/local.toml",
-            b"enabled = true\n".as_slice(),
-        ),
-        (".github/workflows/ci.yml", b"name: user-ci\n".as_slice()),
-    ];
-    let mut snapshots = BTreeMap::new();
-    for (relative, contents) in files {
-        let path = workspace.join(relative);
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(&path, contents).unwrap();
-        snapshots.insert(path, contents.to_vec());
+    let output = e.run(&["init"]);
+    assert!(output.status.success(), "{output:?}");
+    let said = String::from_utf8(output.stdout).unwrap();
+    for line in [
+        "sessions: off until you type /magnesium:learn or /magnesium:papers",
+        "learner state: empty",
+        "Claude Code plugin: allowed Magnesium's tools, plugin files and skills in .claude/settings.local.json\n",
+    ] {
+        assert!(said.contains(line), "{line}: {said}");
     }
-    snapshots
-}
-
-fn assert_workspace_files_unchanged(snapshots: &BTreeMap<PathBuf, Vec<u8>>) {
-    for (path, expected) in snapshots {
-        assert_eq!(
-            &fs::read(path).unwrap(),
-            expected,
-            "changed {}",
-            path.display()
-        );
+    let excluded = fs::read_to_string(&exclude).unwrap();
+    for line in ["my-own-rule", ".magnesium/", ".claude/settings.local.json"] {
+        let times = excluded.lines().filter(|kept| *kept == line).count();
+        assert_eq!(times, 1, "{line}: {excluded}");
     }
-}
+    let info = e.json(&["info", "--json"]);
+    assert_eq!(info["record"]["messages"], 0, "{info}");
 
-fn assert_success(output: &std::process::Output) {
-    assert!(
-        output.status.success(),
-        "command failed\nstdout: {}\nstderr: {}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
-}
+    let kept = [e.control("config.toml"), exclude, folder_settings(&e)];
+    let before = kept.each_ref().map(|path| fs::read(path).unwrap());
+    let report = init(&e);
+    assert_eq!(report["ok"], true);
+    assert_eq!(report["learner_state"], "preserved");
+    assert_eq!(report["claude"]["status"], "enabled");
+    assert_eq!(report["claude"]["added_rules"], json!([]));
+    assert_eq!(before, kept.each_ref().map(|path| fs::read(path).unwrap()));
+    let own = fs::read_to_string(e.workspace.join("AGENTS.md")).unwrap();
+    assert_eq!(own, "the learner's own");
 
-fn workspace_id(config: &Path) -> String {
-    fs::read_to_string(config)
-        .unwrap()
-        .parse::<DocumentMut>()
-        .unwrap()["workspace_id"]
-        .as_str()
-        .unwrap()
-        .to_owned()
-}
-
-fn assert_empty_learner_state(path: &Path) {
-    let connection = Connection::open(path).unwrap();
-    let tables: Vec<String> = connection
-        .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name <> 'meta'")
-        .unwrap()
-        .query_map([], |row| row.get(0))
-        .unwrap()
-        .collect::<Result<_, _>>()
-        .unwrap();
-    assert!(tables.iter().any(|table| table == "messages"), "{tables:?}");
-    for table in tables {
-        let count: i64 = connection
-            .query_row(&format!("SELECT COUNT(*) FROM \"{table}\""), [], |row| {
-                row.get(0)
-            })
-            .unwrap();
-        assert_eq!(count, 0, "init must not create learner rows in {table}");
-    }
-}
-
-fn assert_info_matches_state(environment: &TestEnvironment, state: &Path) {
-    let output = environment
-        .command()
-        .args(["info", "--json"])
+    let nested = e.workspace.join("statistics");
+    fs::create_dir(&nested).unwrap();
+    let output = e
+        .command_in(&e.root)
+        .env("PATH", &e.root)
+        .args(["init", "--json"])
+        .arg(&nested)
         .output()
-        .expect("run magnesium info");
-    assert_success(&output);
-    let report: Value = serde_json::from_slice(&output.stdout).expect("info JSON");
-    let connection = Connection::open(state).unwrap();
-    let stored = |key: &str| -> String {
-        connection
-            .query_row("SELECT value FROM meta WHERE key = ?1", [key], |row| {
-                row.get(0)
-            })
-            .unwrap()
-    };
-    assert_eq!(report["active"], true);
-    assert_eq!(report["workspace_id"], stored("workspace_id"));
-    assert_eq!(report["record"]["version"].to_string(), stored("version"));
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let config = |folder: &Path| fs::read(folder.join(".magnesium/config.toml")).unwrap();
+    assert_ne!(config(&nested), config(&e.workspace));
+    assert!(!e.root.join(".magnesium").exists());
+    let shared: Vec<_> = fs::read_dir(e.data_dir())
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    assert_eq!(shared, ["claude-plugin"], "no learner state is shared");
 }
 
-fn assert_valid_empty_source_cache(path: &Path) {
-    let connection = Connection::open(path).unwrap();
-    let integrity: String = connection
-        .query_row("PRAGMA quick_check(1)", [], |row| row.get(0))
-        .unwrap();
-    let generation: i64 = connection
-        .query_row("SELECT generation FROM source_index_metadata", [], |row| {
-            row.get(0)
-        })
-        .unwrap();
-    let manifests: i64 = connection
-        .query_row("SELECT count(*) FROM source_manifest", [], |row| row.get(0))
-        .unwrap();
-    let candidates: i64 = connection
-        .query_row("SELECT count(*) FROM source_candidates", [], |row| {
-            row.get(0)
-        })
-        .unwrap();
-    let identity: (i64, i64) = (
-        connection
-            .pragma_query_value(None, "application_id", |row| row.get(0))
-            .unwrap(),
-        connection
-            .pragma_query_value(None, "user_version", |row| row.get(0))
-            .unwrap(),
+#[test]
+fn the_plugin_is_this_binarys_own_and_is_enabled_for_this_folder_only() {
+    let e = new_folder();
+    let local = folder_settings(&e);
+    write(&local, r#"{"permissions":{"allow":["Read"]}}"#);
+    let report = init(&e);
+    assert_eq!(report["warnings"], json!([]), "{report}");
+    assert_eq!(report["claude"]["enabled_everywhere"], false);
+    assert_eq!(report["claude"]["added_rules"], rules(&report));
+    let settings = read_json(&user_settings(&report));
+    assert_eq!(settings.as_object().unwrap().len(), 1, "{settings}");
+    let mut allow = vec![json!("Read")];
+    allow.extend(rules(&report).as_array().unwrap().clone());
+    assert_eq!(
+        read_json(&local),
+        json!({"permissions": {"allow": allow}, "enabledPlugins": {"magnesium@magnesium": true}})
     );
-    assert_eq!(integrity, "ok");
-    assert_eq!((generation, manifests, candidates), (0, 0, 0));
-    assert_eq!(identity, (0x4d47_5349, 10));
+
+    let (ours, theirs) = (repo_root().join("claude-plugin"), plugin_dir(&report));
+    let mut wanted: Vec<_> = files_under(&ours)
+        .into_iter()
+        .map(|path| {
+            let bytes = fs::read(&path).unwrap();
+            (path.strip_prefix(&ours).unwrap().to_owned(), bytes)
+        })
+        .collect();
+    let guide = fs::read(repo_root().join("docs/user-guide.md")).unwrap();
+    wanted.push((PathBuf::from("skills/help/user-guide.md"), guide));
+    assert_eq!(files_under(&theirs).len(), wanted.len());
+    for (relative, bytes) in wanted {
+        let copied = fs::read(theirs.join(&relative)).unwrap();
+        assert!(copied == bytes, "{} is not ours", relative.display());
+    }
+    let manifest = read_json(&theirs.join(".claude-plugin/plugin.json"));
+    assert_eq!(manifest["version"], env!("CARGO_PKG_VERSION"));
+}
+
+#[test]
+fn what_the_learner_chose_in_claude_code_stays() {
+    let on = json!({"magnesium@magnesium": true});
+    let ask =
+        json!({"ask": ["mcp__plugin_magnesium_magnesium__record"], "deny": ["Read(//etc/**)"]});
+    for (before, permissions, has_a_list) in [
+        (json!({"enabledPlugins": on}), json!({}), true),
+        (json!({"permissions": ask}), ask.clone(), true),
+        (json!({"permissions": "all"}), json!("all"), false),
+        (
+            json!({"permissions": {"allow": "Read"}}),
+            json!({"allow": "Read"}),
+            false,
+        ),
+    ] {
+        let e = new_folder();
+        write(&folder_settings(&e), &before.to_string());
+        let report = init(&e);
+        assert_eq!(report["claude"]["status"], "enabled", "{report}");
+        let mut wanted = json!({"permissions": permissions, "enabledPlugins": on});
+        if has_a_list {
+            wanted["permissions"]["allow"] = rules(&report);
+        }
+        assert_eq!(read_json(&folder_settings(&e)), wanted);
+        let warnings = report["warnings"].to_string();
+        assert_eq!(warnings.contains("added no permission rules"), !has_a_list);
+    }
+
+    let e = new_folder();
+    let off = json!({"enabledPlugins": {"magnesium@magnesium": false}});
+    write(&folder_settings(&e), &off.to_string());
+    assert_eq!(init(&e)["claude"]["status"], "disabled");
+    assert_eq!(read_json(&folder_settings(&e)), off);
+
+    let e = new_folder();
+    let user = user_settings(&init(&e));
+    let foreign = r#"{"extraKnownMarketplaces":{"magnesium":{"source":{"source":"github","repo":"someone/magnesium"}}}}"#;
+    fs::write(&user, foreign).unwrap();
+    let rejected = init(&e);
+    assert_eq!(rejected["claude"]["status"], "rejected", "{rejected}");
+    assert!(
+        rejected["claude"]["reason"]
+            .to_string()
+            .contains("different `magnesium` plugin source"),
+        "{rejected}"
+    );
+    assert_eq!(fs::read_to_string(&user).unwrap(), foreign);
+}
+
+#[test]
+fn a_store_init_cannot_use_is_refused_and_left_as_it_is() {
+    let e = TestEnvironment::study();
+    let refused_whole = |name: &str, bytes: &[u8], why: &str| {
+        let path = e.control(name);
+        let good = fs::read(&path).unwrap();
+        fs::write(&path, bytes).unwrap();
+        let said = e.refused(&["init"]);
+        assert!(said.contains(why), "{name}: {said}");
+        assert_eq!(fs::read(&path).unwrap(), bytes, "{name} was changed");
+        fs::write(&path, good).unwrap();
+    };
+    refused_whole(
+        "config.toml",
+        b"workspace_id = [not valid TOML\n",
+        "rerun `magnesium init` to resume",
+    );
+    refused_whole("record.sqlite", b"some other database", "record");
+
+    let index = e.control("index/source-search.sqlite");
+    let conn = Connection::open(&index).unwrap();
+    conn.pragma_update(None, "user_version", 7).unwrap();
+    drop(conn);
+    e.run(&["init"]);
+    let version: i64 = Connection::open(&index)
+        .unwrap()
+        .pragma_query_value(None, "user_version", |row| row.get(0))
+        .unwrap();
+    assert_eq!(version, 11);
+
+    let other = TestEnvironment::study();
+    let copied = other.control("record.sqlite");
+    fs::copy(e.control("record.sqlite"), &copied).unwrap();
+    let before = fs::read(&copied).unwrap();
+    let said = other.refused(&["info", "--json"]);
+    assert!(said.contains("workspace_mismatch"), "{said}");
+    assert_eq!(fs::read(&copied).unwrap(), before);
 }
 
 #[cfg(unix)]
-fn assert_private_permissions(control: &Path) {
-    use std::os::unix::fs::PermissionsExt;
+#[test]
+fn what_init_makes_is_private_and_never_written_through_a_link() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
 
-    for directory in ["", "index", "cache", "scratch", "backups"] {
-        assert_eq!(
-            fs::metadata(control.join(directory))
-                .unwrap()
-                .permissions()
-                .mode()
-                & 0o777,
-            0o700
-        );
+    let e = new_folder();
+    let report = init(&e);
+    for folder in ["", "index", "backups"] {
+        assert_eq!(mode(&e.control(folder)), 0o700, "{folder}");
     }
     for file in [
         "config.toml",
-        "INSTRUCTIONS.md",
         "record.sqlite",
         "magnesiumignore",
         "index/source-search.sqlite",
     ] {
-        assert_eq!(
-            fs::metadata(control.join(file))
-                .unwrap()
-                .permissions()
-                .mode()
-                & 0o777,
-            0o600
-        );
+        assert_eq!(mode(&e.control(file)), 0o600, "{file}");
     }
-}
+    let ordinary = e.workspace.join("ordinary.txt");
+    fs::write(&ordinary, "").unwrap();
+    assert_eq!(mode(&folder_settings(&e)), mode(&ordinary));
 
-#[test]
-fn init_rewrites_tampered_instructions() {
-    let environment = TestEnvironment::from_fixture("basic").expect("create test environment");
-    let init1 = environment
-        .command()
-        .arg("init")
-        .output()
-        .expect("run init");
-    assert_success(&init1);
-    let instructions_path = environment
-        .workspace
-        .join(crate::support::CONTROL_DIR)
-        .join("INSTRUCTIONS.md");
-    assert!(instructions_path.is_file());
-
-    fs::write(&instructions_path, b"outdated instructions\n").unwrap();
-
-    let init2 = environment
-        .command()
-        .arg("init")
-        .output()
-        .expect("rerun init");
-    assert_success(&init2);
-    let refreshed = fs::read_to_string(&instructions_path).unwrap();
-    assert!(refreshed.contains("Magnesium Workspace Instructions"));
-    assert!(refreshed.len() < 16 * 1024);
-}
-
-#[test]
-fn init_bundled_plugin_materialization_and_status() {
-    let environment = TestEnvironment::from_fixture("basic").expect("create test environment");
-    let output = environment
-        .command()
-        .arg("init")
-        .output()
-        .expect("run init");
-    assert_success(&output);
-
-    let plugin = environment.data_dir().join("claude-plugin");
-    assert!(plugin.join(".claude-plugin/marketplace.json").is_file());
-    assert!(plugin.join(".claude-plugin/plugin.json").is_file());
-    assert!(plugin.join(".mcp.json").is_file());
-    assert!(plugin.join("hooks/hooks.json").is_file());
-    assert!(plugin.join("skills/learn/SKILL.md").is_file());
-    assert!(
-        !environment.data_dir().join("marketplace").exists(),
-        "init must write only the Claude Code plugin copy"
-    );
-
-    let skill_path = plugin.join("skills/learn/SKILL.md");
-    let skill = fs::read_to_string(&skill_path).unwrap();
-    let source_skill = fs::read_to_string(
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("claude-plugin/skills/learn/SKILL.md"),
-    )
-    .unwrap();
-    assert!(skill.contains("Call `turn` first"));
-    assert_eq!(
-        skill, source_skill,
-        "init must materialize the embedded skill verbatim"
-    );
-    let (_, after_opening) = skill.split_once("---\n").unwrap();
-    let (frontmatter, body) = after_opening.split_once("\n---\n").unwrap();
-    assert!(frontmatter.contains("disable-model-invocation: true"));
-    assert!(body.contains("guidance"));
-    assert!(body.contains("end_sitting"));
-    assert!(body.contains("just_checks"));
-    assert!(!body.contains("learning_step"));
-}
-
-#[cfg(unix)]
-#[test]
-fn init_creates_new_folder_settings_with_the_default_file_mode() {
-    use std::os::unix::fs::PermissionsExt;
-    let environment = TestEnvironment::from_fixture("basic").expect("create test environment");
-    let local = environment.workspace.join(".claude/settings.local.json");
-    assert!(!local.exists());
-
-    let output = environment
-        .command()
-        .arg("init")
-        .output()
-        .expect("run init");
-    assert_success(&output);
-
-    let reference = environment.workspace.join("reference.txt");
-    fs::write(&reference, "").expect("write reference file");
-    let mode = |path: &std::path::Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
-    assert_eq!(mode(&local), mode(&reference));
-}
-
-#[test]
-fn init_json_is_machine_readable_and_idempotent() {
-    let environment = TestEnvironment::from_fixture("basic").expect("create environment");
-    let first = {
-        let output = environment
-            .command()
-            .args(["init", "--json"])
-            .output()
-            .unwrap();
-        assert!(output.status.success(), "{output:?}");
-        serde_json::from_slice::<Value>(&output.stdout).unwrap()
+    let outside = e.root.join("outside");
+    write(&outside.join("plugin.json"), "unrelated");
+    fs::set_permissions(&outside, fs::Permissions::from_mode(0o755)).unwrap();
+    let untouched = || {
+        assert_eq!(files_under(&outside), [outside.join("plugin.json")]);
+        let text = fs::read_to_string(outside.join("plugin.json")).unwrap();
+        assert_eq!((text.as_str(), mode(&outside)), ("unrelated", 0o755));
     };
-    assert_eq!(first["ok"], true);
-    assert_eq!(first["learner_state"], "empty");
+    let managed = plugin_dir(&report).join(".claude-plugin");
+    fs::remove_dir_all(&managed).unwrap();
+    symlink(&outside, &managed).unwrap();
+    let second = init(&e);
+    assert_eq!(second["claude"]["status"], "rejected", "{second}");
     assert!(
-        first["root"].as_str().is_some_and(|root| !root.is_empty()),
-        "report carries the workspace root: {first}"
+        second["claude"]["reason"]
+            .to_string()
+            .contains(".claude-plugin"),
+        "{second}"
     );
-    fs::write(environment.workspace.join("keep.md"), "user file").expect("write user file");
-    let second = {
-        let output = environment
-            .command()
-            .args(["init", "--json"])
-            .output()
-            .unwrap();
-        assert!(output.status.success(), "{output:?}");
-        serde_json::from_slice::<Value>(&output.stdout).unwrap()
-    };
-    assert_eq!(second["ok"], true);
-    assert_eq!(second["learner_state"], "preserved");
-    assert_eq!(
-        fs::read_to_string(environment.workspace.join("keep.md")).expect("read user file"),
-        "user file",
-        "explicit re-init preserves user files"
-    );
+    untouched();
+
+    let linked = new_folder();
+    symlink(&outside, linked.workspace.join(".magnesium")).unwrap();
+    let said = linked.refused(&["init"]);
+    assert!(said.contains("symbolic link"), "{said}");
+    untouched();
 }

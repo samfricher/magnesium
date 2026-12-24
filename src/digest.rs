@@ -1,9 +1,12 @@
-use crate::workspace::Workspace;
-use chrono::{Local, NaiveDate, TimeZone};
-use serde_json::{Value, json};
 use std::fs;
 use std::path::Path;
 use std::process::ExitCode;
+
+use chrono::{Local, NaiveDate, TimeZone};
+use serde_json::{Value, json};
+
+use crate::course_map::{Map, Scoped};
+use crate::workspace::Workspace;
 
 mod sessions;
 
@@ -11,133 +14,104 @@ const MAX_LISTED_FILES: usize = 60;
 const MAX_SCANNED_ENTRIES: usize = 2000;
 const MAX_TEXT_CHARS: usize = 300;
 const MAX_RECENT_SESSIONS: usize = 3;
-const MAX_PLAN_BYTES: u64 = 256 * 1024;
 const SKIPPED_NAMES: [&str; 2] = ["AGENTS.md", "CLAUDE.md"];
 
-pub(crate) const WINDOW_FEATURES: u64 = 9;
-
-fn with_window_features(mut value: Value) -> Value {
-    if let Some(object) = value.as_object_mut() {
-        object.insert("window_features".into(), json!(WINDOW_FEATURES));
-    }
-    value
-}
-
 pub(crate) fn print_digest() -> ExitCode {
-    let result = (|| {
-        let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
-        match Workspace::discover(&cwd).map_err(|e| e.to_string())? {
-            Some(workspace) => digest(&workspace, crate::study_day::now_ms()),
-            None => Ok(json!({"active":false,"reason":"workspace_not_initialized"})),
-        }
-    })();
-    match result {
-        Ok(value) => {
-            println!(
-                "{}",
-                serde_json::to_string_pretty(&with_window_features(value)).unwrap_or_default()
-            );
-            ExitCode::SUCCESS
-        }
-        Err(e) => {
-            eprintln!("magnesium: {e}");
-            ExitCode::FAILURE
-        }
-    }
+    crate::cli::show(digest_here(), true, |_| String::new())
 }
 
-fn digest(workspace: &Workspace, now_ms: i64) -> Result<Value, String> {
-    let mut value = read_digest(workspace, now_ms)?;
-    if let Some(problems) = crate::problems::on_file(workspace)
-        && let Some(object) = value.as_object_mut()
-    {
-        object.insert("problems".to_owned(), problems);
-    }
-    Ok(value)
-}
-
-fn read_digest(workspace: &Workspace, now_ms: i64) -> Result<Value, String> {
+fn digest_here() -> Result<Value, String> {
+    let Some(workspace) = Workspace::here()? else {
+        return Ok(json!({"active": false, "reason": "workspace_not_initialized"}));
+    };
+    let now_ms = crate::study_day::now_ms();
     let today = local_date(now_ms).ok_or("the clock is out of range")?;
-    if workspace.upgrade_needed() {
-        return Ok(json!({
-            "active": true,
-            "upgrade_needed": true,
-            "today": today.to_string(),
-            "study_folder": workspace.root().to_string_lossy(),
+    let map = crate::course_map::current(&workspace)?;
+    let sessions = recent_sessions(&workspace, map.as_ref(), today)?;
+    let mut plans = Vec::new();
+    for target in map.iter().flat_map(|map| &map.targets) {
+        let due = checks(&workspace, map.as_ref(), Some(&target.slug), now_ms)?;
+        let path = format!("Study/{}/plan.md", target.slug);
+        let planned = sessions::read(&target.sessions, today);
+        let page = fs::read_to_string(workspace.root().join(&path)).unwrap_or_default();
+        let line_of = |session: &str| {
+            page.lines()
+                .position(|line| line.strip_prefix("- ") == Some(session))
+                .map(|index| index + 1)
+        };
+        let days_left = crate::course_map::days_left(target.at.as_deref(), today);
+        plans.push(json!({
+            "target": target.slug,
+            "path": path,
+            "title": target.label,
+            "when": crate::course_map::when(target),
+            "date": days_left.and(target.at.as_deref()).and_then(|at| at.get(..10)),
+            "days_left": days_left,
+            "blocks": target.blocks.iter().map(|block| block.label()).collect::<Vec<_>>(),
+            "planned_sessions_today": planned.today,
+            "session": sessions.iter().find(|session| session["target"] == target.slug.as_str()),
+            "unreadable": planned.unreadable.iter().map(|(session, reason)| json!({
+                "file": path,
+                "section": "Sessions",
+                "line": line_of(session),
+                "reason": reason,
+            })).collect::<Vec<_>>(),
+            "checks_due": due["due"],
+            "first_check": due["first"],
         }));
     }
-    let view = crate::course_map::record_view(workspace);
-    let sessions = sessions(workspace, view.as_ref(), today)?;
-    let mut plans = plans(workspace.root(), today, &sessions);
-    for plan in &mut plans {
-        let Some(target) = plan["target"].as_str().map(str::to_owned) else {
-            continue;
-        };
-        let known = view
-            .as_ref()
-            .is_some_and(|view| view.targets.iter().any(|found| found.slug == target));
-        if !known {
-            continue;
-        }
-        let schedule = crate::record::schedule_value(workspace, Some(&target), now_ms)?;
-        let checks = checks(schedule.as_ref(), view.as_ref(), Some(&target));
-        plan["checks_due"] = checks["due"].clone();
-        plan["first_check"] = checks["first"].clone();
-    }
-    let now = crate::record::schedule_value(workspace, None, now_ms)?;
-    let recent = sessions
-        .iter()
-        .take(MAX_RECENT_SESSIONS)
-        .map(|s| s.value.clone())
-        .collect::<Vec<_>>();
-    Ok(json!({
+    let mut digest = json!({
         "active": true,
         "today": today.to_string(),
         "study_folder": workspace.root().to_string_lossy(),
         "files": files(workspace.root()),
         "plans": plans,
         "record": {
-            "sessions": recent,
-            "checks": checks(now.as_ref(), view.as_ref(), None),
+            "sessions": &sessions[..sessions.len().min(MAX_RECENT_SESSIONS)],
+            "checks": checks(&workspace, None, None, now_ms)?,
         },
-    }))
+    });
+    if let Some(problems) = crate::problems::on_file(&workspace) {
+        digest["problems"] = problems;
+    }
+    Ok(digest)
 }
 
 fn checks(
-    schedule: Option<&Value>,
-    view: Option<&crate::course_map::RecordView>,
+    workspace: &Workspace,
+    map: Option<&Map>,
     target: Option<&str>,
-) -> Value {
-    let target = target.and_then(|slug| view?.targets.iter().find(|found| found.slug == slug));
+    now_ms: i64,
+) -> Result<Value, String> {
+    let schedule = crate::record::schedule_value(workspace, target, now_ms)?;
+    let scope = map
+        .and_then(|map| Some((map, map.target(target?)?)))
+        .map(|(map, target)| Scoped::new(map, target));
     let due: Vec<&Value> = schedule
-        .and_then(|value| value["ranked"].as_array())
-        .into_iter()
+        .iter()
+        .filter_map(|schedule| schedule["ranked"].as_array())
         .flatten()
         .filter(|row| row["due_now"] == true)
         .filter(|row| {
-            target.is_none_or(|target| {
-                row["item"].as_str().is_some_and(|item| {
-                    !target.cut.contains(item)
-                        && (target.scope.is_empty() || target.scope.contains(item))
-                })
+            scope.as_ref().is_none_or(|scope| {
+                let has = |ids: &[&str]| ids.iter().any(|id| row["item"] == *id);
+                !has(&scope.cut) && (scope.items.is_empty() || has(&scope.items))
             })
         })
         .collect();
-    json!({
+    Ok(json!({
         "due": due.len(),
         "first": due.first().map(|row| json!({
             "item": row["item"],
             "title": row["title"],
             "more_due": due.len() - 1,
         })),
-    })
+    }))
 }
 
 fn local_date(ms: i64) -> Option<NaiveDate> {
-    Local
-        .timestamp_millis_opt(ms)
-        .single()
-        .map(|t| t.date_naive())
+    let time = Local.timestamp_millis_opt(ms).single()?;
+    Some(time.date_naive())
 }
 
 fn clip(text: &str) -> String {
@@ -148,46 +122,62 @@ fn clip(text: &str) -> String {
     }
 }
 
+fn recent_sessions(
+    workspace: &Workspace,
+    map: Option<&Map>,
+    today: NaiveDate,
+) -> Result<Vec<Value>, String> {
+    let conversations = crate::record::conversations(workspace)?;
+    let sessions = conversations.into_iter().map(|found| {
+        let target = map
+            .zip(found.target.as_deref())
+            .and_then(|(map, slug)| map.target(slug));
+        let goal = target.map(|target| target.label.as_str());
+        let last = local_date(found.last_ms);
+        json!({
+            "goal": clip(goal.or(found.target.as_deref()).unwrap_or("Lesson")),
+            "target": found.target,
+            "status": "active",
+            "last_active": last.map(|day| day.to_string()),
+            "days_ago": last.map(|day| (today - day).num_days()),
+            "has_pending_task": found.open_task,
+        })
+    });
+    Ok(sessions.collect())
+}
+
 fn files(root: &Path) -> Value {
     let mut listed = Vec::new();
-    let mut count = 0usize;
-    let mut scanned = 0usize;
-    let mut stack = vec![(root.to_path_buf(), String::new(), 0usize)];
-    while let Some((dir, prefix, depth)) = stack.pop() {
-        let Ok(entries) = fs::read_dir(&dir) else {
-            continue;
-        };
-        let mut names = entries
-            .filter_map(Result::ok)
-            .take(MAX_SCANNED_ENTRIES.saturating_sub(scanned))
+    let mut scanned = 0;
+    let mut entries_of = |folder: &Path| -> Vec<(String, bool)> {
+        let entries = fs::read_dir(folder).into_iter().flatten().flatten();
+        let mut names: Vec<_> = entries
+            .take(MAX_SCANNED_ENTRIES - scanned)
             .filter_map(|entry| {
                 let name = entry.file_name().to_string_lossy().into_owned();
-                let kind = entry.file_type().ok()?;
-                Some((name, kind.is_dir()))
+                Some((name, entry.file_type().ok()?.is_dir()))
             })
-            .collect::<Vec<_>>();
+            .collect();
         scanned += names.len();
+        names.retain(|(name, _)| !name.starts_with('.'));
         names.sort();
-        let mut children = Vec::new();
-        for (name, is_dir) in names {
-            if name.starts_with('.') || (depth == 0 && SKIPPED_NAMES.contains(&name.as_str())) {
-                continue;
-            }
-            let path = format!("{prefix}{name}");
-            count += 1;
-            if listed.len() < MAX_LISTED_FILES {
-                listed.push(if is_dir {
-                    format!("{path}/")
-                } else {
-                    path.clone()
-                });
-            }
-            if is_dir && depth == 0 {
-                children.push((dir.join(&name), format!("{path}/"), depth + 1));
+        names
+    };
+    let shown = |path: String, is_dir: bool| if is_dir { path + "/" } else { path };
+    let mut top = entries_of(root);
+    top.retain(|(name, _)| !SKIPPED_NAMES.contains(&name.as_str()));
+    let mut inside = Vec::new();
+    for (name, is_dir) in top {
+        if is_dir {
+            for (child, is_dir) in entries_of(&root.join(&name)) {
+                inside.push(shown(format!("{name}/{child}"), is_dir));
             }
         }
-        stack.extend(children.into_iter().rev());
+        listed.push(shown(name, is_dir));
     }
+    listed.append(&mut inside);
+    let count = listed.len();
+    listed.truncate(MAX_LISTED_FILES);
     listed.sort();
     json!({
         "count": count,
@@ -195,279 +185,3 @@ fn files(root: &Path) -> Value {
         "truncated": count > listed.len() || scanned >= MAX_SCANNED_ENTRIES,
     })
 }
-
-struct Session {
-    target: Option<String>,
-    value: Value,
-}
-
-fn sessions(
-    workspace: &Workspace,
-    view: Option<&crate::course_map::RecordView>,
-    today: NaiveDate,
-) -> Result<Vec<Session>, String> {
-    Ok(crate::record::conversations(workspace)?
-        .into_iter()
-        .map(|found| {
-            let title = found.target.as_deref().and_then(|slug| {
-                view?
-                    .targets
-                    .iter()
-                    .find(|target| target.slug == slug)
-                    .map(|target| target.label.clone())
-            });
-            let last = local_date(found.last_ms);
-            Session {
-                value: json!({
-                    "goal": clip(&title.or_else(|| found.target.clone()).unwrap_or_else(|| "Lesson".to_owned())),
-                    "target": found.target,
-                    "status": "active",
-                    "last_active": last.map(|d| d.to_string()),
-                    "days_ago": last.map(|d| (today - d).num_days()),
-                    "has_pending_task": found.open_task,
-                }),
-                target: found.target,
-            }
-        })
-        .collect())
-}
-
-fn plans(root: &Path, today: NaiveDate, sessions: &[Session]) -> Vec<Value> {
-    let study = root.join("Study");
-    let Ok(entries) = fs::read_dir(&study) else {
-        return Vec::new();
-    };
-    let mut targets = entries
-        .filter_map(Result::ok)
-        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
-        .map(|e| e.file_name().to_string_lossy().into_owned())
-        .filter(|name| !name.starts_with('.'))
-        .collect::<Vec<_>>();
-    targets.sort();
-    targets
-        .into_iter()
-        .filter_map(|target| {
-            let dir = study.join(&target);
-            let plan = read_small(&dir.join("plan.md"))?;
-            let gaps = read_small(&dir.join("gap-log.md"));
-            Some(plan_digest(
-                &target,
-                &plan,
-                gaps.as_deref().unwrap_or_default(),
-                today,
-                sessions,
-            ))
-        })
-        .collect()
-}
-
-pub(crate) fn read_small(path: &Path) -> Option<String> {
-    let metadata = fs::symlink_metadata(path).ok()?;
-    if !metadata.is_file() || metadata.len() > MAX_PLAN_BYTES {
-        return None;
-    }
-    fs::read_to_string(path).ok()
-}
-
-fn plan_digest(
-    target: &str,
-    plan: &str,
-    gaps: &str,
-    today: NaiveDate,
-    sessions: &[Session],
-) -> Value {
-    let facts = Table::parse(section(plan, "Facts"));
-    let fact = |name: &str| {
-        facts
-            .rows
-            .iter()
-            .find(|row| {
-                facts
-                    .cell(row, "Item")
-                    .is_some_and(|c| c.eq_ignore_ascii_case(name))
-            })
-            .and_then(|row| facts.cell(row, "Value"))
-            .filter(|value| !is_placeholder(value))
-            .map(str::to_owned)
-    };
-    let title = fact("Target");
-    let when = fact("When");
-    let date = when.as_deref().and_then(first_date);
-    let plan_blocks = Table::parse(section(plan, "Blocks"));
-    let blocks = plan_blocks
-        .rows
-        .iter()
-        .filter_map(|row| plan_blocks.cell(row, "Block"))
-        .filter(|block| !is_placeholder(block))
-        .collect::<Vec<_>>();
-    let score_rows = Table::parse(section(gaps, "Scores"));
-    let scores = score_rows
-        .rows
-        .iter()
-        .filter_map(|row| {
-            let paper = score_rows
-                .cell(row, "Paper")
-                .filter(|p| !is_placeholder(p))?;
-            let score = score_rows
-                .cell(row, "Score")
-                .filter(|s| !is_placeholder(s))?;
-            let date = score_rows.cell(row, "Date").filter(|d| !is_placeholder(d));
-            Some(json!({"paper": paper, "date": date, "score": score}))
-        })
-        .collect::<Vec<_>>();
-    let session = sessions
-        .iter()
-        .find(|s| s.target.as_deref() == Some(target))
-        .map(|s| s.value.clone());
-    let planned = sessions::read(&plan_file(target), plan, today);
-    json!({
-        "target": target,
-        "path": plan_file(target),
-        "title": title,
-        "when": when,
-        "date": date.map(|d| d.to_string()),
-        "days_left": date.map(|d| (d - today).num_days()),
-        "blocks": blocks,
-        "scores": scores,
-        "planned_sessions_today": planned.today,
-        "session": session,
-        "unreadable": planned
-            .unreadable
-            .iter()
-            .map(Unreadable::to_json)
-            .collect::<Vec<_>>(),
-    })
-}
-
-fn plan_file(target: &str) -> String {
-    format!("Study/{target}/plan.md")
-}
-
-struct Unreadable {
-    file: String,
-    section: Option<&'static str>,
-    line: Option<usize>,
-    reason: String,
-}
-
-impl Unreadable {
-    fn at(file: &str, section: &'static str, line: usize, reason: String) -> Self {
-        Self {
-            file: file.to_owned(),
-            section: Some(section),
-            line: Some(line),
-            reason,
-        }
-    }
-
-    fn to_json(&self) -> Value {
-        json!({
-            "file": self.file,
-            "section": self.section,
-            "line": self.line,
-            "reason": self.reason,
-        })
-    }
-}
-
-pub(crate) struct Section<'a> {
-    pub(crate) text: &'a str,
-    pub(crate) first_line: usize,
-}
-
-pub(crate) fn section<'a>(text: &'a str, name: &str) -> Section<'a> {
-    let mut start = None;
-    let mut offset = 0;
-    let mut first_line = 0;
-    for (index, line) in text.split_inclusive('\n').enumerate() {
-        if let Some(heading) = line.strip_prefix("## ") {
-            if let Some(start) = start {
-                return Section {
-                    text: &text[start..offset],
-                    first_line,
-                };
-            }
-            if heading.contains(name) {
-                start = Some(offset + line.len());
-                first_line = index + 2;
-            }
-        }
-        offset += line.len();
-    }
-    Section {
-        text: start.map_or("", |s| &text[s..]),
-        first_line,
-    }
-}
-
-pub(crate) struct Table {
-    pub(crate) header: Vec<String>,
-    pub(crate) rows: Vec<Vec<String>>,
-}
-
-impl Table {
-    pub(crate) fn parse(section: Section) -> Self {
-        let mut rows = section
-            .text
-            .lines()
-            .map(str::trim)
-            .skip_while(|line| !line.starts_with('|'))
-            .take_while(|line| line.starts_with('|'))
-            .map(split_cells)
-            .filter(|cells| !is_separator(cells));
-        Self {
-            header: rows.next().unwrap_or_default(),
-            rows: rows.collect(),
-        }
-    }
-
-    pub(crate) fn column(&self, name: &str) -> Option<usize> {
-        self.header
-            .iter()
-            .position(|h| h.eq_ignore_ascii_case(name))
-    }
-
-    pub(crate) fn cell<'a>(&self, row: &'a [String], name: &str) -> Option<&'a str> {
-        row.get(self.column(name)?).map(String::as_str)
-    }
-}
-
-pub(crate) fn split_cells(line: &str) -> Vec<String> {
-    let inner = line.strip_prefix('|').unwrap_or(line);
-    let inner = match inner.strip_suffix('|') {
-        Some(rest) if !rest.ends_with('\\') => rest,
-        _ => inner,
-    };
-    let mut cells = vec![String::new()];
-    let mut chars = inner.chars().peekable();
-    while let Some(ch) = chars.next() {
-        if ch == '\\' && chars.peek() == Some(&'|') {
-            chars.next();
-            cells.last_mut().expect("one cell").push('|');
-        } else if ch == '|' {
-            cells.push(String::new());
-        } else {
-            cells.last_mut().expect("one cell").push(ch);
-        }
-    }
-    cells.iter().map(|cell| cell.trim().to_owned()).collect()
-}
-
-fn is_separator(cells: &[String]) -> bool {
-    cells
-        .iter()
-        .all(|c| !c.is_empty() && c.chars().all(|ch| matches!(ch, '-' | ':' | ' ')))
-}
-
-pub(crate) fn is_placeholder(cell: &str) -> bool {
-    cell.is_empty() || cell.starts_with('<')
-}
-
-pub(crate) fn first_date(text: &str) -> Option<NaiveDate> {
-    text.char_indices()
-        .filter_map(|(i, _)| text.get(i..i + 10))
-        .find_map(|s| NaiveDate::parse_from_str(s, "%Y-%m-%d").ok())
-}
-
-#[cfg(test)]
-mod tests;

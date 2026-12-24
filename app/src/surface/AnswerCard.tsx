@@ -1,35 +1,32 @@
-import type { ReactNode } from "react";
+import type { ComponentProps, ReactNode } from "react";
 
+import { selecting } from "../selection";
 import { Line, Rich } from "./Rich";
 
 type Props = {
   task: string;
-  short: string | null;
+  short: string;
   asks: boolean;
   hidden: boolean;
-  linksOpen: boolean;
-  opensNow: (path: string) => boolean;
-  onSource: React.ComponentProps<typeof Rich>["onSource"];
-  onNote: (text: string) => void;
   onAsk: () => void;
-  place: string | undefined;
   children: ReactNode;
-};
+} & Pick<ComponentProps<typeof Rich>, "linksOpen" | "opensNow" | "onSource" | "onNote" | "place">;
 
-export function AnswerCard(props: Props) {
+export function AnswerCard({ task, short, asks, hidden, onAsk, children, ...question }: Props) {
+  const onClick = (event: React.MouseEvent) => {
+    if (!(event.target as HTMLElement).closest("a, button, code.path, .fmt-blank") && !selecting()) onAsk();
+  };
   return (
-    <section className={`answer-card${props.asks ? "" : " beneath"}`} aria-label="The open task" data-role="answer-card" hidden={props.hidden}>
-      {props.asks && (
-        <div className="asked" data-role="card-question" onClick={(event) => !(event.target as HTMLElement).closest("a, button, code.path, .fmt-blank") && window.getSelection()?.isCollapsed !== false && props.onAsk()}>
-          <Rich text={props.task} final linksOpen={props.linksOpen} opensNow={props.opensNow} onSource={props.onSource} onNote={props.onNote} place={props.place} />
+    <section className={`answer-card${asks ? "" : " beneath"}`} aria-label="The open task" data-role="answer-card" hidden={hidden}>
+      {asks && (
+        <div className="asked" data-role="card-question" onClick={onClick}>
+          <Rich text={task} final {...question} />
         </div>
       )}
-      {props.short !== null && (
-        <p className="asked-short" aria-hidden="true">
-          <Line text={props.short} />
-        </p>
-      )}
-      {props.children}
+      <p className="asked-short" aria-hidden="true">
+        <Line text={short} />
+      </p>
+      {children}
     </section>
   );
 }

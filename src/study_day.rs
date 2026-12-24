@@ -1,4 +1,4 @@
-use std::path::{Path, PathBuf};
+use std::ffi::OsString;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU8, Ordering};
 
@@ -7,25 +7,17 @@ use chrono::{DateTime, Duration, Local, NaiveDate, NaiveTime, TimeZone};
 pub(crate) const DEFAULT_ROLLOVER_HOUR: u8 = 4;
 pub(crate) const LATEST_ROLLOVER_HOUR: u8 = 12;
 pub(crate) const PASS_GAP_MS: i64 = 6 * 60 * 60 * 1000;
+pub(crate) const SITTING_GAP_MS: i64 = 3 * 60 * 60 * 1000;
 
 const AHEAD_ENV: &str = "MAGNESIUM_TEST_AHEAD";
 
-fn ahead_in(file: Option<&Path>) -> i64 {
-    file.and_then(|file| std::fs::read_to_string(file).ok())
+fn ahead_ms() -> i64 {
+    static FILE: OnceLock<Option<OsString>> = OnceLock::new();
+    FILE.get_or_init(|| std::env::var_os(AHEAD_ENV))
+        .as_ref()
+        .and_then(|file| std::fs::read_to_string(file).ok())
         .and_then(|text| text.trim().parse().ok())
         .unwrap_or(0)
-}
-
-fn ahead_ms() -> i64 {
-    static FILE: OnceLock<Option<PathBuf>> = OnceLock::new();
-    ahead_in(
-        FILE.get_or_init(|| {
-            std::env::var_os(AHEAD_ENV)
-                .filter(|named| !named.is_empty())
-                .map(PathBuf::from)
-        })
-        .as_deref(),
-    )
 }
 
 pub(crate) fn now() -> DateTime<Local> {
@@ -184,68 +176,37 @@ mod tests {
             .timestamp_millis()
     }
 
-    fn four() -> Rollover {
-        Rollover::default()
+    #[test]
+    fn a_study_day_begins_at_the_rollover_hour() {
+        let date = |ms, hour| {
+            let day = StudyDay::of(ms, Rollover::new(hour).unwrap()).date();
+            chrono::Datelike::day(&day)
+        };
+        assert_eq!((date(at(11, 3, 59), 4), date(at(11, 4, 0), 4)), (10, 11));
+        assert_eq!((date(at(10, 23, 59), 0), date(at(11, 0, 5), 0)), (10, 11));
+        assert!(Rollover::new(12).is_some());
+        assert!(Rollover::new(-1).is_none() && Rollover::new(13).is_none());
     }
 
     #[test]
-    fn an_answer_before_the_rollover_belongs_to_the_day_before() {
-        assert_eq!(
-            StudyDay::of(at(11, 1, 30), four()),
-            StudyDay::of(at(10, 23, 0), four())
-        );
-        assert_eq!(
-            StudyDay::of(at(11, 4, 0), four()).date(),
-            NaiveDate::from_ymd_opt(2026, 3, 11).expect("a date")
-        );
-        assert_eq!(
-            StudyDay::of(at(11, 3, 59), four()).date(),
-            NaiveDate::from_ymd_opt(2026, 3, 10).expect("a date")
-        );
-    }
-
-    #[test]
-    fn a_rollover_at_midnight_is_the_calendar_day() {
-        let midnight = Rollover::new(0).expect("midnight is allowed");
-        assert_eq!(
-            StudyDay::of(at(11, 0, 5), midnight).date(),
-            NaiveDate::from_ymd_opt(2026, 3, 11).expect("a date")
-        );
-    }
-
-    #[test]
-    fn the_rollover_hour_runs_from_midnight_to_noon() {
-        assert!(Rollover::new(-1).is_none());
-        assert!(Rollover::new(13).is_none());
-        assert_eq!(Rollover::new(12).map(Rollover::hour), Some(12));
-    }
-
-    #[test]
-    fn crossing_midnight_is_no_pass() {
-        assert_eq!(
-            pass_wait(Some(at(10, 23, 55)), at(11, 0, 5), four()),
-            PassWait::SameDay {
-                shown_ms: at(10, 23, 55)
-            }
-        );
-        assert!(!pass_eligible(Some(at(11, 1, 30)), at(11, 3, 30), four()));
-    }
-
-    #[test]
-    fn a_new_study_day_inside_six_hours_is_no_pass() {
-        assert_eq!(
-            pass_wait(Some(at(11, 1, 30)), at(11, 4, 30), four()),
-            PassWait::TooSoon {
-                shown_ms: at(11, 1, 30)
-            }
-        );
-        assert!(pass_eligible(Some(at(11, 1, 30)), at(11, 7, 30), four()));
-    }
-
-    #[test]
-    fn a_night_and_six_hours_is_a_pass() {
-        assert!(pass_eligible(Some(at(10, 23, 55)), at(11, 8, 0), four()));
-        assert!(pass_eligible(None, at(11, 0, 5), four()));
-        assert!(!pass_eligible(Some(at(11, 9, 0)), at(11, 22, 0), four()));
+    fn a_pass_needs_a_new_study_day_and_six_hours_since_the_answer_was_shown() {
+        let four = Rollover::default();
+        for (shown_ms, answer_ms, wait) in [
+            (at(10, 23, 55), at(11, 0, 5), "same day"),
+            (at(11, 9, 0), at(11, 22, 0), "same day"),
+            (at(11, 1, 30), at(11, 4, 30), "too soon"),
+            (at(11, 1, 30), at(11, 7, 30), "open"),
+            (at(10, 23, 55), at(11, 8, 0), "open"),
+        ] {
+            let expected = match wait {
+                "same day" => PassWait::SameDay { shown_ms },
+                "too soon" => PassWait::TooSoon { shown_ms },
+                _ => PassWait::Open,
+            };
+            assert_eq!(pass_wait(Some(shown_ms), answer_ms, four), expected);
+            let earliest = earliest_pass_ms(shown_ms, four);
+            assert_eq!(answer_ms >= earliest, expected.is_open());
+        }
+        assert!(pass_eligible(None, at(11, 0, 5), four));
     }
 }

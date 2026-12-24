@@ -1,50 +1,22 @@
 {
-  "description": "Self-gating Magnesium lifecycle hooks backed by the native magnesium runtime. The installed command line supplies host_kind=claude because the official Claude Code event JSON carries session, cwd, and prompt but no host-kind field.",
+  "description": "Magnesium's lifecycle hooks. They do nothing outside a Magnesium study folder.",
   "hooks": {
     "SessionStart": [
       {
         "matcher": "startup|resume|clear|compact",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "magnesium _internal hook session-start --plugin-version 0.2.0 --adapter-protocol-version 2 --host-kind claude",
-            "timeout": 30
-          }
-        ]
+        "hooks": [{ "type": "command", "command": "magnesium _internal hook", "timeout": 30 }]
       }
     ],
     "UserPromptSubmit": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "magnesium _internal hook user-prompt-submit --plugin-version 0.2.0 --adapter-protocol-version 2 --host-kind claude",
-            "timeout": 10
-          }
-        ]
-      }
+      { "hooks": [{ "type": "command", "command": "magnesium _internal hook", "timeout": 10 }] }
     ],
     "Stop": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "magnesium _internal hook stop --plugin-version 0.2.0 --adapter-protocol-version 2 --host-kind claude",
-            "timeout": 10
-          }
-        ]
-      }
+      { "hooks": [{ "type": "command", "command": "magnesium _internal hook", "timeout": 10 }] }
     ],
     "SessionEnd": [
       {
-        "matcher": "other|clear|resume",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "magnesium _internal hook session-end --plugin-version 0.2.0 --adapter-protocol-version 2 --host-kind claude",
-            "timeout": 3
-          }
-        ]
+        "matcher": "clear|resume",
+        "hooks": [{ "type": "command", "command": "magnesium _internal hook", "timeout": 3 }]
       }
     ]
   }

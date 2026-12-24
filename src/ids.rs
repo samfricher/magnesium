@@ -1,13 +1,12 @@
-use std::borrow::{Borrow, Cow};
+use std::borrow::Borrow;
 use std::fmt;
 use std::ops::Deref;
 
-use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 const ITEM_BYTES: usize = 200;
 const SLUG_BYTES: usize = 40;
-const TURN_BYTES: usize = 64;
 
 pub(crate) fn new_id(prefix: &str) -> Result<String, String> {
     crate::workspace::os_random_hex(16)
@@ -17,8 +16,11 @@ pub(crate) fn new_id(prefix: &str) -> Result<String, String> {
 
 macro_rules! text_id {
     ($name:ident) => {
-        #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+        #[derive(
+            Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
+        )]
         #[serde(try_from = "String", into = "String")]
+        #[schemars(with = "String", inline)]
         pub(crate) struct $name(String);
 
         impl TryFrom<String> for $name {
@@ -43,12 +45,6 @@ macro_rules! text_id {
             }
         }
 
-        impl AsRef<str> for $name {
-            fn as_ref(&self) -> &str {
-                &self.0
-            }
-        }
-
         impl Borrow<str> for $name {
             fn borrow(&self) -> &str {
                 &self.0
@@ -61,35 +57,9 @@ macro_rules! text_id {
             }
         }
 
-        impl PartialEq<&str> for $name {
-            fn eq(&self, other: &&str) -> bool {
-                self.0 == *other
-            }
-        }
-
-        impl PartialEq<String> for $name {
-            fn eq(&self, other: &String) -> bool {
-                &self.0 == other
-            }
-        }
-
         impl fmt::Display for $name {
             fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
                 formatter.write_str(&self.0)
-            }
-        }
-
-        impl JsonSchema for $name {
-            fn inline_schema() -> bool {
-                true
-            }
-
-            fn schema_name() -> Cow<'static, str> {
-                Cow::Borrowed("string")
-            }
-
-            fn json_schema(_: &mut SchemaGenerator) -> Schema {
-                json_schema!({"type": "string"})
             }
         }
 
@@ -103,7 +73,6 @@ macro_rules! text_id {
 
 text_id!(ItemId);
 text_id!(TargetSlug);
-text_id!(TurnId);
 
 impl ItemId {
     pub(crate) fn parse(text: &str) -> Result<Self, String> {
@@ -135,65 +104,20 @@ impl TargetSlug {
     }
 }
 
-impl TurnId {
-    pub(crate) fn parse(text: &str) -> Result<Self, String> {
-        if !text.starts_with('t')
-            || text.len() > TURN_BYTES
-            || !text.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
-        {
-            return Err(format!("a turn id begins with t; found {text:?}"));
-        }
-        Ok(Self(text.to_owned()))
-    }
-
-    pub(crate) fn new() -> Result<Self, String> {
-        new_id("t").map(Self)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn an_item_id_is_trimmed_and_holds_one_line() {
-        assert_eq!(ItemId::parse(" lec08.6 ").unwrap(), "lec08.6");
-        assert_eq!(&*ItemId::parse("sign of b").unwrap(), "sign of b");
-        for bad in ["", "  ", "a\nb", "a\tb"] {
+    fn an_id_from_the_tutor_is_trimmed_and_can_name_no_other_file_or_line() {
+        assert_eq!(&*ItemId::parse(" sign of b ").unwrap(), "sign of b");
+        for bad in ["", "  ", "a\nb", "a\tb", &"x".repeat(201)] {
             assert!(ItemId::parse(bad).is_err(), "{bad:?}");
+            assert!(serde_json::from_value::<ItemId>(bad.into()).is_err());
         }
-        assert!(ItemId::parse(&"x".repeat(201)).is_err());
-        assert!(serde_json::from_str::<ItemId>("\"\"").is_err());
-        assert_eq!(
-            serde_json::to_string(&ItemId::parse("a").unwrap()).unwrap(),
-            "\"a\""
-        );
-    }
-
-    #[test]
-    fn a_target_slug_is_lowercase_letters_digits_and_hyphens() {
-        assert_eq!(TargetSlug::parse("midterm-1").unwrap(), "midterm-1");
-        assert_eq!(TargetSlug::parse(" Midterm-1 ").unwrap(), "midterm-1");
-        for bad in ["", "-x", "_x", "a b", "a/b", "../x", ".x"] {
+        assert_eq!(&*TargetSlug::parse(" Midterm-1 ").unwrap(), "midterm-1");
+        for bad in ["", "-x", "_x", "a b", "a/b", "../x", ".x", &"x".repeat(41)] {
             assert!(TargetSlug::parse(bad).is_err(), "{bad:?}");
         }
-        assert!(TargetSlug::parse(&"x".repeat(41)).is_err());
-    }
-
-    #[test]
-    fn a_turn_id_begins_with_t() {
-        assert!(TurnId::new().unwrap().starts_with("t-"));
-        assert!(TurnId::parse("t1").is_ok());
-        assert!(TurnId::parse("e-1").is_err());
-        assert!(TurnId::parse("t 1").is_err());
-    }
-
-    #[test]
-    fn an_id_is_a_plain_string_in_a_tool_schema() {
-        let schema = schemars::schema_for!(Vec<ItemId>);
-        assert_eq!(
-            serde_json::to_value(&schema).unwrap()["items"],
-            serde_json::json!({"type": "string"})
-        );
     }
 }

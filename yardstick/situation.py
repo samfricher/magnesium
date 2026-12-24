@@ -4,18 +4,16 @@ import hashlib
 import json
 import random
 import shutil
-import sqlite3
 import tempfile
 import time
 from collections import Counter
-from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
 from types import SimpleNamespace
 
 import model
 import play
-from common import HERE, load, save
+from common import HERE, copied, load, save
 
 SITUATIONS = HERE / "situations.json"
 MOST_TALK = 24_000
@@ -155,12 +153,6 @@ class Lesson:
         save(self.out / "lesson.json", self.rows)
 
 
-def copied(source: Path, to: Path):
-    if source.is_file():
-        with closing(sqlite3.connect(f"file:{source}?mode=ro", uri=True)) as old, closing(sqlite3.connect(to)) as new:
-            old.backup(new)
-
-
 def tools_in(home: Path) -> Counter:
     found: dict[str, str] = {}
     for path in (home / ".claude/projects").rglob("*.jsonl"):
@@ -224,7 +216,7 @@ def play_one(version: Version, one: dict, run: int, courses: Path, course: str, 
             try:
                 player.ask("stop", limit=60)
             finally:
-                play.sign_out(player.world.home)
+                player.world.sign_out()
     finally:
         shutil.rmtree(root.parent, ignore_errors=True)
     lesson.keep()

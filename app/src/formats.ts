@@ -1,50 +1,19 @@
-export type FormatKind = "steps" | "compare" | "predict" | "visual";
+export type FormatBlock = { kind: "steps" | "compare" | "predict" | "visual"; body: string; start: number; end: number; closed: boolean };
 
-export type FormatBlock = { kind: FormatKind; body: string; start: number; end: number; closed: boolean };
-
-const OPEN = /^ {0,3}(`{3,}|~{3,})\s*(steps|compare|predict|visual)\s*$/;
+export const FENCED = /^ {0,3}(?<fence>(?<mark>[`~])\k<mark>{2,})(?<info>[^\n]*)(?:\n(?:(?<body>[^]*?)^[^\S\n]*\k<fence>\k<mark>*[^\S\n]*(?:\n|$)|(?<cut>[^]*)))?/gm;
 
 export function formatBlocks(src: string): FormatBlock[] {
-  const out: FormatBlock[] = [];
-  let at = 0;
-  while (at < src.length) {
-    const lineEnd = src.indexOf("\n", at);
-    const line = src.slice(at, lineEnd === -1 ? src.length : lineEnd);
-    const open = OPEN.exec(line);
-    const fence = /^ {0,3}(`{3,}|~{3,})/.exec(line);
-    if (fence) {
-      const bodyStart = lineEnd === -1 ? src.length : lineEnd + 1;
-      let close = bodyStart;
-      let end = src.length;
-      let bodyEnd = src.length;
-      let closed = false;
-      while (close < src.length) {
-        const next = src.indexOf("\n", close);
-        const each = src.slice(close, next === -1 ? src.length : next);
-        const trimmed = each.trimStart();
-        if (trimmed.startsWith(fence[1]) && trimmed.replace(new RegExp(`^\\${fence[1][0]}+`), "").trim() === "") {
-          bodyEnd = close;
-          end = next === -1 ? src.length : next + 1;
-          closed = true;
-          break;
-        }
-        if (next === -1) break;
-        close = next + 1;
-      }
-      if (open) out.push({ kind: open[2] as FormatKind, body: src.slice(bodyStart, bodyEnd).replace(/\n$/, ""), start: at, end, closed });
-      at = end;
-      continue;
-    }
-    if (lineEnd === -1) break;
-    at = lineEnd + 1;
-  }
-  return out;
+  return Array.from(src.matchAll(FENCED)).flatMap(({ 0: whole, index: start, groups }) => {
+    const kind = /^\s*(steps|compare|predict|visual)\s*$/.exec(groups!.info)?.[1] as FormatBlock["kind"] | undefined;
+    const { body, cut = "" } = groups!;
+    return kind ? [{ kind, body: (body ?? cut).replace(/\n$/, ""), start, end: start + whole.length, closed: body !== undefined }] : [];
+  });
 }
 
 export type Step = { n: number; text: string; blank: boolean; wanted: string };
 
 const GAP = String.raw`(?:\?|_{2,}|\.{3}\s*\?|\[\s*\?\s*\]|\{\s*\?\s*\})`;
-const BLANK = new RegExp(String.raw`(?:^|(?<=\s)|(?<==)|(?<=\\[,;:!]))${GAP}(?=\s|\$|$)`, "g");
+const BLANK = new RegExp(String.raw`(?:^|(?<=\s|=|\\[,;:!]))${GAP}(?=\s|\$|$)`, "g");
 const ALONE = new RegExp(`^${GAP}$`);
 const STEP = /^\s*(\*\*)?(?:step\s+[0-9]+(\*\*)?\s*[.):]|[0-9]+[.)])(\*\*)?\s+(.*)$/i;
 const BULLET = /^[-*+•]\s+/;
@@ -63,21 +32,15 @@ export function stepsOf(body: string, closed = true): { intro: string; steps: St
   const intro: string[] = [];
   const texts: string[] = [];
   for (const line of lines) {
-    const item = numbered ? STEP.exec(line) : null;
     const words = line.trim();
+    const item = numbered ? STEP.exec(line) : null;
     const last = texts.length - 1;
-    if (item) {
-      texts.push(`${item[1] && !item[2] && !item[3] ? "**" : ""}${item[4].trim()}`);
-      continue;
-    }
-    if (!byLine && last < 0) {
-      intro.push(line);
-      continue;
-    }
-    if (words === "") continue;
-    const begins = byLine ? last < 0 || !/^\s/.test(line) : ALONE.test(words) && !UNFINISHED.test(texts[last]);
-    if (begins) texts.push(byLine ? words.replace(BULLET, "") : words);
-    else texts[last] = `${texts[last]}\n${words}`;
+    if (item) texts.push(`${item[1] && !item[2] && !item[3] ? "**" : ""}${item[4].trim()}`);
+    else if (last < 0 && !byLine) intro.push(line);
+    else if (words === "") continue;
+    else if (byLine && (last < 0 || !/^\s/.test(line))) texts.push(words.replace(BULLET, ""));
+    else if (!byLine && ALONE.test(words) && !UNFINISHED.test(texts[last])) texts.push(words);
+    else texts[last] += `\n${words}`;
   }
   const steps = texts.map((text, at) => {
     const wanted = text.replace(BLANK, "").replace(/\s+/g, " ").trim();
@@ -86,29 +49,17 @@ export function stepsOf(body: string, closed = true): { intro: string; steps: St
   return { intro: intro.join("\n").trim(), steps };
 }
 
-export type Case = { title: string; body: string };
-
-export function casesOf(body: string): { intro: string; cases: Case[] } {
-  const intro: string[] = [];
-  const cases: Case[] = [];
-  for (const line of body.split("\n")) {
-    const head = /^\s*#{2,3}\s+(.*)$/.exec(line);
-    if (head) cases.push({ title: head[1].trim(), body: "" });
-    else if (cases.length > 0) cases[cases.length - 1].body += `${line}\n`;
-    else intro.push(line);
-  }
-  return { intro: intro.join("\n").trim(), cases: cases.map((each) => ({ ...each, body: each.body.trim() })) };
+export function casesOf(body: string): { intro: string; cases: { title: string; body: string }[] } {
+  const [intro, ...parts] = body.split(/^[^\S\n]*#{2,3}[^\S\n]+(.*)$/m);
+  const cases = parts.flatMap((title, at) => (at % 2 === 0 ? [{ title: title.trim(), body: parts[at + 1].trim() }] : []));
+  return { intro: intro.trim(), cases };
 }
 
 export function answerLabel(reply: string): string | null {
-  const blocks = formatBlocks(reply);
-  for (let i = blocks.length - 1; i >= 0; i--) {
-    const block = blocks[i];
+  for (const block of formatBlocks(reply).reverse()) {
     if (block.kind === "predict") return "Your prediction";
-    if (block.kind === "steps") {
-      const blanks = stepsOf(block.body, block.closed).steps.filter((step) => step.blank);
-      if (blanks.length === 1) return `Step ${blanks[0].n}`;
-    }
+    const blanks = block.kind === "steps" ? stepsOf(block.body, block.closed).steps.filter((step) => step.blank) : [];
+    if (blanks.length === 1) return `Step ${blanks[0].n}`;
   }
   return null;
 }

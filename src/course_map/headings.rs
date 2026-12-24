@@ -1,8 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use rusqlite::Connection;
-
-use super::store::fail;
+use super::map::{Item, Map};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Named {
@@ -18,102 +16,55 @@ impl Named {
     }
 }
 
-const DESCRIBED: &[&str] = &[
-    "worked",
-    "practice",
-    "practise",
-    "sample",
-    "homework",
-    "review",
-    "exam",
-    "midterm",
-    "final",
-    "test",
-    "quiz",
-    "tutorial",
-    "lecture",
-    "challenge",
-    "bonus",
-    "extra",
-    "additional",
-    "optional",
-    "warm-up",
-    "warmup",
-    "motivating",
-    "running",
-    "past",
-];
-const ENDS_IN_A_PLACE: &[&str] = &[
-    "solution",
-    "solutions",
-    "cont",
-    "cont'd",
-    "cont’d",
-    "contd",
-    "con't",
-    "continued",
-];
+const DESCRIBED: &str = "worked practice practise sample homework review exam midterm final test \
+    quiz tutorial lecture challenge bonus extra additional optional warm-up warmup motivating \
+    running past";
+const ENDS_IN_A_PLACE: &str = "solution solutions cont cont'd cont’d contd con't continued";
+const ALONE_IN_A_PLACE: &str = "answer answers hint hints proof";
+
+fn listed(words: &str, word: &str) -> bool {
+    words.split(' ').any(|known| known == word)
+}
 
 fn keyword(word: &str) -> Option<(&'static str, bool)> {
-    Some(match word {
-        "exercise" => ("exercise", false),
-        "problem" => ("exercise", true),
-        "example" => ("example", false),
-        "question" => ("question", true),
-        "ex" | "prob" => ("exercise", true),
-        "q" => ("question", true),
-        _ => return None,
-    })
+    match word {
+        "exercise" => Some(("exercise", false)),
+        "example" => Some(("example", false)),
+        "problem" | "prob" | "ex" => Some(("exercise", true)),
+        "question" | "q" => Some(("question", true)),
+        _ => None,
+    }
 }
 
 fn after_outline_number(text: &str) -> &str {
     let rest = text.trim_start_matches(|c: char| c.is_ascii_digit() || c == '.');
-    if rest.len() == text.len() {
-        return text;
-    }
-    let rest = rest.strip_prefix(')').unwrap_or(rest);
-    if rest.starts_with(char::is_whitespace) {
-        rest.trim_start()
+    let after = rest.strip_prefix(')').unwrap_or(rest);
+    if rest.len() < text.len() && after.starts_with(char::is_whitespace) {
+        after.trim_start()
     } else {
         text
     }
 }
 
-fn words(text: &str) -> Vec<String> {
-    text.split_whitespace()
-        .map(|word| {
-            word.trim_matches(|c: char| !c.is_alphanumeric())
-                .to_lowercase()
-        })
-        .filter(|word| !word.is_empty())
-        .collect()
-}
-
 fn leads_elsewhere(rest: &str) -> bool {
-    let words = words(rest);
+    let words = rest.split_whitespace();
+    let words = words.map(|word| {
+        word.trim_matches(|c: char| !c.is_alphanumeric())
+            .to_lowercase()
+    });
+    let words = words.filter(|word| !word.is_empty()).collect::<Vec<_>>();
     let (Some(first), Some(last)) = (words.first(), words.last()) else {
         return false;
     };
-    ENDS_IN_A_PLACE.contains(&first.as_str())
-        || ENDS_IN_A_PLACE.contains(&last.as_str())
-        || (words.len() <= 2
-            && matches!(
-                first.as_str(),
-                "answer" | "answers" | "hint" | "hints" | "proof"
-            ))
+    listed(ENDS_IN_A_PLACE, first)
+        || listed(ENDS_IN_A_PLACE, last)
+        || (words.len() <= 2 && listed(ALONE_IN_A_PLACE, first))
 }
 
 fn number(text: &str) -> Option<(String, &str)> {
+    let digit = |at: usize| text.as_bytes().get(at).is_some_and(u8::is_ascii_digit);
     let mut end = 0;
-    let bytes = text.as_bytes();
-    while end < bytes.len() {
-        let byte = bytes[end];
-        let joins = matches!(byte, b'.' | b'-')
-            && end > 0
-            && bytes.get(end + 1).is_some_and(u8::is_ascii_digit);
-        if !byte.is_ascii_digit() && !joins {
-            break;
-        }
+    while digit(end) || (end > 0 && digit(end + 1) && text[end..].starts_with(['.', '-'])) {
         end += 1;
     }
     if end == 0 {
@@ -227,10 +178,7 @@ pub(crate) fn names(title: &str) -> Option<Named> {
                 part: None,
             });
         }
-        if described == 2
-            || !DESCRIBED.contains(&word.as_str())
-            || !rest.starts_with(char::is_whitespace)
-        {
+        if described == 2 || !listed(DESCRIBED, &word) || !rest.starts_with(char::is_whitespace) {
             return None;
         }
         described += 1;
@@ -238,49 +186,12 @@ pub(crate) fn names(title: &str) -> Option<Named> {
     }
 }
 
-struct Row {
-    id: String,
-    file: String,
-    parent: Option<String>,
-    kind: String,
-    extracted: bool,
-    title: String,
-    reference: Option<String>,
-    anchor: Option<i64>,
-}
-
-fn rows(conn: &Connection, file: Option<&str>) -> Result<Vec<Row>, String> {
-    let mut statement = conn
-        .prepare(
-            "SELECT id, file, parent, kind, origin = 'extracted', title, ref, anchor_start FROM items
-              WHERE file IS NOT NULL AND (?1 IS NULL OR file = ?1) ORDER BY file, position, id",
-        )
-        .map_err(fail)?;
-    statement
-        .query_map([file], |r| {
-            Ok(Row {
-                id: r.get(0)?,
-                file: r.get(1)?,
-                parent: r.get(2)?,
-                kind: r.get(3)?,
-                extracted: r.get(4)?,
-                title: r.get(5)?,
-                reference: r.get(6)?,
-                anchor: r.get(7)?,
-            })
-        })
-        .map_err(fail)?
-        .collect::<Result<_, _>>()
-        .map_err(fail)
-}
-
 fn asked(kind: &str) -> bool {
     matches!(kind, "exercise" | "question" | "example")
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 struct Place<'a> {
-    file: &'a str,
     parent: Option<&'a str>,
     kind: &'static str,
     number: String,
@@ -297,159 +208,126 @@ impl Place<'_> {
 }
 
 struct Heading<'a> {
-    row: &'a Row,
+    item: &'a Item,
     named: Named,
     place: Place<'a>,
 }
 
-fn heading(row: &Row) -> Option<Heading<'_>> {
-    let named = names(&row.title)?;
+fn heading(item: &Item) -> Option<Heading<'_>> {
+    let named = names(&item.title)?;
     let one_in_the_file = named.number.as_ref().is_some_and(|n| n.contains('.'));
+    let number = named.number.clone();
     let place = Place {
-        file: &row.file,
-        parent: row.parent.as_deref().filter(|_| !one_in_the_file),
+        parent: item.parent.as_deref().filter(|_| !one_in_the_file),
         kind: named.kind,
-        number: named
-            .number
-            .clone()
-            .unwrap_or_else(|| row.title.to_lowercase()),
+        number: number.unwrap_or_else(|| item.title.to_lowercase()),
         part: named.part.clone(),
     };
-    Some(Heading { row, named, place })
-}
-
-fn around<'a>(parents: &BTreeMap<&'a str, &'a str>, id: &'a str) -> Vec<&'a str> {
-    let mut found = Vec::new();
-    let mut at = id;
-    while let Some(parent) = parents.get(at)
-        && !found.contains(parent)
-    {
-        found.push(*parent);
-        at = parent;
-    }
-    found
+    Some(Heading { item, named, place })
 }
 
 fn read_by_hand<'a>(
-    rows: &'a [Row],
+    map: &Map,
+    items: &[&'a Item],
     headings: &[Heading<'a>],
     wholes: &BTreeSet<Place<'a>>,
-    parents: &BTreeMap<&'a str, &'a str>,
 ) -> BTreeSet<Place<'a>> {
-    let mut by_hand: Vec<&Row> = rows
-        .iter()
-        .filter(|row| !row.extracted && asked(&row.kind))
-        .collect();
-    by_hand.sort_by_key(|row| (row.parent.is_none(), row.anchor.is_none()));
-    let mut taken: BTreeSet<Place<'a>> = BTreeSet::new();
-    for row in by_hand {
-        let titled = names(&row.title).filter(|named| named.number.is_some());
-        let kind = titled
-            .as_ref()
-            .map_or(row.kind.as_str(), |named| named.kind);
-        let Some(label) = titled.as_ref().and_then(Named::label).or_else(|| {
-            let reference = row.reference.as_deref()?;
+    let by_hand = |item: &&&Item| item.origin != "extracted" && asked(&item.kind);
+    let mut by_hand = items.iter().filter(by_hand).collect::<Vec<_>>();
+    by_hand.sort_by_key(|item| (item.parent.is_none(), item.anchor_start.is_none()));
+    let mut taken = BTreeSet::new();
+    for item in by_hand {
+        let titled = names(&item.title).filter(|named| named.number.is_some());
+        let kind = titled.as_ref().map_or(&*item.kind, |named| named.kind);
+        let from_ref = || {
+            let reference = item.r#ref.as_deref()?;
             let number = reference.trim_start_matches(|c: char| !c.is_ascii_digit());
             (!number.is_empty()).then(|| number.to_lowercase())
-        }) else {
+        };
+        let Some(label) = titled.as_ref().and_then(Named::label).or_else(from_ref) else {
             continue;
         };
-        let within = around(parents, &row.id);
-        let best = headings
+        let within = map.above(&item.id);
+        let alike = headings
             .iter()
-            .filter(|heading| {
-                heading.row.file == row.file
-                    && (heading.named.kind == "example") == (kind == "example")
-            })
+            .filter(|heading| (heading.named.kind == "example") == (kind == "example"));
+        let best = alike
             .filter_map(|heading| {
+                let whole = heading.place.whole();
                 let place = if heading.named.label().as_ref() == Some(&label) {
                     heading.place.clone()
                 } else if heading.named.part.is_some()
                     && heading.named.number.as_ref() == Some(&label)
-                    && !wholes.contains(&heading.place.whole())
+                    && !wholes.contains(&whole)
                 {
-                    heading.place.whole()
+                    whole
                 } else {
                     return None;
                 };
                 let apart = match place.parent {
-                    _ if within.contains(&heading.row.id.as_str()) => 0,
+                    _ if within.contains(&&*heading.item.id) => 0,
                     Some(parent) if within.contains(&parent) => 1,
-                    Some(_) if row.parent.is_some() => return None,
+                    Some(_) if item.parent.is_some() => return None,
                     _ => 2,
                 };
-                let far = row
-                    .anchor
-                    .zip(heading.row.anchor)
-                    .map_or(i64::MAX, |(a, b)| (a - b).abs());
-                (!taken.contains(&place))
-                    .then_some(((apart, heading.named.kind != kind, far), place))
+                let anchors = item.anchor_start.zip(heading.item.anchor_start);
+                let far = anchors.map_or(u32::MAX, |(a, b)| a.abs_diff(b));
+                let rank = (apart, heading.named.kind != kind, far);
+                (!taken.contains(&place)).then_some((rank, place))
             })
-            .min_by(|a, b| a.0.cmp(&b.0));
+            .min_by_key(|(rank, _)| *rank);
         taken.extend(best.map(|(_, place)| place));
     }
     taken
 }
 
 pub(crate) fn become_items(
-    conn: &Connection,
-    file: Option<&str>,
-    among: Option<&BTreeSet<String>>,
-) -> Result<usize, String> {
-    let rows = rows(conn, file)?;
-    let parents: BTreeMap<&str, &str> = rows
-        .iter()
-        .filter_map(|row| Some((row.id.as_str(), row.parent.as_deref()?)))
-        .collect();
-    let headings: Vec<Heading<'_>> = rows
-        .iter()
-        .filter(|row| row.extracted)
-        .filter_map(heading)
-        .collect();
-    let wholes: BTreeSet<Place<'_>> = headings
+    map: &Map,
+    code: &str,
+    made: &BTreeSet<String>,
+) -> Vec<(String, &'static str)> {
+    let mut items = map.in_file(code).collect::<Vec<_>>();
+    items.sort_by_key(|item| (item.position, &item.id));
+    let extracted = items.iter().filter(|item| item.origin == "extracted");
+    let headings = extracted
+        .filter_map(|item| heading(item))
+        .collect::<Vec<_>>();
+    let wholes = headings
         .iter()
         .filter(|heading| heading.named.part.is_none())
         .map(|heading| heading.place.clone())
-        .collect();
+        .collect::<BTreeSet<_>>();
     let by_id: BTreeMap<&str, &Named> = headings
         .iter()
-        .map(|heading| (heading.row.id.as_str(), &heading.named))
+        .map(|heading| (&*heading.item.id, &heading.named))
         .collect();
     let in_a_whole = |heading: &Heading<'_>| {
+        let whole = Named {
+            part: None,
+            ..heading.named.clone()
+        };
+        let whole_of_it = |id: &&str| by_id.get(id) == Some(&&whole);
         heading.named.part.is_some()
             && (wholes.contains(&heading.place.whole())
-                || around(&parents, &heading.row.id).iter().any(|id| {
-                    by_id.get(id).is_some_and(|named| {
-                        named.part.is_none()
-                            && named.kind == heading.named.kind
-                            && named.number == heading.named.number
-                    })
-                }))
+                || map.above(&heading.item.id).iter().any(whole_of_it))
     };
-    let by_hand = read_by_hand(&rows, &headings, &wholes, &parents);
+    let by_hand = read_by_hand(map, &items, &headings, &wholes);
     let mut seen: BTreeSet<&Place<'_>> = headings
         .iter()
-        .filter(|heading| asked(&heading.row.kind))
+        .filter(|heading| asked(&heading.item.kind))
         .map(|heading| &heading.place)
         .collect();
-    let mut made = 0;
+    let mut found = Vec::new();
     for heading in &headings {
-        let row = heading.row;
-        if row.kind != "section"
-            || among.is_some_and(|among| !among.contains(&row.id))
-            || in_a_whole(heading)
-            || by_hand.contains(&heading.place)
-            || by_hand.contains(&heading.place.whole())
-            || !seen.insert(&heading.place)
+        if heading.item.kind == "section"
+            && made.contains(&heading.item.id)
+            && !in_a_whole(heading)
+            && !by_hand.contains(&heading.place)
+            && !by_hand.contains(&heading.place.whole())
+            && seen.insert(&heading.place)
         {
-            continue;
+            found.push((heading.item.id.clone(), heading.named.kind));
         }
-        made += conn
-            .execute(
-                "UPDATE items SET kind = ?2 WHERE id = ?1",
-                [row.id.as_str(), heading.named.kind],
-            )
-            .map_err(fail)?;
     }
-    Ok(made)
+    found
 }

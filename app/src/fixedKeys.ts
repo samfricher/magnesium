@@ -1,32 +1,21 @@
-import type { Answering } from "./prefs";
+type FixedKey = [keys: string[], what: string];
 
-export type FixedKey = [keys: string[], what: string];
-
-export function fixedKeys(answer: Answering): FixedKey[][] {
-  return [
-    [
-      [["↩"], "send"],
-      [["⇧↩"], "a new line"],
-      [["esc"], "stop the reply, or leave the line"],
-    ],
-    [
-      [["⇥"], "from your answer, to how you answered"],
-      [["S"], "sure"],
-      [["U"], "unsure"],
-      [["G"], "a guess"],
-      [["Space"], "from memory, or not"],
-    ],
-    ...(answer === "card"
-      ? [
-          [
-            [["↓"], "from the end of your answer, to the line"],
-            [["↑"], "from the start of the line, to your answer"],
-          ] as FixedKey[],
-        ]
-      : []),
-    [
-      [["⌘1", "⌘9"], "a tab"],
-      [["⇧⌘[", "⇧⌘]"], "the tab before or after"],
-    ],
-  ];
-}
+export const FIXED_KEYS: FixedKey[][] = [
+  [
+    [["↩"], "send"],
+    [["⇧↩"], "a new line"],
+    [["esc"], "stop the reply, or leave the line"],
+  ],
+  [
+    [["⇥"], "from your answer, to the buttons under it"],
+    [["Space"], "from memory, or not"],
+  ],
+  [
+    [["↓"], "from the end of your answer, to the line"],
+    [["↑"], "from the start of the line, to your answer"],
+  ],
+  [
+    [["⌘1", "⌘9"], "a tab"],
+    [["⇧⌘[", "⇧⌘]"], "the tab before or after"],
+  ],
+];

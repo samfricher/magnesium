@@ -20,7 +20,7 @@ pub fn map(e: &TestEnvironment, target: &str, label: &str, tasks: &[(&str, &str)
 }
 
 pub fn prompt(e: &TestEnvironment, id: &str, text: &str) -> String {
-    let input = json!({"session_id": THREAD, "cwd": e.workspace, "hook_event_name": "UserPromptSubmit", "prompt": text, "prompt_id": id});
+    let input = json!({"session_id": THREAD, "prompt": text, "prompt_id": id});
     let output = run_hook_off(e, "user-prompt-submit", input);
     assert!(output.status.success(), "{output:?}");
     v2::context(&output)
@@ -31,7 +31,7 @@ pub fn turn(e: &TestEnvironment, request: Value) -> Value {
 }
 
 pub fn stop_in(e: &TestEnvironment, thread: &str, id: &str, said: &str) -> Value {
-    let input = json!({"session_id": thread, "cwd": e.workspace, "hook_event_name": "Stop", "prompt_id": id, "stop_hook_active": false, "last_assistant_message": said});
+    let input = json!({"session_id": thread, "prompt_id": id, "last_assistant_message": said});
     let output = run_hook_off(e, "stop", input);
     assert!(output.status.success(), "{output:?}");
     serde_json::from_slice(&output.stdout).unwrap_or(json!({}))
@@ -42,32 +42,7 @@ pub fn stop(e: &TestEnvironment, id: &str, said: &str) -> Value {
 }
 
 pub fn record(e: &TestEnvironment) -> Connection {
-    Connection::open(e.workspace.join(".magnesium/record.sqlite")).unwrap()
-}
-
-fn task(item: &str) -> Value {
-    json!({"explained": [], "task": {"ref": item, "items": [item], "posed": "as_source"}})
-}
-
-pub fn study(e: &TestEnvironment, from: usize, answers: &[(&str, &str)]) -> Value {
-    let mut last = Value::Null;
-    let Some((first, _)) = answers.first() else {
-        return last;
-    };
-    prompt(e, &format!("p{from}"), "/magnesium:learn the next one");
-    turn(e, json!({"message": "talk", "reply": task(first)}));
-    for (at, (item, mark)) in answers.iter().enumerate() {
-        let id = format!("p{}", from + at);
-        stop(e, &id, &format!("Here is {item}: solve it."));
-        prompt(e, &format!("p{}", from + at + 1), "my answer, I'm sure");
-        let mut request = json!({"message": "answer", "answers": [{"items": [{"item": item, "mark": mark}],
-            "help": "none", "confidence": "sure", "source": "closed"}]});
-        if let Some((next, _)) = answers.get(at + 1) {
-            request["reply"] = task(next);
-        }
-        last = turn(e, request);
-    }
-    last
+    v2::record(e)
 }
 
 pub fn answered_before(e: &TestEnvironment, item: &str, days_ago: u64, mark: &str, outcome: &str) {

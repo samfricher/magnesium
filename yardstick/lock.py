@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 from __future__ import annotations
 
+import argparse
 import hashlib
-import sys
 from pathlib import Path
 
 from common import HERE, load, save
@@ -26,8 +26,11 @@ def changed(folder: Path) -> list[str]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    args = sys.argv[1:] if argv is None else argv
-    folder = Path(args[0]) if args else HELDOUT
+    parser = argparse.ArgumentParser(description="Write the hashes of the held-out files again, after a change made on purpose.")
+    parser.add_argument("folder", nargs="?", type=Path, default=HELDOUT)
+    folder = parser.parse_args(argv).folder
+    if not folder.is_dir():
+        parser.error(f"no folder {folder}")
     now = digests(folder)
     save(folder / LOCK, {"note": NOTE, "sha256": now})
     print(f"Locked {len(now)} files in {folder}")
