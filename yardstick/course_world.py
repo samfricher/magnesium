@@ -17,7 +17,6 @@ from common import load, now_local, opened
 
 LEAVES = {"form", "idea", "foundation", "bridge"}
 HOOKS = {"user-prompt-submit": "UserPromptSubmit", "session-start": "SessionStart", "stop": "Stop"}
-HOST = ["--plugin-version", "0.2.0", "--adapter-protocol-version", "2", "--host-kind", "claude"]
 PLUGIN = "Library/Application Support/magnesium/claude-plugin"
 TURN_TOOL = "mcp__plugin_magnesium_magnesium__turn"
 LESSON_TOOLS = "Read,Write,Edit,Glob,Grep,AskUserQuestion,WebSearch,WebFetch,Bash,Agent"
@@ -83,11 +82,16 @@ class Folder:
             raise RuntimeError(f"magnesium {' '.join(args)}: {out.stderr or out.stdout}")
         return json.loads(out.stdout)
 
+    def flags(self) -> list[str]:
+        server = load(self.home / PLUGIN / ".mcp.json")["mcpServers"]["magnesium"]
+        return server["args"][2:]
+
     def tool(self, name: str, request: dict) -> subprocess.CompletedProcess:
-        return self.run("adapter", "call", name, "--protocol-version", "2", "--json-input", "-", feed=request)
+        return self.run("adapter", "call", name, *(["--protocol-version", "2", "--json-input", "-"] if self.flags() else []), feed=request)
 
     def hook(self, event: str, **said) -> str:
-        out = self.run("_internal", "hook", event, *HOST, feed={"session_id": self.conversation, "cwd": str(self.folder), "hook_event_name": HOOKS[event], **said}).stdout
+        flags = self.flags()
+        out = self.run("_internal", "hook", *([event, *flags] if flags else []), feed={"session_id": self.conversation, "cwd": str(self.folder), "hook_event_name": HOOKS[event], **said}).stdout
         return (json.loads(out).get("hookSpecificOutput") or {}).get("additionalContext") or "" if out.strip() else ""
 
     def says(self, words: str) -> str:
