@@ -312,8 +312,8 @@ def counted(out: Path, rule: dict) -> str:
             if facts:
                 waits = sorted(f["median_wait_s"] for f in facts if f["median_wait_s"] is not None)
                 faults = [sum(len(f[key]) for f in facts) for key in ("formulas_not_drawn", "pictures_failed", "wider_than_the_page", "window_errors")]
-                lines.append(f"| {name} | {side} | {len(facts)} | {waits[len(waits) // 2] if waits else 'none'} | {max(f['longest_wait_s'] or 0 for f in facts)} | {sum(f['failed_replies'] for f in facts)} | {' | '.join(map(str, faults))} |")
-    return "\n".join(["Counted, not judged:\n", "| Case | Version | Lessons | Usual wait, s | Longest wait, s | Failed replies | Formulas not drawn | Pictures failed | Too wide | Window errors |", "|---|---|---|---|---|---|---|---|---|---|", *lines]) if lines else ""
+                lines.append(f"| {name} | {side} | {len(facts)} | {sum(bool(row.get('marks')) for f in facts for row in f['answers_recorded'])} | {waits[len(waits) // 2] if waits else 'none'} | {max(f['longest_wait_s'] or 0 for f in facts)} | {sum(f['failed_replies'] for f in facts)} | {' | '.join(map(str, faults))} |")
+    return "\n".join(["Counted, not judged:\n", "| Case | Version | Lessons | Answers marked | Usual wait, s | Longest wait, s | Failed replies | Formulas not drawn | Pictures failed | Too wide | Window errors |", "|---|---|---|---|---|---|---|---|---|---|---|", *lines]) if lines else ""
 
 
 def report(rule: dict, told: dict, rows: dict, groups: dict[str, str], failed: list[str], facts: str = "") -> str:

@@ -147,7 +147,7 @@ class Settling(unittest.TestCase):
         self.assertIn("All together: unsettled", text)
 
     def test_the_report_says_which_side_is_which_and_what_was_counted(self):
-        fact = {"median_wait_s": 12.0, "longest_wait_s": 30.0, "failed_replies": 1, "formulas_not_drawn": ["x"], "pictures_failed": [], "wider_than_the_page": [], "window_errors": []}
+        fact = {"median_wait_s": 12.0, "longest_wait_s": 30.0, "failed_replies": 1, "formulas_not_drawn": ["x"], "pictures_failed": [], "wider_than_the_page": [], "window_errors": [], "answers_recorded": [{"marks": {"a": "right"}}, {"marks": {}}]}
         rule = {"kind": "lessons", "written": "now", "better_means": "m", "situations": {"ordinary-day": {}}}
         found = {"ordinary-day": [verdict() | row(2) | {"points": [], "unbacked": False}]}
         with tempfile.TemporaryDirectory() as root:
@@ -155,7 +155,7 @@ class Settling(unittest.TestCase):
                 save(Path(root) / "runs/ordinary-day" / name / "facts.json", fact)
             text = compare.report(rule, {"ordinary-day": reviewer.Told("unsettled", "w")}, found, {"ordinary-day": "main"}, [], compare.counted(Path(root), rule))
         self.assertIn("A is old-1 and B is new-1.", text)
-        self.assertIn("| ordinary-day | new | 1 | 12.0 | 30.0 | 1 | 1 | 0 | 0 | 0 |", text)
+        self.assertIn("| ordinary-day | new | 1 | 1 | 12.0 | 30.0 | 1 | 1 | 0 | 0 | 0 |", text)
 
 
 class Plans(unittest.TestCase):

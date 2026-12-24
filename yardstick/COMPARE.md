@@ -9,7 +9,7 @@ python3 yardstick/compare.py lessons --old <checkout> --new <checkout> --course 
 python3 yardstick/compare.py plans --old <checkout> --new <checkout> --fixture <fixture> --better-means "..."
 ```
 
-`--help` has the rest. Choose the situations and courses your change could help or hurt. If none fits, add one to `situations.json`. The verdict is only a summary: read the report and some of the lessons (`runs/`, each with a `lesson.md` and the screens) or plans (`plans/`), and form your own view.
+Each command has its own `--help`. Choose the situations and courses your change could help or hurt. If none fits, add one to `situations.json`. The verdict is only a summary: read the report and some of the lessons (`runs/`, each with a `lesson.md` and the screens) or plans (`plans/`), and form your own view.
 
 What you could not guess:
 
