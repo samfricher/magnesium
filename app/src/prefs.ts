@@ -126,6 +126,7 @@ export function applyPrefs(prefs: Prefs): void {
   for (const [name, value] of Object.entries(styles)) root.style.setProperty(`--${name}`, value);
   root.dataset.hints = prefs.hints ? "on" : "off";
   root.dataset.field = prefs.line;
+  root.dataset.maths = prefs.maths;
   if (prefs.scheme === "system") delete root.dataset.scheme;
   else root.dataset.scheme = prefs.scheme;
 }

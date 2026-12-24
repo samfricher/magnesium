@@ -607,6 +607,7 @@ export const Composer = memo(
           {!card && plus}
           <AnswerLine
             ref={box}
+            drawn={built}
             reads={reads}
             hidden={fieldOnLine}
             drive={card ? "answer" : "composer"}

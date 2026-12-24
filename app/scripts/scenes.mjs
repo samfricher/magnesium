@@ -242,7 +242,8 @@ const asks = (more) => async (on) => {
 const listsModels = [click("more"), click("model")];
 const typed = (on) => on.type("Kₘ = 4 × 0.5 =");
 
-const lesson = (...steps) => ({ ...inLesson, steps });
+const opened = (on) => on.page.locator('.in-front [data-drive="composer"]').waitFor();
+const lesson = (...steps) => ({ ...inLesson, steps: [opened, ...steps] });
 const answered = (...steps) => lesson(answers, ...steps);
 const fresh = (...steps) => ({ ...inCourse, steps: [click("new-session"), ...steps] });
 const sitting = (minutes, name = "Paper B") => ({ ...inCourse, home: () => ({ ...HOME, sitting: { ...paper("Paper B"), name, started_ms: Date.now() - minutes * 60_000 } }) });

@@ -7,10 +7,12 @@ import { history, historyKeymap, insertNewline, standardKeymap } from "@codemirr
 import { keepBox, type LineBox } from "../lineBox";
 import { largeTex, readLine, texSpans, typeOnto } from "../maths";
 import { renderPlain } from "../render";
+import { whenShown } from "../shown";
 import { useLatest } from "../stable";
 
 type Props = {
   value: string;
+  drawn: boolean;
   reads: boolean;
   drive: string;
   label: string;
@@ -24,6 +26,71 @@ type Props = {
   onBlur: (to: HTMLElement | null) => void;
   onPress: () => void;
 };
+
+const PlainLine = forwardRef<LineBox, Props>(function PlainLine(props, ref) {
+  const el = useRef<HTMLTextAreaElement>(null);
+  const box = useRef<LineBox | null>(null);
+  const length = useRef(props.value.length);
+  const shrunk = useRef(false);
+
+  useLayoutEffect(() => {
+    const area = el.current!;
+    box.current = {
+      el: area,
+      value: () => area.value,
+      from: () => area.selectionStart,
+      to: () => area.selectionEnd,
+      select: (from, to = from) => area.setSelectionRange(from, to),
+      focus: () => area.focus({ preventScroll: true }),
+      focused: () => document.activeElement === area,
+      blur: () => area.blur(),
+      put: (value) => {
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(area, value);
+        area.dispatchEvent(new Event("input", { bubbles: true }));
+      },
+    };
+    return keepBox(box.current);
+  }, []);
+  useImperativeHandle(ref, () => box.current!, []);
+
+  useLayoutEffect(() => {
+    const area = el.current!;
+    const text = props.value;
+    if (text.length < length.current || text === "") shrunk.current = true;
+    length.current = text.length;
+    return whenShown(area, () => {
+      if (shrunk.current) {
+        const row = area.parentElement;
+        if (row) row.style.minHeight = `${row.offsetHeight}px`;
+        area.style.height = "auto";
+        area.style.height = `${area.scrollHeight}px`;
+        if (row) row.style.minHeight = "";
+      } else if (area.scrollHeight > area.clientHeight) {
+        area.style.height = `${area.scrollHeight}px`;
+      }
+      shrunk.current = false;
+    });
+  }, [props.value]);
+
+  return (
+    <textarea
+      ref={el}
+      className="field"
+      hidden={props.hidden}
+      data-drive={props.drive}
+      aria-label={props.label}
+      rows={1}
+      value={props.value}
+      spellCheck
+      placeholder={props.placeholder}
+      onChange={(event) => props.onChange(event.target.value)}
+      onKeyDown={(event) => box.current && props.onKey(event.nativeEvent, box.current)}
+      onPaste={(event) => props.onPaste(event.nativeEvent)}
+      onBlur={(event) => props.onBlur(event.relatedTarget as HTMLElement | null)}
+      onMouseDown={props.onPress}
+    />
+  );
+});
 
 const readsOn = Facet.define<boolean, boolean>({ combine: (values) => values.some(Boolean) });
 const fromOutside = Annotation.define<boolean>();
@@ -101,7 +168,7 @@ const unless = (taken: () => boolean, keys: readonly KeyBinding[]): KeyBinding[]
     shift: each.shift && ((editor) => !taken() && each.shift!(editor)),
   }));
 
-export const AnswerLine = forwardRef<LineBox, Props>(function AnswerLine(props, ref) {
+const DrawnLine = forwardRef<LineBox, Props>(function DrawnLine(props, ref) {
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
   const kept = useRef<EditorState | null>(null);
@@ -288,5 +355,9 @@ export const AnswerLine = forwardRef<LineBox, Props>(function AnswerLine(props, 
     change({ effects: parts.current.named.reconfigure(named(props)) });
   }, [props.drive, props.label]);
 
-  return <div ref={host} className="field" hidden={props.hidden} />;
+  return <div ref={host} className="field drawn" hidden={props.hidden} />;
+});
+
+export const AnswerLine = forwardRef<LineBox, Props>(function AnswerLine(props, ref) {
+  return props.drawn ? <DrawnLine ref={ref} {...props} /> : <PlainLine ref={ref} {...props} />;
 });

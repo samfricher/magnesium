@@ -93,11 +93,20 @@ async function look({ name, scene, size, prefs, scheme }) {
     await page.keyboard.press("Enter");
     await sent;
   };
+  const settled = () =>
+    page.evaluate(async () => {
+      const moving = () => document.getAnimations().filter((each) => each.playState === "running" && each.effect.getTiming().iterations !== Infinity);
+      const until = performance.now() + 2000;
+      while (moving().length > 0 && performance.now() < until) await Promise.race([Promise.allSettled(moving().map((each) => each.finished)), new Promise((done) => setTimeout(done, 100))]);
+    });
   const photograph = () => given.out && page.screenshot({ path: join(given.out, `${name}-${scheme}.png`) });
   try {
     await page.goto(address);
     await page.locator(".in-front").waitFor();
-    for (const step of steps) await step({ page, answers, tell, say: (payload) => tell({ event: "agent", payload }), click, type, send });
+    for (const step of steps) {
+      await settled();
+      await step({ page, answers, tell, say: (payload) => tell({ event: "agent", payload }), click, type, send });
+    }
     await page.waitForTimeout(700);
     await page.evaluate(() => document.fonts.ready);
     await photograph();
