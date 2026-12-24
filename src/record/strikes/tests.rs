@@ -6,6 +6,7 @@ use super::strike;
 use crate::record::book::{Book, NO_MAP, Rows};
 use crate::record::check::Prepared;
 use crate::record::commit::{Committed, Sent, write};
+use crate::record::rules::FOREVER;
 use crate::record::said::Said;
 use crate::record::schedule::Schedule;
 use crate::record::{adapt, evidence, facts, noticed, store};
@@ -100,6 +101,18 @@ fn step() -> impl Strategy<Value = Step> {
 }
 
 fn send(conn: &Connection, thread: &str, more: bool, request: Value, at: i64) -> Committed {
+    let rows = Rows::read(conn, "", FOREVER).unwrap();
+    send_after(conn, rows, thread, more, request, at)
+}
+
+fn send_after(
+    conn: &Connection,
+    rows: Rows,
+    thread: &str,
+    more: bool,
+    request: Value,
+    at: i64,
+) -> Committed {
     let turns: i64 = conn.value("SELECT count(*) FROM turns", []).unwrap();
     let sent = Sent {
         thread,
@@ -112,7 +125,7 @@ fn send(conn: &Connection, thread: &str, more: bool, request: Value, at: i64) ->
         adds_to: more.then_some(turns),
         now_ms: at,
     };
-    write(conn, &NO_MAP, sent, Prepared::default()).unwrap()
+    write(conn, &NO_MAP, rows, sent, Prepared::default()).unwrap()
 }
 
 fn set(reference: &str, items: &[&str], posed: &str) -> Value {
@@ -277,4 +290,21 @@ fn an_answer_struck_beside_another_leaves_what_the_other_showed() {
     };
     assert_eq!(plan(true).passes.len(), 1);
     assert_eq!(plan(true), plan(false));
+}
+
+#[test]
+fn a_turn_kept_by_another_process_while_an_answer_is_checked_counts_for_its_mark() {
+    let folder = std::env::temp_dir().join(crate::ids::new_id("two-turns").unwrap());
+    std::fs::create_dir(&folder).unwrap();
+    let open = || store::prepare(Connection::open(folder.join("record.sqlite")).unwrap()).unwrap();
+    let (ours, theirs) = (open(), open());
+    let read = Rows::read(&ours, "", FOREVER).unwrap();
+    let taught = json!({"message": "talk", "reply": {"explained": ["c"]}});
+    send(&theirs, THREADS[1], false, taught, NOON);
+    let answered = json!({"message": "answer", "answers": [
+        {"ref": "own", "items": [{"item": "c", "mark": "right"}], "help": "none", "source": "closed", "posed": "as_source"}]});
+    send_after(&ours, read, THREADS[0], false, answered, NOON + MINUTE);
+    let outcome: String = ours.value("SELECT outcome FROM marks", []).unwrap();
+    std::fs::remove_dir_all(folder).unwrap();
+    assert_eq!(outcome, "practised");
 }

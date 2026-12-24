@@ -583,6 +583,7 @@ fn misplaced(noticed: &Noticed, answers: &[Answered]) -> Option<String> {
 pub(crate) fn write(
     conn: &Connection,
     view: &RecordView,
+    read: Rows,
     sent: Sent,
     prepared: Prepared,
 ) -> Done<Committed> {
@@ -598,7 +599,10 @@ pub(crate) fn write(
         return Err(LOOK_AGAIN.into());
     }
     let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
-    let rows = Rows::read(&tx, "", FOREVER)?;
+    let rows = match read.still_current(&tx)? {
+        true => read,
+        false => Rows::read(&tx, "", FOREVER)?,
+    };
     let book = Book::of(&tx, &rows, view, FOREVER);
     let mut past = Past::of(&book);
     let first = book.on_thread(thread).next().is_none();
@@ -826,7 +830,7 @@ fn record(
     }
     let thread = thread_key(host);
     let conn = store::open(workspace)?;
-    let rows = Rows::read(&conn, "", now_ms)?;
+    let rows = Rows::read(&conn, "", FOREVER)?;
     let marks = adapt::read(&rows, None);
     let view = crate::course_map::record_view(workspace, Some(&marks)).unwrap_or_default();
     let book = Book::of(&conn, &rows, &view, now_ms);
@@ -877,7 +881,7 @@ fn record(
         adds_to: unsent.map(|turn| turn.no),
         now_ms,
     };
-    let mut committed = write(&conn, &view, sent, prepared)?;
+    let mut committed = write(&conn, &view, rows, sent, prepared)?;
     let carried_on = hosts::process_host_identity()
         .filter(|found| found.stored_session_id() == host.host_thread_id)
         .filter(|found| {

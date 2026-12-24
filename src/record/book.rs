@@ -92,6 +92,7 @@ rows_of! {
 pub(super) static NO_MAP: LazyLock<RecordView> = LazyLock::new(RecordView::default);
 
 pub(crate) struct Rows {
+    version: i64,
     pub(crate) moves: Moves,
     pub(crate) mapped_from: Option<i64>,
     pub(crate) turns: Vec<Turn>,
@@ -162,6 +163,7 @@ pub(crate) struct Unsure<'a> {
 impl Rows {
     pub(super) fn read(conn: &Connection, of: &str, now: i64) -> Result<Self> {
         let mut rows = Self {
+            version: version(conn)?,
             moves: Moves::load(conn)?,
             turns: turns(conn, now)?,
             mapped_from: conn
@@ -206,6 +208,10 @@ impl Rows {
             chosen.home = rows.moves.home(&chosen.item);
         }
         Ok(rows)
+    }
+
+    pub(super) fn still_current(&self, conn: &Connection) -> Result<bool> {
+        Ok(version(conn)? == self.version)
     }
 
     pub(crate) fn turn(&self, no: i64) -> &Turn {
@@ -277,6 +283,10 @@ impl Rows {
         let any = !crate::mcp::catalog::window_surface() && !before.clone().any(own);
         before.rfind(|task| task.closed.is_none_or(|closed| closed == turn) && (any || own(task)))
     }
+}
+
+fn version(conn: &Connection) -> Result<i64> {
+    conn.value("PRAGMA data_version", [])
 }
 
 impl<'a> Book<'a> {
@@ -372,7 +382,7 @@ pub(super) fn turns(conn: &Connection, now: i64) -> Result<Vec<Turn>> {
 }
 
 pub(super) fn sitting_start(turns: &[Turn], now: i64) -> i64 {
-    let mut by_time: Vec<&Turn> = turns.iter().collect();
+    let mut by_time: Vec<&Turn> = turns.iter().filter(|turn| turn.at <= now).collect();
     by_time.sort_by_key(|turn| std::cmp::Reverse(turn.at));
     let mut start = now;
     for turn in by_time {
