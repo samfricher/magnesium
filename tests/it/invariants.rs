@@ -51,7 +51,6 @@ fn reading_commands_and_the_record_tool_change_nothing_in_the_record() {
     let before = state(&environment);
     for arguments in [
         vec!["info", "--json"],
-        vec!["progress", "--json"],
         vec!["digest"],
         vec!["lesson", "--json"],
     ] {

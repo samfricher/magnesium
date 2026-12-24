@@ -121,10 +121,6 @@ fn direct_inspection_and_pdf_copy_do_zero_lexical_work_with_positive_search_cont
         }
     }
     assert_eq!(
-        read_authorized_pdf(root, "lesson*draft.pdf", &sha256_hex(pdf), &token).unwrap(),
-        pdf
-    );
-    assert_eq!(
         [
             compiled.load(Ordering::Relaxed),
             ranked.load(Ordering::Relaxed)
@@ -263,12 +259,6 @@ fn cancellation_during_current_read_and_pdf_copy_returns_typed_failure() {
         },
     ));
     let _scope = crate::request::enter_request_cancellation(&token);
-    assert!(matches!(
-        read_authorized_pdf(root, "source.pdf", &hash, &token),
-        Err(PdfCopyError::Source(ManifestError::Cancelled))
-    ));
-    assert!(flag.load(Ordering::Relaxed));
-    flag.store(false, Ordering::Relaxed);
     assert!(
         handle_sources(root, &request)
             .unwrap_err()
@@ -550,10 +540,6 @@ fn pending_pdf_inspection_keeps_empty_text_and_exact_hashed_physical_page() {
     assert_eq!(deferred["preparation"], "deferred_budget", "{deferred}");
     assert_eq!(deferred["excerpt"], "", "{deferred}");
     assert_eq!(deferred["coverage"]["status"], "partial", "{deferred}");
-    match read_authorized_pdf(root, "math.pdf", &hash, &OperationCancellation::none()) {
-        Err(PdfCopyError::Unavailable("source_preparation_deferred_budget")) => {}
-        other => panic!("a deferred pending PDF must not be copied: {other:?}"),
-    }
     assert_eq!(
         read_manifest_row(&index, Path::new("math.pdf"))
             .unwrap()

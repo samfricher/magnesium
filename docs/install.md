@@ -1,110 +1,66 @@
 # Install Magnesium
 
-This document is for a coding agent. The user handed you this repository and asked you to install Magnesium. Follow the steps in order. Run the check after each step. If a check fails, stop and tell the user what failed.
+This guide is for a coding agent. The user handed you this repository and asked you to install Magnesium. Follow the steps in order, and run each check. If a check fails, stop and tell the user what failed.
 
-## 1. What you are installing
+You are installing a command-line program, `magnesium`, and a plugin for Claude Code. It runs with the user's privileges and writes only to the folders that step 4 names. It is built and tested for Claude Code only. If the user wants it in another agent, tell them that no other agent is supported.
 
-You are installing a command-line runtime, `magnesium`, and a plugin for Claude Code. It runs with the user's privileges and writes only to the folders that step 5 names.
+## 1. Ask before you install anything
 
-Magnesium is built and tested for Claude Code only. If the user wants it in another agent, tell them that no other agent is supported. Its learner record, files and tools are open to any agent, but an adapter for another agent is separate work.
+The build in step 3 needs no permission. Ask before every other install, before you change the user's shell profile, and before you copy a file into a folder on their `PATH`. Say in one sentence what it is for. If the user says no, accept it, say what the fallback is, and go on.
 
-## 2. Ask before you install anything
+## 2. Prerequisites
 
-The build in step 4 needs no permission beyond this repository. Ask the user before every other install, including prerequisites and the optional tools in step 6. Say in one sentence what the tool is for. If the user says no, accept it, say what the fallback is, and continue.
+| Tool | What it is for | Check |
+| --- | --- | --- |
+| Rust, through rustup | Builds Magnesium. rustup fetches the version that `rust-toolchain.toml` pins on the first build | `cargo --version` |
+| Git | Gets the newest release, now and at each update | `git --version` |
+| Git Bash (Windows only) | Claude Code runs Magnesium's hooks through it. PowerShell alone does not work | `bash --version`, from a Git Bash prompt |
 
-Also ask before you change the user's shell profile or copy a file into a folder on their PATH.
+## 3. Build the newest release
 
-## 3. Prerequisites
-
-| Tool | What it is for | Check | If it is missing, ask |
-| --- | --- | --- | --- |
-| Rust, through rustup | Builds Magnesium. The repository pins its toolchain in `rust-toolchain.toml`, and rustup fetches that version on the first build. | `cargo --version` | "May I install Rust with rustup? Magnesium is built from source with it." |
-| Git | Checks out the newest release before the build and at each update. | `git --version` | "May I install Git? I use it to get the newest release of Magnesium, now and when you update." |
-| Git Bash (Windows only) | Claude Code runs Magnesium's hooks through it. | `bash --version`, from a Git Bash prompt | "May I install Git for Windows? Its Git Bash runs Magnesium's hooks." |
-
-## 4. Build the newest release and place the binary
-
-Build the newest release, not the `main` branch. Each release is a Git tag. The `main` branch can hold changes that are not released yet.
-
-Find the newest release tag. Run one command, chosen by what you have:
-
-- In a clone of the repository, run `git fetch --tags`, then `git tag --no-column --sort=-v:refname | grep -Ex 'v[0-9]+\.[0-9]+\.[0-9]+' | head -1`. It skips tags with a suffix, such as `v0.3.0-rc.1`, because they are not releases.
-- With no clone yet, run `gh release view --repo samfricher/magnesium --json tagName -q .tagName`. If the GitHub CLI is missing or fails, run `git clone https://github.com/samfricher/magnesium.git` instead, work in the new `magnesium` folder, and use the Git command above. Do not install the GitHub CLI for this step.
-
-If the command prints no tag, stop and tell the user that Magnesium has no release yet.
-
-In a clone, check out the newest release tag from the repository root:
+Build the newest release, not `main`, which can hold changes that are not released yet. In a clone of `https://github.com/samfricher/magnesium.git`, run:
 
 ```sh
 git fetch --tags
-git checkout <newest-tag>
+TAG=$(git tag --no-column --sort=-v:refname | grep -Ex 'v[0-9]+\.[0-9]+\.[0-9]+' | head -1)
+echo "$TAG"
+git checkout "$TAG"
 ```
 
-If you have no clone yet, clone the newest release instead, then work in the new `magnesium` folder:
+If it prints no tag, stop and tell the user that Magnesium has no release yet. Tags with a suffix, such as `v0.3.0-rc.1`, are not releases. Git reports a detached HEAD, which is expected.
 
-```sh
-git clone --branch <newest-tag> https://github.com/samfricher/magnesium.git
-```
-
-Git reports a detached HEAD after the checkout or the clone. A detached HEAD is expected here.
-
-The files on disk are now the release's copy, and that copy of this guide describes the code you build. Open `docs/install.md` in the checked-out release, and follow it from here on, starting with the check below.
-
-Check: `git tag --no-column --points-at HEAD --sort=-v:refname | grep -Ex 'v[0-9]+\.[0-9]+\.[0-9]+' | head -1` prints the newest release tag on this commit, which must be the tag that the lookup printed. When the commit has no release tag, the command prints nothing and still exits 0, so judge this check by what it prints.
-
-Then, from the repository root, run:
+The files on disk are now the release's own. Open its copy of `docs/install.md`, follow that one from here on, and run:
 
 ```sh
 cargo build --locked --release
 ```
 
-The binary is `target/release/magnesium` on macOS and Linux, and `target\release\magnesium.exe` on Windows.
+The program is `target/release/magnesium`, or `target\release\magnesium.exe` on Windows. Claude Code starts it by name, so put it on the user's `PATH`. Ask first, then copy it into a folder that is already there, such as `~/.local/bin` on macOS or Linux, where Magnesium's Mac app also puts it. Or add `target/release` to `PATH` in their shell profile.
 
-Put the binary on the user's PATH. Ask first, then do one of these:
+Check: in a new terminal, `magnesium --version` prints the version number in the tag.
 
-- Copy it into a folder that is already on PATH, such as `~/.local/bin` on macOS or Linux. Magnesium's Mac app installs its copy there too, so both ways leave one program on the Mac.
-- Add the repository's `target/release` folder to PATH in the user's shell profile.
+## 4. Set up a study folder
 
-Claude Code starts `magnesium` by name, so the command must resolve in a new terminal.
+Ask the user which folder holds their course, and run `magnesium init` in it. It writes:
 
-Check: `magnesium --version` prints `magnesium` and a version number.
+- `.magnesium/` in the study folder, with the learning history (`record.sqlite`), the search cache and `config.toml`.
+- `.claude/settings.local.json` in the study folder. It turns the plugin on for this folder only, and lets Magnesium's own tools, skills and `magnesium digest` run without a prompt.
+- The plugin, in a folder for this user: `~/Library/Application Support/magnesium` on macOS, `$XDG_DATA_HOME/magnesium` or `~/.local/share/magnesium` on Linux, and `%LOCALAPPDATA%\magnesium` on Windows.
+- One `extraKnownMarketplaces` entry in `~/.claude/settings.json`, or in `$CLAUDE_CONFIG_DIR/settings.json`. It names the plugin folder and turns nothing on.
+- In a Git repository, lines for `.magnesium/` and `.claude/settings.local.json` in `.git/info/exclude`.
 
-## 5. Set up a study folder
+Check: in a new Claude Code session in the study folder, `/magnesium:help` answers with a short guide.
 
-Ask the user which folder holds their course. Then run, in that folder:
+## 5. Optional tools
 
-```sh
-magnesium init
-```
+Ask about each one, and install it the way this system installs software.
 
-`magnesium init` writes these things:
+| Tool | What it adds | Without it |
+| --- | --- | --- |
+| tectonic | Practice papers as PDFs with real mathematical notation | The tutor writes papers in Markdown or HTML |
+| A HEIC converter | Reads the photos an iPhone takes of handwritten answers | The user sends PDF or JPEG files |
 
-- `.magnesium/` in the study folder. It holds the learning history (`record.sqlite`), the teaching instructions, the source search cache and `config.toml`.
-- A per-user plugin folder: `~/Library/Application Support/magnesium` on macOS, `$XDG_DATA_HOME/magnesium` or `~/.local/share/magnesium` on Linux, and `%LOCALAPPDATA%\magnesium` on Windows. It holds the Claude Code plugin copy.
-- One `extraKnownMarketplaces` entry in Claude Code's `~/.claude/settings.json` (or in `$CLAUDE_CONFIG_DIR/settings.json`). That entry names the plugin folder and enables nothing.
-- `.claude/settings.local.json` in the study folder. It turns the plugin on for this folder only. It also allows Magnesium's tools, reads of the plugin folder, the three Magnesium skills and `magnesium digest`.
-- In a Git repository, entries for `.magnesium/` and `.claude/settings.local.json` in `.git/info/exclude`.
-
-`magnesium init` prints a result line for the Claude Code plugin. Tell the user what it wrote.
-
-Checks:
-
-- The study folder has a `.magnesium/` folder.
-- `.claude/settings.local.json` lists `magnesium@magnesium` under `enabledPlugins`.
-- In a new Claude Code conversation in the study folder, `/magnesium:help` answers with a short guide.
-
-## 6. Optional tools
-
-| Tool | What it enables | Ask | If the user says no |
-| --- | --- | --- | --- |
-| tectonic | PDF practice papers with real math notation | "May I install tectonic? It lets me build your practice papers as PDFs with proper math notation. Without it I write them in Markdown or HTML, which also works." | The tutor writes papers in Markdown or HTML. |
-| HEIC conversion | Reading photos of handwritten answers from an iPhone | "May I install a HEIC converter? It lets me read the photos your iPhone takes of your answers. Without it, send your answers as PDF or JPEG." | The learner sends PDF or JPEG files. |
-
-After a yes, install the tool the way the host operating system installs software. Then check that its command runs.
-
-## 7. Record the choices
-
-Write each answer into the study folder's `.magnesium/config.toml`, in a `[tools]` table at the end of the file. Keep the other keys above it unchanged. Keys below a table header belong to that table, so a table placed higher would capture `schema_version` and `workspace_id`:
+Write each answer, `"installed"` or `"declined"`, at the end of the study folder's `.magnesium/config.toml`, so that the tutor does not ask again. Leave the lines above it as they are:
 
 ```toml
 [tools]
@@ -112,30 +68,10 @@ tectonic = "installed"
 heic = "declined"
 ```
 
-Use `"installed"` or `"declined"`. The papers skill reads this table, so a later conversation does not ask again. Each study folder keeps its own answers. When a new folder holds a math course and tectonic is still absent, the tutor may ask once more.
+## 6. Update
 
-## 8. Update
+Do step 3 again, then run `magnesium init` in each study folder and start a new Claude Code session there.
 
-Run these in order:
+## 7. Report
 
-1. In the repository, run `git fetch --tags`, then `git checkout <newest-tag>`. Step 4 shows how to find `<newest-tag>`. Follow the rest of this section in the checked-out copy of this guide.
-2. `cargo build --locked --release`.
-3. Put the new binary in place as in step 4.
-4. In each study folder, run `magnesium init --upgrade-instructions`. This command does everything that `magnesium init` does. It also switches the folder to the new teaching instructions, and the plugin copy then matches the binary.
-
-Checks: `git tag --no-column --points-at HEAD --sort=-v:refname | grep -Ex 'v[0-9]+\.[0-9]+\.[0-9]+' | head -1` prints the tag that the lookup printed (judge it by its output, as in step 4), `magnesium --version` prints the same version number, and `/magnesium:help` answers in a new conversation.
-
-`magnesium update` prints these steps. It also refreshes the Claude Code plugin copy that `magnesium init` installed. It never downloads anything.
-
-## 9. Windows
-
-Git Bash is required. The hooks and the permission rules assume it. PowerShell alone does not work. The tests pass on Windows, but no one has run the full learning loop there yet. Report problems as issues in this repository.
-
-## 10. Done
-
-Report these to the user:
-
-- The output of `magnesium --version`.
-- Each study folder that you set up.
-- Each optional tool, and whether it was installed or declined.
-- Anything that you could not do, and why.
+Tell the user what `magnesium --version` prints, which study folders you set up, which optional tools were installed or declined, and anything you could not do, and why. On Windows, add that the tests pass there, but nobody has run the full learning loop yet.

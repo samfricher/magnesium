@@ -1,4 +1,4 @@
-use crate::support::{TestEnvironment, lessons, old_store, v2};
+use crate::support::{TestEnvironment, lessons, v2};
 use serde_json::{Value, json};
 
 const TASK: &str = "**Task.** Solve x² − 7x + 10 = 0.";
@@ -90,27 +90,5 @@ fn the_lesson_command_prints_the_goal_and_the_open_task_and_writes_nothing() {
         std::fs::read(e.workspace.join(".magnesium/record.sqlite")).unwrap(),
         before,
         "the command changed the record"
-    );
-}
-
-#[test]
-fn a_lesson_an_earlier_version_opened_keeps_its_goal_and_goes_on_with_turn() {
-    let e = TestEnvironment::from_fixture("basic").unwrap();
-    v2::init(&e);
-    old_store::message(&e, "o1", "learner", "what is b?");
-    old_store::message(&e, "o2", "tutor", "b is the coefficient of x.");
-    let shown = lesson(&e, &["--conversation", "old"]);
-    assert_eq!(shown["goal"], "Learn coefficient roles");
-    assert!(shown["last_day"].is_string(), "{shown}");
-    assert!(shown["days_ago"].is_number(), "{shown}");
-    let notice = v2::context(&v2::prompt(&e, "claude", "old", Some("n1"), "and c?"));
-    assert!(notice.contains("call turn once"), "{notice}");
-    v2::tool(&e, "claude", "old", "turn", json!({"message": "question"}));
-    assert_eq!(
-        v2::rows(
-            &e,
-            "SELECT m.text, m.origin FROM turns t JOIN messages m ON m.event_id = t.learner_event"
-        ),
-        [["and c?", "host_observed"].map(str::to_owned).to_vec()]
     );
 }

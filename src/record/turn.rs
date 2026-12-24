@@ -2805,9 +2805,6 @@ fn commit_turn(
     }
     let mut closing = false;
     if request.end_sitting {
-        if super::fit::due(&conn, now_ms) {
-            let _ = super::fit::run(&mut conn, now_ms);
-        }
         closing =
             crate::closing::end_sitting(workspace, Some(host.host_thread_id.as_str()), now_ms)
                 .is_ok_and(|(_, shown)| shown.is_some());
@@ -2834,17 +2831,12 @@ fn commit_turn(
         lines.push(json!(words));
     }
     if committed.first && !crate::mcp::catalog::guided_by_the_window() {
-        match crate::workspace::instruction_bundle::lesson_guidance(
-            workspace.control(),
-            crate::mcp::catalog::window_surface(),
-        ) {
-            Ok(text) => out["guidance"] = json!(text),
-            Err(error) => {
-                out["guidance"] = json!(format!(
-                    "The lesson's instructions did not load ({error}). Load them with context(action:\"instructions\", host:\"claude\", stage:\"lesson\")."
-                ))
-            }
-        }
+        use crate::workspace::instructions::{InstructionStage, text};
+        out["guidance"] = json!(text(if crate::mcp::catalog::window_surface() {
+            InstructionStage::Window
+        } else {
+            InstructionStage::Lesson
+        }));
     }
     if let Some(conversation) = &carried_on {
         let _ = crate::adapter::host::mark_carried(

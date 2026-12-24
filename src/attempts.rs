@@ -1,7 +1,6 @@
 use crate::workspace::Workspace;
 use chrono::{Local, TimeZone};
 use serde_json::{Value, json};
-use std::collections::BTreeMap;
 use std::process::ExitCode;
 
 pub(crate) fn local_time(ms: i64) -> String {
@@ -92,71 +91,15 @@ fn render(attempts: &[Value]) -> String {
     text
 }
 
-fn plain(text: &str) -> String {
-    text.split(|c: char| !c.is_alphanumeric())
-        .filter(|w| !w.is_empty())
-        .map(str::to_lowercase)
-        .collect::<Vec<_>>()
-        .join(" ")
-}
-
-pub(crate) fn placed(label: &str, items: &BTreeMap<String, String>) -> Option<String> {
-    let wanted = plain(label);
-    if wanted.is_empty() {
-        return None;
-    }
-    let mut found = items
-        .iter()
-        .filter(|(id, title)| id.as_str() == label.trim() || plain(title) == wanted)
-        .map(|(id, _)| id.clone());
-    let first = found.next()?;
-    found.next().is_none().then_some(first)
-}
-
-pub(crate) fn earlier(workspace: &Workspace) -> Result<Vec<Value>, String> {
-    let placing = crate::course_map::placing(workspace);
-    earlier_with(workspace, placing.as_ref())
-}
-
-pub(crate) fn earlier_with(
-    workspace: &Workspace,
-    placing: Option<&crate::course_map::Placing>,
-) -> Result<Vec<Value>, String> {
-    Ok(crate::record::earlier_answers(workspace)?
-        .into_iter()
-        .map(|mut row| {
-            let (item, by) = placing
-                .map(|placing| {
-                    placing.of(
-                        row["attempt_id"].as_str().unwrap_or(""),
-                        row["label"].as_str().unwrap_or(""),
-                    )
-                })
-                .unwrap_or_default();
-            row["from"] = json!("earlier");
-            row["item"] = json!(item);
-            row["placed_by"] = json!(by);
-            row
-        })
-        .collect())
-}
-
 fn attempts_here() -> Result<Option<Vec<Value>>, String> {
     let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
     let Some(workspace) = Workspace::discover(&cwd).map_err(|e| e.to_string())? else {
         return Ok(None);
     };
-    let mut rows = earlier(&workspace)?;
-    rows.extend(
-        crate::record::answer_rows(&workspace, crate::sittings::now_ms())?.unwrap_or_default(),
-    );
+    let mut rows =
+        crate::record::answer_rows(&workspace, crate::sittings::now_ms())?.unwrap_or_default();
     rows.extend(crate::record::struck_rows(&workspace)?);
-    rows.sort_by(|a, b| {
-        a["answered_at"]
-            .as_str()
-            .cmp(&b["answered_at"].as_str())
-            .then((a["from"] == "record").cmp(&(b["from"] == "record")))
-    });
+    rows.sort_by(|a, b| a["answered_at"].as_str().cmp(&b["answered_at"].as_str()));
     Ok(Some(rows))
 }
 

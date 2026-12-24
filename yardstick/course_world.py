@@ -3,72 +3,180 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import pwd
 import shutil
-import sqlite3
 import subprocess
 import time
-from contextlib import closing
+import uuid
 from datetime import datetime, timedelta
 from pathlib import Path
 
 import earlier
-import score_course
-from common import load
+import model
+from common import load, now_local, opened
 
 LEAVES = {"form", "idea", "foundation", "bridge"}
+HOOKS = {"user-prompt-submit": "UserPromptSubmit", "session-start": "SessionStart", "stop": "Stop"}
+HOST = ["--plugin-version", "0.2.0", "--adapter-protocol-version", "2", "--host-kind", "claude"]
+PLUGIN = "Library/Application Support/magnesium/claude-plugin"
+TURN_TOOL = "mcp__plugin_magnesium_magnesium__turn"
+LESSON_TOOLS = "Read,Write,Edit,Glob,Grep,AskUserQuestion,WebSearch,WebFetch,Bash,Agent"
+DRAWS = (
+    "This lesson is shown in Magnesium's study window, which draws your replies as Markdown and draws "
+    "mathematics with KaTeX. Write every formula in TeX, even a short one inside a sentence: inline as "
+    "`$\\frac{1}{1+e^{-s}}$` (no space after the opening dollar), display as `$$...$$` on its own lines. "
+    "Maths written as plain text, such as 1/(1 + e^(−s)), is shown as typed, never as a formula. "
+    "A diagram is a fenced `mermaid` block."
+)
+
+
+def outside_instructions(root: Path):
+    for folder in Path(root).resolve().parents:
+        for name in ("CLAUDE.md", "AGENTS.md", "CLAUDE.local.md"):
+            if (folder / name).exists():
+                raise SystemExit(f"{folder / name} would load into every lesson played under {root}. Play outside any folder with agent instructions.")
+
+
+def blocks_in(map_file: Path) -> list[dict]:
+    with opened(map_file) as db:
+        rows = db.execute("SELECT n, title, tasks, minutes FROM blocks ORDER BY n").fetchall()
+    return [{"n": n, "title": title, "minutes": minutes, "tasks": [t["id"] if isinstance(t, dict) else t for t in json.loads(tasks or "[]")]} for n, title, tasks, minutes in rows]
+
+
+def items_in(map_file: Path) -> dict[str, dict]:
+    with opened(map_file) as db:
+        found = {i: {"id": i, "kind": k, "title": t, "parent": p, "uses": []} for i, k, t, p in db.execute("SELECT id, kind, title, parent FROM items")}
+        for item, used in db.execute("SELECT item, uses FROM uses ORDER BY rowid"):
+            found[item]["uses"].append(used)
+    return found
+
+
+class Folder:
+    def __init__(self, root: Path, binary: Path):
+        self.root, self.binary = Path(root).resolve(), Path(binary).resolve()
+        self.folder, self.home, self.ahead = self.root / "folder", self.root / "home", self.root / "ahead"
+        self.store = self.folder / ".magnesium"
+        self.conversation, self.calls, self.window = "start", 0, False
+
+    def make(self, source: Path | None = None):
+        shutil.rmtree(self.root, ignore_errors=True)
+        if source:
+            shutil.copytree(source, self.folder, ignore=shutil.ignore_patterns(".magnesium", ".DS_Store"))
+        self.folder.mkdir(parents=True, exist_ok=True)
+        (self.root / "bin").mkdir()
+        (self.root / "bin/magnesium").symlink_to(self.binary)
+        self.home.mkdir()
+
+    def env(self) -> dict:
+        me = pwd.getpwuid(os.getuid()).pw_name
+        env = {"HOME": str(self.home), "USER": me, "LOGNAME": me, "LANG": os.environ.get("LANG", "en_CA.UTF-8"), "TMPDIR": str(self.root), "PATH": f"{self.root / 'bin'}:/usr/bin:/bin"}
+        return env | ({"MAGNESIUM_TEST_AHEAD": str(self.ahead)} if self.ahead.is_file() else {}) | ({"MAGNESIUM_SURFACE": "window"} if self.window else {})
+
+    def run(self, *args: str, feed: dict | None = None) -> subprocess.CompletedProcess:
+        self.calls += 1
+        env = self.env() | {"CLAUDE_CODE_SESSION_ID": self.conversation}
+        return subprocess.run([str(self.binary), *args], cwd=self.folder, env=env, input=feed and json.dumps(feed), capture_output=True, text=True)
+
+    def read(self, *args: str, feed: dict | None = None) -> dict:
+        out = self.run(*args, feed=feed)
+        if out.returncode:
+            raise RuntimeError(f"magnesium {' '.join(args)}: {out.stderr or out.stdout}")
+        return json.loads(out.stdout)
+
+    def tool(self, name: str, request: dict) -> subprocess.CompletedProcess:
+        return self.run("adapter", "call", name, "--protocol-version", "2", "--json-input", "-", feed=request)
+
+    def hook(self, event: str, **said) -> str:
+        out = self.run("_internal", "hook", event, *HOST, feed={"session_id": self.conversation, "cwd": str(self.folder), "hook_event_name": HOOKS[event], **said}).stdout
+        return (json.loads(out).get("hookSpecificOutput") or {}).get("additionalContext") or "" if out.strip() else ""
+
+    def says(self, words: str) -> str:
+        return self.hook("user-prompt-submit", prompt=words, prompt_id=f"p{self.calls}")
+
+    def sign_in(self):
+        (self.home / "Library").mkdir(parents=True, exist_ok=True)
+        (self.home / "Library/Keychains").symlink_to(Path(pwd.getpwuid(os.getuid()).pw_dir) / "Library/Keychains")
+
+    def sign_out(self):
+        (self.home / "Library/Keychains").unlink(missing_ok=True)
+
+    def talk(self, name: str, effort: str, resume: bool = False) -> model.Conversation:
+        outside_instructions(self.root)
+        env = self.env() | {"ENABLE_CLAUDEAI_MCP_SERVERS": "false", "PWD": str(self.folder)}
+        args = ["--setting-sources", "project,local", "--tools", LESSON_TOOLS, "--permission-mode", "auto", "--model", name, "--effort", effort, "--plugin-dir", str(self.home / PLUGIN)]
+        if self.window:
+            told = json.loads(self.tool("context", {"action": "instructions", "host": "claude", "stage": "window"}).stdout)["text"].strip()
+            env["MAGNESIUM_GUIDANCE"] = "system"
+            args += ["--append-system-prompt", f"{DRAWS}\n\n{told}"]
+        if resume:
+            args.append(f"--resume={self.conversation}")
+        rules = {"deny": [f"{tool}(/{self.store}/**)" for tool in ("Write", "Edit")],
+                 "allow": [f"{tool}(/{self.folder}/Study/*/{name})" for name in ("drills.md", "drills-key.md", "papers/**") for tool in ("Edit", "Write")]}
+        sandbox = {"enabled": True, "autoAllowBashIfSandboxed": False, "allowUnsandboxedCommands": False}
+        args += ["--settings", json.dumps({"sandbox": sandbox, "permissions": rules, "enableAllProjectMcpServers": False})]
+        return model.Conversation(self.folder, env, args, self.root / "stream.jsonl")
+
+    def had(self, exchanges: list[dict]):
+        self.conversation = str(uuid.uuid4())
+        chat, skill = earlier.Chat(self.conversation, self.folder), self.home / PLUGIN / "skills/learn"
+        lesson = f"Base directory for this skill: {skill}\n\n{(skill / 'SKILL.md').read_text(encoding='utf-8').split('---', 2)[-1].strip()}"
+        chat.context("SessionStart", self.hook("session-start", source="startup"))
+        for n, step in enumerate(exchanges):
+            words = begun(step["learner"]) if n == 0 else step["learner"]
+            context = self.hook("user-prompt-submit", prompt=words, prompt_id=f"p{n}")
+            chat.learner(words, lesson)
+            chat.context("UserPromptSubmit", context)
+            for request in step["turn"] if isinstance(step["turn"], list) else [step["turn"]]:
+                out = self.tool("turn", request)
+                if out.returncode:
+                    raise RuntimeError(f"the runtime refused an earlier turn: {(out.stderr or out.stdout)[:300]}")
+                chat.call(TURN_TOOL, request, out.stdout.strip())
+            chat.tutor(step["tutor"])
+            self.hook("stop", prompt_id=f"p{n}", stop_hook_active=False, last_assistant_message=step["tutor"])
+        chat.save(self.home)
+
+
+def begun(words: str) -> str:
+    return words if words.startswith("/magnesium:") else f"/magnesium:learn {words}"
 
 
 class Course:
     def __init__(self, path: Path):
         self.path = Path(path).resolve()
         self.data = load(self.path / "course.json")
-        self.name = self.data["name"]
-        self.target = self.data["target"]
-        self.as_of = datetime.fromisoformat(self.data["as_of"]).astimezone()
-        self.test_at = datetime.fromisoformat(self.data["test_at"]).astimezone()
-        self.map = self.path / "start" / "map.sqlite"
-        self.record = self.path / "start" / "record.sqlite"
+        self.name, self.target = self.data["name"], self.data["target"]
+        self.as_of, self.test_at = (datetime.fromisoformat(self.data[key]).astimezone() for key in ("as_of", "test_at"))
+        self.map, self.record = self.path / "start/map.sqlite", self.path / "start/record.sqlite"
         self.materials = Path(self.data["materials"]) if self.data.get("materials") else None
-        self.exams = [load(self.path.parent / "exams" / f"{name}.json") for name in self.data["exams"]]
 
 
 def courses(root: Path) -> dict[str, Course]:
     return {p.parent.name: Course(p.parent) for p in sorted(Path(root).glob("*/course.json"))}
 
 
-class World:
-    def __init__(self, course: Course, root: Path, binary: Path, start: datetime, test_at: datetime, materials: bool = False):
-        self.course, self.root, self.binary = course, Path(root).resolve(), Path(binary).resolve()
-        self.folder, self.home, self.ahead = self.root / "folder", self.root / "home", self.root / "ahead"
-        self.target, self.conversation = course.target, "start"
+class World(Folder):
+    def __init__(self, course: Course, root: Path, binary: Path):
+        super().__init__(root, binary)
+        self.course, self.target = course, course.target
         self.refused: list[dict] = []
-        self.calls = 0
-        shutil.rmtree(self.root, ignore_errors=True)
-        self.folder.mkdir(parents=True, exist_ok=True)
-        self.left_out = self.place_materials() if materials and course.materials else []
-        self.home.mkdir()
-        self.set(start)
-        self.run("init", "--json")
-        store = self.folder / ".magnesium"
-        earlier.put(course.map, store / "map.sqlite", course.as_of, start)
-        if course.record.is_file():
-            earlier.put(course.record, store / "record.sqlite", course.as_of, start)
-            with closing(sqlite3.connect(store / "record.sqlite")) as db, db:
-                db.execute("DELETE FROM meta WHERE key = 'workspace_id'")
-        self.move_test(test_at)
+        self.left_out: list[str] = []
+        self.at = now_local() + timedelta(milliseconds=int(self.ahead.read_text()) if self.ahead.is_file() else 0)
 
-    @classmethod
-    def again(cls, course: Course, root: Path, binary: Path) -> World:
-        world = cls.__new__(cls)
-        world.course, world.root, world.binary = course, Path(root).resolve(), Path(binary).resolve()
-        world.folder, world.home, world.ahead = world.root / "folder", world.root / "home", world.root / "ahead"
-        world.target, world.conversation, world.refused, world.calls = course.target, "start", [], 0
-        world.at = datetime.fromtimestamp(time.time() + int(world.ahead.read_text()) / 1000).astimezone()
-        return world
+    def begin(self, start: datetime, test_at: datetime | None, materials: bool = False) -> World:
+        self.make()
+        if materials and self.course.materials:
+            self.left_out = self.place_materials()
+        self.set(start)
+        self.read("init", "--json")
+        earlier.put(self.course.map, self.store / "map.sqlite", self.course.as_of, start)
+        if self.course.record.is_file():
+            earlier.put(self.course.record, self.store / "record.sqlite", self.course.as_of, start)
+        self.move_test(test_at)
+        return self
 
     def place_materials(self) -> list[str]:
         left_out = []
-        with closing(sqlite3.connect(f"file:{self.course.map}?mode=ro", uri=True)) as db:
+        with opened(self.course.map) as db:
             named = db.execute("SELECT path, content_sha256 FROM files").fetchall()
         for path, was in named:
             source, copy = self.course.materials / path, self.folder / path
@@ -84,13 +192,8 @@ class World:
             return hashlib.sha256(source.read_bytes()).hexdigest() == was
         return source.stat().st_mtime <= self.course.as_of.timestamp()
 
-    def env(self, **more) -> dict:
-        return {"HOME": str(self.home), "PATH": "/usr/bin:/bin", "LANG": os.environ.get("LANG", "en_CA.UTF-8"), "TMPDIR": str(self.root),
-                "MAGNESIUM_TEST_AHEAD": str(self.ahead), "MAGNESIUM_SESSION": "on", "CLAUDE_CODE_SESSION_ID": self.conversation, **more}
-
     def set(self, moment: datetime):
         self.at = moment
-        self.ahead.parent.mkdir(parents=True, exist_ok=True)
         beside = self.ahead.with_suffix(".new")
         beside.write_text(str(int((moment.timestamp() - time.time()) * 1000)))
         beside.replace(self.ahead)
@@ -102,55 +205,20 @@ class World:
     def now_ms(self) -> int:
         return int(self.at.timestamp() * 1000)
 
-    def run(self, *args: str, feed: str | None = None) -> subprocess.CompletedProcess:
-        self.calls += 1
-        return subprocess.run([str(self.binary), *args], cwd=self.folder, env=self.env(), input=feed, capture_output=True, text=True)
-
-    def read(self, *args: str) -> dict:
-        out = self.run(*args)
-        if out.returncode:
-            raise RuntimeError(f"magnesium {' '.join(args)}: {out.stderr or out.stdout}")
-        return json.loads(out.stdout)
-
     def schedule(self) -> dict:
         value = self.read("schedule", "--json", "--target", self.target)
-        if value["today"] != (self.at - timedelta(hours=4)).date().isoformat():
+        if value["today"] != earlier.study_day(self.at).isoformat():
             raise RuntimeError(f"the engine's day is {value['today']}, the simulated day is {self.at}")
         return value
 
-    def map(self) -> dict:
-        return self.read("map", "--json", "--target", self.target)
-
-    def items(self) -> dict[str, dict]:
-        return score_course.items_in(self.folder / ".magnesium/map.sqlite")
-
-    def says(self, words: str):
-        body = {"session_id": self.conversation, "cwd": str(self.folder), "hook_event_name": "UserPromptSubmit", "prompt": words,
-                "prompt_id": f"p{self.calls}"}
-        self.run("_internal", "hook", "user-prompt-submit", "--plugin-version", "0.2.0", "--adapter-protocol-version", "2",
-                 "--host-kind", "claude", feed=json.dumps(body))
-
     def turn(self, request: dict) -> dict:
-        out = self.run("adapter", "call", "turn", "--protocol-version", "2", "--json-input", "-", feed=json.dumps(request))
-        try:
-            value = json.loads(out.stdout)
-        except json.JSONDecodeError:
-            value = {}
-        if out.returncode or "turn" not in value:
+        out = self.tool("turn", request)
+        if out.returncode:
             self.refused.append({"at": self.at.isoformat(), "request": request, "said": (out.stdout + out.stderr)[:900]})
-            return {"refused": True, "said": (out.stdout + out.stderr)[:900]}
-        return value
+            return {"refused": True}
+        return json.loads(out.stdout)
 
-    def write_map(self, request: dict) -> dict:
-        out = self.run("adapter", "call", "course_map", "--protocol-version", "2", "--json-input", "-",
-                       feed=json.dumps({"action": "write", "target": self.target, **request}))
-        return json.loads(out.stdout) if out.returncode == 0 and out.stdout.strip() else {"refused": (out.stdout + out.stderr)[:600]}
-
-    def move_test(self, moment: datetime):
+    def move_test(self, moment: datetime | None):
         self.test_at = moment
-        with closing(sqlite3.connect(self.folder / ".magnesium/map.sqlite")) as db, db:
-            db.execute("UPDATE targets SET at = ? WHERE slug = ?", (moment.strftime("%Y-%m-%d %H:%M"), self.target))
-
-    def query(self, sql: str, *params) -> list[tuple]:
-        with closing(sqlite3.connect(f"file:{self.folder / '.magnesium/record.sqlite'}?mode=ro", uri=True)) as db:
-            return db.execute(sql, params).fetchall()
+        if moment:
+            earlier.change(self.store / "map.sqlite", "UPDATE targets SET at = ? WHERE slug = ?", (moment.strftime("%Y-%m-%d %H:%M"), self.target))

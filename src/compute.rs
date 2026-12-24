@@ -14,7 +14,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::request::OperationCancellation;
-use crate::workspace::{GlobalPaths, Workspace, create_private_dir_all, os_random_hex};
+use crate::workspace::{GlobalPaths, create_private_dir_all, os_random_hex};
 
 const MAX_CODE_BYTES: usize = 16 * 1024;
 const MAX_OUTPUT_BYTES: usize = 16 * 1024;
@@ -605,19 +605,8 @@ fn read_bounded(mut reader: impl Read, flood: Arc<AtomicBool>) -> (String, bool)
     (String::from_utf8_lossy(&kept).into_owned(), truncated)
 }
 
-pub(crate) fn handle_in(cwd: &Path, request: ComputeRequest) -> Result<Value, String> {
-    let result = run_with_timeout(request, TIMEOUT)?;
-    if result["ok"] == true
-        && let Ok(Some(workspace)) = Workspace::discover(cwd)
-    {
-        let _ = crate::record::store::record_compute_call(&workspace, crate::study_day::now_ms());
-    }
-    Ok(result)
-}
-
-#[cfg(test)]
 pub(crate) fn handle(request: ComputeRequest) -> Result<Value, String> {
-    run_with_timeout(request, Duration::from_secs(60))
+    run_with_timeout(request, TIMEOUT)
 }
 
 pub(crate) fn run_harness(code: String) -> Result<Value, String> {

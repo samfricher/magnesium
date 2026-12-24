@@ -12,8 +12,6 @@ use crate::workspace::Workspace;
 
 const MAX_HOOK_INPUT_BYTES: u64 = 4 * 1024 * 1024;
 
-pub(crate) const RETIRED_EVENTS: [&str; 3] = ["pre-compact", "post-compact", "post-tool-use"];
-
 const FROM_CLAUDE_CODE: &str = "Magnesium: Claude Code sent this prompt, not the learner. It is not a learner message, and Magnesium recorded nothing for it.";
 
 #[derive(Clone, Copy, Debug)]
@@ -79,9 +77,6 @@ pub(crate) fn run(
     protocol_version: Option<String>,
     host_kind_flag: Option<String>,
 ) -> ExitCode {
-    if RETIRED_EVENTS.contains(&command_event) {
-        return ExitCode::SUCCESS;
-    }
     let event = HookEvent::from_command(command_event).expect("clap validates hook events");
     crate::locks::wait_at_most(event.waits_for_locks());
     let current_workspace = std::env::current_dir()

@@ -36,38 +36,6 @@ fn a_sitting_begins_after_three_hours_without_a_message() {
 }
 
 #[test]
-fn a_store_an_earlier_version_made_goes_on_with_its_sittings_and_keeps_its_rows() {
-    let (root, workspace) = fixture();
-    let path = workspace.control().join(STORE_FILE);
-    {
-        let conn = Connection::open(&path).unwrap();
-        conn.execute_batch(
-            "CREATE TABLE meta(singleton INTEGER PRIMARY KEY CHECK (singleton = 1), version INTEGER NOT NULL, last_learner_ms INTEGER);
-             INSERT INTO meta VALUES(1,1,1000);
-             CREATE TABLE items(item_id TEXT PRIMARY KEY, label TEXT NOT NULL);
-             CREATE TABLE sittings(sitting_no INTEGER PRIMARY KEY, sitting_id TEXT NOT NULL UNIQUE, started_ms INTEGER NOT NULL, day TEXT NOT NULL,
-               opener_delivered INTEGER NOT NULL DEFAULT 0, redos_json TEXT NOT NULL DEFAULT '[]', not_taken INTEGER NOT NULL DEFAULT 0);
-             INSERT INTO items VALUES('check-1','sign of b');
-             INSERT INTO sittings VALUES(1,'sitting-1',1000,'2026-11-02',1,'[]',0);",
-        )
-        .unwrap();
-    }
-    let mut s = Sittings::open_existing(&workspace).unwrap().unwrap();
-    assert_eq!(s.now_state().unwrap().unwrap().id, "sitting-1");
-    assert!(s.note_learner_message(now_ms()).unwrap());
-    let (items, sittings): (i64, i64) = s
-        .conn
-        .query_row(
-            "SELECT (SELECT count(*) FROM items), (SELECT count(*) FROM sittings)",
-            [],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )
-        .unwrap();
-    assert_eq!((items, sittings), (1, 2));
-    std::fs::remove_dir_all(root).unwrap();
-}
-
-#[test]
 fn a_store_from_a_later_version_is_not_opened() {
     let (root, workspace) = fixture();
     drop(Sittings::open(&workspace).unwrap());

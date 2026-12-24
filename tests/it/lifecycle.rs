@@ -1,6 +1,6 @@
 use crate::support::mcp::McpClient;
 use crate::support::v2::*;
-use crate::support::{TestEnvironment, old_store, run_hook};
+use crate::support::{TestEnvironment, run_hook};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::io::{BufRead, Write};
@@ -220,41 +220,19 @@ fn a_lesson_with_a_map() -> TestEnvironment {
 }
 
 #[test]
-fn an_older_store_that_stays_locked_holds_no_hook_up_and_loses_no_message() {
-    let e = a_lesson_with_a_map();
-    old_store::message(&e, "old-1", "learner", "said before");
-    let writing = locked(old_store::path(&e));
-    for (event, took) in the_hooks_of_one_turn(&e, "one") {
-        assert!(took < Duration::from_secs(4), "{event} took {took:?}");
-    }
-    assert!(old_store::path(&e).exists());
-    assert_eq!(count(&e, "messages"), 3);
-    drop(writing);
-    the_hooks_of_one_turn(&e, "two");
-    assert!(!old_store::path(&e).exists());
-    assert_eq!(count(&e, "messages"), 6);
-}
-
-#[test]
 fn every_hook_ends_within_its_limit_while_every_store_of_the_folder_is_locked() {
     let e = a_lesson_with_a_map();
-    old_store::message(&e, "old-1", "learner", "said before");
     let control = e.workspace.join(crate::support::CONTROL_DIR);
-    let locks: Vec<_> = [
-        "state.sqlite",
-        "record.sqlite",
-        "sittings.sqlite",
-        "map.sqlite",
-    ]
-    .into_iter()
-    .map(|name| {
-        assert!(control.join(name).exists(), "{name}");
-        locked(control.join(name))
-    })
-    .collect();
+    let locks: Vec<_> = ["record.sqlite", "sittings.sqlite", "map.sqlite"]
+        .into_iter()
+        .map(|name| {
+            assert!(control.join(name).exists(), "{name}");
+            locked(control.join(name))
+        })
+        .collect();
     let took = the_hooks_of_one_turn(&e, "one");
     drop(locks);
     assert_eq!(count(&e, "messages"), 1, "{took:?}");
     the_hooks_of_one_turn(&e, "two");
-    assert_eq!(count(&e, "messages"), 4);
+    assert_eq!(count(&e, "messages"), 3);
 }

@@ -423,39 +423,6 @@ fn a_whole_paper_is_one_entry_that_waits_until_every_topic_has_been_opened() {
 }
 
 #[test]
-fn a_whole_paper_still_waits_when_a_pair_easily_confused_is_brought_together() {
-    let mut conn = store::in_memory().unwrap();
-    miss(&mut conn, &mut 0, "low.1", noon());
-    let plan: [(i64, &[&str], &[&str]); 1] = [(1, &["low.2"], &[])];
-    let mut view = week(&[], &plan);
-    view.ahead.get_mut("m").unwrap()[0].paper = true;
-    view.missed_before.insert(
-        "big.1".into(),
-        crate::course_map::MissedBefore {
-            at_ms: noon() - 40 * DAY,
-            mark: "wrong".into(),
-            help: "none".into(),
-            sure: None,
-            question: "Asked before".into(),
-        },
-    );
-    view.confusable.insert("big.1".into(), vec!["low.1".into()]);
-    let schedule = on(&conn, &view, noon() + DAY);
-    let line = line(&schedule);
-    assert_eq!(
-        line[..4],
-        [
-            ("again", "big.1"),
-            ("again", "low.1"),
-            ("new", "mid.1"),
-            ("new", "low.2")
-        ],
-        "{line:?}"
-    );
-    assert_eq!(schedule.queue[3].paper, ["low.2"]);
-}
-
-#[test]
 fn a_question_that_asks_a_missed_idea_brings_it_back_and_is_not_asked_beside_it() {
     const ROWS: [Row; 2] = [
         ("big.idea", "idea", None, 1, "The idea"),

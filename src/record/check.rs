@@ -427,24 +427,6 @@ pub(super) fn link(
     Ok(())
 }
 
-pub(super) fn link_open_tasks(conn: &Connection) -> Result<(), String> {
-    let fail = |e: rusqlite::Error| super::store::fail(e);
-    let open = conn
-        .prepare(
-            "SELECT k.task_no, k.turn_no, t.at_ms FROM tasks k JOIN turns t ON t.turn_no = k.turn_no
-              WHERE k.closed_turn IS NULL ORDER BY k.task_no",
-        )
-        .map_err(fail)?
-        .query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?)))
-        .map_err(fail)?
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(fail)?;
-    for (task_no, turn_no, at_ms) in open {
-        link(conn, task_no, turn_no, at_ms)?;
-    }
-    Ok(())
-}
-
 fn check_for(conn: &Connection, asked: &Asked) -> Option<Stored> {
     let task_no = asked.task_no?;
     if asked.own_task().is_some()

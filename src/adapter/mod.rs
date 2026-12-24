@@ -10,11 +10,9 @@ pub(crate) mod sources;
 pub(crate) mod types;
 pub(crate) use host::{HostIdentity, HostKind, check_workspace_binding};
 pub(crate) use search::handle_search;
-pub(crate) use sources::{PdfCopyError, handle_sources, read_authorized_pdf, read_bounded_bytes};
+pub(crate) use sources::handle_sources;
 pub(crate) use types::*;
 pub(crate) const SUPPORTED_PROTOCOL_VERSION: u64 = 2;
-pub(crate) const INSTRUCTIONS_FILENAME: &str = "INSTRUCTIONS.md";
-pub(crate) const HARNESS_INSTRUCTIONS: &str = include_str!("../workspace/instructions.md");
 const MAX_VERSION_BYTES: usize = 128;
 pub(crate) const MAX_TURN_ID_BYTES: usize = 256;
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -140,17 +138,20 @@ pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
     output
 }
 
-#[derive(serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
+#[derive(Default, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
 pub(crate) enum InstructionAction {
+    #[default]
     #[serde(rename = "instructions")]
     Instructions,
 }
 #[derive(serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct InstructionRequest {
+    #[serde(default)]
     pub action: InstructionAction,
-    pub stage: crate::workspace::instruction_bundle::InstructionStage,
-    pub host: crate::workspace::instruction_bundle::InstructionHost,
+    pub stage: crate::workspace::instructions::InstructionStage,
+    #[serde(default)]
+    pub host: Option<String>,
 }
 
 pub(crate) fn host_context(host: &HostIdentity) -> HostContext {
@@ -159,7 +160,7 @@ pub(crate) fn host_context(host: &HostIdentity) -> HostContext {
         host_thread_id: host.stored_session_id(),
     }
 }
-const CONTEXT_SHAPES: &str = r#"context loads instructions: {"action":"instructions","host":"claude","stage":"lesson"|"window"|"window_engine"|"planning"}"#;
+const CONTEXT_SHAPES: &str = r#"context loads instructions: {"action":"instructions","host":"claude","stage":"lesson"|"window"|"planning"}"#;
 fn tool_host() -> HostContext {
     if let Some(host) = host::process_host_identity() {
         return host_context(&host);
@@ -171,54 +172,6 @@ fn tool_host() -> HostContext {
             .get_or_init(|| crate::ids::new_id("tool").expect("host identity entropy"))
             .clone(),
     }
-}
-fn complete_context_request(
-    mut request: serde_json::Value,
-    native_host: Option<&HostContext>,
-) -> serde_json::Value {
-    let Some(fields) = request.as_object_mut() else {
-        return request;
-    };
-    if !fields.contains_key("action") && fields.contains_key("stage") {
-        fields.insert("action".into(), "instructions".into());
-    }
-    if fields.get("action").and_then(serde_json::Value::as_str) == Some("instructions") {
-        if !fields.contains_key("host") {
-            let kind = native_host
-                .and_then(|host| HostKind::parse(&host.host_kind).ok())
-                .or_else(|| host::process_host_identity().map(|host| host.kind()))
-                .or_else(host::launch_host);
-            if let Some(kind) = kind {
-                fields.insert("host".into(), kind.as_str().into());
-            }
-        }
-        if let Some(stage) = fields.get("stage").and_then(serde_json::Value::as_str)
-            && matches!(
-                stage,
-                "orient_and_probe"
-                    | "plan_and_route"
-                    | "teach_and_practice"
-                    | "interpret_and_repair"
-                    | "review_and_transfer"
-                    | "consolidate_and_resume"
-                    | "papers"
-                    | "papers_loop"
-                    | "paper_build"
-                    | "paper_marking"
-                    | "test_debrief"
-            )
-        {
-            fields.insert("stage".into(), "lesson".into());
-        }
-        if fields
-            .get("operation")
-            .and_then(serde_json::Value::as_str)
-            .is_some_and(|op| matches!(op, "state_and_evidence" | "source_use" | "tool_recipes"))
-        {
-            fields.remove("operation");
-        }
-    }
-    request
 }
 pub(crate) fn dispatch(
     cwd: &Path,
@@ -243,19 +196,14 @@ pub(crate) fn dispatch_with_host(
     match operation {
         "context" => {
             let request: InstructionRequest =
-                serde_json::from_value(complete_context_request(request, native_host.as_ref()))
-                    .map_err(|e| format!("{e}. {CONTEXT_SHAPES}"))?;
-            let Some(control) =
-                crate::workspace::instruction_bundle::resolve_authorized_control(cwd)?
-            else {
+                serde_json::from_value(request).map_err(|e| format!("{e}. {CONTEXT_SHAPES}"))?;
+            if Workspace::discover(cwd)
+                .map_err(|e| e.to_string())?
+                .is_none()
+            {
                 return Ok(json!({"status":"unavailable","error":{"code":"inactive_workspace"}}));
-            };
-            Ok(crate::workspace::instruction_bundle::load(
-                &control,
-                request.stage,
-                request.host,
-                "instruction_only",
-            ))
+            }
+            Ok(crate::workspace::instructions::load(request.stage))
         }
         "search_sources" => handle_search(
             cwd,
@@ -267,7 +215,7 @@ pub(crate) fn dispatch_with_host(
         ),
         "course_map" => {
             let request: crate::course_map::CourseMapRequest = serde_json::from_value(request)
-                .map_err(|e| format!("{e}. course_map takes {{\"action\": \"inventory\" | \"add_files\" | \"write\" | \"read\" | \"reach\" | \"earlier\" | \"place\", ...}}"))?;
+                .map_err(|e| format!("{e}. course_map takes {{\"action\": \"inventory\" | \"add_files\" | \"write\" | \"read\" | \"reach\", ...}}"))?;
             crate::course_map::handle(cwd, request)
         }
         "turn" => {
@@ -287,7 +235,7 @@ pub(crate) fn dispatch_with_host(
         "compute" => {
             let request: crate::compute::ComputeRequest = serde_json::from_value(request)
                 .map_err(|e| format!("{e}. compute takes {{\"code\": \"<python 3 snippet>\"}}"))?;
-            crate::compute::handle_in(cwd, request)
+            crate::compute::handle(request)
         }
         _ => Err(format!("unknown tool: {operation}")),
     }
@@ -331,7 +279,7 @@ pub(crate) fn host_session_start(
         return Ok(None);
     };
     check_workspace_binding(&workspace)?;
-    let begun = crate::record::set_up(&workspace)?;
+    let any_lesson = crate::record::any_lesson(&workspace)?;
     let goes_on = host::still_to_be(&workspace, host, host::Carried::Handed)?;
     let conversation = host;
     let host = host_context(host);
@@ -348,11 +296,8 @@ pub(crate) fn host_session_start(
     } else {
         format!("Magnesium.{CLAUDE_START_GUIDANCE}")
     };
-    if first_greeting_on_this_machine(begun.any_lesson) {
+    if first_greeting_on_this_machine(any_lesson) {
         notice.push_str(CLAUDE_NEW_LEARNER_GUIDANCE);
-    }
-    if let Some(why) = begun.earlier_waits {
-        notice.push_str(&format!(" The history kept before this version of Magnesium is not in the record yet: {why}. Nothing is lost and Magnesium tries again each time; tell the learner once."));
     }
     if let Some(state) = crate::record::state_text(&workspace, &host, crate::study_day::now_ms()) {
         let limit = if open {

@@ -1,5 +1,3 @@
-use std::collections::BTreeMap;
-
 use rusqlite::Connection;
 use serde_json::{Value, json};
 
@@ -471,28 +469,6 @@ fn the_end_of_a_sitting_counts_what_was_tried_for_the_first_time_and_names_what_
         "{:?}",
         again.lines()
     );
-}
-
-#[test]
-fn a_cut_item_and_one_answered_before_this_record_are_not_listed() {
-    let mut view = course(&WEEK, &[("w.e14", "w.mean"), ("w.q3", "w.width")], &[]);
-    view.targets[0].cut.insert("w.q3".into());
-    view.tried_before.insert("w.e14".into());
-    assert_eq!(
-        names(None, &view, noon()),
-        ["w.3", "w.width"],
-        "with its only question cut, the idea stands for itself"
-    );
-    let kinds: BTreeMap<&str, usize> = BTreeMap::from([("idea", 1), ("exercise", 1)]);
-    let mut counted: BTreeMap<String, usize> = BTreeMap::new();
-    for row in rows(&view, None, noon())["items"].as_array().unwrap() {
-        *counted
-            .entry(row["kind"].as_str().unwrap().to_owned())
-            .or_default() += 1;
-    }
-    for (kind, count) in kinds {
-        assert_eq!(counted[kind], count);
-    }
 }
 
 fn forms_of_the_mean() -> Vec<Row> {

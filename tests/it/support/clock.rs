@@ -12,15 +12,6 @@ pub fn study_day_of(ms: i64) -> chrono::NaiveDate {
     (local.naive_local() - TimeDelta::hours(4)).date()
 }
 
-#[cfg(unix)]
-pub fn zone_an_hour_past_midnight() -> (String, chrono::NaiveDate) {
-    use chrono::Timelike;
-    let now = chrono::Utc::now();
-    let east = (25 - i64::from(now.hour()) + 12).rem_euclid(24) - 12;
-    let there = now.naive_utc() + TimeDelta::hours(east);
-    (format!("MGT{}", -east), there.date())
-}
-
 pub fn study_days_ago(days: u64) -> i64 {
     days_earlier(Local::now().timestamp_millis(), days)
 }

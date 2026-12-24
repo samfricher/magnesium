@@ -10,8 +10,6 @@ pub(crate) enum MapAction {
     Write,
     Read,
     Reach,
-    Earlier,
-    Place,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, JsonSchema, PartialEq, Eq, Serialize)]
@@ -124,26 +122,11 @@ pub(crate) struct CourseMapRequest {
     #[serde(default)]
     #[schemars(description = "reach: item ids (default: sections/tasks in scope).")]
     pub(crate) candidates: Vec<String>,
-    #[serde(default)]
-    #[schemars(description = "earlier: 1-based page of map items instead of answers.")]
-    pub(crate) items_page: Option<u32>,
-    #[serde(default)]
-    #[schemars(description = "place: map earlier answers to item ids.")]
-    pub(crate) placements: Vec<PlacementWrite>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(
         description = "One line when Magnesium or the folder failed you. Hidden from the learner."
     )]
     pub(crate) problem: Option<String>,
-}
-
-#[derive(Clone, Debug, Deserialize, JsonSchema, Serialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct PlacementWrite {
-    pub(crate) answer: String,
-    #[serde(default)]
-    #[schemars(description = "Item id, or null if unsorted.")]
-    pub(crate) item: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, JsonSchema, Serialize)]

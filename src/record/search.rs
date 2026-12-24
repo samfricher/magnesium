@@ -5,7 +5,7 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::log::{IN_PLACE, NEWEST_FIRST, OLDEST_FIRST, place_of};
+use super::log::number_of;
 use super::store::fail;
 use crate::workspace::Workspace;
 
@@ -43,7 +43,7 @@ pub(crate) struct RecordRequest {
     pub(crate) count: Option<u32>,
     #[serde(default)]
     #[schemars(
-        description = "query: one SELECT. messages is the verbatim log (event_id, thread, speaker, kind, text, captured_ms); turns.learner_event and turns.reply_event are its event_ids. The per-item record is turns, touches, tasks, task_items, answers, answer_items, marks (each answer item's mark and outcome after any correction), corrections, disputes (marks the learner disputed), answer_strikes (latest row struck 1: no answer after all, leave it out), notes, choices, noticed (item, saw, words: what a message showed, gap or used, or how it was explained; none the learner struck). earlier_answers holds the marks from before this record, earlier_corrections their later changes."
+        description = "query: one SELECT. messages is the verbatim log (event_id, thread, speaker, kind, text, captured_ms); turns.learner_event and turns.reply_event are its event_ids. The per-item record is turns, touches, tasks, task_items, answers, answer_items, marks (each answer item's mark and outcome after any correction), corrections, disputes (marks the learner disputed), answer_strikes (latest row struck 1: no answer after all, leave it out), notes, choices, noticed (item, saw, words: what a message showed, gap or used, or how it was explained; none the learner struck)."
     )]
     pub(crate) sql: Option<String>,
 }
@@ -122,10 +122,9 @@ fn search(workspace: &Workspace, request: &RecordRequest) -> Result<Value, Strin
         Some(other) => return Err(format!("record: speaker is learner or tutor, not {other}")),
     };
     let conn = open_record(workspace)?;
-    let mut sql = format!(
-        "SELECT event_id, speaker, coalesce(occurred_ms, captured_ms), text FROM {IN_PLACE}
+    let mut sql = "SELECT event_id, speaker, coalesce(occurred_ms, captured_ms), text FROM messages
           WHERE kind IN ('message', 'delivery')"
-    );
+        .to_owned();
     let mut values: Vec<String> = Vec::new();
     for word in &words {
         values.push(like(word));
@@ -135,7 +134,7 @@ fn search(workspace: &Workspace, request: &RecordRequest) -> Result<Value, Strin
         values.push(speaker.to_owned());
         sql.push_str(&format!(" AND speaker = ?{}", values.len()));
     }
-    sql.push_str(&format!(" ORDER BY {NEWEST_FIRST} LIMIT {count}"));
+    sql.push_str(&format!(" ORDER BY message_no DESC LIMIT {count}"));
     let mut statement = conn.prepare(&sql).map_err(fail)?;
     let hits = statement
         .query_map(params_from_iter(values.iter()), |r| {
@@ -210,30 +209,29 @@ fn read(workspace: &Workspace, request: &RecordRequest) -> Result<Value, String>
     };
     let rows = match request.from.as_deref() {
         Some(from) => {
-            let (place, late, number) = place_of(&conn, from)
+            let number = number_of(&conn, from)
                 .map_err(fail)?
                 .ok_or_else(|| format!("record: no event {from}"))?;
-            conn.prepare(&format!(
-                "SELECT event_id, speaker, coalesce(occurred_ms, captured_ms), text FROM {IN_PLACE}
+            conn.prepare(
+                "SELECT event_id, speaker, coalesce(occurred_ms, captured_ms), text FROM messages
                   WHERE thread = (SELECT thread FROM messages WHERE event_id = ?1)
-                    AND ({OLDEST_FIRST}) >= (?2, ?3, ?4)
-                    AND kind IN ('message', 'delivery')
-                  ORDER BY {OLDEST_FIRST} LIMIT ?5"
-            ))
+                    AND message_no >= ?2 AND kind IN ('message', 'delivery')
+                  ORDER BY message_no LIMIT ?3",
+            )
             .and_then(|mut statement| {
                 statement
-                    .query_map(rusqlite::params![from, place, late, number, count], row)?
+                    .query_map(rusqlite::params![from, number, count], row)?
                     .collect::<Result<Vec<_>, _>>()
             })
             .map_err(fail)?
         }
         None => {
             let mut rows = conn
-                .prepare(&format!(
-                    "SELECT event_id, speaker, coalesce(occurred_ms, captured_ms), text FROM {IN_PLACE}
+                .prepare(
+                    "SELECT event_id, speaker, coalesce(occurred_ms, captured_ms), text FROM messages
                       WHERE kind IN ('message', 'delivery')
-                      ORDER BY {NEWEST_FIRST} LIMIT ?1"
-                ))
+                      ORDER BY message_no DESC LIMIT ?1",
+                )
                 .and_then(|mut statement| {
                     statement
                         .query_map([count], row)?

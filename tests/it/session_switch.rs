@@ -1,5 +1,5 @@
 use crate::support::mcp::McpClient;
-use crate::support::{TestEnvironment, old_store, run_hook, run_hook_in_window, run_hook_off, v2};
+use crate::support::{TestEnvironment, run_hook, run_hook_off, v2};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 
@@ -237,82 +237,6 @@ fn an_open_lesson_in_a_session_that_is_off_keeps_nothing() {
         .unwrap();
     assert_eq!(private, 0);
     assert_eq!(learner_events(&e), 2);
-}
-
-fn in_the_record(e: &TestEnvironment, session: &str) -> bool {
-    let path = control(e).join("record.sqlite");
-    path.exists()
-        && rusqlite::Connection::open(path)
-            .unwrap()
-            .query_row(
-                "SELECT EXISTS(SELECT 1 FROM threads WHERE thread = ?1)",
-                [format!("claude:magnesium-h1:claude:{session}")],
-                |r| r.get::<_, bool>(0),
-            )
-            .unwrap()
-}
-
-#[test]
-fn a_lesson_begun_before_the_record_moves_to_turn_when_the_window_resumes_it() {
-    let e = TestEnvironment::from_fixture("basic").unwrap();
-    v2::init(&e);
-    old_store::message(&e, "o1", "learner", "what is b?");
-    old_store::open(&e)
-        .execute_batch(
-            "INSERT INTO host_bindings VALUES('claude', 'magnesium-h1:claude:before', 's-old', 1, 1);",
-        )
-        .unwrap();
-    let before = files(&control(&e));
-    for (event, input) in [
-        (
-            "user-prompt-submit",
-            prompt("old", "p-1", "PRIVATE_OFF_PROMPT", &e),
-        ),
-        ("session-start", session_start("old", "resume", &e)),
-        ("stop", stop("old", "p-1", &e)),
-    ] {
-        assert_eq!(printed(&run_hook_off(&e, event, input)), "", "{event}");
-    }
-    assert_eq!(
-        files(&control(&e)),
-        before,
-        "an off session wrote in .magnesium"
-    );
-    assert!(!in_the_record(&e, "before"));
-
-    let resumed = v2::context(&run_hook_in_window(
-        &e,
-        "session-start",
-        session_start("before", "resume", &e),
-    ));
-    assert!(
-        resumed.contains("A lesson is active: call turn once for each learner message"),
-        "{resumed}"
-    );
-    assert!(resumed.contains(r#"stage:"lesson""#), "{resumed}");
-    assert!(!resumed.contains("learning_step"), "{resumed}");
-    assert!(!resumed.contains("INSTRUCTIONS.md"), "{resumed}");
-    assert!(in_the_record(&e, "before"));
-
-    let next = v2::context(&run_hook_in_window(
-        &e,
-        "user-prompt-submit",
-        prompt("before", "p-1", "is it the sample mean?", &e),
-    ));
-    assert!(
-        next.contains("A lesson is active: call turn once for this learner message"),
-        "{next}"
-    );
-    assert!(!next.contains("learning_step"), "{next}");
-    let turned = v2::tool(&e, "claude", "before", "turn", json!({"message": "talk"}));
-    assert!(turned["turn"].is_string(), "{turned}");
-
-    run_hook_in_window(
-        &e,
-        "user-prompt-submit",
-        prompt("fresh", "p-1", "hello", &e),
-    );
-    assert!(!in_the_record(&e, "fresh"));
 }
 
 fn turned_on_by_typing(e: &TestEnvironment, session: &str) -> PathBuf {

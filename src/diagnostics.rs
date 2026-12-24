@@ -76,17 +76,8 @@ pub(crate) fn latest_hook_failure(workspace: &Workspace) -> Value {
 pub(crate) fn inspect(workspace: &Workspace) -> Result<Value, String> {
     let id = workspace.id().map_err(|e| e.to_string())?;
     let record = crate::record::info(workspace)?;
-    let instructions = match crate::workspace::instruction_bundle::installed_identity(
-        workspace.control(),
-    ) {
-        Ok(identity) => {
-            json!({"status":"current", "bundle_version":identity.version, "bundle_hash":identity.hash, "policy_status":identity.status})
-        }
-        Err(detail) => json!({"status":"unavailable", "detail":detail}),
-    };
     Ok(json!({
         "active": true,
-        "instructions": instructions,
         "schema": crate::record::SCHEMA,
         "workspace_id": id,
         "workspace_path": workspace.root().to_string_lossy(),

@@ -584,7 +584,7 @@ fn a_task_asked_cold_still_passes_and_one_taught_in_the_same_reply_is_practice()
     assert_eq!(outcome_of(&taught, 0, "c"), "practised");
 }
 
-fn standing(conn: &Connection, item: &str, now: i64) -> (Value, Vec<(String, i64, i64)>, Value) {
+fn standing(conn: &Connection, item: &str) -> (Value, Vec<(String, i64, i64)>, Value) {
     let state: String = conn
         .query_row(
             "SELECT state FROM item_state_proj WHERE item = ?1",
@@ -600,10 +600,7 @@ fn standing(conn: &Connection, item: &str, now: i64) -> (Value, Vec<(String, i64
         .unwrap()
         .collect::<Result<Vec<_>, _>>()
         .unwrap();
-    let metrics = super::metrics::read(conn, None, now);
     let read = json!({
-        "calibration": metrics["calibration"],
-        "forecast": metrics["forecast"],
         "sureness": super::evidence::sureness(conn),
         "errors": super::evidence::errors(conn, None),
     });
@@ -644,8 +641,7 @@ fn a_wrong_sure_guess_on_an_item_with_two_standing_passes_changes_nothing_the_re
         noon() + 3 * DAY,
     );
     assert_eq!(outcome_of(&second, 0, "x"), "pass");
-    let now = noon() + 6 * DAY;
-    let before = standing(&conn, "x", now);
+    let before = standing(&conn, "x");
     assert_eq!(before.0["passes"].as_array().unwrap().len(), 2);
 
     let guessed = sent_in(
@@ -666,11 +662,11 @@ fn a_wrong_sure_guess_on_an_item_with_two_standing_passes_changes_nothing_the_re
         )
         .unwrap();
     assert_eq!(kept, 1);
-    assert_eq!(standing(&conn, "x", now), before);
+    assert_eq!(standing(&conn, "x"), before);
 
     let rebuilt = {
         super::state::rebuild_projections(&mut conn).unwrap();
-        standing(&conn, "x", now)
+        standing(&conn, "x")
     };
     assert_eq!(rebuilt, before);
 
@@ -702,38 +698,6 @@ fn a_guess_is_never_a_real_test_mark() {
         .query_row("SELECT count(*) FROM answers", [], |r| r.get(0))
         .unwrap();
     assert_eq!(answers, 0);
-}
-
-#[test]
-fn a_record_from_before_guesses_gains_the_column_and_keeps_every_answer() {
-    let mut conn = store::in_memory().unwrap();
-    said_in(
-        &mut conn,
-        "claude:lesson",
-        1,
-        pose("d1", &["x"], "as_source"),
-        noon(),
-    );
-    said_in(
-        &mut conn,
-        "claude:lesson",
-        2,
-        right_closed("x"),
-        noon() + DAY,
-    );
-    conn.execute_batch(
-        "ALTER TABLE answers DROP COLUMN guess; UPDATE meta SET value = '5' WHERE key = 'version';",
-    )
-    .unwrap();
-    let conn = store::brought_up_to_date(conn).unwrap();
-    let (answers, guesses, version): (i64, i64, String) = conn
-        .query_row(
-            "SELECT count(*), count(guess), (SELECT value FROM meta WHERE key = 'version') FROM answers",
-            [],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-        )
-        .unwrap();
-    assert_eq!((answers, guesses, version.as_str()), (1, 0, "10"));
 }
 
 fn day_of(at: i64) -> String {

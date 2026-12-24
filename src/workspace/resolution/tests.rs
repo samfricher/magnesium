@@ -23,7 +23,7 @@ fn initialize(root: &Path, id: &str) {
     fs::create_dir_all(root.join(CONTROL_DIR)).unwrap();
     let mut config = WorkspaceConfig::new(root.join(CONTROL_DIR).join("config.toml"), id).unwrap();
     config.save().unwrap();
-    crate::record::set_up(&Workspace::discover(root).unwrap().unwrap()).unwrap();
+    crate::record::any_lesson(&Workspace::discover(root).unwrap().unwrap()).unwrap();
 }
 fn active(path: &Path) -> ResolvedWorkspace {
     let WorkspaceResolution::Active(value) = resolve_initialized(path).unwrap() else {
@@ -119,7 +119,7 @@ fn rejects_control_and_database_symlinks() {
     fs::create_dir(&alias).unwrap();
     symlink(target.join(CONTROL_DIR), alias.join(CONTROL_DIR)).unwrap();
     assert!(resolve_initialized(&alias).is_err());
-    for name in ["record.sqlite", "state.sqlite"] {
+    for name in ["record.sqlite"] {
         let store = target.join(CONTROL_DIR).join(name);
         let outside = temp.path().join(format!("outside-{name}"));
         if store.exists() {

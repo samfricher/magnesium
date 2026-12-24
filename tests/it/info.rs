@@ -28,8 +28,7 @@ fn info_reports_the_records_counts_and_instruction_identity_without_writes() {
     assert_eq!(report["runtime_version"], env!("CARGO_PKG_VERSION"));
     assert_eq!(
         report["record"],
-        json!({"version": 10, "messages": 0, "turns": 0, "answers": 0, "earlier_answers": 0,
-               "earlier_stores": [], "earlier_store_waits": null})
+        json!({"version": 10, "messages": 0, "turns": 0, "answers": 0,})
     );
     assert_eq!(fs::read(path).unwrap(), before);
 }

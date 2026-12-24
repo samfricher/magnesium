@@ -216,9 +216,6 @@ fn sitting_json(state: Option<&SittingNow>) -> Value {
 
 fn closing_value(workspace: &Workspace, now: i64) -> Result<Value, String> {
     let today = local_day(now);
-    if workspace.upgrade_needed() {
-        return Ok(json!({"active": true, "upgrade_needed": true, "today": today.to_string()}));
-    }
     let sitting = crate::sittings::now_state_read_only(workspace)
         .ok()
         .flatten();
@@ -243,12 +240,6 @@ pub(crate) fn print_closing(as_json: bool) -> ExitCode {
             println!(
                 "{}",
                 serde_json::to_string_pretty(&value).unwrap_or_default()
-            );
-            ExitCode::SUCCESS
-        }
-        Ok(value) if value["upgrade_needed"] == true => {
-            println!(
-                "An earlier version of Magnesium set this folder up. Run `magnesium init --upgrade-instructions` to upgrade it, then ask again."
             );
             ExitCode::SUCCESS
         }
