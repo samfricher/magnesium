@@ -1,8 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { registerHooks } from "node:module";
+import "./resolve-ts.mjs";
 
-registerHooks({ resolve: (name, context, next) => next(/^\.\.?\/[^.]+$/.test(name) ? `${name}.ts` : name, context) });
 const { fieldFromLine, fieldMaths, findSymbols, lineFromTex, mathsAmongWords, sentMaths, typeOnto, wordsFor } = await import("../src/maths.ts");
 const { sentWords } = await import("../src/lesson.ts");
 const { answers } = JSON.parse(readFileSync(new URL("../../tests/fixtures/typed-maths-answers.json", import.meta.url), "utf8"));

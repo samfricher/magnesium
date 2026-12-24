@@ -4,8 +4,7 @@ import "temml/dist/Temml-Local.css";
 
 import { drawBlocks } from "../blocks";
 import { api } from "../bridge";
-import { useFullInline } from "../inline";
-import { holdBack, renderInline, renderMarkdown, setSourcesApart } from "../render";
+import { holdBack, renderMarkdown, setSourcesApart } from "../render";
 import { drawTaskRule } from "../taskRule";
 import { docTitle } from "../docs";
 import { isLocalHref, sourceRef, type SourceRef } from "../sources";
@@ -274,7 +273,5 @@ export const Rich = memo(function Rich({ text, final, onNote, linksOpen = true, 
     </>
   );
 });
-
-useFullInline(renderInline);
 
 export { Line } from "./Line";

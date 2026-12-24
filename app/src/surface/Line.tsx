@@ -1,18 +1,8 @@
-import { memo, useEffect, useMemo, useState } from "react";
+import { memo, useMemo } from "react";
 
-import { inlineHtml, loadFullInline, waitsForFull } from "../inline";
+import { renderInline } from "../render";
 
 export const Line = memo(function Line({ text }: { text: string }) {
-  const [drawn, setDrawn] = useState(0);
-  const waits = waitsForFull(text);
-  useEffect(() => {
-    if (!waits) return;
-    let alive = true;
-    void loadFullInline().then(() => alive && setDrawn((n) => n + 1));
-    return () => {
-      alive = false;
-    };
-  }, [waits, text]);
-  const html = useMemo(() => inlineHtml(text), [text, drawn, waits]);
+  const html = useMemo(() => renderInline(text), [text]);
   return <span className="line" dangerouslySetInnerHTML={{ __html: html }} />;
 });

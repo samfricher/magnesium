@@ -70,7 +70,7 @@
   color-scheme: dark;
 }
 
-:root[data-hints="off"] :is(.line-menu-key, .keys, .record-keys, .layer-keys, .maths-find-keys) { display: none; }
+:root[data-hints="off"] :is(.line-menu-key, .keys, .layer-keys, .maths-find-keys) { display: none; }
 
 * { box-sizing: border-box; }
 
@@ -286,8 +286,6 @@ button.next:hover { color: color-mix(in srgb, var(--text) 82%, var(--ink)); }
 .you-row + .record { margin: -0.6rem 0 1rem; }
 .record.quiet { color: var(--quiet); margin-bottom: 1rem; }
 .record.quiet.stopped { color: var(--whisper); }
-.record.plan-brief { margin: 0.8rem 0 1rem; color: var(--quiet); }
-.record.other-check { margin: 1.2rem 0 0; }
 .record.note { margin: 1rem 0 0; color: var(--text); }
 .now.lesson .record.note { font: 400 0.824rem/1.55 var(--app); color: var(--quiet); }
 .now.lesson .record.note[role="alert"] { color: var(--text); }
@@ -334,7 +332,6 @@ button.next:hover { color: color-mix(in srgb, var(--text) 82%, var(--ink)); }
 .record.plan dl > div { display: contents; }
 .record.plan dt { color: var(--text); font: 400 0.882rem/1.5 var(--read); }
 .record.plan dd { margin: 0; color: var(--quiet); font: 400 0.765rem/1.9 var(--app); }
-.record-keys { margin: 0.35rem 0 0; color: var(--quiet); }
 
 .working {
   position: absolute;
@@ -490,14 +487,8 @@ dialog.layer::backdrop { background: transparent; }
   color: var(--quiet);
   text-align: right;
 }
-.row.changed :is(.row-hint, .row-mark) { color: var(--ink); }
-.row.changed { animation: changed 2.4s ease-out 1; }
-@keyframes changed {
-  from { background-color: var(--ink-soft); }
-}
 .row.empty { display: block; color: var(--quiet); font: 400 0.765rem/1.6 var(--app); padding: 0.6rem 1.1rem 0.6rem calc(1.35rem + var(--hang)); }
 
-.choices { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 0.15rem 0.5rem; padding-left: 1rem; }
 .choice,
 .segment {
   padding: 0 0.15rem;
@@ -506,7 +497,6 @@ dialog.layer::backdrop { background: transparent; }
   color: var(--quiet);
 }
 :is(.choice, .segment).chosen { color: var(--ink); border-bottom-color: var(--ink); }
-.row:has(.choices) .row-label { font: 400 0.824rem/1.6 var(--app); }
 
 .layer-keys {
   margin: 0;
@@ -1051,5 +1041,5 @@ button.maths-word:is(:hover, .on) { background: var(--ink-soft); }
 
 @media (prefers-reduced-motion: reduce) {
   .now, .head .next, .memory-track, .memory-track::before { transition: none; }
-  .layer, .row.changed, .pass-day.arriving, .answer-task, .plus-veil, .plus-menu, .line:has(> .plus-menu) > .model-list { animation: none; }
+  .layer, .pass-day.arriving, .answer-task, .plus-veil, .plus-menu, .line:has(> .plus-menu) > .model-list { animation: none; }
 }

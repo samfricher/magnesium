@@ -417,11 +417,9 @@ button.key-cap { min-width: 3.2rem; margin-left: -0.5rem; padding: 0.05rem 0.5re
   background-clip: padding-box;
   border-radius: 6px;
 }
-.panel-item .panel-items.steps { margin: 0.3rem 0 0.15rem; }
-.panel-items.steps li { padding: 0.1rem 0; }
-.panel-items.steps .panel-mark { font: 400 0.765rem/1 var(--app); }
-.panel-items.steps .panel-item { font-size: 0.765rem; }
-.panel-items.steps .panel-item,
+@keyframes changed {
+  from { background-color: var(--ink-soft); }
+}
 .panel-items li.done > .panel-item { color: var(--quiet); }
 .panel-items li.current > :is(.panel-item, .panel-mark) { color: var(--ink); }
 .panel-note { color: var(--quiet); margin: 0; }

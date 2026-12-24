@@ -1,17 +1,13 @@
 import assert from "node:assert/strict";
 import { registerHooks } from "node:module";
 import { build } from "vite";
+import "./resolve-ts.mjs";
 
 const drawnTasks = 'export const hasTask = (reply) => /\\*\\*task\\b/i.test(reply); export const poses = (reply, task) => reply.includes(task);';
 registerHooks({
   resolve(name, context, next) {
     if (name === "./render" && context.parentURL?.endsWith("/openTask.ts")) return { url: `data:text/javascript,${encodeURIComponent(drawnTasks)}`, shortCircuit: true };
-    try {
-      return next(name, context);
-    } catch (error) {
-      if (name.startsWith(".") && !name.endsWith(".ts")) return next(`${name}.ts`, context);
-      throw error;
-    }
+    return next(name, context);
   },
 });
 const { askInShort, askOf, parkedAsk, taskPlain } = await import("../src/taskLine.ts");
