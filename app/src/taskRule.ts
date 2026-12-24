@@ -1,16 +1,16 @@
 import { coverage } from "./render";
-import { ASK_LABEL, askOf, asksUnder, locate, parkedAsk, taskPlain, type Piece } from "./taskLine";
+import { ASK_LABEL, askOf, asksUnder, parkedAsk, taskPlain, texKey } from "./taskLine";
 
-type Placed = Piece & { node: Node | null };
+type Piece = { node: Node | null; words: string; formula: boolean };
 
 const BREAKS = "br, p, li, ul, ol, div, h1, h2, h3, h4, h5, h6, blockquote, pre, table, tr, td, th, figure, hr, .formula-display";
 
-function pieces(node: Node): Placed[] {
-  if (node instanceof Text) return [{ text: node.data, atomic: false, node }];
+function pieces(node: Node): Piece[] {
+  if (node instanceof Text) return [{ node, words: node.data, formula: false }];
   if (!(node instanceof HTMLElement) || node.matches(".earlier, .visual")) return [];
-  if (node.matches(".formula")) return [{ text: node.dataset.tex ?? node.textContent ?? "", atomic: true, node }];
+  if (node.matches(".formula")) return [{ node, words: node.dataset.tex ?? node.textContent ?? "", formula: true }];
   const inside = Array.from(node.childNodes).flatMap(pieces);
-  return node.matches(BREAKS) ? [{ text: " ", atomic: false, node: null }, ...inside] : inside;
+  return node.matches(BREAKS) ? [{ node: null, words: " ", formula: false }, ...inside] : inside;
 }
 
 function around(first: Node, last: Node): Range {
@@ -21,14 +21,28 @@ function around(first: Node, last: Node): Range {
 }
 
 function taskRange(root: HTMLElement, task: string): Range | null {
-  const placed = Array.from(root.childNodes).flatMap(pieces);
-  const found = locate(placed, taskPlain(task));
-  const start = found && placed[found.start.piece].node;
-  const end = found && placed[found.end.piece].node;
-  if (!start || !end) return null;
-  const range = around(start, end);
-  if (found.start.at !== -1) range.setStart(start, found.start.at);
-  if (found.end.at !== -1) range.setEnd(end, found.end.at);
+  const wanted = taskPlain(task);
+  let text = "";
+  const spots: { node: Node | null; at: number | null }[] = [];
+  for (const { node, words, formula } of Array.from(root.childNodes).flatMap(pieces)) {
+    const shown = formula ? texKey(words) : words;
+    for (let at = 0; at < shown.length; at++) {
+      const space = /\s/.test(shown[at]);
+      if (space && (text === "" || text.endsWith(" "))) continue;
+      text += space ? " " : shown[at];
+      spots.push({ node, at: formula ? null : at });
+    }
+  }
+  const from = wanted === "" ? -1 : text.lastIndexOf(wanted);
+  if (from < 0) return null;
+  const to = from + wanted.length - 1;
+  const [first, last] = [spots[from], spots[to]];
+  const cutsIn = first.at === null && spots[from - 1]?.node === first.node;
+  const cutsOut = last.at === null && spots[to + 1]?.node === last.node;
+  if (cutsIn || cutsOut || !first.node || !last.node) return null;
+  const range = around(first.node, last.node);
+  if (first.at !== null) range.setStart(first.node, first.at);
+  if (last.at !== null) range.setEnd(last.node, last.at + 1);
   return range;
 }
 
@@ -52,7 +66,7 @@ function askBlocks(prose: HTMLElement, reply: string): HTMLElement[] {
   const ruled = last((block) => block.tagName === "HR");
   const led = last((block) => asksUnder(leadOf(block), block.textContent ?? ""));
   const found = blocks.slice(named >= 0 ? named : ruled >= 0 ? ruled + 1 : Math.max(0, led));
-  const words = found.map((block) => taskPlain(pieces(block).map((piece) => piece.text).join(""))).join(" ");
+  const words = found.map((block) => taskPlain(pieces(block).map((piece) => piece.words).join(""))).join(" ");
   return coverage(words, taskPlain(askOf(reply))) >= 0.7 ? found : [];
 }
 

@@ -16,7 +16,7 @@ const OPENS = either(
   new RegExp(`\\\\(?=[[(]|begin\\{(?:${ENVIRONMENT})\\})`),
   /\$(?=\S[^]{0,198}(?![^]))(?=(?:\\[^]?|(?!\n\n)[^\\$])*(?![^]))/,
 );
-const PIECES = new RegExp(
+export const PIECES = new RegExp(
   either(
     FENCED,
     /(?<ticks>`+)(?:[^]*?\k<ticks>)?/,
