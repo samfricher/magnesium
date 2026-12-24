@@ -369,7 +369,6 @@ fn lesson_in(book: &Book, thread: Option<&str>) -> Option<Value> {
         "status": "active",
         "learning_on": true,
         "open_task": open_task,
-        "answers_only": facts::answers_only(book),
     }))
 }
 

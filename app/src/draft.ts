@@ -24,7 +24,7 @@ export function holdsWords(draft: Draft): boolean {
 
 export const sameDraft = (a: Draft, b: Draft): boolean => JSON.stringify(a) === JSON.stringify(b);
 
-export function onTheLine(draft: Draft): Draft {
+function onTheLine(draft: Draft): Draft {
   if (draft.field === null) return draft;
   const text = [draft.text.trimEnd(), `$${fieldMaths(draft.field)}$`].filter((each) => each !== "").join(" ");
   return { ...draft, text, field: null };

@@ -88,14 +88,6 @@ CREATE TABLE choices(
 );
 CREATE INDEX choices_item ON choices(item, choice_no);
 
-CREATE TABLE wishes(
-  wish_no INTEGER PRIMARY KEY,
-  turn_no INTEGER NOT NULL REFERENCES turns(turn_no),
-  wish TEXT NOT NULL CHECK (wish IN ('answers_only')),
-  state INTEGER NOT NULL CHECK (state IN (0,1)),
-  at_ms INTEGER NOT NULL
-);
-
 CREATE TABLE threads(
   thread TEXT PRIMARY KEY,
   opened_ms INTEGER NOT NULL

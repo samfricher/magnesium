@@ -270,7 +270,6 @@ impl Desk {
                 session,
                 turn_ms,
                 told: None,
-                wished: None,
                 closed: Vec::new(),
             };
             std::thread::spawn(move || settling.run());
@@ -374,7 +373,6 @@ struct Settling {
     session: Option<String>,
     turn_ms: Option<i64>,
     told: Option<NotedTask>,
-    wished: Option<bool>,
     closed: Vec<String>,
 }
 
@@ -445,12 +443,6 @@ impl Settling {
                 check,
             });
             self.told = Some(noted);
-        }
-        if self.wished != Some(lesson.answers_only) {
-            self.wished = Some(lesson.answers_only);
-            self.say_if_latest(AgentEvent::AnswersOnly {
-                on: lesson.answers_only,
-            });
         }
     }
 

@@ -33,8 +33,8 @@ export function MemorySwitch({ on, practice, turn, stop }: MemoryControl & { sto
 type Props = {
   row: RefObject<HTMLDivElement>;
   memory?: MemoryControl | null;
-  before?: ReactNode;
-  after?: ReactNode;
+  before: ReactNode;
+  after: ReactNode;
   onType: (char: string) => void;
   onWords: () => void;
   onPast: () => void;
@@ -62,9 +62,7 @@ export function AnswerRow({ row, memory, before, after, onType, onWords, onPast 
     <div className="answer-row" ref={row} role="group" aria-label="How you are answering" data-role="answer-row" onKeyDown={onKeyDown}>
       {before}
       {memory && <MemorySwitch {...memory} stop />}
-      <span className="answer-end">
-        {after}
-      </span>
+      <span className="answer-end">{after}</span>
     </div>
   );
 }

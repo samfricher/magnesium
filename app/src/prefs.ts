@@ -29,18 +29,15 @@ export const KEYS = [
 ] as const;
 
 export type KeyAction = (typeof KEYS)[number][0];
-export type MathsWay = "plain" | "built";
 
 export type Prefs = {
   size: number;
   measure: number;
   scheme: "system" | "light" | "dark";
   hints: boolean;
-  maths: MathsWay;
-  answer: "card" | "line";
 };
 
-export const DEFAULTS: Prefs = { size: 17, measure: 66, scheme: "system", hints: true, maths: "built", answer: "card" };
+export const DEFAULTS: Prefs = { size: 17, measure: 66, scheme: "system", hints: true };
 
 const PREFS = "mg.prefs.2";
 
@@ -54,7 +51,6 @@ export function applyPrefs(prefs: Prefs): void {
   root.style.setProperty("--measure", `${measure}em`);
   root.style.setProperty("--measure-rem", `${measure}rem`);
   root.dataset.hints = prefs.hints ? "on" : "off";
-  root.dataset.maths = prefs.maths;
   if (prefs.scheme === "system") delete root.dataset.scheme;
   else root.dataset.scheme = prefs.scheme;
 }

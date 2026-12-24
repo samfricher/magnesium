@@ -106,7 +106,7 @@ button {
   color: var(--text);
   caret-color: var(--ink);
 }
-:is(.field, .layer-line input, .maths-find, .request-line, .vis-field)::placeholder { color: var(--quiet); }
+:is(.layer-line input, .maths-find, .request-line, .vis-field)::placeholder { color: var(--quiet); }
 
 :is(.plain, .back, .crumb, .tab-close, .choice, .take-off, .maths-find-open, .add-space, .add-choice, .side-tab, .side-tab-name, .side-close, .side-open):hover,
 :is(.bar-act, .memory-switch, .space-link):is(:hover, .on),
@@ -487,17 +487,6 @@ dialog.layer::backdrop { background: transparent; }
   font: 400 0.941rem/1.6 var(--you);
 }
 
-.parked {
-  display: block;
-  width: 100%;
-  margin: 0 0 0.7rem calc(-1 * var(--hang));
-  padding: 0.05rem 0 0.05rem calc(var(--hang) - 2px);
-  border-left: 2px solid color-mix(in srgb, var(--ink) 40%, var(--faint));
-  font: 400 0.941rem/1.5 var(--read);
-  cursor: text;
-}
-.parked.spent { color: var(--quiet); border-left-color: var(--faint); }
-
 .model-list {
   position: absolute;
   bottom: calc(100% + 0.6rem);
@@ -508,7 +497,6 @@ dialog.layer::backdrop { background: transparent; }
   padding: 0.3rem 0 0.45rem;
 }
 .model-list.below { top: calc(100% + 0.6rem); bottom: auto; }
-.foot:has(.model-list) .parked,
 .surface:has(.model-list) .turn.open .prose div.task { border-left-color: transparent; }
 .model-list .model-back .row-mark { padding-left: 0.25rem; font-family: var(--mono); }
 .model-list.scrolls::after {
@@ -582,17 +570,11 @@ dialog.layer::backdrop { background: transparent; }
 .line.lesson { position: relative; }
 .field-row { position: relative; display: flex; align-items: flex-end; gap: 1.2rem; }
 .line .field {
-  display: block;
   flex: 1 1 auto;
   min-width: 0;
-  height: 1.6em;
   min-height: 1.6em;
-  max-height: 40vh;
-  resize: none;
-  caret-color: var(--text);
   font: 400 0.941rem/1.6 var(--you);
 }
-.line .field[hidden] { display: none; }
 .line-tools {
   flex: none;
   display: flex;
@@ -645,29 +627,17 @@ dialog.layer::backdrop { background: transparent; }
 }
 .line .with.to-card { display: none; }
 :root:not([data-hints="off"]) .foot.asking .line.lesson:focus-within > .with.to-card { display: block; }
-.symbols { display: grid; grid-template-columns: repeat(auto-fill, minmax(1.75rem, 1fr)); gap: 2px; margin: 0.35rem -0.55rem 0; }
-.symbol {
-  min-width: 1.75rem;
-  padding: 0.05rem 0.35rem;
-  border-radius: 4px;
-  font: 400 0.882rem/1.5 var(--you);
-  text-align: center;
-}
-.symbol:hover { background: var(--tint); }
-.symbol .overline { text-decoration: overline; text-decoration-thickness: 1px; }
-
-.line .field.drawn { height: auto; min-height: 1.6em; max-height: none; }
-.line .field.drawn .cm-editor { background: transparent; outline: none; }
-.line .field.drawn .cm-scroller { max-height: 40vh; overflow-x: hidden; overflow-y: auto; font: inherit; }
-.line .field.drawn .cm-content { min-height: 1.6em; padding: 0; caret-color: var(--text); }
-.line .field.drawn .cm-line { padding: 0; }
-.line .field.drawn .cm-placeholder { color: var(--quiet); }
-.line .field.drawn .cm-cursor { border-left: 1.5px solid var(--text); margin-left: -0.75px; }
-.line .field.drawn .cm-selectionBackground,
-.line .field.drawn .cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground { background: color-mix(in srgb, var(--ink) 22%, transparent); }
-.line .field.drawn .line-maths { font-family: var(--read); cursor: text; }
-.line .field.drawn .line-maths math { font-size: 1.12em; }
-.line .field.drawn .line-maths .hole { color: var(--ink); }
+.line .field .cm-editor { background: transparent; outline: none; }
+.line .field .cm-scroller { max-height: 40vh; overflow-x: hidden; overflow-y: auto; font: inherit; }
+.line .field .cm-content { min-height: 1.6em; padding: 0; caret-color: var(--text); }
+.line .field .cm-line { padding: 0; }
+.line .field .cm-placeholder { color: var(--quiet); }
+.line .field .cm-cursor { border-left: 1.5px solid var(--text); margin-left: -0.75px; }
+.line .field .cm-selectionBackground,
+.line .field .cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground { background: color-mix(in srgb, var(--ink) 22%, transparent); }
+.line .field .line-maths { font-family: var(--read); cursor: text; }
+.line .field .line-maths math { font-size: 1.12em; }
+.line .field .line-maths .hole { color: var(--ink); }
 
 .maths-row { margin-top: 0.3rem; }
 .line .maths-field {
@@ -736,21 +706,12 @@ button.maths-word:is(:hover, .on) { background: var(--ink-soft); }
   background: linear-gradient(to bottom, var(--ground) 70%, transparent);
   pointer-events: none;
 }
-.answer-task {
-  margin: clamp(2.3rem, calc(13vh - 0.3rem), 5.7rem) 0 0 calc(-1 * var(--hang));
-  padding: 0.1rem 0 0.25rem calc(var(--hang) - 2px);
-  border-left: 2px solid var(--ink);
-  cursor: text;
-  animation: answer-in 180ms ease-out;
-}
-@keyframes answer-in { from { opacity: 0; } }
-.answer-task .prose,
 .now.folded .answer-card .asked .prose { font-size: 1.118rem; line-height: 1.6; text-wrap: pretty; }
-:is(.answer-task, .answer-card) .prose div.task { margin: 0; padding: 0; border: 0; }
+.answer-card .prose div.task { margin: 0; padding: 0; border: 0; }
 .answer-card .prose > :first-child,
 .answer-card .prose div.task > :first-child { margin-top: 0; }
-:is(.answer-task, .answer-card) .prose > :last-child,
-:is(.answer-task, .answer-card) .prose div.task > :last-child { margin-bottom: 0; }
+.answer-card .prose > :last-child,
+.answer-card .prose div.task > :last-child { margin-bottom: 0; }
 
 .plus {
   position: absolute;
@@ -962,5 +923,5 @@ button.maths-word:is(:hover, .on) { background: var(--ink-soft); }
 
 @media (prefers-reduced-motion: reduce) {
   .now, .head .next, .memory-track, .memory-track::before { transition: none; }
-  .layer, .pass-day.arriving, .answer-task, .plus-veil, .plus-menu, .line:has(> .plus-menu) > .model-list { animation: none; }
+  .layer, .pass-day.arriving, .plus-veil, .plus-menu, .line:has(> .plus-menu) > .model-list { animation: none; }
 }

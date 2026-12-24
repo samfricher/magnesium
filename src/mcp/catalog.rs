@@ -85,7 +85,6 @@ const TURN_OUTPUT: &[(&str, &str)] = &[
     ("items", "object"),
     ("written", "object"),
     ("opening", "string"),
-    ("answers_only", "boolean"),
     ("standing", "array"),
     ("skipped", "string"),
     ("plan_written", "string"),

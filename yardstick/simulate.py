@@ -115,10 +115,7 @@ class Study:
         self.done_here: set[str] = set()
         ends = world.at + timedelta(minutes=minutes)
         world.says("/magnesium:learn let's go")
-        opening = {"message": "talk", "target": world.target}
-        if scenario.answers_only:
-            opening["answers_only"] = True
-        world.turn(opening)
+        world.turn({"message": "talk", "target": world.target})
         plan = world.schedule()
         begun = {"at": self.stamp(), "sitting": self.sitting_no, "planned": round(minutes), "checks": len(plan["sitting"]["checks"]), "later": len(plan["sitting"]["later"]),
                  "untried": plan["untried"]["count"], "stopped": self.stopped}
@@ -158,7 +155,7 @@ class Study:
             return self.sit_paper(asks, posed, ends)
         world, scenario, learner, dice = self.world, self.scenario, self.learner, self.dice
         fresh = [i for i in asks if not learner.events.get(i)]
-        taught = fresh if why == "new" and not scenario.answers_only and dice.random() < scenario.teaches_first else []
+        taught = fresh if why == "new" and dice.random() < scenario.teaches_first else []
         task = {"ref": ref, "items": asks, "posed": posed, "text": f"{ref} as {posed}"}
         set_it = world.turn({"message": "talk", "reply": {"explained": [{"item": i, "form": "a small worked case"} for i in taught], "task": task}})
         self.done_here.update([ref, *asks])
@@ -185,7 +182,7 @@ class Study:
             return None, took
         helped = "hint" if dice.random() < scenario.hints else "none"
         broke = self.answer([(ref, asks, took)], posed, why, helped)
-        if broke and not scenario.answers_only and dice.random() < scenario.follows_up:
+        if broke and dice.random() < scenario.follows_up:
             return (ref, broke, "new_setting", "check again" if why.startswith("check") else "again"), took
         return None, took
 
@@ -240,14 +237,14 @@ class Study:
                          "marks": {m["item"]: m["mark"] for m in marks}})
         broke = list(dict.fromkeys(item for row in rows for item, mark in row["marks"].items() if mark != "right"))
         world.says("my answers to the paper" if why == "paper" else f"my answer to {asked[0][0]}")
-        explained = {"worked": broke} if scenario.answers_only else {"explained": [{"item": i, "form": "the step that broke"} for i in broke]}
+        explained = {"explained": [{"item": i, "form": "the step that broke"} for i in broke]}
         result = world.turn({"message": "answer", "reply": explained, "answers": answers})
         self.log += [{**row, **({"refused": True} if result.get("refused") else {})} for row in rows]
         for row in rows:
             for item, mark in row["marks"].items():
                 learner.learn(item, after(mark, not row["clean"]), now)
         for item in broke:
-            learner.learn(item, "shown" if scenario.answers_only else "taught", now)
+            learner.learn(item, "taught", now)
         if broke and dice.random() < scenario.disputes:
             world.says("I think that was right")
             world.turn({"message": "talk", "dispute": [{"item": broke[0]}]})

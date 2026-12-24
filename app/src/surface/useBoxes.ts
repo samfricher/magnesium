@@ -8,12 +8,10 @@ import type { ComposerHandle } from "./Composer";
 type Box = "card" | "line";
 
 type Given = {
-  cards: boolean;
   cardNumber: number;
   cardUp: boolean;
   place: string;
   loading: boolean;
-  inLesson: boolean;
   settled: boolean;
   replying: boolean;
   paused: boolean;
@@ -21,7 +19,7 @@ type Given = {
   onGivenBack: (sent: Sent) => void;
 };
 
-export function useBoxes({ cards, cardNumber, cardUp, place, loading, inLesson, settled, replying, paused, free, onGivenBack }: Given) {
+export function useBoxes({ cardNumber, cardUp, place, loading, settled, replying, paused, free, onGivenBack }: Given) {
   const line = useRef<ComposerHandle>(null);
   const card = useRef<ComposerHandle>(null);
 
@@ -75,35 +73,6 @@ export function useBoxes({ cards, cardNumber, cardUp, place, loading, inLesson, 
   const left = useRef<{ draft: Draft; card: number } | null>(null);
   const onGone = useCallback((draft: Draft) => void (left.current = { draft, card: cardNumber }), [cardNumber]);
 
-  const cardsWere = useRef(cards);
-  const apart = useRef<{ both: Draft; answer: Draft; chat: Draft } | null>(null);
-  useLayoutEffect(() => {
-    if (cardsWere.current === cards) return;
-    cardsWere.current = cards;
-    if (!inLesson || !line.current) return;
-    const there = line.current.draft();
-    const at = document.activeElement;
-    const take = !paused && (at === null || at === document.body || at.closest(".line.lesson") !== null);
-    if (!cards) {
-      const answer = left.current?.draft;
-      left.current = null;
-      if (!answer) return;
-      line.current.put(together(answer, there), take);
-      apart.current = { both: line.current.draft(), answer, chat: there };
-      return keepPlace(place, { answer: NO_DRAFT });
-    }
-    const was = apart.current;
-    apart.current = null;
-    if (!holdsWords(there)) return;
-    if (card.current && was && sameDraft(was.both, there)) {
-      line.current.put(was.chat, false);
-      card.current.put(was.answer, take);
-    } else if (card.current && there.quote === null) {
-      line.current.put(NO_DRAFT, false);
-      card.current.put(together(card.current.draft(), there), take);
-    } else line.current.put(there, false);
-  }, [cards]);
-
   useLayoutEffect(() => {
     const gone = left.current;
     if (!gone || !card.current || gone.card !== cardNumber) return;
@@ -121,8 +90,7 @@ export function useBoxes({ cards, cardNumber, cardUp, place, loading, inLesson, 
   useLayoutEffect(() => {
     const sent = comingBack.current;
     if (!sent || loading) return;
-    const wasAnswer = sent.role === "answer" || sent.role === "line";
-    const answer = cards && sent.draft.quote === null && wasAnswer ? card.current : null;
+    const answer = sent.role === "answer" && sent.draft.quote === null ? card.current : null;
     const to = answer ?? line.current;
     if (!to) return;
     comingBack.current = null;

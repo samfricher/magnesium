@@ -375,8 +375,6 @@ input[type="range"]::-webkit-slider-thumb {
 .map-cut { flex-wrap: nowrap; }
 .map-cut-why { display: block; font: italic 400 0.882rem/1.4 var(--read); color: var(--quiet); }
 
-.answers-only { margin: 0 0 0.5rem; font: italic 400 0.882rem/1.45 var(--read); color: var(--quiet); }
-
 .home-page { display: flex; flex-direction: column; min-height: 100%; }
 .home-column { margin-block: auto; padding: 3rem 0 max(5rem, 16vh); }
 .places { display: flex; flex-direction: column; gap: 3px; margin: 0 -14px; }

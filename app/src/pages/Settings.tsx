@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, type ReactNode } from "react";
 
-import { fixedKeys } from "../fixedKeys";
+import { FIXED_KEYS } from "../fixedKeys";
 import { DEFAULTS, keyName, KEYS, type Prefs } from "../prefs";
 import { checkAgain, choosePayment, choosePermissions, prefer, signIn } from "../shell";
 import { useShell } from "../state";
@@ -40,22 +40,15 @@ function Choice({ name, options, value, onPick, children }: ChoiceProps) {
   );
 }
 
-type PickedPref = "answer" | "maths" | "scheme";
-
-function PrefChoice({ pref, ...choice }: { pref: PickedPref; name: string; options: Options; children?: ReactNode }) {
-  const { prefs } = useShell();
-  return <Choice {...choice} value={prefs[pref]} onPick={(value) => prefer({ [pref]: value })} />;
-}
-
 function PrefSlider({ pref, least, most, ...named }: { pref: "size" | "measure"; least: number; most: number; "aria-label"?: string; "aria-labelledby"?: string }) {
   const { prefs } = useShell();
   return <input type="range" min={least} max={most} step={1} value={prefs[pref]} {...named} onChange={(event) => prefer({ [pref]: Number(event.target.value) })} />;
 }
 
-function FixedKeys({ answer }: { answer: Prefs["answer"] }) {
+function FixedKeys() {
   return (
     <div className="fixed-keys" data-role="fixed-keys">
-      {fixedKeys(answer).map((line, at) => (
+      {FIXED_KEYS.map((line, at) => (
         <p key={at}>
           {line.map(([keys, what], n) => (
             <span key={n}>
@@ -176,12 +169,8 @@ export function SettingsPage() {
               <Line text={"$V_{max}$ = 4 µM/s"} />
             </span>
           </p>
-          <PrefChoice name="Light or dark" pref="scheme" options={{ system: "Like the Mac", light: "Light", dark: "Dark" }} />
+          <Choice name="Light or dark" options={{ system: "Like the Mac", light: "Light", dark: "Dark" }} value={prefs.scheme} onPick={(scheme) => prefer({ scheme: scheme as Prefs["scheme"] })} />
           <Choice name="Lines that name keys" options={{ shown: "Shown", hidden: "Hidden" }} value={prefs.hints ? "shown" : "hidden"} onPick={(hints) => prefer({ hints: hints === "shown" })} />
-          <PrefChoice name="Where you answer" pref="answer" options={{ card: "On the task", line: "On the one line" }}>
-            <span className="setting-note">{prefs.answer === "card" ? "The task holds its own answer. The line below it is for anything else." : "One line for everything. The tutor tells an answer from a question."}</span>
-          </PrefChoice>
-          <PrefChoice name="Typing maths" pref="maths" options={{ built: "Built in the line", plain: "Symbols row" }} />
         </Section>
 
         <Section id="keys" head="Keys">
@@ -190,7 +179,7 @@ export function SettingsPage() {
               <span className="key-cap">{keyName(combo)}</span>
             </Setting>
           ))}
-          <FixedKeys answer={prefs.answer} />
+          <FixedKeys />
         </Section>
 
         <Lessons />

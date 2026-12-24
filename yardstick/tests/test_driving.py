@@ -107,7 +107,7 @@ class TheSimulatedLearner(unittest.TestCase):
                            "idea.div": {"id": "idea.div", "kind": "form", "title": "Dividing", "uses": []}}
         one.log, one.met, one.done_here, one.planned, one.stopped, one.items = [], set(), set(), [], False, items
         one.world = SimpleNamespace(at=AT, now_ms=0, says=lambda words: None, turn=lambda request: sent.append(request) or {}, pass_minutes=lambda minutes: None)
-        one.scenario = SimpleNamespace(only_checks=False, answers_only=False, guesses=0, peeks=0, slips=0, sure=0, disputes=0)
+        one.scenario = SimpleNamespace(only_checks=False, guesses=0, peeks=0, slips=0, sure=0, disputes=0)
         one.learner = learner.Learner(learner.DEFAULTS, 1)
         one.dice = one.learner.dice
         entry = {"item": "q1", "why": "new", "carries": [], "paper": ["q1", "idea.div"], "asked_in": None}

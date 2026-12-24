@@ -41,7 +41,6 @@ export type SessionState = {
   notices: Notice[];
   task?: TaskTold;
   taskUntold?: boolean;
-  answersOnly?: boolean;
 };
 
 export const emptySession: SessionState = { open: false, earlier: [], live: null, cards: [], notices: [] };
@@ -161,8 +160,6 @@ function onEvent(state: SessionState, event: AgentEvent): SessionState {
       return onLive(state, { closing: event.lines });
     case "settled":
       return { ...state, taskUntold: false };
-    case "answers_only":
-      return { ...state, answersOnly: event.on };
     case "open_task": {
       const known = { ...state, taskUntold: false, task: { task: event.task, check: event.check, fallback: event.fallback } };
       return event.posed && event.task ? onLive(known, { posed: event.task }) : known;
@@ -269,7 +266,7 @@ export function pickedWords(answers: Answer[]): string {
 
 export type SourceState = "closed" | "peeked" | "open";
 
-export type Role = "rest" | "line" | "answer" | "chat";
+export type Role = "rest" | "answer" | "chat";
 
 export type Line = {
   role: Role;
@@ -277,7 +274,6 @@ export type Line = {
   files: string[];
   quote: string | null;
   source: SourceState | null;
-  taskOpen: boolean;
   besideTask?: boolean;
 };
 
@@ -320,8 +316,7 @@ const COMMAND = /^\/[a-z][\w:-]*(?:\s|$)/i;
 
 export function sentWords(line: Line): { text: string; signals?: Signals } {
   const words = line.text.trim();
-  const onTask = (line.role === "answer" || line.role === "line") && line.taskOpen;
-  const parts = [line.quote !== null ? withQuote(line.quote, words) : words, line.files.length > 0 ? attachedWords(line.files, onTask && line.quote === null) : ""];
+  const parts = [line.quote !== null ? withQuote(line.quote, words) : words, line.files.length > 0 ? attachedWords(line.files, line.role === "answer" && line.quote === null) : ""];
   const text = parts.filter((part) => part !== "").join("\n\n");
   if (line.role === "rest" || (line.role !== "answer" && line.quote === null && COMMAND.test(words))) return { text };
   const signals: Signals = {};

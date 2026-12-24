@@ -151,11 +151,6 @@ pub(crate) struct TurnRequest {
     pub(crate) reply: Option<ReplyRecord>,
     #[serde(default)]
     #[schemars(
-        description = "true for answers-only mode (ends with sitting); false to resume practice."
-    )]
-    pub(crate) answers_only: Option<bool>,
-    #[serde(default)]
-    #[schemars(
         description = "Learner's choice: set_aside (skip this sitting; due each later sitting until answered), cut (drop from this target, else the only test to come; keep holds), or back (restore to active checks)."
     )]
     pub(crate) leave: Vec<Leave>,

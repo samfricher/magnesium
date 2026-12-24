@@ -219,8 +219,6 @@ pub struct OpenTask {
 pub struct Lesson {
     pub goal: String,
     pub open_task: Option<OpenTask>,
-    #[serde(default)]
-    pub answers_only: bool,
     pub last_day: Option<String>,
 }
 

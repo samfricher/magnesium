@@ -12,7 +12,7 @@ registerHooks({
 });
 const { askInShort, askOf, parkedAsk, taskPlain } = await import("../src/taskLine.ts");
 const { quotable } = await import("../src/selection.ts");
-const { mathsKey, symbolOnto } = await import("../src/mathsKeys.ts");
+const { mathsKey } = await import("../src/mathsKeys.ts");
 
 const stored = new Map();
 globalThis.localStorage = { getItem: (key) => stored.get(key) ?? null, setItem: (key, value) => stored.set(key, value) };
@@ -33,9 +33,8 @@ const ended = { type: "turn_ended", ok: true, interrupted: false, error: null };
 
 {
   const typed = { text: "x = 2", files: [], quote: null, source: "closed" };
-  const card = { ...typed, role: "answer", taskOpen: true };
-  const chat = { ...typed, role: "chat", taskOpen: false, besideTask: true };
-  const line = { ...typed, role: "line", taskOpen: true, besideTask: true };
+  const card = { ...typed, role: "answer" };
+  const chat = { ...typed, role: "chat", besideTask: true };
   const photo = ["Study/working.png"];
   const beside = { source: "closed", line: true };
   const cases = [
@@ -48,8 +47,7 @@ const ended = { type: "turn_ended", ok: true, interrupted: false, error: null };
     [{ ...chat, text: "my work", files: photo }, "my work\n\nA file for you to read: Study/working.png. It may be my working or material I’m learning from.", beside],
     [{ ...chat, text: "why?", quote: "the error" }, "> the error\n\nwhy?", beside],
     [{ ...chat, text: "/magnesium:papers" }, "/magnesium:papers", undefined],
-    [{ ...line, taskOpen: false }, "x = 2", beside],
-    [{ ...typed, role: "rest", taskOpen: false }, "x = 2", undefined],
+    [{ ...typed, role: "rest" }, "x = 2", undefined],
   ];
   for (const [given, text, signals] of cases) assert.deepEqual(sentWords(given), signals ? { text, signals } : { text }, `${given.role}: ${text}`);
   assert.equal(disputeWords({ label: "variance" }), "I think this mark is wrong: variance.");
@@ -156,7 +154,6 @@ const ended = { type: "turn_ended", ok: true, interrupted: false, error: null };
   assert.deepEqual(mathsKey({ key: "/" }, "x+1", { from: 0, to: 3 }, 0), { head: "(x+1)/", tail: "", pairs: 0 });
   assert.deepEqual(mathsKey({ key: "(" }, "2", { from: 1, to: 1 }, 0), { head: "2(", tail: ")", pairs: 1 });
   assert.equal(mathsKey({ key: "(" }, "cost $x", { from: 7, to: 7 }, 0), null, "nothing is closed inside maths typed by hand");
-  assert.deepEqual(symbolOnto("so x", { from: 3, to: 4 }, "\\sqrt{|}"), { head: "so $\\sqrt{x", tail: "}$" });
 }
 
 {

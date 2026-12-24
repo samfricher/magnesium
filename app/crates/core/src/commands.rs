@@ -159,10 +159,6 @@ pub static SHARED: &[(&str, Handler)] = commands![manager;
         json(runtime::standing(&at(manager, folder)?, &change.unwrap_or_default())?);
     logged_message(folder: Option<String>, event: String) =>
         json(runtime::message(&at(manager, folder)?, &event)?);
-    answers_only(folder: Option<String>) => {
-        let lesson = runtime::lesson(&at(manager, folder)?, None);
-        json(lesson.is_some_and(|lesson| lesson.answers_only))
-    };
     material_list(folder: Option<String>) => json(material::list(&root(manager, folder)?));
     source(folder: Option<String>, path: String) =>
         json(files::source(&root(manager, folder)?, &path)?);

@@ -103,7 +103,7 @@ If it marked something you did not mean as an answer, say that too. The miss bec
 
 **Home** shows the step to study next, how many checks are due, and your spaces. Each space has a page with its sessions, your work, its papers and its material. Your work is the course map with your answers on it: press an idea to see the days behind it and what broke last time.
 
-**The open task** is a card with its own place to answer. The line under it is for everything else, such as a question in the middle of a task. The tutor reads what you write on the line too, and marks work you hand in there. If you prefer one place for both, choose Settings, Reading, Where you answer, On the one line.
+**The open task** is a card with its own place to answer. The line under it is for everything else, such as a question in the middle of a task. The tutor reads what you write on the line too, and marks work you hand in there.
 
 - **From memory** says you are answering without the material. It starts on for a check and off for other tasks. While it is on, a document beside the lesson is covered and links to it are plain text. If you turn it off or open a document, the answer counts as practice. Past papers are never covered.
 - **⌘↑** hides the lesson and leaves only the task. Press it again to bring the lesson back.

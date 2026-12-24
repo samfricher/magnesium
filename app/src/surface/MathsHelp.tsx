@@ -4,40 +4,9 @@ import { findSymbols, type MathsFound } from "../maths";
 import { keyFor } from "../prefs";
 import { renderPlain } from "../render";
 
-const SYMBOLS: [show: string, name: string, insert?: string][] = [
-  ["x̄", "x bar"],
-  ["σ", "sigma"],
-  ["μ", "mu"],
-  ["√", "square root"],
-  ["x₂", "subscript", "_{|}"],
-  ["x²", "superscript", "^{|}"],
-  ["≤", "less than or equal to"],
-  ["≥", "greater than or equal to"],
-  ["±", "plus or minus"],
-  ["×", "times"],
-  ["÷", "divided by"],
-  ["∑", "sum"],
-  ["≠", "not equal to"],
-  ["≈", "approximately"],
-  ["∞", "infinity"],
-  ["a⁄b", "fraction", "\\frac{|}{}"],
-];
-
 const keepKeys = (event: React.MouseEvent) => event.preventDefault();
 
 const Drawn = ({ tex }: { tex: string }) => <span dangerouslySetInnerHTML={{ __html: renderPlain(`$${tex}$`) }} />;
-
-export function SymbolPad({ onPut }: { onPut: (symbol: string) => void }) {
-  return (
-    <p className="symbols" role="group" aria-label="Symbols">
-      {SYMBOLS.map(([show, name, insert = show]) => (
-        <button key={name} className="symbol" title={name} aria-label={name} onMouseDown={keepKeys} onClick={() => onPut(insert)}>
-          {show === "x̄" ? <span className="overline">x</span> : show}
-        </button>
-      ))}
-    </p>
-  );
-}
 
 type WordsProps = { words: { tex: string; type: string }[]; inField: boolean; onPut: (type: string) => void; onFind: () => void };
 

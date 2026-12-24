@@ -611,12 +611,6 @@ pub(crate) fn write(
         now_ms,
         &mut warnings,
     );
-    if let Some(on) = request.answers_only {
-        tx.execute(
-            "INSERT INTO wishes(turn_no, wish, state, at_ms) VALUES(?1, 'answers_only', ?2, ?3)",
-            params![turn.no, on, now_ms],
-        )?;
-    }
     let mut cuts = Vec::new();
     for leave in &request.leave {
         let holds = kept_words(leave.holds.as_deref());
@@ -710,7 +704,7 @@ fn adds_to_message(request: &TurnRequest) -> bool {
     let any = |names: &[&str]| names.iter().any(|name| sent.contains(*name));
     any(&[
         "reply", "answers", "opening", "noticed", "standing", "correct",
-    ]) && !any(&["ticket", "answers_only", "leave", "dispute", "end_sitting"])
+    ]) && !any(&["ticket", "leave", "dispute", "end_sitting"])
 }
 
 fn planning(conn: Option<&Connection>, request: &TurnRequest) -> Option<Value> {

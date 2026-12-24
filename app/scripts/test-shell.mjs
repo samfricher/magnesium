@@ -61,7 +61,7 @@ await shell.closeTab(state.active);
 assert.deepEqual([shown(), shell.frontTab().kind], [["home -", "session /c/Algebra c"], "home"]);
 
 shell.prefer({ size: 21 });
-assert.deepEqual([loadPrefs().size, loadPrefs().answer], [21, "card"], "a chosen setting is kept and the rest stay usual");
+assert.deepEqual([loadPrefs().size, loadPrefs().measure], [21, 66], "a chosen setting is kept and the rest stay usual");
 
 const doc = { open: [{ path: "w4.pdf" }], shown: "w4.pdf", expanded: false, lessonFront: false };
 const off = (covered) => docCommandsOff(doc, { session: true, panel: true, covered }).sort();

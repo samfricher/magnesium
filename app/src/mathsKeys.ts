@@ -3,7 +3,7 @@ import { enclosed, typeOnto } from "./maths";
 export type Caret = { from: number; to: number };
 export type Edit = { head: string; tail: string };
 
-export function inMath(before: string): boolean {
+function inMath(before: string): boolean {
   let display = false;
   let inline = false;
   for (let i = 0; i < before.length; i++) {
@@ -15,18 +15,6 @@ export function inMath(before: string): boolean {
     } else if (c === "$" && !display) inline = !inline;
   }
   return display || inline;
-}
-
-export function symbolOnto(line: string, { from, to }: Caret, symbol: string): Edit {
-  const before = line.slice(0, from);
-  const after = line.slice(to);
-  const gap = symbol.indexOf("|");
-  if (gap < 0) return { head: before + symbol, tail: after };
-  const picked = line.slice(from, to);
-  const filled = symbol.slice(0, gap) + picked + symbol.slice(gap + 1);
-  const caret = picked === "" ? gap : filled.length - 1;
-  const wrap = inMath(before) ? "" : "$";
-  return { head: before + wrap + filled.slice(0, caret), tail: filled.slice(caret) + wrap + after };
 }
 
 type Press = { key: string; shiftKey: boolean };

@@ -75,25 +75,6 @@ function askRange(prose: HTMLElement, task: string): Range | null {
   return blocks.length > 0 ? around(blocks[0], blocks[blocks.length - 1]) : taskRange(prose, task);
 }
 
-type Box = { top: number; bottom: number };
-
-export function taskBox(page: HTMLElement, task: string): Box | null {
-  const open = page.querySelector<HTMLElement>(".turn.open .tutor .prose");
-  const block = open?.querySelector("div.task");
-  if (block) return block.getBoundingClientRect();
-  if (open?.classList.contains("has-task-rule")) {
-    const [from, height] = ["--task-top", "--task-height"].map((name) => parseFloat(open.style.getPropertyValue(name)) || 0);
-    const top = open.getBoundingClientRect().top + from;
-    return { top, bottom: top + height };
-  }
-  const others = Array.from(page.querySelectorAll<HTMLElement>("article.turn .tutor .prose")).reverse();
-  for (const prose of new Set(open ? [open, ...others] : others)) {
-    const range = askRange(prose, task);
-    if (range) return range.getBoundingClientRect();
-  }
-  return null;
-}
-
 export function drawTaskRule(root: HTMLElement, task: string): () => void {
   const clear = () => {
     root.classList.remove("has-task-rule");

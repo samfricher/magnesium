@@ -66,7 +66,6 @@ export const api = {
   courseMap: (folder: string, target: string | null = null) => invoke<T.CourseMap | null>("course_map", { folder, target }),
   standing: (folder: string, change?: T.StandingChange) => invoke<T.StandingWish[]>("standing", { folder, change }),
   loggedMessage: (folder: string, event: string) => invoke<T.LoggedMessage>("logged_message", { folder, event }),
-  answersOnly: (folder: string) => invoke<boolean>("answers_only", { folder }),
   onDrop: (handler: (paths: string[]) => void, hover: (over: boolean) => void) =>
     getCurrentWebview().onDragDropEvent(({ payload }) => {
       hover(payload.type === "enter" || payload.type === "over");

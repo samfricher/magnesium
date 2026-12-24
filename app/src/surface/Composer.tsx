@@ -1,13 +1,13 @@
 import { forwardRef, memo, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 
-import { holdsWords, NO_DRAFT, onTheLine, type Draft } from "../draft";
+import { holdsWords, NO_DRAFT, type Draft } from "../draft";
 import { bareLine, sentWords, type Role, type SourceState } from "../lesson";
 import type { LineBox } from "../lineBox";
 import { takeWords } from "../lineWords";
 import { drawsMaths, fieldFromLine, fieldMaths, lineFromTex, mathsAmongWords, putFor, sentMaths, typeOnto, wordsFor } from "../maths";
-import { mathsKey, symbolOnto, type Caret, type Edit } from "../mathsKeys";
-import { flushPlaces, keepPlace, keyFor, type MathsWay } from "../prefs";
+import { mathsKey, type Caret, type Edit } from "../mathsKeys";
+import { flushPlaces, keepPlace, keyFor } from "../prefs";
 import { renderPlain } from "../render";
 import { selecting } from "../selection";
 import { useStable } from "../stable";
@@ -16,7 +16,7 @@ import { AnswerLine } from "./AnswerLine";
 import { AnswerRow, type MemoryControl } from "./AnswerRow";
 import { LineMenu, type LineRow } from "./LineMenu";
 import { MathsField, type MathsFieldHandle } from "./MathsField";
-import { MathsFinder, MathsWords, SymbolPad } from "./MathsHelp";
+import { MathsFinder, MathsWords } from "./MathsHelp";
 
 export type Sending = { text: string; role: Role; signals?: Signals; draft: Draft };
 
@@ -40,12 +40,10 @@ type Props = {
   active: boolean;
   busy: boolean;
   paused: boolean;
-  taskOpen: boolean;
   besideTask?: boolean;
   memory?: MemoryControl | null;
   source?: SourceState | null;
   label?: string | null;
-  maths?: MathsWay;
   taskMaths?: string[];
   placeholder?: string;
   begins?: boolean;
@@ -74,7 +72,7 @@ type Field = { start: string; below: boolean; takes: boolean; made: number };
 
 const NO_MATHS: string[] = [];
 const KEEPS_KEYS =
-  ".card, .line-tools, .line-menu, .model-list, .symbols, .attached, .panel.side, .maths-field, .maths-words, .answer-row, .vis";
+  ".card, .line-tools, .line-menu, .model-list, .attached, .panel.side, .maths-field, .maths-words, .answer-row, .vis";
 const MARGIN = { plus: 49, menus: 35, edge: 12 };
 
 const keepKeys = (event: React.MouseEvent) => event.preventDefault();
@@ -88,13 +86,11 @@ function pastedName(file: File): string {
 
 export const Composer = memo(
   forwardRef<ComposerHandle, Props>(function Composer(props, ref) {
-    const { role, busy, taskOpen, besideTask, source = null, taskMaths = NO_MATHS } = props;
+    const { role, busy, besideTask, source = null, taskMaths = NO_MATHS } = props;
     const rest = role === "rest";
     const card = role === "answer";
-    const way: MathsWay = rest ? "plain" : (props.maths ?? "plain");
-    const built = way === "built";
 
-    const [draft, drawDraft] = useState<Draft>(() => (built ? props.initial : onTheLine(props.initial)));
+    const [draft, drawDraft] = useState<Draft>(props.initial);
     const held = useRef(draft);
     held.current = draft;
     const { text, quote, files, asTyped } = draft;
@@ -155,28 +151,22 @@ export const Composer = memo(
       caretAt.current = head.length;
       change(head + tail);
     };
+    const onto = (before: string, put: string) => (reads && !command ? typeOnto(before, put) : before + put);
     const putAt = ({ from, to }: Caret, { put, tight }: { put: string; tight: boolean }) => {
       const line = held.current.text;
       const before = line.slice(0, from);
-      lay({ head: tight ? before + put : typeOnto(before, put), tail: line.slice(to) });
+      lay({ head: tight ? before + put : onto(before, put), tail: line.slice(to) });
     };
 
-    const inField = built && field !== null && draft.field !== null;
+    const inField = field !== null && draft.field !== null;
     const typed = inField || !bareLine(text);
     const content = typed || files.length > 0;
     const command = text.trimStart().startsWith("/");
-    const reads = built && !asTyped;
+    const reads = !rest && !asTyped;
     const draws = useMemo(() => reads && !command && drawsMaths(text), [reads, text, command]);
     const amongWords = useMemo(() => draws && mathsAmongWords(text), [draws, text]);
-    const finding = built && finder !== null && field === null;
-    const words = useMemo(() => (built && taskOpen && !finding ? wordsFor(taskMaths, field !== null) : []), [built, taskOpen, taskMaths, finding, field !== null]);
-
-    const answers = card || (role === "line" && taskOpen);
-    useLayoutEffect(() => {
-      if (built || !field) return;
-      setField(null);
-      set(onTheLine(held.current));
-    }, [built]);
+    const finding = finder !== null && field === null;
+    const words = useMemo(() => (card && !finding ? wordsFor(taskMaths, field !== null) : []), [taskMaths, finding, field !== null]);
 
     const send = (queuedNow = false) => {
       if (!content) {
@@ -194,7 +184,7 @@ export const Composer = memo(
         given = { ...draft, field: mathsField.current?.latex() ?? draft.field };
         said = `${said.trim()} $${fieldMaths(given.field ?? "")}$`.trim();
       }
-      props.onSend({ ...sentWords({ role, text: said, files, quote, source, taskOpen, besideTask }), role, draft: given });
+      props.onSend({ ...sentWords({ role, text: said, files, quote, source, besideTask }), role, draft: given });
       set(NO_DRAFT);
       flushPlaces();
       setFinder(null);
@@ -224,12 +214,11 @@ export const Composer = memo(
       set({ files: [...had, ...saved.filter((path) => !had.includes(path))] });
       props.onWrite?.();
     });
-    const isWorking = useStable(() => card || (role === "line" && taskOpen && held.current.quote === null));
     const pick = async () => {
       props.onWrite?.();
       try {
         const picked = await props.onPick();
-        if (picked.length > 0) add(await props.onAttach(picked, isWorking()));
+        if (picked.length > 0) add(await props.onAttach(picked, card));
       } catch (error) {
         props.onNote(String(error));
       }
@@ -244,7 +233,7 @@ export const Composer = memo(
         for (const file of images) {
           try {
             const bytes = new Uint8Array(await file.arrayBuffer());
-            add([await props.onPasteImage(pastedName(file), bytes, isWorking())]);
+            add([await props.onPasteImage(pastedName(file), bytes, card)]);
           } catch (error) {
             props.onNote(String(error));
           }
@@ -271,7 +260,7 @@ export const Composer = memo(
     };
     const openField = () => {
       const line = held.current.text;
-      const moved = asTyped || command ? null : fieldFromLine(line);
+      const moved = reads && !command ? fieldFromLine(line) : null;
       const left = moved ? moved.before : line;
       setFinder(null);
       set({ asTyped: false, field: moved ? moved.tex : null });
@@ -289,13 +278,12 @@ export const Composer = memo(
       }
       const back = `${lineFromTex(latex)} `;
       const before = line === "" || /\s$/.test(line) ? line : `${line} `;
-      lay({ head: back.startsWith("$") ? before + back : typeOnto(before, back), tail: "" });
+      lay({ head: back.startsWith("$") ? before + back : onto(before, back), tail: "" });
     };
     const toggleMaths = () => {
       if (field) closeField();
       else if (!finder) openFinder(false);
-      else if (built) closeFinder();
-      else setFinder(null);
+      else closeFinder();
     };
 
     useImperativeHandle(ref, () => ({
@@ -319,14 +307,13 @@ export const Composer = memo(
       draft: () => held.current,
       put: (given, take) => {
         const was = held.current.field;
-        const next = built ? given : onTheLine(given);
         wait(false);
         setFinder(null);
-        set(next);
-        if (next.field === was) setField((open) => open && { ...open, below: !bareLine(next.text) });
-        else setField(next.field === null ? null : newField(next.field, next.text, take));
+        set(given);
+        if (given.field === was) setField((open) => open && { ...open, below: !bareLine(given.text) });
+        else setField(given.field === null ? null : newField(given.field, given.text, take));
         if (!take) return;
-        if (next.field === null) caretAt.current = next.text.length;
+        if (given.field === null) caretAt.current = given.text.length;
         props.onWrite?.();
       },
       unqueue: () => wait(false),
@@ -340,7 +327,7 @@ export const Composer = memo(
     }));
 
     const toRow = (): boolean => {
-      const stop = answers ? row.current?.querySelector<HTMLElement>("[data-stop]") : null;
+      const stop = row.current?.querySelector<HTMLElement>("[data-stop]");
       stop?.focus();
       return stop != null;
     };
@@ -348,7 +335,7 @@ export const Composer = memo(
       const line = box.current;
       if (!line || (field && mathsField.current?.type(char))) return;
       const before = line.value().slice(0, line.to());
-      lay({ head: reads && !command ? typeOnto(before, char) : before + char, tail: line.value().slice(line.to()) });
+      lay({ head: onto(before, char), tail: line.value().slice(line.to()) });
     };
 
     const onFieldKey = (event: KeyboardEvent, empty: boolean) => {
@@ -437,13 +424,13 @@ export const Composer = memo(
         closeMenu(back);
         run();
       };
-      const symbols = built ? (field ? "Back to words" : finder ? "Hide the symbol finder" : "Find a symbol") : finder ? "Hide symbols" : "Symbols";
+      const symbols = field ? "Back to words" : finder ? "Hide the symbol finder" : "Find a symbol";
       const rows: (LineRow | false | undefined)[] = [
         { id: "attach", label: "Photo or file", icon: "photo", keys: keyFor("attach"), group: "attach", run: closing(() => void pick()) },
         props.onModel && { id: "model", label: "Model", icon: "model", detail: props.model ?? undefined, leads: true, group: "session", run: props.onModel },
-        { id: "symbols", label: symbols, icon: "symbols", keys: keyFor("symbols"), group: "line", run: closing(toggleMaths, !built) },
-        built && !field && { id: "maths-field", label: "Maths field", icon: "maths", group: "line", run: closing(openField) },
-        built && !field && (draws || asTyped) && { id: "as-typed", label: asTyped ? "Read the line as maths" : "Send as typed", group: "line", run: closing(flipTyped, true) },
+        { id: "symbols", label: symbols, icon: "symbols", keys: keyFor("symbols"), group: "line", run: closing(toggleMaths) },
+        !field && { id: "maths-field", label: "Maths field", icon: "maths", group: "line", run: closing(openField) },
+        !field && (draws || asTyped) && { id: "as-typed", label: asTyped ? "Read the line as maths" : "Send as typed", group: "line", run: closing(flipTyped, true) },
       ];
       return rows.filter((each): each is LineRow => Boolean(each));
     };
@@ -453,7 +440,7 @@ export const Composer = memo(
     const stopKey = keyFor("stop-reply");
     const tools = (
       <span className="line-tools" role="group" aria-label={card ? undefined : "The line's tools"}>
-        {built && !field && (asTyped || amongWords) && (
+        {!field && (asTyped || amongWords) && (
           <button
             {...act}
             className="quiet-act maths-as-typed"
@@ -515,16 +502,14 @@ export const Composer = memo(
         onKey={onFieldKey}
       />
     );
-    const fieldOnLine = built && field !== null && !field.below;
+    const fieldOnLine = field !== null && !field.below;
     const lineLabel = rest
       ? "Start, or say what to work on"
       : card
         ? "Your answer"
         : quote !== null
           ? "Say something about the passage"
-          : answers
-            ? "Your answer, or anything else to say"
-            : "Say something to the tutor";
+          : "Say something to the tutor";
 
     return (
       <div
@@ -552,7 +537,6 @@ export const Composer = memo(
           {!card && plus}
           <AnswerLine
             ref={box}
-            drawn={built}
             reads={reads}
             hidden={fieldOnLine}
             drive={card ? "answer" : "composer"}
@@ -569,7 +553,7 @@ export const Composer = memo(
           {fieldOnLine && maths}
           {!card && tools}
         </div>
-        {built && field?.below && <div className="maths-row">{maths}</div>}
+        {field?.below && <div className="maths-row">{maths}</div>}
         {veiled && createPortal(<div className="plus-veil" aria-hidden="true" onMouseDown={(event) => (keepKeys(event), closeMenu(true))} />, veiled)}
         {menu === "more" && <LineMenu label="More" rows={moreRows()} opener={moreButton} onClose={closeMenu} plus />}
         {props.modelList}
@@ -603,13 +587,12 @@ export const Composer = memo(
             onFind={toggleMaths}
           />
         )}
-        {finder && !built && <SymbolPad onPut={(symbol) => box.current && lay(symbolOnto(text, { from: box.current.from(), to: box.current.to() }, symbol))} />}
-        {(card || (answers && props.memory)) && (
+        {card && (
           <AnswerRow
             row={row}
             memory={props.memory}
-            before={card && plus}
-            after={card && tools}
+            before={plus}
+            after={tools}
             onType={typeOnWords}
             onWords={toWords}
             onPast={props.onAcross ?? toWords}

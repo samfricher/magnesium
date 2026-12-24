@@ -5,19 +5,19 @@ import { api } from "../bridge";
 import { fitPanelWidth } from "../docs";
 import { keptAmong, markedSince, marksSoFar, NO_DRAFT, type Draft, type Sent } from "../draft";
 import { answerLabel } from "../formats";
-import { busy as isReplying, disputeWords, emptySession, joinDiffs, opening, openingWords, pickedWords, reduce, unanswered, withMark, type LessonTurn, type Live, type Said, type SessionState } from "../lesson";
+import { busy as isReplying, disputeWords, emptySession, joinDiffs, opening, openingWords, pickedWords, reduce, unanswered, withMark, type LessonTurn, type Said, type SessionState } from "../lesson";
 import { openTaskOf, taskText, type OpenTask } from "../openTask";
 import { actionOf, keepChange, keepPlace, keyFor, movePlace, placeKey, placeOf } from "../prefs";
 import { AT_FOOT, fromFootOf, readingSpot } from "../reading";
-import { coverage, hasTask, liftMath, poses } from "../render";
-import { onCopyMaths, quotable, selectedWords, selecting } from "../selection";
+import { hasTask, liftMath, poses } from "../render";
+import { onCopyMaths, quotable, selectedWords } from "../selection";
 import { setupReady } from "../setup";
 import { claim, handles, onBusy, onSession, onShowPanel, onTitle, setupWait, signIn, tellLesson } from "../shell";
 import { onPanelWidth } from "../space";
 import { useLatest, useMoved, useStable } from "../stable";
 import { useShell } from "../state";
 import { askInShort, askOf, parkedAsk } from "../taskLine";
-import { liftTask, setDown, taskBox } from "../taskRule";
+import { liftTask, setDown } from "../taskRule";
 import type { AgentEvent, Home, Mark, Plan, Signals } from "../types";
 import { visualNews, type News } from "../visual/store";
 import { displayName, firstWords, markWords, passDaySpoken, passWords, planDiff, withoutPaths, type PlanDiff } from "../words";
@@ -30,7 +30,7 @@ import { useModelPicker } from "./ModelPicker";
 import { PlanPanel } from "./PlanPanel";
 import { markArrived, SessionRecord } from "./Record";
 import { Rest, restingOn, upNext } from "./Rest";
-import { Line, Rich } from "./Rich";
+import { Line } from "./Rich";
 import { SidePanel } from "./SidePanel";
 import { useAttaching } from "./useAttaching";
 import { useBeside } from "./useBeside";
@@ -56,24 +56,18 @@ type Beginning = { resume: boolean; shown: string; said?: Said; title: string; s
 type Saying = { said?: Said; question?: string; signals?: Signals; sent?: Sent };
 
 const CARD_SEEN = 64;
-const PART_SEEN = 96;
 const MARKS_WAIT_MS = 2000;
 const NO_MATHS: string[] = [];
 
 const turnsOf = ({ earlier, live }: SessionState): LessonTurn[] => (live ? [...earlier, live] : earlier);
 
 const inShort = (task: string) => parkedAsk(task) ?? firstWords(askInShort(task));
-const copyOf = (task: string) => (askOf(task) !== task.trim() || /^(?:\*\*|#)/.test(task.trim()) ? inShort(task) : parkedAsk(task));
-
-function asksSomething(live: Live): boolean {
-  return live.said !== "answer" && (Boolean(live.signals?.dispute) || live.learner.startsWith("> ") || /\?\s*$/.test(live.learner));
-}
 
 const keepKeys = (event: React.MouseEvent) => event.preventDefault();
 
 export function Session({ tab }: { tab: SessionTab }) {
   const shell = useShell();
-  const { prefs, panel, setup } = shell;
+  const { panel, setup } = shell;
   const { folder } = tab;
   const active = shell.active === tab.key;
   const hasTutor = shell.live === tab.key;
@@ -99,8 +93,7 @@ export function Session({ tab }: { tab: SessionTab }) {
   const [cardSeen, setCardSeen] = useState(true);
   const [scrolled, setScrolled] = useState(false);
   const [painted, setPainted] = useState(false);
-  const [acted, setActed] = useState(0);
-  const act = () => setActed((n) => n + 1);
+  const [, act] = useReducer((n: number) => n + 1, 0);
 
   const box = useRef<HTMLDivElement>(null);
   const view = useRef<HTMLElement>(null);
@@ -110,7 +103,6 @@ export function Session({ tab }: { tab: SessionTab }) {
   const { live } = session;
   const inLesson = phase === "lesson";
   const replying = isReplying(session);
-  const streaming = replying && live?.status === "writing";
   const asking = session.cards.length > 0;
   const settled = inLesson && !settling && !replying && !deciding;
   const turns = useMemo(() => turnsOf(session), [session]);
@@ -118,14 +110,12 @@ export function Session({ tab }: { tab: SessionTab }) {
   const task = useMemo(() => openTaskOf(session, turns), [session, turns]);
   const asked = task?.text ?? null;
   const taskMaths = useMemo(() => (asked === null ? NO_MATHS : liftMath(asked).math.map((each) => each.tex)), [asked]);
-  const label = useMemo(() => (asked === null ? null : answerLabel(asked)), [asked]);
 
-  const cards = prefs.answer === "card";
   const early = useMemo<OpenTask | null>(() => {
-    if (!cards || !settling || replying || !last || last.interrupted || !hasTask(last.tutor)) return null;
+    if (!settling || replying || !last || last.interrupted || !hasTask(last.tutor)) return null;
     return task && poses(last.tutor, task.text) ? null : { text: taskText(last.tutor), at: turns.length - 1, check: false, known: false };
-  }, [cards, settling, replying, last?.tutor, task, turns.length]);
-  const cardTask = cards ? (early ?? task) : null;
+  }, [settling, replying, last?.tutor, task, turns.length]);
+  const cardTask = early ?? task;
   const cardWas = useRef<{ n: number; text: string | null; early: boolean }>({ n: 0, text: null, early: false });
   if (cardTask && cardTask.text !== cardWas.current.text) {
     const { n, text, early: wasEarly } = cardWas.current;
@@ -155,12 +145,10 @@ export function Session({ tab }: { tab: SessionTab }) {
     if (placeOf(now.current.place).sent?.ms === sent.ms) keepPlace(now.current.place, { sent: null });
   };
   const boxes = useBoxes({
-    cards,
     cardNumber,
     cardUp,
     place,
     loading: phase === "loading",
-    inLesson,
     settled,
     replying,
     paused,
@@ -188,7 +176,7 @@ export function Session({ tab }: { tab: SessionTab }) {
   const attaching = useAttaching({
     folder,
     boxInFront: boxes.boxInFront,
-    toWorking: () => boxes.onCard() || (!cards && task !== null),
+    toWorking: boxes.onCard,
     onNote: note,
   });
   const picker = useModelPicker({ at: { folder, session: tab.session, live: hasTutor }, onClose: toWords });
@@ -217,7 +205,6 @@ export function Session({ tab }: { tab: SessionTab }) {
   };
 
   const setRaised = (up: boolean) => {
-    if (now.current.raised !== up) act();
     now.current.raised = up;
     drawRaised(up);
   };
@@ -238,8 +225,6 @@ export function Session({ tab }: { tab: SessionTab }) {
     act();
   });
   const onPutAway = useStable(() => setRaised(false));
-
-  const replyOf = (ms: number) => view.current?.querySelector<HTMLElement>(`article.turn[data-ms="${ms}"] .tutor`) ?? null;
 
   const measureEnd = (): boolean | null => {
     const el = view.current;
@@ -270,34 +255,10 @@ export function Session({ tab }: { tab: SessionTab }) {
     if (!active || !inLesson) return;
     placeSeen();
     kept.olderIfNear();
-    if (spot.scrolled()) setCopy(wantedCopy());
+    spot.scrolled();
     if (now.current.raised && cardUp && view.current && fromFootOf(view.current) < AT_FOOT) setRaised(false);
     if (measureEnd() === false && !now.current.raised && !boxes.front()?.holds() && lineHasKeys()) (document.activeElement as HTMLElement).blur();
   };
-
-  const [copy, setCopy] = useState<string | null>(null);
-  const inView = useRef(false);
-  const questionInView = (text: string): boolean => {
-    const root = view.current;
-    const asks = root && taskBox(root, text);
-    if (!root || !asks) return (inView.current = false);
-    const seen = root.getBoundingClientRect();
-    const foot = root.querySelector<HTMLElement>(".foot");
-    const pinned = foot?.querySelector<HTMLElement>(".parked")?.offsetHeight ?? 0;
-    const fade = foot?.classList.contains("raised") ? 24 : 0;
-    const lineTop = (foot?.getBoundingClientRect().top ?? seen.bottom) + pinned - fade;
-    if (parkedAsk(text) === null) inView.current = asks.bottom >= seen.top + PART_SEEN && asks.top <= lineTop - PART_SEEN;
-    else if (inView.current) inView.current = asks.top >= seen.top + 40 && asks.bottom <= lineTop + 4;
-    else inView.current = asks.top >= seen.top + 56 && asks.bottom <= lineTop - 24;
-    return inView.current;
-  };
-  const wantedCopy = useStable((): string | null => {
-    if (cards || task === null || folded || (settling && !streaming)) return null;
-    if (replying && live && (!asksSomething(live) || replyOf(live.ms)?.querySelector(".prose .task"))) return null;
-    return questionInView(task.text) ? null : copyOf(task.text);
-  });
-  const parkable = task === null ? null : copyOf(task.text);
-  const copySpent = copy !== null && copy !== parkable && (parkable === null || Math.min(coverage(copy, parkable), coverage(parkable, copy)) < 0.8);
 
   const restoring = useRef<number | null>(null);
   useLayoutEffect(() => {
@@ -316,7 +277,6 @@ export function Session({ tab }: { tab: SessionTab }) {
     if (!active) return;
     spot.settle();
     keepLineInView();
-    setCopy(wantedCopy());
   });
   useEffect(() => {
     if (!view.current || !section.current || !inLesson) return;
@@ -352,18 +312,6 @@ export function Session({ tab }: { tab: SessionTab }) {
     const frame = requestAnimationFrame(placeSeen);
     return () => cancelAnimationFrame(frame);
   }, [active]);
-  useEffect(() => {
-    const resized = () => active && setCopy(wantedCopy());
-    window.addEventListener("resize", resized);
-    return () => window.removeEventListener("resize", resized);
-  }, [active]);
-  const moment = `${acted} ${phase} ${panel} ${active} ${page} ${settling}`;
-  const decided = useRef("");
-  useLayoutEffect(() => {
-    if (!active || (!streaming && decided.current === moment)) return;
-    decided.current = moment;
-    setCopy(wantedCopy());
-  });
 
   const lift = useRef<{ prose: HTMLElement; task: string; html: string; done: boolean } | null>(null);
   useLayoutEffect(() => {
@@ -403,7 +351,7 @@ export function Session({ tab }: { tab: SessionTab }) {
     boxes.giveBack(sent);
   };
   const markedAlready = (sent: Sent, marks: Mark[] | null): boolean => {
-    if ((sent.role !== "answer" && sent.role !== "line") || !marks || !markedSince(sent, marks)) return false;
+    if (sent.role !== "answer" || !marks || !markedSince(sent, marks)) return false;
     settleSent(sent);
     note("The tutor stopped, but it had already marked your answer. The mark is in Your work.");
     return true;
@@ -411,7 +359,7 @@ export function Session({ tab }: { tab: SessionTab }) {
   const reachedNoTutor = async (sent: Sent) => {
     onItsWay.current = null;
     boxes.unqueue();
-    if (sent.role === "answer" || sent.role === "line") {
+    if (sent.role === "answer") {
       setDeciding(true);
       const late = new Promise<null>((done) => window.setTimeout(() => done(null), MARKS_WAIT_MS));
       const marks = await Promise.race([api.marks(folder).catch(() => null), late]);
@@ -433,10 +381,6 @@ export function Session({ tab }: { tab: SessionTab }) {
       kept.open(id, first);
       restoring.current = seenMs > 0 ? fromFoot : 0;
       setPhase("lesson");
-      void api
-        .answersOnly(folder)
-        .then((on) => on && alive && dispatch({ type: "event", event: { type: "answers_only", on } }))
-        .catch(() => {});
       const marks = await marking;
       if (alive && sent) {
         const fresh = keptAmong(sent, first.turns) ? first : await api.lessonPage(folder, id, null, FIRST_PAGE).catch(() => null);
@@ -606,7 +550,6 @@ export function Session({ tab }: { tab: SessionTab }) {
       heard.current = false;
       dispatch({ type: "sent", turn: { ms: sent?.ms ?? Date.now(), learner: text, said, question, signals: told } });
       shown = true;
-      act();
       going.current = news;
       await api.send(text, told);
     } catch (problem) {
@@ -656,7 +599,6 @@ export function Session({ tab }: { tab: SessionTab }) {
     setOnlyTask(page === "open");
     setRaised(false);
     spot.follow();
-    act();
     requestAnimationFrame(toWords);
     return true;
   };
@@ -756,7 +698,7 @@ export function Session({ tab }: { tab: SessionTab }) {
 
   const onLate = useStable((saved: string[]) => boxes.front()?.add(saved));
   const anyLine = { placeKey: place, shown: active, onSend, onNote: note, ...attaching.tools };
-  const lessonLine = { ...anyLine, source: beside.source, maths: prefs.maths, onLate, onWrite, onEdit, onPutAway };
+  const lessonLine = { ...anyLine, source: beside.source, onLate, onWrite, onEdit, onPutAway };
   const modelLine = { model: picker.name, modelOpen: picker.open, modelList: picker.list, onModel: togglePicker };
   const links = { linksOpen: beside.linksOpen, opensNow: beside.isPaper, onSource: beside.onSource, onNote: note };
 
@@ -825,7 +767,6 @@ export function Session({ tab }: { tab: SessionTab }) {
                     active
                     busy={false}
                     paused={paused}
-                    taskOpen={false}
                     {...modelLine}
                     {...anyLine}
                   />
@@ -845,11 +786,6 @@ export function Session({ tab }: { tab: SessionTab }) {
                   )}
                 </header>
                 {undrawn && <p className="record quiet earlier-note">Earlier turns of this session are kept, and not drawn here.</p>}
-                {folded && task && !cards && (
-                  <div className="answer-task" data-role="answer-task" onClick={(event) => !(event.target as HTMLElement).closest("a, button") && !selecting() && toWords()}>
-                    <Rich text={askOf(task.text)} final place={placeOfTask(task)} {...links} />
-                  </div>
-                )}
                 {turns.map(drawTurn)}
                 <p className="visually-hidden" role="status" aria-live="polite" data-role="mark-said">
                   {markSaid}
@@ -880,16 +816,6 @@ export function Session({ tab }: { tab: SessionTab }) {
                 />
                 <div className={`foot${raised ? " raised" : ""}${asking ? " asking" : ""}${cardUp ? " has-card" : ""}`} data-side={cardUp ? boxes.side : undefined} onFocusCapture={onFootFocus}>
                   {live && !asking && <Working live={live} />}
-                  {session.answersOnly && !replying && (
-                    <p className="answers-only" data-role="answers-only">
-                      Answers only, until this sitting ends. Say so to practise again.
-                    </p>
-                  )}
-                  {copy !== null && (
-                    <button className={`parked${copySpent ? " spent" : ""}`} data-drive="open-task" onMouseDown={keepKeys} onClick={toWords}>
-                      <Line text={copy} />
-                    </button>
-                  )}
                   {cardTask && (
                     <AnswerCard
                       task={askOf(cardTask.text)}
@@ -908,7 +834,6 @@ export function Session({ tab }: { tab: SessionTab }) {
                         active={(atEnd || raised) && cardUp && boxes.side === "answer"}
                         busy={busy || early !== null}
                         paused={paused || !cardUp}
-                        taskOpen
                         memory={early === null ? beside.memory : null}
                         label={answerLabel(cardTask.text) ?? "Your answer"}
                         taskMaths={taskMaths}
@@ -922,17 +847,13 @@ export function Session({ tab }: { tab: SessionTab }) {
                   <Composer
                     key={`line-${tab.key}`}
                     ref={boxes.line}
-                    role={cards ? "chat" : "line"}
+                    role="chat"
                     initial={placeOf(place).line}
                     active={(atEnd || raised) && (!cardUp || boxes.side === "chat")}
                     busy={busy}
                     paused={paused}
-                    taskOpen={task !== null && !asking}
                     besideTask={task !== null}
-                    memory={cards || asking ? null : beside.memory}
-                    label={cards ? null : label}
                     placeholder={cardUp ? "Ask or say anything" : undefined}
-                    taskMaths={cards ? NO_MATHS : taskMaths}
                     onStop={replying ? interrupt : undefined}
                     cardWaits={asking}
                     onAcross={cardUp ? boxes.toCard : undefined}

@@ -114,8 +114,9 @@ async function check(name, run) {
 await check("a lesson starts, and its formula and its question are drawn", async () => {
   await launch();
   await press(by("new-session"));
-  await send("the slope of a line");
+  await send("STA237 week 3/4, the slope of a line");
   await said("What is the slope of");
+  assert.match(heard().at(-1), /STA237 week 3\/4, the slope of a line/);
   await by("answer").waitFor();
   assert.equal(await page.locator(".in-front .prose .formula[data-tex]").filter({ visible: true }).count(), 2);
 });

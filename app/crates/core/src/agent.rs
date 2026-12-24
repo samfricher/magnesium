@@ -68,9 +68,6 @@ pub enum AgentEvent {
         fallback: bool,
         check: bool,
     },
-    AnswersOnly {
-        on: bool,
-    },
     Closing {
         lines: Vec<String>,
     },

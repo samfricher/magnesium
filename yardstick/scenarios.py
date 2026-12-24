@@ -29,7 +29,6 @@ class Scenario:
     leaves_open: float = 0.05
     sets_aside: float = 0.0
     only_checks: bool = False
-    answers_only: bool = False
     follows_up: float = 0.4
     teaches_first: float = 0.2
     patience: float | None = None
@@ -72,7 +71,6 @@ SCENARIOS = [
     one(STEADY, "never-retries", "Never redoes a miss on the spot, moves on", follows_up=0.0),
     one(STEADY, "skips-redos", "Says at the start: skip redos, only the plan's questions", patience=0),
     one(STEADY, "only-checks", "Asks for due checks only, after two normal days", events=((2, "only-checks", 1),)),
-    one(STEADY, "answers-only", "Wants the answer key and no teaching", answers_only=True, teaches_first=0.0),
     one(STEADY, "sets-topics-aside", "Puts one question in five aside", sets_aside=0.2),
     one(STEADY, "test-moved-up", "Ten days to go, then the test moves to four days earlier", days=10, events=((3, "move-test", -4),)),
     one(STEADY, "test-moved-back", "Four days to go, then the test moves a week later", days=4, events=((3, "move-test", 7),)),

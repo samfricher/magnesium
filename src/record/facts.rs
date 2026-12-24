@@ -178,14 +178,6 @@ fn latest_misses(book: &Book) -> Vec<String> {
         .collect()
 }
 
-pub(crate) fn answers_only(book: &Book) -> bool {
-    let latest = book.conn.row(
-        "SELECT state FROM wishes WHERE wish = 'answers_only' AND at_ms >= ?1 ORDER BY wish_no DESC LIMIT 1",
-        [book.since],
-    );
-    latest.ok().flatten().is_some_and(|(on,)| on)
-}
-
 fn decided(mark: Mark, verdict: &Verdict) -> String {
     let why = verdict.why.as_str();
     match verdict.outcome {
@@ -333,9 +325,6 @@ pub(crate) fn turn_facts(schedule: &Schedule, thread: &str) -> Vec<(&'static str
         facts.push(("the open task", line));
         facts.extend(steps_to_watch(book, task).map(|line| ("the steps to watch", line)));
     }
-    if answers_only(book) {
-        facts.push(("answers only", " Answers only: on.".into()));
-    }
     facts.splice(0..0, requests_fact(Some(book.conn), &facts));
     facts
 }
@@ -369,9 +358,6 @@ pub(crate) fn state_lines(schedule: &Schedule, thread: &str) -> Vec<String> {
     lines.extend(opening_lines(book));
     if let Some(task) = book.open_task(thread) {
         lines.push(format!("Open task: {}.", task_words(book, task, true)));
-    }
-    if answers_only(book) {
-        lines.push("Answers only: on, until this sitting ends.".into());
     }
     let worked = worked_on(book);
     if !worked.is_empty() {
@@ -660,7 +646,6 @@ pub(crate) fn result(schedule: &Schedule, committed: &Committed, request: &TurnR
         );
     }
     say("items", (!items.is_empty()).then_some(Value::Object(items)));
-    say("answers_only", answers_only(book).then_some(json!(true)));
     say(
         "sitting_ended",
         request.end_sitting.then(|| json!(sitting_ended(schedule))),
