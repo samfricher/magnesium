@@ -19,6 +19,6 @@ What you could not guess:
 - Two runs of one version often differ as much as two versions do, so `unsettled` is a common and honest result. With three runs a side, about one change in ten that does nothing still gets a verdict. More runs, or another course, make it surer.
 - Waits and drawing faults are counted. A mark in a lesson is the tutor's opinion, and the hours a plan needs are a guess. Nothing here shows that anybody learned.
 - If you change something because of what the reviewer said, confirm it on a situation or course you have not used, or you are only learning to please the reviewer.
-- When it stays unsettled, or main situations disagree, Sam decides. Bring the few pairs that show the difference best, and what you think.
+- When it stays unsettled, or main situations disagree, the maintainer decides. Bring the few pairs that show the difference best, and what you think.
 - Courses and results are private and live in `.context/yardstick` in the main checkout. `situations.json` is in git, so keep real people and courses out of it.
 - A run that stopped goes on when you give the same command with its folder as `--out`.

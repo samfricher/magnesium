@@ -33,6 +33,6 @@ Real courses, records, papers and results stay out of git, in `.context/yardstic
 
 ## Live runs
 
-They use the Claude Code sign-in through a scratch home, and count toward the subscription. Play folders must be outside any folder with agent instructions, or the tutor reads those too. A judge can be `openai:<model>` or `gemini:<model>`, which sends it the material, so ask Sam before you use one on a real course.
+They use the Claude Code sign-in through a scratch home, and count toward the subscription. Play folders must be outside any folder with agent instructions, or the tutor reads those too. A judge can be `openai:<model>` or `gemini:<model>`, which sends it the material, so ask the maintainer before you use one on a real course.
 
 `python3 ci/check.py python` tests the tools themselves, with no model and no binary.
