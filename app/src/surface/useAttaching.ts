@@ -66,5 +66,5 @@ export function useAttaching({ api, folder, active, boxInFront, toWorking, onNot
     }
   };
 
-  return { drop, lookForCamera, tools: { onPick, onAttach, onPasteImage, onTakePhoto: camera ? takePhoto : undefined } };
+  return { drop, tools: { onPick, onAttach, onPasteImage, onTakePhoto: camera ? takePhoto : undefined, onMenuOpened: lookForCamera } };
 }

@@ -5,7 +5,7 @@ import { docTitle, fitPanelWidth, PANEL_MIN, withClosed, withOpened, withPlace, 
 import { sourceRef } from "../sources";
 import { pictureAt } from "../visual/store";
 import { materialKind, materialTitle } from "../words";
-import { MemorySwitch, type MemoryControl } from "./Composer";
+import { MemorySwitch, type MemoryControl } from "./AnswerRow";
 import { DocView, type Cited, type DocHandle } from "./DocView";
 import { Layer, type Row } from "./Layer";
 

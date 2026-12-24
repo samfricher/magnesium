@@ -8,7 +8,7 @@ import type { SourceRef } from "../sources";
 import { useLatest, useMoved, useStable } from "../stable";
 import type { Core, Paper } from "../types";
 import { pictureAt } from "../visual/store";
-import type { MemoryControl } from "./Composer";
+import type { MemoryControl } from "./AnswerRow";
 import type { Cited, DocHandle } from "./DocView";
 
 type Given = {

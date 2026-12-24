@@ -23,7 +23,6 @@ import { tabId } from "../pages/Tabs";
 import { AnswerCard } from "./AnswerCard";
 import { Composer, type Sending } from "./Composer";
 import { Cards, markArrived, Notices, Turn, Working } from "./Conversation";
-import type { LineRow } from "./LineMenu";
 import { useModelPicker } from "./ModelPicker";
 import { PlanPanel } from "./PlanPanel";
 import { SessionRecord } from "./Record";
@@ -858,16 +857,9 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
   const keyFor = useCallback((action: KeyAction) => keyName(keys[action]), [keys]);
   const takenKey = useCallback((event: KeyboardEvent) => actionOf(event, keys) !== null, [keys]);
   const onLate = useStable((saved: string[]) => boxes.front()?.add(saved));
-  const more = useMemo<LineRow[]>(
-    () => [{ id: "model", label: "Model", icon: "model", detail: picker.name ?? undefined, leads: true, group: "session", run: togglePicker }],
-    [picker.name],
-  );
-  const closePicker = useStable(() => {
-    if (picker.open) picker.toggle();
-  });
   const anyLine = { placeKey: place, keyFor, takenKey, shown: active, onSend, onNote: note, ...attaching.tools };
-  const lessonLine = { ...anyLine, source: beside.source, maths: prefs.maths, onLate, onWrite, onEdit, onPutAway, onLeftEmpty: onPutAway };
-  const menuLine = { toolBeside: picker.list, more, moreHeld: picker.open, onMenuClosed: closePicker, onMenuOpened: attaching.lookForCamera };
+  const lessonLine = { ...anyLine, source: beside.source, maths: prefs.maths, onLate, onWrite, onEdit, onPutAway };
+  const modelLine = { model: picker.name, modelOpen: picker.open, modelList: picker.list, onModel: togglePicker };
   const links = { linksOpen: beside.linksOpen, opensNow: beside.isPaper, onSource: beside.onSource, onNote: note };
 
   const resting = phase === "rest" ? restingOn(home, plan) : null;
@@ -937,7 +929,7 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
                     busy={false}
                     paused={paused}
                     taskOpen={false}
-                    {...menuLine}
+                    {...modelLine}
                     {...anyLine}
                   />
                 )}
@@ -1045,14 +1037,12 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
                     label={cards ? null : label}
                     placeholder={cardUp ? "Ask or say anything" : undefined}
                     taskMaths={cards ? NO_MATHS : taskMaths}
-                    stopKey={keyFor("stop-reply") || "esc"}
                     onHelp={cardUp ? undefined : askHelp}
                     onStop={replying ? interrupt : undefined}
-                    stopWords={asking ? "stop the tutor" : "stop the reply"}
                     cardWaits={asking}
                     onAcross={cardUp ? boxes.toCard : undefined}
                     onQueue={boxes.lineWaits}
-                    {...menuLine}
+                    {...modelLine}
                     {...lessonLine}
                   />
                 </div>
