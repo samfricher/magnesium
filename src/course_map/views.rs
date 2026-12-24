@@ -526,7 +526,7 @@ fn everything(
         Some(json!({"task": task, "title": map.title(&task), "carries": carries}))
     });
     let sureness = crate::record::sureness(workspace);
-    let after_answers = RecordView::of(map).after_answers(map, evidence.marks);
+    let after_answers = RecordView::of(map).after_answers(map, &evidence.marks);
     let mut value = json!({
         "items": items.map(item).collect::<Vec<_>>(),
         "noticed_beside": noticed_beside(evidence),

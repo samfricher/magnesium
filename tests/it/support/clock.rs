@@ -1,9 +1,5 @@
 use chrono::{DateTime, Days, Local, NaiveDateTime, TimeDelta, TimeZone};
 
-pub fn study_day(hours_ago: i64) -> chrono::NaiveDate {
-    (Local::now().naive_local() - TimeDelta::hours(hours_ago + 4)).date()
-}
-
 pub fn study_day_of(ms: i64) -> chrono::NaiveDate {
     let local = Local
         .timestamp_millis_opt(ms)
@@ -14,15 +10,6 @@ pub fn study_day_of(ms: i64) -> chrono::NaiveDate {
 
 pub fn study_days_ago(days: u64) -> i64 {
     days_earlier(Local::now().timestamp_millis(), days)
-}
-
-pub fn into_the_study_day() -> TimeDelta {
-    let now = Local::now().naive_local();
-    let began = (now - TimeDelta::hours(4))
-        .date()
-        .and_hms_opt(4, 0, 0)
-        .expect("four in the morning is a time");
-    now - began
 }
 
 pub fn days_earlier(ms: i64, days: u64) -> i64 {
@@ -44,21 +31,4 @@ fn at_wall(wall: NaiveDateTime) -> DateTime<Local> {
             Local.from_local_datetime(&later).earliest()
         })
         .expect("no gap is longer than two hours")
-}
-
-pub fn move_column(conn: &rusqlite::Connection, table: &str, column: &str, days: u64) {
-    let rows: Vec<(i64, i64)> = conn
-        .prepare(&format!("SELECT rowid, {column} FROM {table}"))
-        .unwrap()
-        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
-        .unwrap()
-        .map(Result::unwrap)
-        .collect();
-    for (rowid, ms) in rows {
-        conn.execute(
-            &format!("UPDATE {table} SET {column}=?1 WHERE rowid=?2"),
-            rusqlite::params![days_earlier(ms, days), rowid],
-        )
-        .unwrap();
-    }
 }

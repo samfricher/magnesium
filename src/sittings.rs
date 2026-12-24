@@ -1,10 +1,9 @@
 use rusqlite::{Connection, OpenFlags, params};
 
 use crate::sql::Sql;
-pub(crate) use crate::study_day::local_day;
+use crate::study_day::SITTING_GAP_MS;
 use crate::workspace::{Workspace, apply_sync_policy, open_private_lock};
 
-const GAP_MS: i64 = 3 * 60 * 60 * 1000;
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS sitting(
   sitting_no INTEGER PRIMARY KEY,
@@ -48,7 +47,7 @@ pub(crate) fn learner_wrote(workspace: &Workspace, now_ms: i64) -> Result<bool, 
                 "UPDATE sitting SET last_message_ms=?1, ended_ms=NULL, ended_by=NULL, shown_ms=NULL
                  WHERE {LATEST} AND ?1 - last_message_ms < ?2"
             ),
-            [now_ms, GAP_MS],
+            [now_ms, SITTING_GAP_MS],
         )
         .map_err(error)?;
     if goes_on == 0 {

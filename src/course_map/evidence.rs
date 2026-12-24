@@ -1,14 +1,17 @@
+use std::borrow::Cow;
 use std::ops::Bound;
 
 use serde_json::{Value, json};
 
+use super::for_record::RecordView;
 use super::map::Map;
-use super::{day, tenth};
+use super::{day, now_ms, tenth};
 use crate::record::{ItemEvidence, PlanEvidence, RecordEvidence, asks_what_it_uses};
+use crate::workspace::Workspace;
 
 pub(crate) struct Evidence<'a> {
     pub(crate) map: &'a Map,
-    pub(crate) marks: &'a PlanEvidence,
+    pub(crate) marks: Cow<'a, PlanEvidence>,
     pub(crate) record: RecordEvidence,
 }
 
@@ -22,8 +25,26 @@ fn known(detail: &ItemEvidence) -> bool {
 
 impl<'a> Evidence<'a> {
     pub(crate) fn of_marks(map: &'a Map, marks: &'a PlanEvidence) -> Self {
-        let record = RecordEvidence::default();
-        Self { map, marks, record }
+        Self {
+            map,
+            marks: Cow::Borrowed(marks),
+            record: RecordEvidence::default(),
+        }
+    }
+
+    pub(crate) fn on_file(
+        workspace: &Workspace,
+        map: &'a Map,
+        view: Option<&RecordView>,
+        target: Option<&str>,
+    ) -> Self {
+        let record = crate::record::evidence(workspace, view, target, now_ms());
+        let mut record = record.unwrap_or_default();
+        Self {
+            map,
+            marks: Cow::Owned(std::mem::take(&mut record.marks)),
+            record,
+        }
     }
 
     fn of(&self, id: &str) -> Option<&ItemEvidence> {

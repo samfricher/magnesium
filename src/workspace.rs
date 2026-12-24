@@ -65,6 +65,12 @@ impl Workspace {
             .map_err(|error| error.to_string())
     }
 
+    pub(crate) fn needed_at(cwd: &Path) -> Result<Self, String> {
+        Self::discover(cwd)
+            .map_err(|error| error.to_string())?
+            .ok_or_else(|| "no Magnesium study folder here; run `magnesium init` first".to_owned())
+    }
+
     pub(crate) fn needed_here() -> Result<Self, String> {
         Self::here()?.ok_or_else(|| NOT_A_STUDY_FOLDER.to_owned())
     }

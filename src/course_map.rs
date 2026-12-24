@@ -20,14 +20,11 @@ use std::process::ExitCode;
 use chrono::NaiveDate;
 use serde_json::{Value, json};
 
-use crate::record::PlanEvidence;
 use crate::workspace::{Workspace, source_index_path};
 use evidence::Evidence;
 pub(crate) use find::{found_on_the_map, nearest_items};
-#[cfg(test)]
-pub(crate) use for_record::{BlockAhead, Place, PlanBlock};
 pub(crate) use for_record::{
-    Plan, PlanFacts, RecordTarget, RecordView, cut_from_lesson, names_items, record_view,
+    Plan, PlanFacts, RecordTarget, RecordView, cut_from_lesson, record_view,
 };
 pub(crate) use map::Map;
 use map::{ScopeRow, Target};
@@ -72,12 +69,6 @@ fn without_nulls(mut value: Value) -> Value {
     value
 }
 
-fn workspace_at(cwd: &Path) -> Result<Workspace, String> {
-    Workspace::discover(cwd)
-        .map_err(|e| e.to_string())?
-        .ok_or_else(|| "no Magnesium study folder here; run `magnesium init` first".to_owned())
-}
-
 fn unconfirmed<'a>(scoped: &Scoped<'a>) -> impl Iterator<Item = &'a ScopeRow> {
     let map = scoped.map;
     scoped.cuts().filter(|cut| {
@@ -118,7 +109,6 @@ struct Open<'a> {
     conn: Connection,
     map: Map,
     view: RecordView,
-    marks: PlanEvidence,
 }
 
 impl<'a> Open<'a> {
@@ -127,7 +117,6 @@ impl<'a> Open<'a> {
             workspace,
             index: source_index_path(workspace.root()),
             view: RecordView::of(&map),
-            marks: crate::record::plan_evidence(workspace).unwrap_or_default(),
             conn,
             map,
         }
@@ -139,12 +128,7 @@ impl<'a> Open<'a> {
     }
 
     fn evidence(&self, target: Option<&str>) -> Evidence<'_> {
-        let view = Some(&self.view);
-        let record = crate::record::evidence(self.workspace, view, target, now_ms());
-        Evidence {
-            record: record.unwrap_or_default(),
-            ..Evidence::of_marks(&self.map, &self.marks)
-        }
+        Evidence::on_file(self.workspace, &self.map, Some(&self.view), target)
     }
 
     fn earlier_values(&self, slug: &str) -> Vec<Value> {
@@ -153,7 +137,7 @@ impl<'a> Open<'a> {
 }
 
 pub(crate) fn handle(cwd: &Path, mut request: CourseMapRequest) -> Result<Value, String> {
-    let workspace = workspace_at(cwd)?;
+    let workspace = Workspace::needed_at(cwd)?;
     let noted = crate::problems::note(
         &workspace,
         crate::problems::Sender::Planner,
@@ -309,7 +293,7 @@ pub(crate) fn print_map(
     rewrite: bool,
 ) -> ExitCode {
     let cwd = std::env::current_dir().map_err(|e| e.to_string());
-    let value = cwd.and_then(|cwd| told(&workspace_at(&cwd)?, target, as_of, rewrite));
+    let value = cwd.and_then(|cwd| told(&Workspace::needed_at(&cwd)?, target, as_of, rewrite));
     match value {
         Ok(value) if as_json => {
             let text = serde_json::to_string_pretty(&value).unwrap_or_default();
@@ -334,13 +318,8 @@ fn told(
     rewrite: bool,
 ) -> Result<Value, String> {
     let Some(open) = Open::existing(workspace)? else {
-        let marks = PlanEvidence::default();
         let map = Map::default();
-        let record = crate::record::evidence(workspace, None, None, now_ms());
-        let evidence = Evidence {
-            record: record.unwrap_or_default(),
-            ..Evidence::of_marks(&map, &marks)
-        };
+        let evidence = Evidence::on_file(workspace, &map, None, None);
         return Ok(json!({"map": "none", "noticed_beside": views::noticed_beside(&evidence)}));
     };
     let slug = target.map(valid_slug).transpose();
