@@ -163,6 +163,21 @@ class Plans(unittest.TestCase):
         self.assertIn("two drills.md", sides["new"][0].text)
         self.assertIn('"tasks": 3', sides["new"][0].text)
 
+    def test_a_hidden_subject_is_refused(self):
+        with tempfile.TemporaryDirectory() as root:
+            save(Path(root) / "fixture.json", {"name": "fx", "hours": 5, "hidden": True, "folder": "."})
+            with self.assertRaisesRegex(SystemExit, "hidden"):
+                compare.main(["plans", "--fixture", root, "--saved-old", root, "--saved-new", root, "--better-means", "m"])
+
+    def test_a_version_built_again_is_another_version(self):
+        with tempfile.TemporaryDirectory() as root:
+            version = situation.Version("new", Path(root))
+            version.binary.parent.mkdir(parents=True)
+            version.binary.write_bytes(b"one")
+            first = compare.named(version)
+            version.binary.write_bytes(b"two")
+            self.assertNotEqual(first["built"], compare.named(version)["built"])
+
     def test_counts_and_guesses_are_kept_apart(self):
         with tempfile.TemporaryDirectory() as root:
             map_file = Path(root) / "p-map.sqlite"

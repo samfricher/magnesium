@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import shutil
@@ -42,6 +43,15 @@ def version_at(side: str, root: Path, lessons: bool = True) -> Version:
     if found.missing(lessons):
         raise SystemExit(f"{found.root} is not built: {', '.join(found.missing(lessons))} missing. `compare.py version <commit>` builds one.")
     return found
+
+
+def named(version: Version) -> dict:
+    commit = subprocess.run(["git", "rev-parse", "HEAD"], cwd=version.root, capture_output=True, text=True).stdout.strip()
+    pages = sorted(path for path in version.pages.rglob("*") if path.is_file())
+    built = hashlib.sha256()
+    for path in [version.binary, *([version.host] if version.host.is_file() else []), *pages]:
+        built.update(path.read_bytes())
+    return {"folder": str(version.root), "commit": commit, "built": built.hexdigest()[:16]}
 
 
 def build_version(args) -> int:
@@ -145,7 +155,7 @@ def lessons(args) -> int:
     sides = [version_at("old", args.old), version_at("new", args.new)]
     cases = chosen(args.situations, args.aim, args.all, situation.situations(args.from_file))
     runs = {name: args.runs or RUNS[case["group"]] for name, case in cases.items()}
-    out = begin(args, "lessons", {"old": str(sides[0].root), "new": str(sides[1].root), "course": args.course, "situations": cases, "runs": runs, "tutor": args.tutor, "effort": args.effort, "learner": args.learner})
+    out = begin(args, "lessons", {"old": named(sides[0]), "new": named(sides[1]), "course": args.course, "situations": cases, "runs": runs, "tutor": args.tutor, "effort": args.effort, "learner": args.learner})
     print(f"{2 * sum(runs.values())} lessons, about {2 * sum(runs[n] * (c['turns'] + 1) for n, c in cases.items())} tutor turns. Everything is kept in {out}", flush=True)
     failed = play_all([(version, case, run) for name, case in cases.items() for run in range(1, runs[name] + 1) for version in sides], out, args)
     return review_lessons(out, failed)
@@ -213,6 +223,8 @@ def aim_text(aims: list[dict]) -> str:
 def plans(args) -> int:
     fixtures = [Fixture(path) for path in args.fixture]
     for fixture in fixtures:
+        if fixture.data.get("hidden"):
+            raise SystemExit(f"{fixture.name} is hidden, and the report would show its test. Only `plan_climb.py confirm` may use it.")
         plan_check.aims(fixture), plan_check.hours_of(fixture)
     if args.saved_old or args.saved_new:
         if len(fixtures) != 1 or not (args.saved_old and args.saved_new) or args.old or args.new:
@@ -223,7 +235,7 @@ def plans(args) -> int:
         if not (args.old and args.new):
             raise SystemExit("name --old and --new to build plans, or --saved-old and --saved-new to read plans you have")
         sides = {side: version_at(side, root, lessons=False) for side, root in (("old", args.old), ("new", args.new))}
-        found, given = {}, {"old": str(sides["old"].root), "new": str(sides["new"].root), "planner": args.planner, "effort": args.effort, "builds": args.builds}
+        found, given = {}, {"old": named(sides["old"]), "new": named(sides["new"]), "planner": args.planner, "effort": args.effort, "builds": args.builds}
     out = begin(args, "plans", {**given, "fixtures": [str(f.path) for f in fixtures]})
     print(f"Everything is kept in {out}", flush=True)
     failed = []
@@ -356,7 +368,7 @@ def parser() -> argparse.ArgumentParser:
             one.add_argument("--aim", help="the situation that the change is for; it counts as a main one")
             one.add_argument("--all", action="store_true", help="every situation")
             one.add_argument("--runs", type=int, help=f"lessons for each version and situation (default: {RUNS['main']} for a main one, {RUNS['secondary']} for a secondary one)")
-            one.add_argument("--from-file", type=Path, default=situation.SITUATIONS)
+            one.add_argument("--from-file", type=Path, default=situation.SITUATIONS, help="situations of your own, in the shape of situations.json")
             one.add_argument("--tutor", default=model.OPUS)
             one.add_argument("--learner", default=model.SONNET)
         else:
