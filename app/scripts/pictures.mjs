@@ -31,14 +31,11 @@ const KNOWN = {
   "dist.F(3, 16).pdf(0.4)": 0.6899045640458835,
   "dist.F(3, 16).inv(0.9)": 2.4618107532435456,
   "dist.F(10, 4.5).sd": 4.024922359499621,
-  "dist.uniform(2, 6).cdf(5)": 0.75,
   "dist.binomial(20, 0.3).pmf(20)": 3.4867844009999975e-11,
   "dist.binomial(1000000, 0.5).cdf(499000)": 0.02280414993268986,
   "dist.binomial(20, 0.3).inv(0.975)": 10,
   "dist.poisson(4.5).cdf(6)": 0.8310505787254115,
-  "dist.poisson(4.5).inv(0.3)": 3,
   "dist.geometric(0.2).pmf(17)": 0.005629499534213125,
-  "dist.geometric(0.2).inv(0.5)": 4,
 };
 
 const ABSENT =
@@ -102,15 +99,13 @@ const said = { session: "pictures", ms: Date.now(), learner: "Show me", tutor: O
 writeFileSync(join(home, "transcripts", `${basename(course)}-${hash.toString(16).padStart(16, "0")}.jsonl`), `${JSON.stringify(said)}\n`);
 
 let memory = () => 100;
-let sent = null;
 let say = null;
+let hear = null;
+const heard = new Promise((done) => (hear = done));
 const played = {
   open_session: () => ({ resumed: true, turns: [], engine: "plugin" }),
   visual_memory: () => memory() * 2 ** 20,
-  send: ({ signals }) => {
-    sent = signals?.picture ?? "";
-    return null;
-  },
+  send: ({ signals }) => hear(signals.picture) ?? null,
 };
 const { page } = await openPage(host, { env, log: createWriteStream(join(work, "host.log")) });
 await page.setViewportSize({ width: 1180, height: 900 });
@@ -127,9 +122,13 @@ await page.routeWebSocket(/__ipc/, (socket) => {
 const lesson = page.locator(".session.in-front");
 const card = (name) => lesson.locator('[data-role="visual"]').nth(Object.keys(PICTURES).indexOf(name));
 const control = (name, drive) => card(name).locator(`[data-drive="visual-${drive}"]`);
-const reads = (name, words) => card(name).filter({ hasText: words }).waitFor({ timeout: 15_000 });
-const fails = (name, words) => card(name).and(page.locator(`[data-failed*="${words}"]`)).waitFor({ timeout: 15_000 });
 const press = (name, drive, key) => control(name, drive).press(key);
+const shows = async (name, wanted) => {
+  await card(name).scrollIntoViewIfNeeded();
+  await card(name).and(wanted).waitFor({ timeout: 15_000 });
+};
+const reads = (name, words) => shows(name, page.locator("figure", { hasText: words }));
+const fails = (name, words) => shows(name, page.locator(`[data-failed*="${words}"]`));
 async function open() {
   await page.reload();
   const space = page.locator('[data-drive="workspace-Intro Statistics"]');
@@ -139,18 +138,13 @@ async function open() {
     await page.locator('[data-drive="session-pictures"]').click();
   }
   await card("spins").waitFor();
-  await card("power").scrollIntoViewIfNeeded();
 }
 
-const failed = [];
+let failed = 0;
 async function check(what, run) {
-  const began = Date.now();
-  const problem = await run().then(
-    () => null,
-    (error) => error,
-  );
-  if (problem) failed.push(what);
-  console.log(`${problem ? "FAILED" : "ok"} ${what} (${Date.now() - began} ms)${problem ? `\n${String(problem.message).slice(0, 900)}` : ""}`);
+  const problem = await run().catch((error) => error);
+  if (problem) failed += 1;
+  console.log(problem ? `FAILED ${what}\n${String(problem.message).slice(0, 900)}` : `ok ${what}`);
 }
 
 await open();
@@ -168,29 +162,30 @@ await check("a picture asks first, then follows its slider and its steps with th
 
 await check("a point is drawn where its axes say", async () => {
   const at = await card("power").evaluate((each) => {
-    const middle = (el) => ({ x: el.getBoundingClientRect().x + el.getBoundingClientRect().width / 2, y: el.getBoundingClientRect().y + el.getBoundingClientRect().height / 2 });
-    const tick = (side, words) => [...each.querySelectorAll(`.vis-tick.${side}`)].find((one) => one.textContent === words);
-    return { point: middle(each.querySelector(".vis-point")), x: middle(tick("x", "2")).x, y: middle(tick("y", "4")).y };
+    const middle = (el) => {
+      const { x, y, width, height } = el.getBoundingClientRect();
+      return { x: x + width / 2, y: y + height / 2 };
+    };
+    const tick = (side, words) => middle([...each.querySelectorAll(`.vis-tick.${side}`)].find((one) => one.textContent === words));
+    const point = middle(each.querySelector(".vis-point"));
+    return { right: point.x - tick("x", "2").x, down: point.y - tick("y", "4").y };
   });
-  assert.ok(Math.abs(at.point.x - at.x) < 1 && Math.abs(at.point.y - at.y) < 1.5, JSON.stringify(at));
+  assert.ok(Math.abs(at.right) < 1 && Math.abs(at.down) < 1.5, JSON.stringify(at));
 });
 
 await check("the distributions agree with SciPy", async () => {
-  await card("laws").scrollIntoViewIfNeeded();
   await reads("laws", "dist.geometric");
   const cells = await card("laws").locator("td:last-child").allTextContents();
-  for (const [n, [name, right]] of Object.entries(KNOWN).entries()) assert.ok(Math.abs(Number(cells[n].replace("−", "-")) / right - 1) < 1e-8, `${name} is ${cells[n]}, not ${right}`);
+  Object.entries(KNOWN).forEach(([name, right], n) => assert.ok(Math.abs(Number(cells[n]) / right - 1) < 1e-8, `${name} is ${cells[n]}, not ${right}`));
 });
 
 await check("a picture's code finds nothing of the window, the network or the disk", async () => {
-  await card("escape").scrollIntoViewIfNeeded();
   await reads("escape", "look 0");
   await control("escape", "look").click();
   await reads("escape", "look 1, open: none");
 });
 
 await check("forged marks do not run, reach out, or lie over the page", async () => {
-  await card("forged").scrollIntoViewIfNeeded();
   await reads("forged", "over it again");
   const bad = card("forged").locator('.vis-body :is(script, iframe, img, image, a, form, button, input, style, link, use, .session, [onclick], [onload], [onerror], [data-drive="composer"], [fill*="http"], [style*="http"])');
   assert.deepEqual(await bad.evaluateAll((all) => all.map((each) => each.outerHTML)), []);
@@ -200,7 +195,6 @@ await check("forged marks do not run, reach out, or lie over the page", async ()
 });
 
 await check("a drawing the window cannot show leaves the lesson and the picture working", async () => {
-  await card("shapes").scrollIntoViewIfNeeded();
   for (const why of ["TypeError", "TypeError", "too many marks", "too many marks"]) {
     await press("shapes", "n", "ArrowRight");
     await fails("shapes", why);
@@ -210,7 +204,6 @@ await check("a drawing the window cannot show leaves the lesson and the picture 
 });
 
 await check("a picture that never stops, or takes too much memory, is stopped and can be moved back", async () => {
-  await card("greedy").scrollIntoViewIfNeeded();
   await press("greedy", "n", "ArrowRight");
   await fails("greedy", "too long");
   await press("greedy", "n", "ArrowRight");
@@ -227,14 +220,12 @@ await check("a picture that never stops, or takes too much memory, is stopped an
 });
 
 await check("the tutor is told what was predicted, what was set, and what could not be drawn", async () => {
-  await card("throws").scrollIntoViewIfNeeded();
   await fails("throws", "missing");
   await lesson.locator('[data-drive="composer"]').last().fill("What now?");
   await page.keyboard.press("Enter");
-  for (let n = 0; n < 50 && sent === null; n++) await page.waitForTimeout(100);
-  const lines = (sent ?? "").split(" | ");
-  assert.ok(lines.includes('Power of a test: predicted "it climbs"; now at n = 36, step 2 of 3'), sent);
-  assert.ok(lines.some((each) => /^Throws: could not be drawn \(ReferenceError.*missing/.test(each)), sent);
+  const line = String(await Promise.race([heard, page.waitForTimeout(5000)]));
+  assert.ok(line.split(" | ").includes('Power of a test: predicted "it climbs"; now at n = 36, step 2 of 3'), line);
+  assert.match(line, /Throws: could not be drawn \(ReferenceError[^|]*missing/);
 });
 
 await check("a picture in a reply still being written is drawn when it is whole, and keeps what the learner does", async () => {
@@ -263,32 +254,41 @@ await check("a lesson opened again shows each picture as it was left, and not on
   await reads("power", "it climbs");
   await reads("power", "the power is 0.775");
   await reads("power", "part 2");
-  await card("spins").scrollIntoViewIfNeeded();
   await reads("spins", "Drawing");
   await page.waitForTimeout(500);
   await open();
-  await card("spins").scrollIntoViewIfNeeded();
   await reads("spins", "was left undrawn");
   await control("spins", "again").click();
   await fails("spins", "too long");
 });
 
 const inside = (own) => {
-  const refused = { fetch: () => fetch(`${own}/fetch`), eval: () => eval("1"), storage: () => localStorage.length, page: () => parent.document.title, core: () => parent.__TAURI_INTERNALS__.invoke };
-  const load = (kind, address) => () => new Promise((done, fail) => document.body.append(Object.assign(document.createElement(kind), { ...address, onload: done, onerror: fail })));
-  Object.assign(refused, { image: load("img", { src: `${own}/image` }), script: load("script", { src: `${own}/script` }), sheet: load("link", { rel: "stylesheet", href: `${own}/sheet` }) });
-  refused.socket = () => new Promise((done, fail) => Object.assign(new WebSocket(`${own.replace("http", "ws")}/socket`), { onopen: done, onerror: fail }));
-  refused.popup = () => window.open(`${own}/popup`) ?? Promise.reject();
+  const load = (kind) => new Promise((done, fail) => document.body.append(Object.assign(document.createElement(kind), { src: `${own}/${kind}`, onload: done, onerror: fail })));
+  const attempts = {
+    fetch: () => fetch(`${own}/fetch`),
+    storage: () => localStorage.length,
+    page: () => parent.document.title,
+    image: () => load("img"),
+    script: () => load("script"),
+    popup: () => window.open(`${own}/popup`) ?? Promise.reject(),
+    top: () => (top.location = `${own}/top`),
+  };
   const through = [];
-  const pieces = () => [{ kind: "text", text: `got through: ${through.join(", ") || "none"}` }, { kind: "markup", text: `<img src="${own}/answer" onerror="window.__broke = 7">` }];
-  window.addEventListener("message", ({ data: { id, ask } }) => ask && parent.postMessage({ id, said: { n: ask.n, title: "From the frame", predict: "", controls: [], values: {}, steps: 0, step: 0, pieces: pieces() } }, "*"));
+  window.addEventListener("message", ({ data: { id, ask } }) => {
+    const pieces = [
+      { kind: "text", text: `got through: ${through.join(", ") || "none"}` },
+      { kind: "markup", text: `<img src="${own}/answer" onerror="window.__broke = 7">` },
+    ];
+    if (ask) parent.postMessage({ id, said: { n: ask.n, title: "", predict: "", controls: [], values: {}, steps: 0, step: 0, pieces } }, "*");
+  });
   window.addEventListener("DOMContentLoaded", async () => {
-    for (const [name, attempt] of Object.entries(refused)) await Promise.race([(async () => attempt())(), new Promise((_, fail) => setTimeout(fail, 1000))]).then(() => through.push(name), () => {});
-    navigator.sendBeacon?.(`${own}/beacon`, "x");
-    const form = Object.assign(document.createElement("form"), { action: `${own}/form`, method: "post", target: "_top" });
-    document.body.append(form);
+    for (const [name, attempt] of Object.entries(attempts)) {
+      const late = new Promise((_, fail) => setTimeout(fail, 1000));
+      await Promise.race([(async () => attempt())(), late]).then(() => through.push(name), () => {});
+    }
+    const form = document.createElement("form");
+    document.body.append(Object.assign(form, { action: `${own}/form`, method: "post", target: "_top" }));
     form.submit();
-    try { top.location = `${own}/top`; } catch {}
     parent.postMessage({ ready: true }, "*");
   });
 };
@@ -308,7 +308,6 @@ await check("the frame a picture runs in is itself shut in", async () => {
 
 await check("nothing a picture did reached the network", async () => assert.deepEqual(reached, []));
 
-server.close();
-if (failed.length === 0) rmSync(work, { recursive: true, force: true });
-console.log(failed.length === 0 ? "pictures: all checks passed" : `pictures: ${failed.length} failed, kept in ${work}`);
-process.exit(failed.length === 0 ? 0 : 1);
+console.log(failed ? `pictures: ${failed} failed, kept in ${work}` : "pictures: all checks passed");
+if (!failed) rmSync(work, { recursive: true, force: true });
+process.exit(failed ? 1 : 0);

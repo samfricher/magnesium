@@ -108,5 +108,3 @@ export async function ask(key: string, source: string, what: object, wanted: () 
   alone = again.catch(() => undefined);
   return again;
 }
-
-export const workers = () => running.size;
