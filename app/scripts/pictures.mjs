@@ -1,12 +1,10 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { createWriteStream, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { createWriteStream, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
-import { fileURLToPath } from "node:url";
 
-import { openPage, scratchEnv } from "./headless-host.mjs";
+import { openPage, play, scratchCourse } from "./headless-host.mjs";
 
 const { MAGNESIUM_HEADLESS_HOST: host, MAGNESIUM_HEADLESS_DIST: dist, MAGNESIUM_TEST_BINARY: runtime } = process.env;
 if (!host || !dist || !runtime) throw new Error("set MAGNESIUM_HEADLESS_HOST, MAGNESIUM_HEADLESS_DIST and MAGNESIUM_TEST_BINARY to ready-built parts");
@@ -85,34 +83,25 @@ while (true) {}`,
 };
 
 const work = mkdtempSync(join(tmpdir(), "mg-pictures-"));
-const seed = join(work, "seed");
-const home = join(seed, "window");
-const env = { ...scratchEnv(work), MAGNESIUM_TEST_BINARY: runtime, MAGNESIUM_APP_HOME: home, MAGNESIUM_APP_RUNTIME: join(seed, "magnesium"), MAGNESIUM_APP_AGENT: "/usr/bin/false" };
-execFileSync("sh", [fileURLToPath(new URL("scratch-course.sh", import.meta.url)), seed], { env, stdio: ["ignore", "ignore", "inherit"] });
-const course = realpathSync(join(seed, "Intro-Statistics"));
-const hash = Buffer.from(course).reduce((so, byte) => ((so ^ BigInt(byte)) * 0x100000001b3n) & 0xffffffffffffffffn, 0xcbf29ce484222325n);
-mkdirSync(join(home, "transcripts"));
+const { course, env } = scratchCourse(work, runtime);
 const said = { session: "pictures", ms: Date.now(), learner: "Show me", tutor: Object.values(PICTURES).map((code) => `\`\`\`visual\n${code}\n\`\`\`\n`).join("\nThen:\n\n"), interrupted: false };
-writeFileSync(join(home, "transcripts", `${basename(course)}-${hash.toString(16).padStart(16, "0")}.jsonl`), `${JSON.stringify(said)}\n`);
+const hash = Buffer.from(course).reduce((so, byte) => ((so ^ BigInt(byte)) * 0x100000001b3n) & 0xffffffffffffffffn, 0xcbf29ce484222325n);
+const transcripts = join(env.MAGNESIUM_APP_HOME, "transcripts");
+mkdirSync(transcripts, { recursive: true });
+writeFileSync(join(transcripts, `${basename(course)}-${hash.toString(16).padStart(16, "0")}.jsonl`), `${JSON.stringify(said)}\n`);
 
 let memory = () => 100;
 let hear = null;
 const heard = new Promise((done) => (hear = done));
 const played = {
-  open_session: () => ({ resumed: true, turns: [], engine: "plugin" }),
+  open_session: () => ({ resumed: true, turns: [] }),
   visual_memory: () => memory() * 2 ** 20,
   send: ({ signals }) => hear(signals.picture) ?? null,
 };
 const { page } = await openPage(host, { env, log: createWriteStream(join(work, "host.log")) });
 await page.setViewportSize({ width: 1180, height: 900 });
-const tell = (said) => page.evaluate((data) => window.__TAURI_INTERNALS__.events.dispatchEvent(new MessageEvent("message", { data })), JSON.stringify(said));
+const { tell } = await play(page, played);
 const say = (payload) => tell({ event: "agent", payload });
-await page.route("**/__headless/ask", async (route) => {
-  const { id, cmd, args } = route.request().postDataJSON();
-  if (!(cmd in played)) return route.continue();
-  await route.fulfill({ body: "" });
-  await tell({ id, value: played[cmd](args) });
-});
 
 const lesson = page.locator(".session.in-front");
 const card = (name) => lesson.locator('[data-role="visual"]').nth(Object.keys(PICTURES).indexOf(name));
@@ -126,9 +115,6 @@ const reads = (name, words) => shows(name, page.locator("figure", { hasText: wor
 const fails = (name, words) => shows(name, page.locator(`[data-failed*="${words}"]`));
 async function open() {
   await page.reload();
-  await page.locator('[data-drive="workspace-Intro Statistics"]').or(lesson).first().waitFor();
-  if ((await lesson.count()) > 0) return;
-  await page.locator('[data-drive="workspace-Intro Statistics"]').click();
   await page.locator('[data-drive="session-pictures"]').click();
 }
 

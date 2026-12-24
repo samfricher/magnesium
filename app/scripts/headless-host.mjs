@@ -15,7 +15,7 @@ export function clean(env) {
   return Object.fromEntries(Object.entries(env).filter(([key]) => !/^(CLAUDE|ANTHROPIC|MAGNESIUM_APP_)/.test(key)));
 }
 
-export function scratchEnv(work) {
+function scratchEnv(work) {
   const home = join(work, "home");
   const bin = join(work, "bin");
   for (const dir of [home, bin]) mkdirSync(dir, { recursive: true });
