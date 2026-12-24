@@ -127,6 +127,51 @@ const HOME = {
 const ACCOUNT = { name: "Claude Code", installed: true, signed_in: true, detail: "your Claude Max plan", problem: null, install_page: null };
 const SETUP = { runtime: { state: "ready", version: "0.3.0+4f1c2ad9e0b7", message: null }, account: ACCOUNT, payment: "plan", permissions: "auto" };
 
+const KINETICS = "Study/materials/enzyme-kinetics-notes.md";
+const mapItem = (id, parent, title, evidence, more = {}) => ({
+  id,
+  parent,
+  title,
+  kind: "idea",
+  file: KINETICS,
+  anchor_start: 12,
+  anchor_end: 30,
+  leaf: parent !== null,
+  uses: [],
+  used_by: [],
+  evidence: { answers: 0, passes: 0, shown: 0, due: false, ...evidence },
+  ...more,
+});
+const noticed = (line, saw, words, more = {}) => ({ line, saw, words, day: "2026-11-05", event: `e${line}`, struck: false, ...more });
+const untried = (n, coming_up = null) => ({ item: `q${n}`, title: `Problem ${n}: read $K_m$ from the slope`, kind: "form", idea: null, section: null, file: "Study/materials/Problem set 3.pdf", page: n, coming_up });
+const MAP = {
+  target: "midterm-1",
+  label: "Midterm 1",
+  files: [{ file: KINETICS }],
+  targets: [{ target: "midterm-1", label: "Midterm 1" }, { target: "final", label: "Final" }],
+  cuts: [{ ref: "c1", title: "Hanes–Woolf plots", reason: "not on this test", agreed: true }, { ref: "c2", title: "Study/materials/week-9.pdf", reason: null, agreed: false }],
+  items: [
+    mapItem("w4", null, "Week 4: the Lineweaver–Burk plot"),
+    mapItem("recip", "w4", "taking reciprocals of $v = \\frac{V_{max}[S]}{K_m + [S]}$", { answers: 4, passes: 2, helped: 1, missed: 1, last_day: "2026-11-05", due: true, note: "dropped the constant", noticed: [noticed(1, "gap", "why divide by $V_{max}$?"), noticed(2, "used", "split the fraction", { in_an_answer: true, credit: "pass" }), noticed(3, "explained", "the intercept is $1/V_{max}$", { struck: true })] }, { used_by: ["slope"] }),
+    mapItem("slope", "w4", "what the slope means", { answers: 1, missed: 1, last_day: "2026-11-05", tests: [{ test: "Paper A", mark: "partly", day: "2026-11-02" }] }, { uses: ["recip", "gone"] }),
+    mapItem("inhibit", "w4", "competitive inhibitors", { shown: 2, last_shown_day: "2026-11-05" }),
+    mapItem("hill", "w4", "the Hill equation", { choice: "cut" }),
+    mapItem("extra", null, "units of $k_{cat}$", {}, { leaf: true, file: null }),
+  ],
+  carrying: [{ task: "b", title: "Paper B", carries: [{ item: "recip", title: "taking reciprocals" }] }],
+  not_tried: { count: 14, planned: true, items: Array.from({ length: 14 }, (_, n) => untried(n + 1, n < 3 ? { n: 2, title: "Paper B" } : null)) },
+  noticed_beside: [{ id: "steady-state", title: null, noticed: [noticed(9, "used", "the steady state")] }],
+  sureness: [{ said: "sure", parts: 5, right: 4, asked_later: 3, held: 2 }, { said: "guess", parts: 1, right: 0, asked_later: 0, held: 0 }],
+  sure_later: { asked: 3, held: 2 },
+  errors: { slips: 1, gaps: 2, unsaid: 1, latest_slips: [{ item: "recip", title: "taking reciprocals", note: "a sign", day: "2026-11-05" }] },
+};
+const RECORD = {
+  course_map: () => MAP,
+  marks: () => [1, 2, 3, 4, 5].map((n) => markOf({ ms: ago(n), session: "demo" }, { id: `e${n}:recip`, record: true, struck: n === 4, mark: ["right", "partly", "wrong", "declined", "right"][n - 1] })),
+  standing: () => [{ id: "r1", words: "Show me where a formula comes from before we use it", every_course: true, at_ms: ago(3) }, { id: "r2", words: "Units every time", every_course: false, at_ms: ago(1) }],
+  logged_message: () => ({ speaker: "learner", text: "why divide by V_max?" }),
+};
+
 const windowOf = (...tabs) => ({ window_state: () => ({ tabs, active: tabs.length - 1, panel: false, seen_ms: Date.now() }) });
 const homeTab = (folder = null) => ({ key: `home-${folder}`, kind: "home", folder });
 const sessionTab = (session, title) => ({ key: session, kind: "session", folder: FOLDER, session, title });
@@ -143,7 +188,7 @@ const COURSE = {
   about: () => ({ version: "0.3.0", commit: "4f1c2ad9e0b7" }),
   lessons: () => [spaces(2)[0].latest, info("demo-0", null, "Let's work on taking reciprocals of the rate equation.", ago(5))],
   lesson_page: ({ session }) => page(session === "demo-0" ? reciprocals : plot(2)),
-  open_session: ({ resume, session }) => ({ resumed: resume, turns: resume ? (session === "demo-0" ? reciprocals : plot(2)) : [] }),
+  open_session: () => null,
   marks: () => [plot(2)[1], reciprocals[1]].map((each) => markOf(each)),
   plan: () => PLANNED,
   material_list: () => ({ names: ["Week 4 slides.pdf", "enzyme-kinetics-notes.md", "Problem set 3.pdf"], files: 7, keys: 1 }),
@@ -161,7 +206,6 @@ const LAST_WEEK = {
   ...inLesson,
   workspaces: () => spaces(7),
   lesson_page: () => page(longer),
-  open_session: () => ({ resumed: true, turns: longer }),
   marks: () => [longer[1], longer[3]].map((each) => markOf(each)),
   plan: () => MOVED,
 };
@@ -220,6 +264,8 @@ const SCENES = {
   "s5-week": { ...LAST_WEEK, ...atHome },
   "s5-week-next": LAST_WEEK,
   workspace: inCourse,
+  "course-record": { ...inCourse, ...RECORD, steps: [click("your-work"), click("requests-part"), click("map-item-recip"), click("noticed-open-n1"), (on) => on.page.setViewportSize({ width: 1040, height: 3000 })] },
+  "course-record-end": { ...inCourse, ...RECORD, steps: [click("your-work"), click("map-item-slope"), click("map-beside-steady-state"), click("map-test-Paper A"), (on) => on.page.setViewportSize({ width: 1040, height: 3000 })] },
   "new-session": fresh(),
   "new-session-start": fresh(goesOn),
   "session-earlier": inEarlier,

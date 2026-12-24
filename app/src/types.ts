@@ -89,7 +89,6 @@ export type On = { model: string; effort?: string | null; live: boolean };
 
 export type ModelAt = { folder: string; session: string | null; live: boolean };
 
-export type Opened = { resumed: boolean; turns: Turn[] };
 
 export type PlanItem = {
   id: string;

@@ -48,7 +48,7 @@ export const api = {
   shareFile: (path: string, folder: string, at: { x: number; y: number; width: number; height: number }) =>
     invoke<void>("share_file", { folder, path, ...at }),
   openSession: (resume: boolean, where: { folder: string; session: string | null; title?: string }) =>
-    invoke<T.Opened>("open_session", { resume, ...where }),
+    invoke<void>("open_session", { resume, ...where }),
   send: (text: string, signals?: T.Signals) => invoke<void>("send", { text, signals }),
   sendNewLesson: (goal: string) => invoke<void>("send_new_lesson", { goal }),
   sendShown: (shown: string, sent: string) => invoke<void>("send_shown", { shown, sent }),

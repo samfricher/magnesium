@@ -122,12 +122,6 @@ pub struct Setup {
 }
 
 #[derive(Debug, Serialize)]
-pub struct Opened {
-    pub resumed: bool,
-    pub turns: Vec<Turn>,
-}
-
-#[derive(Debug, Serialize)]
 pub struct ModelChoice {
     pub models: Vec<ModelOption>,
     pub failed: bool,
@@ -914,7 +908,7 @@ impl Manager {
         self.harness.sign_in(self.store().settings().payment)
     }
 
-    pub fn open_session(&self, resume: bool) -> AgentResult<Opened> {
+    pub fn open_session(&self, resume: bool) -> AgentResult<()> {
         self.open_session_at(None, resume, None, None)
     }
 
@@ -924,7 +918,7 @@ impl Manager {
         resume: bool,
         session: Option<&str>,
         title: Option<&str>,
-    ) -> AgentResult<Opened> {
+    ) -> AgentResult<()> {
         let folder = self.at(folder)?;
         let chosen = session.filter(|id| resume && !id.is_empty());
         let title = trimmed(title);
@@ -957,23 +951,17 @@ impl Manager {
         let goes_on = resume
             && inner.going().is_ok()
             && chosen.is_none_or(|id| running.as_deref() == Some(id));
-        let lesson = if goes_on { running } else { lesson };
-        if !goes_on {
-            self.close_conversation(&mut inner);
-            inner.buffer = Arc::new(Mutex::new(Buffer {
-                session: lesson.clone(),
-                title: title.clone(),
-                ended: true,
-                ..Buffer::default()
-            }));
-            self.start_in(&mut inner, &folder, lesson.clone(), title, HashSet::new())?;
+        if goes_on {
+            return Ok(());
         }
-        Ok(Opened {
-            resumed: goes_on || lesson.is_some(),
-            turns: lesson
-                .map(|id| self.store().turns(&folder, &id))
-                .unwrap_or_default(),
-        })
+        self.close_conversation(&mut inner);
+        inner.buffer = Arc::new(Mutex::new(Buffer {
+            session: lesson.clone(),
+            title: title.clone(),
+            ended: true,
+            ..Buffer::default()
+        }));
+        self.start_in(&mut inner, &folder, lesson, title, HashSet::new())
     }
 
     fn prepare(&self, folder: &Path) {

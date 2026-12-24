@@ -76,6 +76,20 @@ visual({ title: "Escape", controls: { look: "Look again" }, draw: ({ look }) => 
   '<svg viewBox="0 0 9 9"><marker id="m">' + "<g/>".repeat(2000) + "</marker>" + '<path d="M0 0H9" marker-end="url(#m)"/>'.repeat(2000) + "</svg>",
 ];
 visual({ title: "Shapes", controls: { n: [0, 3, 0, 1] }, draw: ({ n }) => shapes[n] });`,
+  kinds: `visual({
+  title: "Kinds",
+  controls: { pick: ["Pick", ["first", "second"]], on: true },
+  draw: ({ pick }) => [
+    row(
+      plot({ x: [0, 4] }, area((x) => x, 0, 2, "area"), bars([1, 2, 3], "bars"), path([[0, 1], [2, 3]]), vline(2, "vline"), hline(1, "hline"), note(3, 3, "a note")),
+      box("a box", tape("0110", { head: 2, state: "q1" }), stack(["top", "bottom"], "stack")),
+    ),
+    graph({ nodes: ["a1", { id: "b", accept: true }, { id: "c", start: true }], edges: [["a1", "b", "ab"], ["b", "b", "loop"], ["b", "c", { dashed: true }]], directed: true }),
+    tree(["root", ["left", "x", "y"], "right"]),
+    code("def f(x):\\n    return x", { line: 2, numbers: true }),
+    table([["1", pick], [2, "$x^2$"]], { head: ["n", "word"], on: 1 }),
+  ],
+});`,
   greedy: `visual({ title: "Greedy", controls: { n: [0, 3, 0, 1] }, draw: ({ n }) => { while (n === 1) {} return \`n is \${n}, \${n === 2 ? new Float64Array(3e8).length : "small"}\`; } });`,
   throws: `visual({ title: "Throws", draw: () => missing.part });`,
   spins: `visual({ title: "Spins", draw: () => "x" });
@@ -94,7 +108,7 @@ let memory = () => 100;
 let hear = null;
 const heard = new Promise((done) => (hear = done));
 const played = {
-  open_session: () => ({ resumed: true, turns: [] }),
+  open_session: () => null,
   visual_memory: () => memory() * 2 ** 20,
   send: ({ signals }) => hear(signals.picture) ?? null,
 };
@@ -149,6 +163,14 @@ await check("a point is drawn where its axes say", async () => {
     return { right: point.x - tick("x", "2").x, down: point.y - tick("y", "4").y };
   });
   assert.ok(Math.abs(at.right) < 1 && Math.abs(at.down) < 1.5, JSON.stringify(at));
+});
+
+await check("every kind of piece is drawn", async () => {
+  await reads("kinds", "a note");
+  await control("kinds", "pick-second").click();
+  await reads("kinds", "second");
+  const drawn = (await card("kinds").innerText()).replace(/\s+/g, " ");
+  for (const words of ["area", "vline", "hline", "a box", "bottom", "loop", "root", "right", "return x", "word"]) assert.ok(drawn.includes(words), `${words} is missing from: ${drawn}`);
 });
 
 await check("the distributions agree with SciPy", async () => {
