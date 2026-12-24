@@ -1,160 +1,161 @@
-import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 
-import { useGlassState } from "../glass";
-import { Line } from "../surface/Rich";
-import { DEFAULTS, FACES, INKS, KEY_ACTIONS, MEASURES, SCHEMES, VOICES, comboOf, faceCss, keyName, type KeyAction, type Prefs } from "../prefs";
+import { api } from "../bridge";
 import { fixedKeys } from "../fixedKeys";
-import type { About, Payment, Permissions, Setup } from "../types";
+import { useGlassState } from "../glass";
+import { colourOf, comboOf, DEFAULTS, faceCss, INKS, keyName, KEYS, type KeyAction, type Prefs } from "../prefs";
+import { checkAgain, choosePayment, choosePermissions, prefer, signIn } from "../shell";
+import { useShell } from "../state";
+import { Line } from "../surface/Rich";
+import type { Payment, Permissions } from "../types";
 
-const MAC_FACES = [
-  "Athelas",
-  "Avenir Next",
-  "Baskerville",
-  "Big Caslon",
-  "Charter",
-  "Cochin",
-  "Didot",
-  "Futura",
-  "Georgia",
-  "Gill Sans",
-  "Helvetica Neue",
-  "Hoefler Text",
-  "Iowan Old Style",
-  "Menlo",
-  "New York",
-  "Optima",
-  "Palatino",
-  "Seravek",
-  "SF Mono",
-  "Superclarendon",
-  "Times New Roman",
-];
+type Options = Record<string, string>;
 
-function installed(name: string): boolean {
-  const face = name.trim().replace(/["\\;{}]/g, "");
-  if (face === "") return false;
-  const canvas = document.createElement("canvas").getContext("2d");
-  if (!canvas) return true;
-  const sample = "mmmmmmmmmmlliWW@#0Qq";
-  return ["monospace", "serif", "sans-serif"].some((fallback) => {
-    canvas.font = `40px ${fallback}`;
-    const plain = canvas.measureText(sample).width;
-    canvas.font = `40px "${face}", ${fallback}`;
-    return canvas.measureText(sample).width !== plain;
-  });
+const FACES: Options = { charter: "Charter", iowan: "Iowan Old Style", newyork: "New York", system: "System", mono: "Mono" };
+const VOICES: Options = { system: "System", reading: "Same as reading", mono: "Mono" };
+const PAPER_MINUTES: Options = { 25: "25", 50: "50", 90: "90" };
+const MAC_FACES = `Athelas, Avenir Next, Baskerville, Big Caslon, Charter, Cochin, Didot, Futura, Georgia, Gill Sans, Helvetica Neue, Hoefler Text,
+  Iowan Old Style, Menlo, New York, Optima, Palatino, Seravek, SF Mono, Superclarendon, Times New Roman`.split(/,\s+/);
+
+const PLAIN_TEXT = { spellCheck: false, autoCorrect: "off", autoCapitalize: "none" };
+const HEX = /^#[0-9a-f]{6}$/i;
+
+function installed(face: string): boolean {
+  const canvas = document.createElement("canvas").getContext("2d")!;
+  const width = (font: string) => {
+    canvas.font = `40px ${font}`;
+    return canvas.measureText("mmmmmmmmmmlliWW@#0Qq").width;
+  };
+  return ["monospace", "serif", "sans-serif"].some((fallback) => width(`"${face.replace(/["\\;{}]/g, "")}", ${fallback}`) !== width(fallback));
 }
 
-function hexOf(value: string, dark: boolean, fallback: string): string {
-  const named = INKS[value.toLowerCase()];
-  const css = named ? named[dark ? 1 : 0] : value;
-  if (/^#[0-9a-f]{6}$/i.test(css)) return css.toLowerCase();
-  const probe = document.createElement("canvas").getContext("2d");
-  if (!probe || css === "") return fallback;
-  probe.fillStyle = fallback;
-  probe.fillStyle = css;
-  const got = String(probe.fillStyle);
-  return /^#[0-9a-f]{6}$/i.test(got) ? got : fallback;
-}
-
-function Choice<T extends string | number | boolean>(props: { name: string; options: [T, string][]; value: T; onPick: (value: T) => void; face?: (value: T) => string | undefined; disabled?: boolean }) {
-  const group = useId();
-  return (
-    <span className="segments" role="radiogroup" aria-label={props.name}>
-      {props.options.map(([value, label]) => (
-        <label
-          key={String(value)}
-          className={`segment${props.value === value ? " chosen" : ""}${props.disabled ? " off" : ""}`}
-          style={props.face?.(value) ? { fontFamily: props.face(value) } : undefined}
-        >
-          <input type="radio" className="visually-hidden" name={group} checked={props.value === value} disabled={props.disabled} onChange={() => props.onPick(value)} />
-          <span>{label}</span>
-        </label>
-      ))}
-    </span>
-  );
-}
-
-function glassWords(level: number): string {
-  if (level === 0) return "Solid";
-  return level < 0 ? `Frosted glass, ${-level} of 10` : `Liquid Glass, ${level} of 10`;
-}
-
-function Setting(props: { name: string; id?: string; className?: string; children: ReactNode; action?: string }) {
+function Setting({ name, id, className = "", action, children }: { name: string; id?: string; className?: string; action?: string; children: ReactNode }) {
   const made = useId();
-  const id = props.id ?? made;
   return (
-    <div className={`setting${props.className ? ` ${props.className}` : ""}`} role="group" aria-labelledby={id} data-key-action={props.action}>
-      <p className="setting-name" id={id}>
-        {props.name}
+    <div className={`setting${className}`} role="group" aria-labelledby={id ?? made} data-key-action={action}>
+      <p className="setting-name" id={id ?? made}>
+        {name}
       </p>
-      <div className="setting-control">{props.children}</div>
+      <div className="setting-control">{children}</div>
     </div>
   );
 }
 
-function FontField(props: { label: string; value: string; known: [string, string][]; onPick: (value: string) => void; fallback: string; list: string[] }) {
-  const isKnown = props.known.some(([value]) => value === props.value.toLowerCase());
-  const [typed, setTyped] = useState(isKnown ? "" : props.value);
-  const found = typed.trim() === "" ? null : installed(typed);
-  const note = useId();
+type ChoiceProps = { name: string; options: Options; value: string; onPick: (value: string) => void; face?: (value: string) => string; children?: ReactNode };
+
+function Choice({ name, options, value, onPick, face, children }: ChoiceProps) {
+  const group = useId();
   return (
-    <Setting name={props.label}>
-      <Choice name={props.label} options={props.known} value={isKnown ? props.value.toLowerCase() : ""} onPick={(value) => (setTyped(""), props.onPick(value))} face={(value) => faceCss(value, props.fallback)} />
-        <span className="font-other">
-          <input
-            className="text-field"
-            list="mac-faces"
-            aria-label={`${props.label}: another font on this Mac`}
-            aria-invalid={found === false}
-            aria-describedby={found === false ? note : undefined}
-            placeholder="Another font on this Mac"
-            value={typed}
-            spellCheck={false}
-            autoCorrect="off"
-            autoCapitalize="none"
-            style={typed && found ? { fontFamily: faceCss(typed, props.fallback) } : undefined}
-            onChange={(event) => {
-              const value = event.target.value;
-              setTyped(value);
-              if (value.trim() !== "" && installed(value)) props.onPick(value.trim());
-            }}
-          />
-          {found === false && (
-            <span className="setting-note" id={note}>
-              not on this Mac
-            </span>
-          )}
-        </span>
+    <Setting name={name}>
+      <span className="segments" role="radiogroup" aria-label={name}>
+        {Object.entries(options).map(([each, label]) => (
+          <label key={each} className={`segment${each === value ? " chosen" : ""}`} style={face && { fontFamily: face(each) }}>
+            <input type="radio" className="visually-hidden" name={group} checked={each === value} onChange={() => onPick(each)} />
+            <span>{label}</span>
+          </label>
+        ))}
+      </span>
+      {children}
     </Setting>
   );
 }
 
-const PALETTES: Record<"ink" | "ground" | "text", [string[], string[]]> = {
-  ink: [
-    ["#2f3f86", "#2e5b4a", "#4e3c8c", "#3b3e44", "#1f4e8c", "#0f6b6b", "#7a3b2e", "#8a5a00", "#6b2d5c", "#1e2023"],
-    ["#9aa9ee", "#86c2a6", "#bdaeef", "#c7cad0", "#8fb7f0", "#7fd0d0", "#e0a090", "#e6c070", "#e0a0d0", "#e3e3df"],
-  ],
-  ground: [
-    ["#fafaf8", "#ffffff", "#f6f3ec", "#f2f2f2", "#eef1f4", "#f7f1e3", "#edf3ee", "#fdf8f0"],
-    ["#1c1d20", "#000000", "#15171a", "#222326", "#1b1e24", "#201d1a", "#181c1a", "#26262a"],
-  ],
-  text: [
-    ["#1e2023", "#000000", "#2b2b2b", "#3a3530", "#1d2733", "#2f2a24"],
-    ["#e3e3df", "#ffffff", "#d8d8d2", "#ece6da", "#dfe6ee", "#cfcfcf"],
-  ],
+type PickedPref = "line" | "answer" | "maths" | "scheme";
+
+function PrefChoice({ pref, ...choice }: { pref: PickedPref; name: string; options: Options; children?: ReactNode }) {
+  const { prefs } = useShell();
+  return <Choice {...choice} value={prefs[pref]} onPick={(value) => prefer({ [pref]: value })} />;
+}
+
+function PrefSlider({ pref, least, most, ...named }: { pref: "size" | "measure"; least: number; most: number; "aria-label"?: string; "aria-labelledby"?: string }) {
+  const { prefs } = useShell();
+  return <input type="range" min={least} max={most} step={1} value={prefs[pref]} {...named} onChange={(event) => prefer({ [pref]: Number(event.target.value) })} />;
+}
+
+function FontField({ name, pref, known, fallback }: { name: string; pref: "face" | "voice"; known: Options; fallback: string }) {
+  const { prefs } = useShell();
+  const value = prefs[pref].toLowerCase() in known ? prefs[pref].toLowerCase() : "";
+  const [typed, setTyped] = useState(value ? "" : prefs[pref]);
+  const missing = typed.trim() !== "" && !installed(typed);
+  const noted = useId();
+  const pickKnown = (face: string) => {
+    setTyped("");
+    prefer({ [pref]: face });
+  };
+  return (
+    <Choice name={name} options={known} value={value} onPick={pickKnown} face={(face) => faceCss(face, fallback)}>
+      <span className="font-other">
+        <input
+          className="text-field"
+          list="mac-faces"
+          aria-label={`${name}: another font on this Mac`}
+          aria-invalid={missing}
+          aria-describedby={missing ? noted : undefined}
+          placeholder="Another font on this Mac"
+          value={typed}
+          {...PLAIN_TEXT}
+          style={typed.trim() && !missing ? { fontFamily: faceCss(typed, fallback) } : undefined}
+          onChange={({ target }) => {
+            setTyped(target.value);
+            if (target.value.trim() !== "" && installed(target.value)) prefer({ [pref]: target.value.trim() });
+          }}
+        />
+        {missing && (
+          <span className="setting-note" id={noted}>
+            not on this Mac
+          </span>
+        )}
+      </span>
+    </Choice>
+  );
+}
+
+const PALETTES = {
+  ink: {
+    light: "#2f3f86 #2e5b4a #4e3c8c #3b3e44 #1f4e8c #0f6b6b #7a3b2e #8a5a00 #6b2d5c #1e2023",
+    dark: "#9aa9ee #86c2a6 #bdaeef #c7cad0 #8fb7f0 #7fd0d0 #e0a090 #e6c070 #e0a0d0 #e3e3df",
+  },
+  ground: {
+    light: "#fafaf8 #ffffff #f6f3ec #f2f2f2 #eef1f4 #f7f1e3 #edf3ee #fdf8f0",
+    dark: "#1c1d20 #000000 #15171a #222326 #1b1e24 #201d1a #181c1a #26262a",
+  },
+  text: {
+    light: "#1e2023 #000000 #2b2b2b #3a3530 #1d2733 #2f2a24",
+    dark: "#e3e3df #ffffff #d8d8d2 #ece6da #dfe6ee #cfcfcf",
+  },
 };
 
-function ColourField(props: { label: string; value: string; dark: boolean; fallback: string; onPick: (value: string) => void; own?: boolean; kind: "ink" | "ground" | "text"; name: string }) {
+function Swatch({ group, name, face, chosen, onPick }: { group: string; name: string; face: string; chosen: boolean; onPick: () => void }) {
+  return (
+    <label className={chosen ? "swatch chosen" : "swatch"} title={name}>
+      <input type="radio" className="visually-hidden" name={group} aria-label={name} checked={chosen} onChange={onPick} />
+      <span className="swatch-face" style={{ background: face }} />
+    </label>
+  );
+}
+
+function ColourField({ kind, name, scheme }: { kind: keyof typeof PALETTES; name: string; scheme: "light" | "dark" }) {
+  const { prefs } = useShell();
+  const pref = scheme === "dark" ? (`${kind}Dark` as const) : kind;
+  const value = prefs[pref];
+  const onPick = (colour: string) => prefer({ [pref]: colour });
+  const palette = PALETTES[kind][scheme].split(" ");
+  const hex = colourOf(value, scheme === "dark") || palette[0];
+  const label = `in ${scheme}`;
   const [open, setOpen] = useState(false);
-  const hex = hexOf(props.value, props.dark, props.fallback);
   const [typed, setTyped] = useState(hex);
   useEffect(() => setTyped(hex), [hex]);
   const group = useId();
   const well = useRef<HTMLButtonElement>(null);
-  const palette = PALETTES[props.kind][props.dark ? 1 : 0];
   const close = () => {
     setOpen(false);
     well.current?.focus();
+  };
+  const onKeyDown = (event: React.KeyboardEvent) => {
+    if (event.key !== "Escape") return;
+    event.preventDefault();
+    event.stopPropagation();
+    close();
   };
   return (
     <span className="colour-field">
@@ -162,53 +163,36 @@ function ColourField(props: { label: string; value: string; dark: boolean; fallb
         type="button"
         ref={well}
         className="colour-well"
-        data-drive={`colour-${props.kind}-${props.dark ? "dark" : "light"}`}
+        data-drive={`colour-${kind}-${scheme}`}
         aria-expanded={open}
-        aria-label={`${props.name} ${props.label}: ${hex}`}
-        onClick={() => setOpen((shown) => !shown)}
+        aria-label={`${name} ${label}: ${hex}`}
+        onClick={() => setOpen(!open)}
       >
         <span className="swatch-face" style={{ background: hex }} />
-        <span>{props.label}</span>
+        <span>{label}</span>
       </button>
-      {props.own && props.value !== "" && (
-        <button type="button" className="plain" onClick={() => props.onPick("")}>
+      {kind !== "ink" && value !== "" && (
+        <button type="button" className="plain" onClick={() => onPick("")}>
           the window’s own
         </button>
       )}
       {open && (
-        <span
-          className="colour-picker"
-          role="group"
-          aria-label={`${props.name} ${props.label}`}
-          onKeyDown={(event) => {
-            if (event.key === "Escape") {
-              event.preventDefault();
-              event.stopPropagation();
-              close();
-            }
-          }}
-        >
-          <span className="swatches" role="radiogroup" aria-label={`${props.name} ${props.label}: colours`}>
+        <span className="colour-picker" role="group" aria-label={`${name} ${label}`} onKeyDown={onKeyDown}>
+          <span className="swatches" role="radiogroup" aria-label={`${name} ${label}: colours`}>
             {palette.map((colour) => (
-              <label key={colour} className={colour === hex ? "swatch chosen" : "swatch"} title={colour}>
-                <input type="radio" className="visually-hidden" name={group} aria-label={colour} checked={colour === hex} onChange={() => props.onPick(colour)} />
-                <span className="swatch-face" style={{ background: colour }} />
-              </label>
+              <Swatch key={colour} group={group} name={colour} face={colour} chosen={colour === hex} onPick={() => onPick(colour)} />
             ))}
           </span>
           <input
             className="text-field hex"
-            aria-label={`${props.name} ${props.label}: any colour, as #rrggbb`}
-            aria-invalid={!/^#[0-9a-f]{6}$/i.test(typed.trim())}
+            aria-label={`${name} ${label}: any colour, as #rrggbb`}
+            aria-invalid={!HEX.test(typed.trim())}
             value={typed}
-            spellCheck={false}
-            autoCorrect="off"
-            autoCapitalize="none"
+            {...PLAIN_TEXT}
             maxLength={7}
-            onChange={(event) => {
-              const value = event.target.value;
-              setTyped(value);
-              if (/^#[0-9a-f]{6}$/i.test(value.trim())) props.onPick(value.trim().toLowerCase());
+            onChange={({ target }) => {
+              setTyped(target.value);
+              if (HEX.test(target.value.trim())) onPick(target.value.trim().toLowerCase());
             }}
           />
           <button type="button" className="plain" onClick={close}>
@@ -220,93 +204,225 @@ function ColourField(props: { label: string; value: string; dark: boolean; fallb
   );
 }
 
-function KeyRow(props: { action: KeyAction; what: string; combo: string; taken: (combo: string) => KeyAction | null; onSet: (combo: string) => void }) {
+function setKey(keys: Prefs["keys"], action: KeyAction, combo: string): KeyAction | undefined {
+  const other = combo === "none" ? undefined : KEYS.find(([each]) => each !== action && keys[each] === combo)?.[0];
+  prefer({ keys: { ...keys, ...(other && { [other]: "none" }), [action]: combo } });
+  return other;
+}
+
+function KeyRow({ action, what, keys }: { action: KeyAction; what: string; keys: Prefs["keys"] }) {
   const [listening, setListening] = useState(false);
   const [said, setSaid] = useState<string | null>(null);
-  const button = useRef<HTMLButtonElement>(null);
+  const combo = keys[action];
+  const usual = DEFAULTS.keys[action];
+  const onKeyDown = (event: React.KeyboardEvent) => {
+    if (!listening || event.nativeEvent.isComposing || event.keyCode === 229) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const none = event.key === "Backspace" || event.key === "Delete";
+    const pressed = none ? "none" : comboOf(event);
+    if (event.key !== "Escape" && !pressed) {
+      if (!["Meta", "Control", "Alt", "Shift"].includes(event.key)) setSaid("Hold ⌘, ⌃ or ⌥ with the key.");
+      return;
+    }
+    setListening(false);
+    if (event.key === "Escape") return;
+    const other = setKey(keys, action, pressed!);
+    if (!none) setSaid(other ? `${keyName(pressed!)} was ${KEYS.find(([each]) => each === other)![1]}; that has no key now.` : null);
+  };
   return (
-    <Setting name={props.what} className="key-row" action={props.action}>
-        <button
-          type="button"
-          ref={button}
-          className={listening ? "key-cap listening" : props.combo === "none" || !keyName(props.combo) ? "key-cap unset" : "key-cap"}
-          aria-label={`${props.what}: ${listening ? "press the new keys" : keyName(props.combo) || "no key"}. Choose to change it.`}
-          onClick={() => {
-            setSaid(null);
-            setListening((on) => !on);
-          }}
-          onBlur={() => setListening(false)}
-          onKeyDown={(event) => {
-            if (!listening || event.nativeEvent.isComposing || event.keyCode === 229) return;
-            event.preventDefault();
-            event.stopPropagation();
-            if (event.key === "Escape") return setListening(false);
-            if (event.key === "Backspace" || event.key === "Delete") {
-              props.onSet("none");
-              return setListening(false);
-            }
-            const combo = comboOf(event);
-            if (!combo) {
-              if (!["Meta", "Control", "Alt", "Shift"].includes(event.key)) setSaid("Hold ⌘, ⌃ or ⌥ with the key.");
-              return;
-            }
-            const other = props.taken(combo);
-            setSaid(other && other !== props.action ? `${keyName(combo)} was ${KEY_ACTIONS.find(([a]) => a === other)?.[1]}; that has no key now.` : null);
-            props.onSet(combo);
-            setListening(false);
-          }}
-        >
-          {listening ? "Press the new keys…" : keyName(props.combo) || "none"}
+    <Setting name={what} className=" key-row" action={action}>
+      <button
+        type="button"
+        className={`key-cap${listening ? " listening" : combo === "none" ? " unset" : ""}`}
+        aria-label={`${what}: ${listening ? "press the new keys" : keyName(combo) || "no key"}. Choose to change it.`}
+        onClick={() => {
+          setSaid(null);
+          setListening(!listening);
+        }}
+        onBlur={() => setListening(false)}
+        onKeyDown={onKeyDown}
+      >
+        {listening ? "Press the new keys…" : keyName(combo) || "none"}
+      </button>
+      {combo !== usual && (
+        <button className="plain" onClick={() => setKey(keys, action, usual)}>
+          back to {keyName(usual)}
         </button>
-        {props.combo !== DEFAULTS.keys[props.action] && (
-          <button className="plain" onClick={() => props.onSet(DEFAULTS.keys[props.action])}>
-            back to {keyName(DEFAULTS.keys[props.action])}
-          </button>
-        )}
-        <span className="setting-note" role="status">
-          {said ?? (listening ? "Delete leaves it with no key; Esc keeps it as it was." : null)}
-        </span>
+      )}
+      <span className="setting-note" role="status">
+        {said ?? (listening && "Delete leaves it with no key; Esc keeps it as it was.")}
+      </span>
     </Setting>
   );
 }
 
-type Props = {
-  prefs: Prefs;
-  change: (change: Partial<Prefs>) => void;
-  setup: Setup | null;
-  about: About | null;
-  blockMinutes: number;
-  section: string | null;
-  sectionAsked: number;
-  onPayment: (payment: Payment) => void;
-  onPermissions: (permissions: Permissions) => void;
-  onBlock: (minutes: number) => void;
-  onSignIn: () => void;
-  onCheckAgain: () => void;
-};
+function FixedKeys({ answer }: { answer: Prefs["answer"] }) {
+  return (
+    <div className="fixed-keys" data-role="fixed-keys">
+      {fixedKeys(answer).map((line, at) => (
+        <p key={at}>
+          {line.map(([keys, what], n) => (
+            <span key={n}>
+              {n > 0 && " · "}
+              {keys.map((key, k) => (
+                <span key={key}>
+                  {k > 0 && " to "}
+                  <span className="key-cap static">{key}</span>
+                </span>
+              ))}{" "}
+              {what}
+            </span>
+          ))}
+        </p>
+      ))}
+    </div>
+  );
+}
 
-export function SettingsPage(props: Props) {
-  const { prefs, change } = props;
-  const page = useRef<HTMLDivElement>(null);
-  const [minutes, setMinutes] = useState(String(props.blockMinutes));
-  const custom = (value: number) => ![25, 50, 90].includes(value);
-  useEffect(() => setMinutes(custom(props.blockMinutes) ? String(props.blockMinutes) : ""), [props.blockMinutes]);
-  useEffect(() => {
-    if (!props.section) return;
-    page.current?.querySelector(`#settings-${props.section}`)?.scrollIntoView({ block: "start" });
-  }, [props.section, props.sectionAsked]);
-  const macFaces = useMemo(() => MAC_FACES.filter(installed), []);
-  const taken = (combo: string) => (KEY_ACTIONS.find(([action]) => prefs.keys[action] === combo)?.[0] ?? null);
-  const setKey = (action: KeyAction, combo: string) => {
-    const keys = { ...prefs.keys, [action]: combo };
-    for (const [other] of KEY_ACTIONS) if (other !== action && keys[other] === combo && combo !== "none") keys[other] = "none";
-    change({ keys });
-  };
+function GlassSetting({ level }: { level: number }) {
   const glass = useGlassState();
   const liquid = glass?.liquid !== false;
-  const account = props.setup?.account ?? null;
-  const runtime = props.setup?.runtime ?? null;
-  const built = props.about ? `${props.about.version.split("+")[0]}${props.about.commit ? `, built from ${props.about.commit.slice(0, 7)}` : ", built from source"}` : "";
+  const words = level === 0 ? "Solid" : level < 0 ? `Frosted glass, ${-level} of 10` : `Liquid Glass, ${level} of 10`;
+  return (
+    <Setting name="The window" id="setting-glass">
+      <span className={`glass-scale${liquid ? "" : " half"}`}>
+        <input
+          type="range"
+          min={-10}
+          max={liquid ? 10 : 0}
+          step={1}
+          value={liquid ? level : Math.min(level, 0)}
+          aria-labelledby="setting-glass"
+          data-drive="glass"
+          aria-valuetext={words}
+          disabled={glass !== null && !glass.can}
+          onChange={(event) => prefer({ glass: Number(event.target.value) })}
+        />
+        <span className="glass-ends" aria-hidden="true">
+          <span>Frosted</span>
+          <span>Solid</span>
+          {liquid && <span>Liquid Glass</span>}
+        </span>
+      </span>
+      {glass && !glass.can && <span className="setting-note">This window cannot draw glass here, so it stays solid.</span>}
+      {glass?.can && glass.reduce && level !== 0 && <span className="setting-note">Solid while the Mac is set to reduce transparency or increase contrast.</span>}
+    </Setting>
+  );
+}
+
+function PaperTime({ front }: { front: boolean }) {
+  const { spaces } = useShell();
+  const [minutes, setMinutes] = useState(50);
+  const own = minutes in PAPER_MINUTES ? "" : String(minutes);
+  const [typed, setTyped] = useState(own);
+  useEffect(() => setTyped(own), [minutes]);
+  useEffect(() => {
+    if (front && spaces[0]) void api.home(spaces[0].folder).then((home) => setMinutes(home.block_minutes), () => {});
+  }, [front, spaces]);
+  const choose = (value: number) => {
+    setMinutes(value);
+    void api.setBlockMinutes(value);
+  };
+  const leave = () => {
+    const value = Math.round(Number(typed));
+    if (value >= 5 && value <= 240) choose(value);
+    else setTyped(own);
+  };
+  return (
+    <Choice name="A paper’s time" options={PAPER_MINUTES} value={String(minutes)} onPick={(value) => choose(Number(value))}>
+      <input
+        className="text-field number"
+        type="number"
+        min={5}
+        max={240}
+        aria-label="A paper’s time in minutes"
+        placeholder="other"
+        value={typed}
+        onChange={(event) => setTyped(event.target.value)}
+        onBlur={leave}
+      />
+      <span className="setting-note">minutes, when a paper names none</span>
+    </Choice>
+  );
+}
+
+function Lessons({ front }: { front: boolean }) {
+  const { setup } = useShell();
+  return (
+    <Section id="lessons" head="Lessons">
+      {setup && (
+        <Choice
+          name="Before the tutor uses a tool"
+          options={{ auto: "Claude Code decides", ask: "Ask me" }}
+          value={setup.permissions}
+          onPick={(permissions) => choosePermissions(permissions as Permissions)}
+        >
+          <span className="setting-note">
+            {setup.permissions === "auto"
+              ? "Claude Code’s auto mode allows safe steps and refuses risky ones. You are asked only when it cannot decide."
+              : "You are asked before each step that is not already allowed."}
+          </span>
+        </Choice>
+      )}
+      {setup ? (
+        <Choice name="Paid with" options={{ plan: "Your Claude plan", api_key: "An API key" }} value={setup.payment} onPick={(payment) => void choosePayment(payment as Payment)}>
+          <span className="setting-note">
+            {setup.account.problem ?? `${setup.account.name} is ${setup.account.signed_in ? "" : "not "}signed in.`}
+            {!setup.account.signed_in && (
+              <button className="plain" onClick={() => void signIn()}>
+                Sign in
+              </button>
+            )}
+            {(!setup.account.signed_in || setup.account.problem) && (
+              <button className="plain" onClick={() => void checkAgain()}>
+                Check again
+              </button>
+            )}
+          </span>
+        </Choice>
+      ) : (
+        <Setting name="Paid with">{null}</Setting>
+      )}
+      <PaperTime front={front} />
+    </Section>
+  );
+}
+
+function About() {
+  const { about, setup } = useShell();
+  const number = (version: string) => version.split("+")[0];
+  const built = about && `${number(about.version)}${about.commit ? `, built from ${about.commit.slice(0, 7)}` : ", built from source"}`;
+  const program = setup && (setup.runtime.version ? `. Lessons use the magnesium program ${number(setup.runtime.version)}.` : ". The magnesium program is not found.");
+  return (
+    <Section id="about" head="About">
+      <p className="setting-note wide" data-role="version">
+        Magnesium {built}
+        {program}
+      </p>
+      <p className="setting-note wide">Your spaces stay on this Mac. The window makes no network request, and lessons use your own Claude Code.</p>
+    </Section>
+  );
+}
+
+function Section({ id, head, children }: { id: string; head: string; children: ReactNode }) {
+  return (
+    <section id={`settings-${id}`} aria-labelledby={`h-${id}`}>
+      <h2 className="section-head" id={`h-${id}`}>
+        {head}
+      </h2>
+      {children}
+    </section>
+  );
+}
+
+export function SettingsPage({ front }: { front: boolean }) {
+  const { prefs, section } = useShell();
+  const page = useRef<HTMLDivElement>(null);
+  const [macFaces] = useState(() => MAC_FACES.filter(installed));
+  useEffect(() => {
+    if (section.name) page.current?.querySelector(`#settings-${section.name}`)?.scrollIntoView({ block: "start" });
+  }, [section]);
 
   return (
     <div className="page settings-page" data-page="settings" ref={page}>
@@ -320,252 +436,75 @@ export function SettingsPage(props: Props) {
           ))}
         </datalist>
 
-        <section id="settings-reading" aria-labelledby="h-reading">
-          <h2 className="section-head" id="h-reading">
-            Reading
-          </h2>
-          <FontField label="The tutor’s words" value={prefs.face} known={FACES} fallback={faceCss("charter")} list={macFaces} onPick={(face) => change({ face })} />
-          <FontField label="Your own words" value={prefs.voice} known={VOICES} fallback={faceCss("system")} list={macFaces} onPick={(voice) => change({ voice })} />
+        <Section id="reading" head="Reading">
+          <FontField name="The tutor’s words" pref="face" known={FACES} fallback="charter" />
+          <FontField name="Your own words" pref="voice" known={VOICES} fallback="system" />
           <Setting name="Size" id="setting-size">
-            <input type="range" min={12} max={28} step={1} value={prefs.size} aria-labelledby="setting-size" onChange={(event) => change({ size: Number(event.target.value) })} />
+            <PrefSlider pref="size" least={12} most={28} aria-labelledby="setting-size" />
             <span className="setting-value">{prefs.size}</span>
             {prefs.size !== DEFAULTS.size && (
-              <button className="plain" onClick={() => change({ size: DEFAULTS.size })}>
+              <button className="plain" onClick={() => prefer({ size: DEFAULTS.size })}>
                 usual size
               </button>
             )}
           </Setting>
-          <Setting name="Line width">
-            <Choice name="Line width" options={MEASURES} value={prefs.measure} onPick={(measure) => change({ measure })} />
-            <input type="range" min={40} max={110} step={1} value={prefs.measure} aria-label="Line width in characters" onChange={(event) => change({ measure: Number(event.target.value) })} />
+          <Choice name="Line width" options={{ 56: "Narrow", 66: "Medium", 78: "Wide" }} value={String(prefs.measure)} onPick={(measure) => prefer({ measure: Number(measure) })}>
+            <PrefSlider pref="measure" least={40} most={110} aria-label="Line width in characters" />
             <span className="setting-value">{prefs.measure} characters</span>
-          </Setting>
+          </Choice>
           <p className="sample" style={{ fontFamily: faceCss(prefs.face) }}>
             <Line text={"The line meets the y-axis at $\\frac{1}{V_{max}}$."} />
-            <span className="sample-you" style={{ fontFamily: prefs.voice === "reading" ? faceCss(prefs.face) : faceCss(prefs.voice, faceCss("system")) }}>
+            <span className="sample-you" style={{ fontFamily: prefs.voice === "reading" ? faceCss(prefs.face) : faceCss(prefs.voice, "system") }}>
               <Line text={"$V_{max}$ = 4 µM/s"} />
             </span>
           </p>
-          <Setting name="Lines that name keys">
-            <Choice
-              name="Lines that name keys"
-              options={[
-                [true, "Shown"],
-                [false, "Hidden"],
-              ]}
-              value={prefs.hints}
-              onPick={(hints) => change({ hints })}
-            />
-          </Setting>
-          <Setting name="Your line">
-            <Choice
-              name="Your line"
-              options={[
-                ["bare", "Bare line"],
-                ["ruled", "Ruled line"],
-                ["soft", "Soft field"],
-              ]}
-              value={prefs.line}
-              onPick={(line) => change({ line })}
-            />
-          </Setting>
-          <Setting name="Where you answer">
-            <Choice
-              name="Where you answer"
-              options={[
-                ["card", "On the task"],
-                ["line", "On the one line"],
-              ]}
-              value={prefs.answer}
-              onPick={(answer) => change({ answer })}
-            />
+          <Choice name="Lines that name keys" options={{ shown: "Shown", hidden: "Hidden" }} value={prefs.hints ? "shown" : "hidden"} onPick={(hints) => prefer({ hints: hints === "shown" })} />
+          <PrefChoice name="Your line" pref="line" options={{ bare: "Bare line", ruled: "Ruled line", soft: "Soft field" }} />
+          <PrefChoice name="Where you answer" pref="answer" options={{ card: "On the task", line: "On the one line" }}>
             <span className="setting-note">{prefs.answer === "card" ? "The task holds its own answer. The line below it is for anything else." : "One line for everything. The tutor tells an answer from a question."}</span>
-          </Setting>
-          <Setting name="Typing maths">
-            <Choice
-              name="Typing maths"
-              options={[
-                ["built", "Built in the line"],
-                ["plain", "Symbols row"],
-              ]}
-              value={prefs.maths}
-              onPick={(maths) => change({ maths })}
-            />
-          </Setting>
-        </section>
+          </PrefChoice>
+          <PrefChoice name="Typing maths" pref="maths" options={{ built: "Built in the line", plain: "Symbols row" }} />
+        </Section>
 
-        <section id="settings-appearance" aria-labelledby="h-appearance">
-          <h2 className="section-head" id="h-appearance">
-            Appearance
-          </h2>
-          <Setting name="Light or dark">
-            <Choice name="Light or dark" options={SCHEMES} value={prefs.scheme} onPick={(scheme) => change({ scheme })} />
-          </Setting>
-          <Setting name="The window" id="setting-glass">
-            <span className={`glass-scale${liquid ? "" : " half"}`}>
-              <input
-                type="range"
-                min={-10}
-                max={liquid ? 10 : 0}
-                step={1}
-                value={liquid ? prefs.glass : Math.min(prefs.glass, 0)}
-                aria-labelledby="setting-glass"
-                data-drive="glass"
-                aria-valuetext={glassWords(prefs.glass)}
-                disabled={glass !== null && !glass.can}
-                onChange={(event) => change({ glass: Number(event.target.value) })}
-              />
-              <span className="glass-ends" aria-hidden="true">
-                <span>Frosted</span>
-                <span>Solid</span>
-                {liquid && <span>Liquid Glass</span>}
-              </span>
-            </span>
-            {glass && !glass.can ? (
-              <span className="setting-note">This window cannot draw glass here, so it stays solid.</span>
-            ) : glass?.reduce && prefs.glass !== 0 ? (
-              <span className="setting-note">Solid while the Mac is set to reduce transparency or increase contrast.</span>
-            ) : null}
-          </Setting>
+        <Section id="appearance" head="Appearance">
+          <PrefChoice name="Light or dark" pref="scheme" options={{ system: "Like the Mac", light: "Light", dark: "Dark" }} />
+          <GlassSetting level={prefs.glass} />
           <Setting name="Ink">
-            <ColourField kind="ink" name="Ink" label="in light" value={prefs.ink} dark={false} fallback={INKS["blue-black"][0]} onPick={(ink) => change({ ink })} />
-            <ColourField kind="ink" name="Ink" label="in dark" value={prefs.inkDark} dark fallback={INKS["blue-black"][1]} onPick={(inkDark) => change({ inkDark })} />
+            <ColourField kind="ink" name="Ink" scheme="light" />
+            <ColourField kind="ink" name="Ink" scheme="dark" />
             <span className="swatches" role="radiogroup" aria-label="Ink">
-              {Object.entries(INKS).map(([name, [light, dark]]) => {
-                const chosen = prefs.ink === name && prefs.inkDark === name;
-                return (
-                  <label key={name} className={chosen ? "swatch chosen" : "swatch"} title={name}>
-                    <input type="radio" className="visually-hidden" name="settings-ink" aria-label={name} checked={chosen} onChange={() => change({ ink: name, inkDark: name })} />
-                    <span className="swatch-face" style={{ background: `linear-gradient(135deg, ${light} 50%, ${dark} 50%)` }} />
-                  </label>
-                );
-              })}
+              {Object.entries(INKS).map(([name, [light, dark]]) => (
+                <Swatch
+                  key={name}
+                  group="settings-ink"
+                  name={name}
+                  face={`linear-gradient(135deg, ${light} 50%, ${dark} 50%)`}
+                  chosen={prefs.ink === name && prefs.inkDark === name}
+                  onPick={() => prefer({ ink: name, inkDark: name })}
+                />
+              ))}
             </span>
           </Setting>
           <Setting name="Ground">
-            <ColourField kind="ground" name="Ground" label="in light" value={prefs.ground} dark={false} fallback="#fafaf8" own onPick={(ground) => change({ ground })} />
-            <ColourField kind="ground" name="Ground" label="in dark" value={prefs.groundDark} dark fallback="#1c1d20" own onPick={(groundDark) => change({ groundDark })} />
+            <ColourField kind="ground" name="Ground" scheme="light" />
+            <ColourField kind="ground" name="Ground" scheme="dark" />
           </Setting>
           <Setting name="Text">
-            <ColourField kind="text" name="Text" label="in light" value={prefs.text} dark={false} fallback="#1e2023" own onPick={(text) => change({ text })} />
-            <ColourField kind="text" name="Text" label="in dark" value={prefs.textDark} dark fallback="#e3e3df" own onPick={(textDark) => change({ textDark })} />
+            <ColourField kind="text" name="Text" scheme="light" />
+            <ColourField kind="text" name="Text" scheme="dark" />
           </Setting>
-        </section>
+        </Section>
 
-        <section id="settings-keys" aria-labelledby="h-keys">
-          <h2 className="section-head" id="h-keys">
-            Keys
-          </h2>
+        <Section id="keys" head="Keys">
           <p className="setting-note wide">Choose a key to change it.</p>
-          {KEY_ACTIONS.map(([action, what]) => (
-            <KeyRow key={action} action={action} what={what} combo={prefs.keys[action]} taken={taken} onSet={(combo) => setKey(action, combo)} />
+          {KEYS.map(([action, what]) => (
+            <KeyRow key={action} action={action} what={what} keys={prefs.keys} />
           ))}
-          <div className="fixed-keys" data-role="fixed-keys">
-            {fixedKeys(prefs.answer).map((line, at) => (
-              <p key={at}>
-                {line.map(([keys, what], n) => (
-                  <span key={n}>
-                    {n > 0 && " · "}
-                    {keys.map((key, k) => (
-                      <span key={key}>
-                        {k > 0 && " to "}
-                        <span className="key-cap static">{key}</span>
-                      </span>
-                    ))}{" "}
-                    {what}
-                  </span>
-                ))}
-              </p>
-            ))}
-          </div>
-        </section>
+          <FixedKeys answer={prefs.answer} />
+        </Section>
 
-        <section id="settings-lessons" aria-labelledby="h-lessons">
-          <h2 className="section-head" id="h-lessons">
-            Lessons
-          </h2>
-          {props.setup && (
-            <Setting name="Before the tutor uses a tool">
-              <Choice
-                name="Before the tutor uses a tool"
-                options={[
-                  ["auto", "Claude Code decides"],
-                  ["ask", "Ask me"],
-                ]}
-                value={props.setup.permissions}
-                onPick={props.onPermissions}
-              />
-              <span className="setting-note">
-                {props.setup.permissions === "auto"
-                  ? "Claude Code’s auto mode allows safe steps and refuses risky ones. You are asked only when it cannot decide."
-                  : "You are asked before each step that is not already allowed."}
-              </span>
-            </Setting>
-          )}
-          <Setting name="Paid with">
-            {props.setup && (
-              <Choice
-                name="Paid with"
-                options={[
-                  ["plan", "Your Claude plan"],
-                  ["api_key", "An API key"],
-                ]}
-                value={props.setup.payment}
-                onPick={props.onPayment}
-              />
-            )}
-            {account && (
-              <span className="setting-note">
-                {account.problem ?? (account.signed_in ? `${account.name} is signed in.` : `${account.name} is not signed in.`)}
-                {!account.signed_in && (
-                  <button className="plain" onClick={props.onSignIn}>
-                    Sign in
-                  </button>
-                )}
-                {(!account.signed_in || account.problem) && (
-                  <button className="plain" onClick={props.onCheckAgain}>
-                    Check again
-                  </button>
-                )}
-              </span>
-            )}
-          </Setting>
-          <Setting name="A paper’s time">
-            <Choice
-              name="A paper’s time"
-              options={[25, 50, 90].map((value) => [value, String(value)] as [number, string])}
-              value={props.blockMinutes}
-              onPick={(value) => props.onBlock(value)}
-            />
-            <input
-              className="text-field number"
-              type="number"
-              min={5}
-              max={240}
-              aria-label="A paper’s time in minutes"
-              placeholder="other"
-              value={minutes}
-              onChange={(event) => setMinutes(event.target.value)}
-              onBlur={() => {
-                const value = Math.round(Number(minutes));
-                if (Number.isFinite(value) && value >= 5 && value <= 240) props.onBlock(value);
-                else setMinutes(custom(props.blockMinutes) ? String(props.blockMinutes) : "");
-              }}
-            />
-            <span className="setting-note">minutes, when a paper names none</span>
-          </Setting>
-        </section>
-
-        <section id="settings-about" aria-labelledby="h-about">
-          <h2 className="section-head" id="h-about">
-            About
-          </h2>
-          <p className="setting-note wide" data-role="version">
-            Magnesium {built}
-            {runtime?.version ? `. Lessons use the magnesium program ${runtime.version.split("+")[0]}.` : runtime ? ". The magnesium program is not found." : ""}
-          </p>
-          <p className="setting-note wide">Your spaces stay on this Mac. The window makes no network request, and lessons use your own Claude Code.</p>
-        </section>
+        <Lessons front={front} />
+        <About />
       </div>
     </div>
   );

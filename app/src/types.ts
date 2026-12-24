@@ -1,12 +1,4 @@
-export type Exam = {
-  target: string;
-  title: string;
-  date: string | null;
-  day: string | null;
-  days_left: number | null;
-};
-
-export type Last = { days_ago: number | null; goal: string; stopped_at: string | null; next_action: string | null };
+export type { Core } from "./bridge";
 
 export type Paper = { target: string; name: string; path: string; minutes: number | null; sat: boolean };
 
@@ -18,27 +10,17 @@ export type PaperSitting = {
   started_ms: number;
 };
 
-export type HomeState = "ready" | "empty" | "not_set_up" | "no_runtime" | "unreadable";
-
 export type Home = {
   folder: string;
   name: string;
-  state: HomeState;
+  state: "ready" | "empty" | "not_set_up" | "no_runtime" | "unreadable";
   message: string | null;
-  exam: Exam | null;
-  last: Last | null;
+  last: { goal: string; stopped_at: string | null } | null;
   checks_due: number | null;
-  checks_alone?: number | null;
-  unchecked?: { never_passed: number; fit: number; cannot: string[] } | null;
-  opening: { checks: number } | null;
-  next_up?: { name: string; why: string; day: string | null; block: string | null } | null;
-  pace_minutes?: number | null;
-  first_check?: string | null;
-  first_check_id?: string | null;
+  checks_alone: number | null;
   posed_check?: string | null;
-  can_count_today?: number | null;
+  next_up: { name: string; day: string | null; block: string | null } | null;
   papers: Paper[];
-  can_resume: boolean;
   sitting: PaperSitting | null;
   block_minutes: number;
 };
@@ -83,8 +65,6 @@ export type LessonPage = {
 
 export type LessonInfo = {
   session: string;
-  first_ms: number;
-  last_ms: number;
   turns: number;
   opening: string;
   current: boolean;
@@ -104,8 +84,6 @@ export type MenuSpec = {
 };
 
 export type MenuChoice = { command: string; arg: string | null };
-
-export type Where = { folder?: string; session?: string | null; title?: string | null };
 
 export type ModelOption = { value: string; resolved?: string; name: string; description: string; efforts?: string[]; current: boolean };
 
@@ -134,11 +112,10 @@ export type Plan = {
   title: string | null;
   exam_date: string | null;
   goal: string | null;
-  steps?: Step[];
+  steps: Step[];
   items: PlanItem[];
   text: string | null;
   path: string | null;
-  changed_ms: number | null;
 };
 
 export type PlanPart = "exam_date" | "items" | "goal" | "steps" | "text";
@@ -216,18 +193,14 @@ export type Account = {
   name: string;
   installed: boolean;
   signed_in: boolean;
-  paid_with: Payment | null;
   detail: string | null;
   problem: string | null;
   install_page: string | null;
 };
 
-export type RuntimeState = "ready" | "missing" | "failed";
-
 export type RuntimeSetup = {
-  state: RuntimeState;
+  state: "ready" | "missing" | "failed";
   version: string | null;
-  shown_path: string | null;
   message: string | null;
 };
 
@@ -236,81 +209,6 @@ export type Permissions = "auto" | "ask";
 export type Setup = { runtime: RuntimeSetup; account: Account; payment: Payment; permissions: Permissions };
 
 export type About = { version: string; commit: string | null };
-
-export interface Core {
-  initialFolder(): Promise<string | null>;
-  workspaces(): Promise<Workspace[]>;
-  forgetFolder(path: string): Promise<void>;
-  findFolders(): Promise<number>;
-  pickFolder(): Promise<string | null>;
-  pickFiles(): Promise<string[]>;
-  pickMaterial(): Promise<string[]>;
-  pickNewFolder(): Promise<string | null>;
-  visitFolder(path: string): Promise<Home>;
-  newFolder(path: string): Promise<Home>;
-  home(folder?: string): Promise<Home>;
-  setUp(folder?: string): Promise<Home>;
-  setup(): Promise<Setup>;
-  account(): Promise<Account>;
-  setPayment(payment: Payment): Promise<Account>;
-  setPermissions(permissions: Permissions): Promise<void>;
-  models(): Promise<ModelChoice>;
-  askModels(): Promise<ModelChoice>;
-  setPick(model: string, effort: string | null): Promise<ModelChoice>;
-  sessionModels(at: ModelAt): Promise<ModelChoice>;
-  setSessionModel(at: ModelAt, model: string, effort: string | null): Promise<ModelChoice>;
-  signIn(): Promise<void>;
-  about(): Promise<About>;
-  showWindow(): Promise<void>;
-  firstFrame(): Promise<void>;
-  closeWindow(): Promise<void>;
-  visualMemory(): Promise<number | null>;
-  lessons(folder: string): Promise<LessonInfo[]>;
-  lessonPage(folder: string, session: string, before: number | null, limit: number): Promise<LessonPage>;
-  touchSession(folder: string, session: string): Promise<void>;
-  renameSession(folder: string, session: string, title: string): Promise<void>;
-  shareFile(path: string, folder: string, at: { x: number; y: number; width: number; height: number }): Promise<void>;
-  openSession(resume: boolean, where?: Where): Promise<Opened>;
-  send(text: string, signals?: Signals): Promise<void>;
-  sendNewLesson(goal: string): Promise<void>;
-  sendShown(shown: string, sent: string): Promise<void>;
-  interrupt(): Promise<void>;
-  decide(id: string, decision: Decision): Promise<void>;
-  answer(id: string, answers: Answer[]): Promise<void>;
-  stop(stoppedAt: string | null): Promise<void>;
-  plan(folder?: string): Promise<Plan>;
-  setBlockMinutes(minutes: number): Promise<void>;
-  attach(path: string, group: string, folder?: string): Promise<string>;
-  attachBytes(name: string, bytes: Uint8Array, group: string, folder?: string): Promise<string>;
-  cameraDevices(): Promise<CameraDevice[]>;
-  takePhoto(at: { x: number; y: number }, group: "working" | "attached", folder?: string | null, pick?: CameraPick, tab?: string | null): Promise<string[]>;
-  onPhotos(handler: (arrived: PhotosArrived) => void): Promise<() => void>;
-  addMaterial(paths: string[], folder?: string): Promise<Added>;
-  addPastedText(text: string, folder?: string): Promise<Added>;
-  materialList(folder?: string): Promise<Materials>;
-  marks(folder?: string): Promise<Mark[] | null>;
-  strike(folder: string, session: string | null, answer: string, struck: boolean): Promise<Struck>;
-  courseMap(folder?: string, target?: string | null): Promise<CourseMap | null>;
-  strikeLine(folder: string, asked: LineStruck): Promise<void>;
-  standing(folder: string, change?: StandingChange): Promise<StandingWish[]>;
-  loggedMessage(folder: string, event: string): Promise<LoggedMessage>;
-  answersOnly(folder?: string): Promise<boolean>;
-  onDrop(handler: (paths: string[]) => void, hover: (over: boolean) => void): Promise<() => void>;
-  source(path: string, folder?: string): Promise<Source>;
-  sourcePdf(path: string, folder?: string): Promise<ArrayBuffer>;
-  openFile(path: string, folder?: string): Promise<void>;
-  openUrl(url: string): Promise<void>;
-  image(path: string, folder?: string): Promise<string>;
-  paperStart(paper: Paper, minutes: number, folder?: string): Promise<PaperSitting>;
-  paperEnd(files: string[], folder?: string): Promise<Words | null>;
-  windowState(): Promise<unknown>;
-  setWindowState(value: unknown): Promise<void>;
-  setMenu(spec: MenuSpec): Promise<void>;
-  onMenu(handler: (choice: MenuChoice) => void): Promise<() => void>;
-  onEvent(handler: (event: AgentEvent) => void): Promise<() => void>;
-  glassState(): Promise<GlassState>;
-  setGlass(material: GlassMaterial | null, dark: boolean | null): Promise<void>;
-}
 
 export type CameraDevice = { device: string; actions: string[] };
 export type CameraPick = { device: string; action: string };
@@ -328,7 +226,6 @@ export type MapEvidence = {
   missed?: number;
   shown: number;
   tests?: { test: string; mark: string; day: string | null }[];
-  first_day?: string | null;
   last_day?: string | null;
   last_shown_day?: string | null;
   choice?: string | null;
@@ -371,14 +268,9 @@ export type MapItem = {
   anchor_end: number | null;
   leaf: boolean;
   evidence: MapEvidence;
-  asked_by_plan: boolean;
   uses: string[];
   used_by: string[];
 };
-
-export type MapTarget = { target: string; label: string | null; at: string | null; days_left: number | null };
-
-export type MapFile = { file?: string; group?: string; title?: string; items: number; never_asked: number; no_blank_page_pass: number; due: number; read_by_eye?: boolean };
 
 export type NotTriedItem = {
   item: string;
@@ -397,13 +289,11 @@ export type CourseMap = {
   map?: "none";
   target: string;
   label: string | null;
-  at: string | null;
-  days_left: number | null;
   items: MapItem[];
   cuts: { ref: string; title: string | null; reason: string | null; agreed: boolean }[];
-  files: MapFile[];
+  files: { file?: string }[];
   beside_scope?: { count: number; files: string[] };
-  targets: MapTarget[];
+  targets: { target: string; label: string | null }[];
   sureness?: Sureness[];
   sure_later?: SureLater | null;
   carrying?: Carrying[];
@@ -412,9 +302,7 @@ export type CourseMap = {
   errors?: Errors | null;
 };
 
-export type SlipRow = { item: string; title: string | null; note: string | null; day: string };
-
-export type Errors = { slips: number; gaps: number; unsaid: number; latest_slips: SlipRow[] };
+export type Errors = { slips: number; gaps: number; unsaid: number; latest_slips: { item: string; title: string | null; note: string | null; day: string }[] };
 
 export type SureLater = { asked: number; held: number };
 export type Carrying = { task: string; title: string; carries: { item: string; title: string }[] };

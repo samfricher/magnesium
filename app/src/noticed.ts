@@ -1,7 +1,5 @@
 import type { LineStruck, NoticedBeside, NoticedLine, StandingWish } from "./types";
 
-export const NOTICED_SHOWN = 5;
-
 export const noticedKey = (line: NoticedLine): string => (line.line !== undefined ? `n${line.line}` : `x${line.turn}:${line.item}`);
 
 export function noticedLabel(line: NoticedLine): string {
@@ -34,7 +32,7 @@ export const besideName = (item: NoticedBeside): string => {
   return words.charAt(0).toUpperCase() + words.slice(1);
 };
 
-export type WishRow = StandingWish & { gone: boolean };
+type WishRow = StandingWish & { gone: boolean };
 
 export function wishGroups(kept: StandingWish[], gone: StandingWish[]): { head: string; every: boolean; rows: WishRow[] }[] {
   const ids = new Set(kept.map((wish) => wish.id));

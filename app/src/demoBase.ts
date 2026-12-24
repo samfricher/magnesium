@@ -46,7 +46,6 @@ function planText(date: string, items: PlanItem[]): string {
 
 let examDate = EXAM;
 let items = firstItems();
-let changedMs = Date.now() - 3 * 24 * 3600 * 1000;
 
 export function demoPlan(): Plan {
   return {
@@ -64,14 +63,12 @@ export function demoPlan(): Plan {
     items: items.map((item) => ({ ...item })),
     text: planText(examDate, items),
     path: "Study/midterm-1/plan.md",
-    changed_ms: changedMs,
   };
 }
 
 export function demoResetPlan(): void {
   examDate = EXAM;
   items = firstItems();
-  changedMs = Date.now() - 3 * 24 * 3600 * 1000;
 }
 
 export function demoChangePlan(): PlanPart[] {
@@ -82,7 +79,6 @@ export function demoChangePlan(): PlanPart[] {
     [swapped[next + 1], swapped[next + 2]] = [swapped[next + 2], swapped[next + 1]];
     items = swapped;
   }
-  changedMs = Date.now();
   return ["exam_date", "items", "text"];
 }
 

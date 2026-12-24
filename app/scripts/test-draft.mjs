@@ -104,16 +104,12 @@ const line = (more = {}) => ({ role: "answer", text: "", files: [], quote: null,
 }
 
 const { keepPlace, movePlace, placeKey, placeOf } = await import("../src/prefs.ts");
-stored.set("mg.place", JSON.stringify({ by: { "/a#s": { draft: "typed in an older window", answerDraft: "an answer", seenMs: 5 } } }));
 const key = placeKey("/a", "s", "t");
-assert.deepEqual(placeOf(key).line, draft({ text: "typed in an older window" }));
-assert.deepEqual(placeOf(key).answer, draft({ text: "an answer" }));
 assert.equal(placeOf(key).sent, null);
 keepPlace(key, { answer, sent });
 keepPlace(key, { fromFoot: 12 });
 assert.deepEqual(placeOf(key).answer, answer);
 assert.deepEqual(placeOf(key).sent, sent);
-assert.deepEqual(placeOf(key).line, draft({ text: "typed in an older window" }), "what an older window kept is not dropped by the first thing written");
 const first = placeKey("/a", null, "t");
 keepPlace(first, { sent });
 movePlace(first, placeKey("/a", "s2", "t"));

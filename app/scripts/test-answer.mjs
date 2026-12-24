@@ -21,7 +21,6 @@ globalThis.window = {
 const { asShown, emptySession, fromMemory, keptThrough, linksOpenBeside, lookedAt, reduce, saidByTheWindow, sentWords, sourceOf, taskLeftAt, turnMemory, turnOf, writtenBefore } = await import("../src/lesson.ts");
 const { rebuild } = await import("../src/rebuild.ts");
 const { fixedKeys } = await import("../src/fixedKeys.ts");
-const { cleanPrefs } = await import("../src/prefs.ts");
 const { marksOn, onStruck, tellStruck, withOthers } = await import("../src/itemMarks.ts");
 
 const line = (more = {}) => ({ role: "answer", text: "", files: [], quote: null, confidence: null, source: "closed", taskOpen: true, ...more });
@@ -148,9 +147,6 @@ assert.equal(keptThrough(peekedOnCheck, "the next task"), null, "a new task star
   tellLooked("/a");
   assert.deepEqual(told, ["/a"], "notes read anywhere in a space reach that space's open lessons and no other");
 }
-assert.equal(cleanPrefs({}).answer, "card");
-assert.equal(cleanPrefs({ answer: "line" }).answer, "line");
-assert.equal(cleanPrefs({ answer: "both" }).answer, "card");
 
 const turn = (ms, learner, more = {}) => ({ session: "s", ms, learner, tutor: "ok", interrupted: false, ...more });
 assert.deepEqual(

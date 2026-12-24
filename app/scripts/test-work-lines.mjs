@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import "./resolve-ts.mjs";
 const { carriedBy, carryingWords, detailLines, sureLaterWords } = await import("../src/courseMap.ts");
 
 assert.equal(sureLaterWords(null), null);

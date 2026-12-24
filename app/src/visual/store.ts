@@ -1,5 +1,5 @@
 import { isVisual } from "../docs";
-import { readJson, writeJson } from "../prefs";
+import { readJson, writeJson } from "../kept";
 import type { Answer } from "./engine";
 import { readAbout, weigh, type About, type Drawing, type Piece, type Value } from "./read";
 

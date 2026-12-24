@@ -1,152 +1,126 @@
-import { memo, useEffect, useRef } from "react";
+import { useEffect, useRef } from "react";
 
+import type { Docs } from "../docs";
+import { keyName } from "../prefs";
+import { activate, closeTab, crumb, frontTab, openSettings, run, showSpace, tabTitle } from "../shell";
+import { useShell, type Tab } from "../state";
 import { Line } from "../surface/Line";
-
-export type TabView = {
-  key: string;
-  kind: "home" | "session" | "settings";
-  title: string;
-  keyName: string;
-  busy: boolean;
-  asking: boolean;
-  folder: string | null;
-};
-
-export type Crumb = { label: string; title: string; run: () => void };
 
 export const tabId = (key: string) => `tab-${key}`;
 
-type Props = {
-  tabs: TabView[];
-  active: string;
-  strip: boolean;
-  crumb: Crumb | null;
-  plan: boolean | null;
-  planKey: string;
-  flip: string | null;
-  flipKey: string;
-  onFlip: () => void;
-  settings: boolean;
-  settingsKey: string;
-  onPick: (key: string) => void;
-  onClose: (key: string) => void;
-  onPlan: () => void;
-  onSettings: () => void;
-};
+const byKeys = (event: React.KeyboardEvent) => !event.metaKey && !event.ctrlKey && !event.altKey;
 
-export const Tabs = memo(function Tabs(props: Props) {
+function TabButton({ tab, at, onKeyDown }: { tab: Tab; at: number; onKeyDown: (event: React.KeyboardEvent) => void }) {
+  const { active, busy, asking, prefs } = useShell();
+  const here = tab.key === active;
+  const title = tabTitle(tab);
+  const own = Object.values(prefs.keys).includes(`cmd+${at + 1}`);
+  const keys = at < 9 && !own ? `⌘${at + 1}` : tab.kind === "home" && tab.folder === null ? keyName(prefs.keys.home) : "";
+  const waits = asking[tab.key] ? "ask" : tab.key === busy ? "live" : null;
+  const pick = () => (here && tab.kind === "home" && tab.folder ? showSpace(null, tab) : activate(tab.key));
+  return (
+    <span className={`tab${here ? " here" : ""}${tab.kind === "home" ? " home" : ""}`} data-kind={tab.kind}>
+      <button
+        type="button"
+        role="tab"
+        id={tabId(tab.key)}
+        aria-selected={here}
+        tabIndex={here ? 0 : -1}
+        className="tab-button"
+        data-drive={`tab-${at + 1}`}
+        title={keys ? `${title}   ${keys}` : title}
+        onClick={pick}
+        onKeyDown={onKeyDown}
+        onAuxClick={(event) => event.button === 1 && void closeTab(tab.key)}
+      >
+        {waits && <span className={`${waits}-dot`} aria-hidden="true" />}
+        <span className="tab-name">
+          <Line text={title} />
+        </span>
+        {waits && <span className="visually-hidden">{waits === "ask" ? ", the tutor waits for you" : ", the tutor is writing"}</span>}
+      </button>
+      {tab.kind !== "home" && (
+        <button type="button" className="tab-close" data-drive={`close-tab-${at + 1}`} aria-hidden="true" tabIndex={-1} title="Close   ⌘W" onClick={() => void closeTab(tab.key)}>
+          ×
+        </button>
+      )}
+    </span>
+  );
+}
+
+function flipsTo(docs: Docs | null, panel: boolean): string | null {
+  const inSession = frontTab().kind === "session";
+  if (!docs?.expanded || !(inSession ? panel : docs.open.length > 0)) return null;
+  return docs.lessonFront ? "Document" : inSession ? "Lesson" : "Page";
+}
+
+export function Tabs({ docs }: { docs: Docs | null }) {
+  const { tabs, active, panel, prefs } = useShell();
   const list = useRef<HTMLDivElement>(null);
-  const buttons = () => Array.from(list.current?.querySelectorAll<HTMLButtonElement>('[role="tab"]') ?? []);
+  const front = frontTab();
+  const back = crumb();
+  const flip = flipsTo(docs, panel);
+  const shown = tabs.filter((tab) => tab.kind !== "settings");
+  const strip = shown.length >= 3 || shown.filter((tab) => tab.kind === "home").length >= 2;
 
   useEffect(() => {
-    if (!props.strip) return;
-    list.current?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.scrollIntoView({ block: "nearest", inline: "nearest" });
-  }, [props.active, props.tabs.length, props.strip]);
+    if (strip) list.current?.querySelector('[role="tab"][aria-selected="true"]')?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [active, tabs.length, strip]);
 
-  const keysOnSettings = useRef(false);
-  useEffect(() => {
-    if (props.active !== "settings" || !keysOnSettings.current) return;
-    keysOnSettings.current = false;
-    document.querySelector<HTMLElement>('[data-page="settings"] button, [data-page="settings"] input')?.focus();
-  }, [props.active]);
-
-  const onKeyDown = (event: React.KeyboardEvent<HTMLButtonElement>, at: number) => {
-    if (event.metaKey || event.ctrlKey || event.altKey) return;
-    const all = buttons();
-    const go = (to: number) => {
-      event.preventDefault();
-      all[(to + all.length) % all.length]?.focus();
-    };
-    if (event.key === "ArrowRight") go(at + 1);
-    else if (event.key === "ArrowLeft") go(at - 1);
-    else if (event.key === "Home") go(0);
-    else if (event.key === "End") go(all.length - 1);
-    else if (event.key === "Delete" || event.key === "Backspace") {
-      event.preventDefault();
-      all[at > 0 ? at - 1 : 1]?.focus();
-      props.onClose(shown[at].key);
-    }
+  const onKeyDown = (at: number) => (event: React.KeyboardEvent) => {
+    const to = { ArrowRight: at + 1, ArrowLeft: at - 1, Home: 0, End: shown.length - 1, Delete: at > 0 ? at - 1 : 1, Backspace: at > 0 ? at - 1 : 1 }[event.key];
+    if (to === undefined || !byKeys(event)) return;
+    event.preventDefault();
+    list.current?.querySelectorAll<HTMLElement>('[role="tab"]')[(to + shown.length) % shown.length]?.focus();
+    if (event.key === "Delete" || event.key === "Backspace") void closeTab(shown[at].key);
   };
 
-  const shown = props.tabs.filter((tab) => tab.kind !== "settings");
+  const toSettings = (event: React.MouseEvent) => {
+    const keysOn = document.activeElement === event.currentTarget;
+    openSettings();
+    if (keysOn) window.requestAnimationFrame(() => document.querySelector<HTMLElement>('[data-page="settings"] button, [data-page="settings"] input')?.focus());
+  };
 
   return (
-    <header className={`bar${props.strip ? " with-strip" : ""}`} data-tauri-drag-region onMouseDown={(event) => event.preventDefault()}>
-      {props.crumb && (
-        <button type="button" className="crumb" data-drive="crumb" title={props.crumb.title} onClick={props.crumb.run}>
+    <header className={`bar${strip ? " with-strip" : ""}`} data-tauri-drag-region onMouseDown={(event) => event.preventDefault()}>
+      {back && (
+        <button type="button" className="crumb" data-drive="crumb" title={back.title} onClick={back.run}>
           <span className="crumb-mark" aria-hidden="true">
             ‹
           </span>
-          <Line text={props.crumb.label} />
+          <Line text={back.label} />
         </button>
       )}
-      <div className="tabs" role="tablist" aria-label="Open tabs" ref={list} hidden={!props.strip} data-tauri-drag-region>
-        {shown.map((tab, at) => {
-          const here = tab.key === props.active;
-          return (
-            <span key={tab.key} className={`tab${here ? " here" : ""}${tab.kind === "home" ? " home" : ""}`} data-kind={tab.kind}>
-              <button
-                type="button"
-                role="tab"
-                id={tabId(tab.key)}
-                aria-selected={here}
-                tabIndex={here ? 0 : -1}
-                className="tab-button"
-                data-drive={`tab-${at + 1}`}
-                title={`${tab.title}${tab.keyName ? `   ${tab.keyName}` : ""}`}
-                onClick={() => props.onPick(tab.key)}
-                onKeyDown={(event) => onKeyDown(event, at)}
-                onAuxClick={(event) => event.button === 1 && props.onClose(tab.key)}
-              >
-                {tab.asking ? <span className="ask-dot" aria-hidden="true" /> : tab.busy && <span className="live-dot" aria-hidden="true" />}
-                <span className="tab-name">
-                  <Line text={tab.title} />
-                </span>
-                {tab.asking ? <span className="visually-hidden">, the tutor waits for you</span> : tab.busy && <span className="visually-hidden">, the tutor is writing</span>}
-              </button>
-              {tab.kind !== "home" && (
-                <button type="button" className="tab-close" data-drive={`close-tab-${at + 1}`} aria-hidden="true" tabIndex={-1} title="Close   ⌘W" onClick={() => props.onClose(tab.key)}>
-                  ×
-                </button>
-              )}
-            </span>
-          );
-        })}
+      <div className="tabs" role="tablist" aria-label="Open tabs" ref={list} hidden={!strip} data-tauri-drag-region>
+        {shown.map((tab, at) => (
+          <TabButton key={tab.key} tab={tab} at={at} onKeyDown={onKeyDown(at)} />
+        ))}
       </div>
       <div className="bar-end">
-        {props.flip !== null && (
-          <button type="button" className="bar-act" data-drive="flip" title={`Switch to the ${props.flip.toLowerCase()}   ${props.flipKey}`} onClick={props.onFlip}>
-            {props.flip}
+        {flip !== null && (
+          <button type="button" className="bar-act" data-drive="flip" title={`Switch to the ${flip.toLowerCase()}   ${keyName(prefs.keys["flip-panel"])}`} onClick={() => run("flip-panel")}>
+            {flip}
           </button>
         )}
-        {props.plan !== null && (
+        {front.kind === "session" && (
           <button
             type="button"
-            className={props.plan ? "bar-act on" : "bar-act"}
+            className={panel ? "bar-act on" : "bar-act"}
             data-drive="plan-toggle"
-            aria-expanded={props.plan}
-            aria-controls={props.plan ? "plan-panel" : undefined}
-            title={`${props.plan ? "Hide" : "Show"} the plan, this session’s record and the documents open in it   ${props.planKey}`}
-            onClick={props.onPlan}
+            aria-expanded={panel}
+            aria-controls={panel ? "plan-panel" : undefined}
+            title={`${panel ? "Hide" : "Show"} the plan, this session’s record and the documents open in it   ${keyName(prefs.keys.plan)}`}
+            onClick={() => run("plan")}
           >
             Plan
           </button>
         )}
-        {props.settings && (
-          <button
-            type="button"
-            className="bar-act"
-            data-drive="settings"
-            title={`Settings   ${props.settingsKey}`}
-            onClick={(event) => {
-              keysOnSettings.current = document.activeElement === event.currentTarget;
-              props.onSettings();
-            }}
-          >
+        {front.kind === "home" && front.folder === null && (
+          <button type="button" className="bar-act" data-drive="settings" title={`Settings   ${keyName(prefs.keys.settings)}`} onClick={toSettings}>
             Settings
           </button>
         )}
       </div>
     </header>
   );
-});
+}

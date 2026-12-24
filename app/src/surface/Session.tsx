@@ -29,7 +29,7 @@ import { Line, Rich } from "./Rich";
 import type { LineRow } from "./LineMenu";
 import { useModelPicker } from "./ModelPicker";
 import { SessionRecord } from "./Record";
-import { pageClock, wordsBatch, type WordsBatch } from "../wordsBatch";
+import { wordsBatch, type WordsBatch } from "../wordsBatch";
 import { onStruck, tellStruck } from "../itemMarks";
 import { onCopyMaths, quotable, selectedWords, selecting } from "../selection";
 import { AT_FOOT, fromFootOf, readingSpot } from "../reading";
@@ -935,7 +935,7 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
   const deliverWords = useRef((text: string) => onEvent({ type: "text_delta", text }));
   deliverWords.current = (text: string) => onEvent({ type: "text_delta", text });
   const words = useRef<WordsBatch | null>(null);
-  words.current ??= wordsBatch((text) => deliverWords.current(text), pageClock);
+  words.current ??= wordsBatch((text) => deliverWords.current(text));
   useEffect(() => () => words.current?.drop(), []);
 
   const handle: SessionHandle = {

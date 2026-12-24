@@ -1,11 +1,13 @@
-export type SessionKit = typeof import("./surface/Session");
-export type SettingsKit = typeof import("./pages/Settings");
-export type SideKit = typeof import("./surface/SidePanel");
+import { useEffect, useState } from "react";
 
-let session: Promise<SessionKit> | null = null;
-let settings: Promise<SettingsKit> | null = null;
-let side: Promise<SideKit> | null = null;
+export const loadSession = () => import("./surface/Session");
+export const loadSettings = () => import("./pages/Settings");
+export const loadSide = () => import("./surface/SidePanel");
 
-export const loadSession = () => (session ??= import("./surface/Session"));
-export const loadSettings = () => (settings ??= import("./pages/Settings"));
-export const loadSide = () => (side ??= import("./surface/SidePanel"));
+export function useKit<Kit>(load: () => Promise<Kit>, wanted: boolean): Kit | null {
+  const [kit, setKit] = useState<Kit | null>(null);
+  useEffect(() => {
+    if (wanted) void load().then((found) => setKit(() => found));
+  }, [wanted]);
+  return kit;
+}

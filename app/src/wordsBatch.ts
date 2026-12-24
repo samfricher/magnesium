@@ -1,48 +1,28 @@
-export type Clock = {
-  frame: (run: () => void) => () => void;
-  after: (ms: number, run: () => void) => () => void;
-};
+const HIDDEN_WINDOW_MS = 100;
 
-export const pageClock: Clock = {
-  frame: (run) => {
-    const id = requestAnimationFrame(() => run());
-    return () => cancelAnimationFrame(id);
-  },
-  after: (ms, run) => {
-    const id = window.setTimeout(run, ms);
-    return () => window.clearTimeout(id);
-  },
-};
+export type WordsBatch = ReturnType<typeof wordsBatch>;
 
-export type WordsBatch = {
-  add: (text: string) => void;
-  flush: () => void;
-  drop: () => void;
-};
-
-export function wordsBatch(deliver: (text: string) => void, clock: Clock, fallbackMs = 100): WordsBatch {
+export function wordsBatch(deliver: (text: string) => void) {
   let held = "";
-  let stops: (() => void)[] = [];
-  const stop = () => {
-    for (const each of stops) each();
-    stops = [];
+  let frame = 0;
+  let timer: number | undefined;
+  const drop = () => {
+    held = "";
+    cancelAnimationFrame(frame);
+    window.clearTimeout(timer);
   };
   const flush = () => {
-    stop();
-    if (held === "") return;
     const text = held;
-    held = "";
-    deliver(text);
+    drop();
+    if (text !== "") deliver(text);
   };
-  return {
-    add: (text) => {
-      held += text;
-      if (stops.length === 0) stops = [clock.frame(flush), clock.after(fallbackMs, flush)];
-    },
-    flush,
-    drop: () => {
-      stop();
-      held = "";
-    },
+  const add = (text: string) => {
+    if (held === "") {
+      drop();
+      frame = requestAnimationFrame(flush);
+      timer = window.setTimeout(flush, HIDDEN_WINDOW_MS);
+    }
+    held += text;
   };
+  return { add, flush, drop };
 }

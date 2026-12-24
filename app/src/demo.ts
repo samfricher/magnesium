@@ -1,4 +1,5 @@
-import type { Actions } from "./App";
+import { handles, mostRecent, newSession, openSession, run, goWorkspace } from "./shell";
+import { state as shown } from "./state";
 import { demoAfterTurn, demoBaseReply, demoChangePlan, demoMarked, demoMayMark, demoPlan } from "./demoBase";
 import { tinyPdf } from "./demoPdf";
 import { CHECKS_WORDS, STUCK } from "./lesson";
@@ -103,8 +104,6 @@ const sessionsOf = (folder: string): LessonInfo[] => {
   const at = openedMs[folder] ?? Date.now();
   const info = (session: string, title: string | null, opening: string, ms: number, current: boolean): LessonInfo => ({
     session,
-    first_ms: ms - 40 * 60_000,
-    last_ms: ms,
     turns: 6,
     opening,
     current,
@@ -175,18 +174,15 @@ function home(folder: string | null = open): Home {
       name,
       state: name === "Statistics" ? "empty" : "ready",
       message: null,
-      exam: null,
-      last: name === "Statistics" ? null : { days_ago: 1, goal: "Diagonalising a matrix with a repeated eigenvalue", stopped_at: null, next_action: "Find the eigenvectors for $\\lambda = 2$." },
+      last: name === "Statistics" ? null : { goal: "Diagonalising a matrix with a repeated eigenvalue", stopped_at: null },
       checks_due: 0,
-      opening: null,
+      checks_alone: 0,
+      next_up: null,
       papers: [],
-      can_resume: name !== "Statistics",
       sitting: null,
       block_minutes: 50,
     };
   }
-  const plan = demoPlan();
-  const day = (iso: string) => new Date(`${iso}T12:00:00`).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" }).replace(",", "");
   return {
     folder: FOLDER,
     name: "Biochemistry",
@@ -194,33 +190,27 @@ function home(folder: string | null = open): Home {
     message: notSetUp
       ? "This space isn’t set up for Magnesium yet. Setting it up adds a hidden folder for the record of your answers and leaves your own files as they are."
       : null,
-    exam: plan.exam_date ? { target: "midterm-1", title: "Midterm 1", date: plan.exam_date, day: day(plan.exam_date), days_left: 5 } : null,
-    last: { days_ago: week ? 7 : has("reopen") ? 0 : 2, goal: GOAL, stopped_at: stoppedAt, next_action: "Find $V_{max}$ from the intercept 0.25." },
+    last: { goal: GOAL, stopped_at: stoppedAt },
     checks_due: week ? 1 : 0,
     checks_alone: week ? 1 : 0,
-    opening: week ? { checks: 1 } : null,
-    next_up: week ? { name: "reading $V_{max}$ from the y-intercept", why: "again", day: dayFromNow(-7), block: null } : null,
-    pace_minutes: week ? 4 : null,
-    first_check: week ? HOME_CHECK : null,
-    can_count_today: week ? 2 : 0,
+    next_up: week ? { name: "reading $V_{max}$ from the y-intercept", day: dayFromNow(-7), block: null } : null,
     papers: [paperB, paperA],
-    can_resume: true,
     sitting,
     block_minutes: 50,
   };
 }
 
 function runtime(): RuntimeSetup {
-  return { state: "ready", version: "0.3.0+4f1c2ad9e0b7", shown_path: "~/.local/bin/magnesium", message: null };
+  return { state: "ready", version: "0.3.0+4f1c2ad9e0b7", message: null };
 }
 
 function account(): Account {
-  const base: Account = { name: "Claude Code", installed: true, signed_in: true, paid_with: "plan", detail: "your Claude Max plan", problem: null, install_page: null };
+  const base: Account = { name: "Claude Code", installed: true, signed_in: true, detail: "your Claude Max plan", problem: null, install_page: null };
   if (has("setup-no-claude")) {
-    return { ...base, installed: false, signed_in: false, paid_with: null, detail: null, problem: "Claude Code is not on this Mac, or the window cannot find it.", install_page: "https://code.claude.com/docs/en/setup" };
+    return { ...base, installed: false, signed_in: false, detail: null, problem: "Claude Code is not on this Mac, or the window cannot find it.", install_page: "https://code.claude.com/docs/en/setup" };
   }
-  if (!signedIn) return { ...base, signed_in: false, paid_with: null, detail: null, problem: null };
-  if (payment === "api_key") return { ...base, paid_with: "api_key", detail: "your Anthropic Console sign-in, per use" };
+  if (!signedIn) return { ...base, signed_in: false, detail: null, problem: null };
+  if (payment === "api_key") return { ...base, detail: "your Anthropic Console sign-in, per use" };
   return base;
 }
 
@@ -431,7 +421,7 @@ function addMark(mark: Mark["mark"]) {
 
 export function demoCore(): Core {
   const plan = (folder?: string) => {
-    if ((folder ?? open) !== FOLDER) return { target: null, title: null, exam_date: null, goal: null, steps: [], items: [], text: null, path: null, changed_ms: null };
+    if ((folder ?? open) !== FOLDER) return { target: null, title: null, exam_date: null, goal: null, steps: [], items: [], text: null, path: null };
     const kept = demoPlan();
     const steps = task === "km" ? kept.steps?.map((step, at) => ({ ...step, status: at < 3 ? "done" : at === 3 ? "doing" : "todo" })) : kept.steps;
     return { ...kept, goal: GOAL, steps };
@@ -600,34 +590,36 @@ async function settle(ms = 500) {
   await wait(ms);
 }
 
-const session = (actions: Actions) => {
-  const handle = actions.session();
+const session = () => {
+  const handle = handles[shown.active];
   if (!handle) throw new Error("no session is in front");
   return handle;
 };
 
-async function lesson(actions: Actions) {
-  actions.continueRecent();
-  for (let n = 0; n < 60 && !actions.session(); n++) await wait(50);
+async function lesson() {
+  const recent = mostRecent(shown.spaces)!;
+  if (recent.latest) openSession(recent.folder, recent.latest.session, recent.latest.title ?? "");
+  else newSession(recent.folder, { kind: "start" });
+  for (let n = 0; n < 60 && !handles[shown.active]; n++) await wait(50);
   await settle();
 }
 
-async function answered(actions: Actions) {
-  await lesson(actions);
-  await session(actions).say("$V_{max}$ = 4 µM/s", "answer");
+async function answered() {
+  await lesson();
+  await session().say("$V_{max}$ = 4 µM/s", "answer");
   await settle(700);
 }
 
-async function changed(actions: Actions, hold = false) {
-  await answered(actions);
-  await session(actions).say("I skipped three days and the midterm moved, change the plan");
+async function changed(hold = false) {
+  await answered();
+  await session().say("I skipped three days and the midterm moved, change the plan");
   if (!hold) await settle(700);
   else await wait(500);
 }
 
-async function offPlan(actions: Actions) {
-  await changed(actions);
-  await session(actions).say("By the way, why do some courses use a Hanes–Woolf plot instead?");
+async function offPlan() {
+  await changed();
+  await session().say("By the way, why do some courses use a Hanes–Woolf plot instead?");
   await settle();
 }
 
@@ -637,56 +629,56 @@ function dayFromNow(days: number): string {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
 }
 
-export async function startFromAddress(actions: Actions): Promise<void> {
+export async function startFromAddress(): Promise<void> {
   await wait(60);
   switch (state) {
     case "s2-start":
     case "s5-week-next":
-      return lesson(actions);
+      return lesson();
     case "s2-answer":
     case "narrow-lesson":
-      return answered(actions);
+      return answered();
     case "panel":
-      await answered(actions);
-      return actions.run("plan");
+      await answered();
+      return run("plan");
     case "panel-changed":
-      await changed(actions);
-      return actions.run("plan");
+      await changed();
+      return run("plan");
     case "help-row":
-      return lesson(actions);
+      return lesson();
     case "symbols":
-      await lesson(actions);
-      actions.run("symbols");
+      await lesson();
+      run("symbols");
       return;
     case "attach":
-      await lesson(actions);
-      actions.run("attach");
+      await lesson();
+      run("attach");
       return wait(200);
     case "settings":
-      return actions.run("settings");
+      return run("settings");
     case "settings-keys":
-      return actions.run("keys-help");
+      return run("keys-help");
     case "settings-colour":
-      actions.run("settings");
+      run("settings");
       await wait(150);
       document.querySelector<HTMLElement>("[data-drive='colour-ink-light']")?.click();
       await wait(100);
       document.querySelector<HTMLElement>(".colour-picker")?.scrollIntoView({ block: "center" });
       return wait(100);
     case "material":
-      actions.goWorkspace(FOLDER);
+      goWorkspace(FOLDER);
       await wait(300);
       document.querySelector<HTMLElement>("[data-drive='material']")?.click();
       await wait(50);
       document.querySelector<HTMLElement>(".file-row")?.click();
       return wait(400);
     case "workspace":
-      return actions.goWorkspace(FOLDER);
+      return goWorkspace(FOLDER);
     case "new-session":
     case "model-first-run":
     case "model-failed":
     case "model-not-offered":
-      actions.newSession(FOLDER);
+      newSession(FOLDER);
       return wait(300);
     case "model-list":
     case "model-effort":
@@ -695,19 +687,19 @@ export async function startFromAddress(actions: Actions): Promise<void> {
     case "model-list-failed":
     case "model-list-waiting":
     case "model-asking":
-      actions.newSession(FOLDER);
+      newSession(FOLDER);
       await wait(300);
       await modelListOpen();
       if (has("model-older")) document.querySelector<HTMLElement>("[data-drive='model-older']")?.click();
       return wait(150);
     case "first-more":
-      actions.newSession(FOLDER);
+      newSession(FOLDER);
       await wait(300);
       document.querySelector<HTMLElement>(".line.lesson [data-drive='more']")?.click();
       return wait(150);
     case "line-stuck":
     case "line-stuck-typing":
-      await answered(actions);
+      await answered();
       if (has("line-stuck-typing")) {
         const field = document.querySelector<HTMLElement>(".line.lesson [data-drive='composer']");
         if (field) {
@@ -718,7 +710,7 @@ export async function startFromAddress(actions: Actions): Promise<void> {
       document.querySelector<HTMLElement>(".line.lesson [data-drive='stuck']")?.click();
       return wait(150);
     case "line-more-typing": {
-      await answered(actions);
+      await answered();
       const field = document.querySelector<HTMLElement>(".line.lesson [data-drive='composer']");
       if (field) {
         boxOf(field)!.put("Kₘ = 4 × 0.5 =");
@@ -729,13 +721,13 @@ export async function startFromAddress(actions: Actions): Promise<void> {
     }
     case "line-more":
     case "model-lesson-word":
-      await answered(actions);
+      await answered();
       document.querySelector<HTMLElement>(".line.lesson [data-drive='more']")?.click();
       return wait(150);
     case "model-lesson":
     case "model-lesson-effort":
     case "model-lesson-refused":
-      await answered(actions);
+      await answered();
       await wait(200);
       await modelListOpen();
       if (has("model-lesson-effort")) {
@@ -752,11 +744,11 @@ export async function startFromAddress(actions: Actions): Promise<void> {
       return wait(150);
     case "record-unopened":
     case "record-unopened-usual":
-      actions.newSession(FOLDER, { kind: "start" });
+      newSession(FOLDER, { kind: "start" });
       await wait(200);
       return settle();
     case "new-session-start":
-      actions.newSession(FOLDER, { kind: "start" });
+      newSession(FOLDER, { kind: "start" });
       await wait(200);
       return settle();
     case "paper":
@@ -765,55 +757,55 @@ export async function startFromAddress(actions: Actions): Promise<void> {
     case "paper-hours":
     case "paper-days":
     case "paper-long":
-      return actions.goWorkspace(FOLDER);
+      return goWorkspace(FOLDER);
     case "session-earlier":
     case "answers-only":
-      actions.openSession(FOLDER, "demo-0", "Taking reciprocals of the rate equation");
+      openSession(FOLDER, "demo-0", "Taking reciprocals of the rate equation");
       return wait(300);
     case "tabs":
-      await answered(actions);
-      actions.openSession(FOLDER, "demo-0", "Taking reciprocals of the rate equation");
+      await answered();
+      openSession(FOLDER, "demo-0", "Taking reciprocals of the rate equation");
       await wait(200);
-      actions.run("settings");
-      return actions.run("tab", actions.tabs()[1].key);
+      run("settings");
+      return run("tab", shown.tabs[1].key);
     case "source":
-      actions.newSession(FOLDER, { kind: "start" });
+      newSession(FOLDER, { kind: "start" });
       await wait(200);
       await settle();
-      await session(actions).say("V_max = 4 µM/s", "answer");
+      await session().say("V_max = 4 µM/s", "answer");
       await settle(700);
       document.querySelector<HTMLElement>(".tutor a.source[href*='Week']")?.click();
       return wait(300);
     case "s3-before":
-      return changed(actions, true);
+      return changed(true);
     case "s3-after":
-      return changed(actions);
+      return changed();
     case "s4-offplan":
-      return offPlan(actions);
+      return offPlan();
     case "s4-return":
-      await offPlan(actions);
-      await session(actions).say("OK, back to the task");
+      await offPlan();
+      await session().say("OK, back to the task");
       return settle();
     case "working":
-      await lesson(actions);
-      void session(actions).say("Why is the intercept the reciprocal?");
+      await lesson();
+      void session().say("Why is the intercept the reciprocal?");
       return wait(900);
     case "permission":
     case "permission-command":
     case "permission-unknown":
-      await lesson(actions);
-      await session(actions).say("Can you write the lab report into my plan for Friday?");
+      await lesson();
+      await session().say("Can you write the lab report into my plan for Friday?");
       return;
     case "model-unavailable":
-      await lesson(actions);
-      await session(actions).say("NOMODEL Why is the intercept the reciprocal?");
+      await lesson();
+      await session().say("NOMODEL Why is the intercept the reciprocal?");
       return wait(200);
     case "not-set-up":
-      return actions.goWorkspace(FOLDER);
+      return goWorkspace(FOLDER);
     case "commands":
-      return actions.run("commands");
+      return run("commands");
     case "switch":
-      actions.run("commands");
+      run("commands");
       await wait(80);
       document.querySelector<HTMLElement>("[data-drive='command-switch']")?.click();
       return;
