@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::evidence::Evidence;
+use super::in_group;
 use super::map::{Block, Carry, LeftOut, Map, Target};
 use super::scope::Scoped;
 
@@ -234,13 +235,9 @@ impl<'a> Standing<'a> {
         let map = self.map;
         let mut out = Forms::default();
         let mut under = |idea: &'a str, form: &'a str| {
-            let at = out.ideas.iter().position(|(id, _)| *id == idea);
-            let at = at.unwrap_or_else(|| {
-                out.ideas.push((idea, Vec::new()));
-                out.ideas.len() - 1
-            });
-            if !out.ideas[at].1.contains(&form) {
-                out.ideas[at].1.push(form);
+            let forms = in_group(&mut out.ideas, idea);
+            if !forms.contains(&form) {
+                forms.push(form);
             }
         };
         for id in self.scoped.items.iter().chain(&self.scoped.cut).copied() {

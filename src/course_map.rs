@@ -84,17 +84,21 @@ fn unconfirmed<'a>(scoped: &Scoped<'a>) -> impl Iterator<Item = &'a ScopeRow> {
     })
 }
 
-fn cuts_not_agreed<'a>(scoped: &Scoped<'a>) -> Vec<(&'a str, usize, Vec<String>)> {
+fn in_group<K: PartialEq, V: Default>(groups: &mut Vec<(K, V)>, key: K) -> &mut V {
+    let at = groups.iter().position(|(known, _)| *known == key);
+    let at = at.unwrap_or_else(|| {
+        groups.push((key, V::default()));
+        groups.len() - 1
+    });
+    &mut groups[at].1
+}
+
+fn cuts_not_agreed<'a>(scoped: &Scoped<'a>) -> Vec<(&'a str, (usize, Vec<String>))> {
     let map = scoped.map;
-    let mut groups: Vec<(&str, usize, Vec<String>)> = Vec::new();
+    let mut groups: Vec<(&str, (usize, Vec<String>))> = Vec::new();
     for row in unconfirmed(scoped) {
         let reason = row.reason.as_deref().unwrap_or_default();
-        let at = groups.iter().position(|(known, ..)| *known == reason);
-        let at = at.unwrap_or_else(|| {
-            groups.push((reason, 0, Vec::new()));
-            groups.len() - 1
-        });
-        let (_, cuts, takes_out) = &mut groups[at];
+        let (cuts, takes_out) = in_group(&mut groups, reason);
         *cuts += 1;
         let titles = map.takes_out(&row.r#ref);
         if !titles.is_empty() && takes_out.len() < TOPICS_LISTED {
@@ -200,7 +204,7 @@ fn write(workspace: &Workspace, request: &CourseMapRequest) -> Result<Value, Str
     let marks = crate::record::plan_evidence(workspace).unwrap_or_default();
     let tx = store::begin(&mut conn)?;
     let mut writing = Writing {
-        map: Map::load(&tx)?,
+        map: Map::load(&tx).map_err(fail)?,
         root: workspace.root(),
         index: source_index_path(workspace.root()),
         marks: &marks,
@@ -213,7 +217,7 @@ fn write(workspace: &Workspace, request: &CourseMapRequest) -> Result<Value, Str
     } = writing;
     map.arrange();
     map.revision += 1;
-    map.save(&tx)?;
+    map.save(&tx).map_err(fail)?;
     history::keep(&tx, workspace.rollover().hour(), now_ms)?;
     let removed = report.removed.iter().map(|(id, _)| id.clone());
     let ((), told) = crate::record::off_the_map(
@@ -255,13 +259,12 @@ fn write(workspace: &Workspace, request: &CourseMapRequest) -> Result<Value, Str
         let standing = Standing::new(&evidence, target);
         value["coverage"] = views::target_counts(&standing);
         if request.blocks.is_some() {
-            let missing = standing.forms().missing();
-            if !missing.is_empty() {
-                value["forms_with_no_task"] = json!(missing);
-            }
-            if let Some(left) = views::left_out(&standing, &report.owed_and_removed) {
-                value["left_out"] = left;
-            }
+            let missing = standing.forms().missing().into_iter();
+            let checks = json!({
+                "forms_with_no_task": views::some(missing),
+                "left_out": views::left_out(&standing, &report.owed_and_removed),
+            });
+            views::add(&mut value, without_nulls(checks));
         }
     }
     Ok(value)
@@ -360,27 +363,24 @@ fn told(
 
 fn text_view(value: &Value) -> String {
     let word = |value: &Value| value.as_str().unwrap_or_default().to_owned();
-    let list = |value: &Value| value.as_array().cloned().unwrap_or_default();
+    let each = |list: &Value, line: &dyn Fn(&Value) -> String| -> String {
+        list.as_array().into_iter().flatten().map(line).collect()
+    };
     if value["map"] == "none" {
         return "No course map in this folder yet.\n".into();
     }
-    if let Some(facts) = value["facts"].as_array() {
+    if value["facts"].is_array() {
         let as_of = word(&value["as_of"]);
-        if facts.is_empty() {
+        let lines = each(&value["facts"], &|fact| {
+            let named = [word(&fact["target"]), word(&fact["fact"])].join(" ");
+            let (named, was) = (named.trim_start(), word(&fact["value"]));
+            let until = fact["until"].as_str().map(|day| format!(", changed {day}"));
+            let (from, until) = (word(&fact["from"]), until.unwrap_or_default());
+            format!("  {named}: {was} (from {from}{until})\n")
+        });
+        if lines.is_empty() {
             return format!("Nothing on the map had been written down by {as_of}.\n");
         }
-        let line = |fact: &Value| {
-            let named = [word(&fact["target"]), word(&fact["fact"])].join(" ");
-            let until = fact["until"].as_str().map(|day| format!(", changed {day}"));
-            format!(
-                "  {}: {} (from {}{})\n",
-                named.trim_start(),
-                word(&fact["value"]),
-                word(&fact["from"]),
-                until.unwrap_or_default(),
-            )
-        };
-        let lines = facts.iter().map(line).collect::<String>();
         return format!("The map as it stood at {as_of}\n{lines}");
     }
     let counts = |value: &Value| {
@@ -394,26 +394,23 @@ fn text_view(value: &Value) -> String {
         )
     };
     if value["targets"].is_array() {
-        let mut text = format!(
-            "Course map: {} files, {} items, {} use links.\n",
+        let targets = each(&value["targets"], &|target| counts(target) + ".\n");
+        return format!(
+            "Course map: {} files, {} items, {} use links.\n{targets}",
             value["files_on_map"], value["items"], value["links"]
         );
-        for target in list(&value["targets"]) {
-            text.push_str(&format!("{}.\n", counts(&target)));
-        }
-        return text;
     }
-    let mut text = format!("{}, {} cut.\n", counts(value), value["coverage"]["cut"]);
-    for file in list(&value["files"]) {
-        if file["items"] != 0 {
-            let name = file["file"].as_str().or(file["title"].as_str());
-            text.push_str(&format!(
-                "  {}: {} items, {} never asked\n",
-                name.unwrap_or_default(),
-                file["items"],
+    let files = each(&value["files"], &|file| {
+        let name = file["file"].as_str().or(file["title"].as_str());
+        let (name, items) = (name.unwrap_or_default(), &file["items"]);
+        match items.as_u64() {
+            Some(0) => String::new(),
+            _ => format!(
+                "  {name}: {items} items, {} never asked\n",
                 file["never_asked"]
-            ));
+            ),
         }
-    }
-    text
+    });
+    let cut = &value["coverage"]["cut"];
+    format!("{}, {cut} cut.\n{files}", counts(value))
 }

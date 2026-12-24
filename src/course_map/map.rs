@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use rusqlite::Connection;
 
 use super::request::{ForecastWrite, Quote};
-use super::store::{Json, Table, fail, fill, table};
+use super::store::{Json, Table, fill, table};
 use crate::sql::Sql;
 
 table! { "files" File {
@@ -150,6 +150,15 @@ pub(crate) struct Map {
     children: BTreeMap<String, Vec<String>>,
 }
 
+pub(crate) fn relink(links: &mut Links, from: String, to: String, add: bool) -> bool {
+    let linked = links.entry(from).or_default();
+    if add {
+        linked.insert(to)
+    } else {
+        linked.remove(&to)
+    }
+}
+
 fn pairs(links: &Links) -> impl Iterator<Item = (&String, &String)> {
     links
         .iter()
@@ -157,9 +166,8 @@ fn pairs(links: &Links) -> impl Iterator<Item = (&String, &String)> {
 }
 
 impl Map {
-    pub(crate) fn load(conn: &Connection) -> Result<Self, String> {
-        let revision = conn.value("SELECT revision FROM meta", []);
-        let revision = revision.map_err(fail)?;
+    pub(crate) fn load(conn: &Connection) -> rusqlite::Result<Self> {
+        let revision = conn.value("SELECT revision FROM meta", [])?;
         if revision == 0 {
             return Ok(Self::default());
         }
@@ -172,36 +180,22 @@ impl Map {
             rules: StudyRule::load(conn, "ORDER BY rule_no DESC", [])?,
             ..Map::default()
         };
-        let links = |sql: &str| conn.rows::<(String, String)>(sql, []).map_err(fail);
-        for (item, used) in links("SELECT item, uses FROM uses")? {
-            map.uses.entry(item).or_default().insert(used);
+        let retired: Vec<String> = conn.values("SELECT id FROM retired", [])?;
+        map.retired.extend(retired);
+        let takes: Vec<(String, i64)> = conn.rows("SELECT task, minutes FROM takes", [])?;
+        map.takes.extend(takes);
+        for (item, used) in conn.rows("SELECT item, uses FROM uses", [])? {
+            relink(&mut map.uses, item, used, true);
         }
-        for (a, b) in links("SELECT a, b FROM confusable_with")? {
-            map.confusable
-                .entry(a.clone())
-                .or_default()
-                .insert(b.clone());
-            map.confusable.entry(b).or_default().insert(a);
+        for (a, b) in conn.rows::<(String, String)>("SELECT a, b FROM confusable_with", [])? {
+            relink(&mut map.confusable, a.clone(), b.clone(), true);
+            relink(&mut map.confusable, b, a, true);
         }
-        let read = |map: &mut Map| {
-            map.takes = conn
-                .rows("SELECT task, minutes FROM takes", [])?
-                .into_iter()
-                .collect();
-            map.retired = conn
-                .values("SELECT id FROM retired", [])?
-                .into_iter()
-                .collect();
-            for target in &mut map.targets {
-                let sql = "SELECT task, planned_ms FROM planned WHERE target = ?1";
-                target.planned = conn.rows(sql, [&target.slug])?.into_iter().collect();
-            }
-            Ok::<_, rusqlite::Error>(())
-        };
-        read(&mut map).map_err(fail)?;
         for target in &mut map.targets {
             let slug = [target.slug.as_str()];
             let of = "WHERE target = ?1 ORDER BY";
+            let planned = "SELECT task, planned_ms FROM planned WHERE target = ?1";
+            target.planned = conn.rows(planned, slug)?.into_iter().collect();
             target.scope = Table::load(conn, &format!("{of} position, ref"), slug)?;
             target.blocks = Table::load(conn, &format!("{of} n"), slug)?;
             target.carried = Table::load(conn, &format!("{of} idea"), slug)?;
@@ -213,60 +207,43 @@ impl Map {
         Ok(map)
     }
 
-    pub(crate) fn save(&self, tx: &Connection) -> Result<(), String> {
-        tx.execute("UPDATE meta SET revision = ?1", [self.revision])
-            .map_err(fail)?;
-        File::save(tx, &self.files)?;
-        Item::save(tx, &self.items)?;
-        Trace::save(tx, &self.traces)?;
-        StudyRule::save(tx, &self.rules)?;
+    pub(crate) fn save(&self, conn: &Connection) -> rusqlite::Result<()> {
+        conn.execute("UPDATE meta SET revision = ?1", [self.revision])?;
         let targets = &self.targets;
-        Target::save(tx, targets)?;
-        ScopeRow::save(tx, targets.iter().flat_map(|t| &t.scope))?;
-        Block::save(tx, targets.iter().flat_map(|t| &t.blocks))?;
-        Carry::save(tx, targets.iter().flat_map(|t| &t.carried))?;
-        Schedule::save(tx, targets.iter().flat_map(|t| &t.schedule))?;
-        Rolled::save(tx, targets.iter().flat_map(|t| &t.rolled))?;
-        LeftOut::save(tx, targets.iter().flat_map(|t| &t.left_out))?;
-        fill(tx, "uses(item, uses)", pairs(&self.uses))?;
+        File::save(conn, &self.files)?;
+        Item::save(conn, &self.items)?;
+        Trace::save(conn, &self.traces)?;
+        StudyRule::save(conn, &self.rules)?;
+        Target::save(conn, targets)?;
+        ScopeRow::save(conn, targets.iter().flat_map(|t| &t.scope))?;
+        Block::save(conn, targets.iter().flat_map(|t| &t.blocks))?;
+        Carry::save(conn, targets.iter().flat_map(|t| &t.carried))?;
+        Schedule::save(conn, targets.iter().flat_map(|t| &t.schedule))?;
+        Rolled::save(conn, targets.iter().flat_map(|t| &t.rolled))?;
+        LeftOut::save(conn, targets.iter().flat_map(|t| &t.left_out))?;
+        fill(conn, "uses(item, uses)", pairs(&self.uses))?;
         let alike = pairs(&self.confusable).filter(|(a, b)| a < b);
-        fill(tx, "confusable_with(a, b)", alike)?;
-        fill(tx, "takes(task, minutes)", &self.takes)?;
-        fill(tx, "retired(id)", self.retired.iter().map(|id| [id]))?;
+        fill(conn, "confusable_with(a, b)", alike)?;
+        fill(conn, "takes(task, minutes)", &self.takes)?;
+        fill(conn, "retired(id)", self.retired.iter().map(|id| [id]))?;
         let planned = targets.iter().flat_map(|target| {
             let tasks = target.planned.iter();
             tasks.map(move |(task, at)| (&target.slug, task, at))
         });
-        fill(tx, "planned(target, task, planned_ms)", planned)
+        fill(conn, "planned(target, task, planned_ms)", planned)
     }
-}
 
-impl Map {
     pub(crate) fn arrange(&mut self) {
         self.files.sort_by(|a, b| a.path.cmp(&b.path));
-        let paths: BTreeMap<&str, &str> = self
-            .files
-            .iter()
-            .map(|file| (file.code.as_str(), file.path.as_str()))
-            .collect();
+        let files = self.files.iter().enumerate();
+        let files: BTreeMap<_, _> = files.map(|(at, file)| (&*file.code, at)).collect();
+        let last = files.len();
         self.items.sort_by_cached_key(|item| {
-            let path = item.file.as_deref().and_then(|code| paths.get(code));
-            (
-                path.is_none(),
-                path.copied().map(str::to_owned),
-                item.position,
-                item.id.clone(),
-            )
+            let file = item.file.as_deref().and_then(|code| files.get(code));
+            (*file.unwrap_or(&last), item.position, item.id.clone())
         });
         self.traces
             .sort_by(|a, b| (&a.question, &a.source).cmp(&(&b.question, &b.source)));
-        for target in &mut self.targets {
-            target.carried.sort_by(|a, b| a.idea.cmp(&b.idea));
-            target
-                .rolled
-                .sort_by(|a, b| (a.at_ms, &a.task).cmp(&(b.at_ms, &b.task)));
-            target.left_out.sort_by_key(|row| row.at_ms);
-        }
         self.index.clear();
         self.children.clear();
         for (at, item) in self.items.iter().enumerate() {
@@ -280,8 +257,7 @@ impl Map {
         self.confusable.retain(|_, alike| !alike.is_empty());
         self.used_by.clear();
         for (item, used) in pairs(&self.uses) {
-            let by = self.used_by.entry(used.clone()).or_default();
-            by.insert(item.clone());
+            relink(&mut self.used_by, used.clone(), item.clone(), true);
         }
     }
 

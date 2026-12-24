@@ -56,13 +56,12 @@ pub(crate) trait Table: Columns {
         Self::COLUMNS.join(", ").replace("r#", "")
     }
 
-    fn load(conn: &Connection, rest: &str, params: impl Params) -> Result<Vec<Self>, String> {
+    fn load(conn: &Connection, rest: &str, params: impl Params) -> rusqlite::Result<Vec<Self>> {
         let (table, columns) = (Self::NAME, Self::columns());
         conn.rows(&format!("SELECT {columns} FROM {table} {rest}"), params)
-            .map_err(fail)
     }
 
-    fn save<'a>(conn: &Connection, rows: impl IntoIterator<Item = &'a Self>) -> Result<(), String>
+    fn save<'a>(conn: &Connection, rows: impl IntoIterator<Item = &'a Self>) -> rusqlite::Result<()>
     where
         Self: 'a,
     {
@@ -76,20 +75,16 @@ pub(crate) fn fill<P: Params>(
     conn: &Connection,
     into: &str,
     rows: impl IntoIterator<Item = P>,
-) -> Result<(), String> {
+) -> rusqlite::Result<()> {
     let table = into.split('(').next().unwrap_or(into);
     let places = vec!["?"; into.split(',').count()].join(", ");
-    let fill = || {
-        conn.execute_batch(&format!(
-            "DROP TABLE IF EXISTS {table}; CREATE TABLE {into};"
-        ))?;
-        let mut insert = conn.prepare(&format!("INSERT INTO {into} VALUES ({places})"))?;
-        for row in rows {
-            insert.execute(row)?;
-        }
-        Ok::<_, rusqlite::Error>(())
-    };
-    fill().map_err(fail)
+    let made_new = format!("DROP TABLE IF EXISTS {table}; CREATE TABLE {into};");
+    conn.execute_batch(&made_new)?;
+    let mut insert = conn.prepare(&format!("INSERT INTO {into} VALUES ({places})"))?;
+    for row in rows {
+        insert.execute(row)?;
+    }
+    Ok(())
 }
 
 macro_rules! table {
@@ -157,9 +152,9 @@ pub(crate) fn open(workspace: &Workspace) -> Result<Connection, String> {
     let mut conn = connect(&path).map_err(fail)?;
     if !there {
         let tx = begin(&mut conn)?;
-        let map = Map::load(&tx)?;
+        let map = Map::load(&tx).map_err(fail)?;
         if map.revision == 0 {
-            map.save(&tx)?;
+            map.save(&tx).map_err(fail)?;
         }
         tx.commit().map_err(fail)?;
     }
@@ -176,6 +171,6 @@ pub(crate) fn load(workspace: &Workspace) -> Result<Option<(Connection, Map)>, S
     let Some(conn) = existing(workspace)? else {
         return Ok(None);
     };
-    let map = Map::load(&conn)?;
+    let map = Map::load(&conn).map_err(fail)?;
     Ok(Some((conn, map)))
 }

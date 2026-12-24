@@ -1,18 +1,19 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
+use serde::Serialize;
 use serde_json::{Value, json};
 
 use super::evidence::{Counts, Evidence};
 use super::folder::beside_the_scope;
 use super::for_record::RecordView;
-use super::map::{Item, LeftOut, Map, ScopeRow, Target};
-use super::plan::Standing;
+use super::map::{Block, Item, LeftOut, Map, ScopeRow, Target};
+use super::plan::{Standing, words};
 use super::scope::{Scoped, share_basis};
 use super::write::valid_slug;
 use super::{
-    A_GUESS_WITH_REPAIR, Open, cuts_not_agreed, days_left, now_ms, tenth, today, unconfirmed,
-    without_nulls,
+    A_GUESS_WITH_REPAIR, Open, cuts_not_agreed, days_left, in_group, now_ms, tenth, today,
+    unconfirmed, without_nulls,
 };
 use crate::retrieval::IndexedFile;
 
@@ -71,19 +72,15 @@ fn needed(standing: &Standing<'_>, tasks: &[String], usual: f64) -> i64 {
 }
 
 fn short_blocks(standing: &Standing<'_>) -> Vec<Value> {
-    let blocks = standing
-        .open_blocks()
-        .filter(|block| !block.tasks.is_empty());
     let usual = minutes_a_task(standing.evidence);
-    blocks
-        .filter_map(|block| {
-            let needs = needed(standing, &block.tasks, usual);
-            let minutes = block.minutes.unwrap_or(0);
-            ((minutes as f64) < needs as f64 * 0.8).then(|| {
-                json!({"n": block.n, "title": block.title, "tasks": block.tasks.len(), "minutes": minutes, "needs_about": needs})
-            })
+    let short = |block: &Block| {
+        let needs = needed(standing, &block.tasks, usual);
+        let minutes = block.minutes.unwrap_or(0);
+        ((minutes as f64) < needs as f64 * 0.8).then(|| {
+            json!({"n": block.n, "title": block.title, "tasks": block.tasks.len(), "minutes": minutes, "needs_about": needs})
         })
-        .collect()
+    };
+    standing.open_blocks().filter_map(short).collect()
 }
 
 pub(crate) fn coverage_by_top<'a>(standing: &Standing<'a>) -> Vec<(&'a str, Counts)> {
@@ -98,12 +95,7 @@ pub(crate) fn coverage_by_top<'a>(standing: &Standing<'a>) -> Vec<(&'a str, Coun
             None if item.kind == "bridge" && item.parent.is_none() => BRIDGES,
             None => map.above(id).last().copied().unwrap_or(id),
         };
-        let at = groups.iter().position(|(known, _)| *known == group);
-        let at = at.unwrap_or_else(|| {
-            groups.push((group, Vec::new()));
-            groups.len() - 1
-        });
-        groups[at].1.extend(counted.then_some(*id));
+        in_group(&mut groups, group).extend(counted.then_some(*id));
     }
     let count = |(group, ids)| (group, standing.evidence.count(ids));
     groups.into_iter().map(count).collect()
@@ -116,24 +108,25 @@ pub(crate) fn group_title(map: &Map, group: &str) -> String {
     map.title(group)
 }
 
-pub(crate) fn left_out(standing: &Standing<'_>, removed: &[(String, LeftOut)]) -> Option<Value> {
+pub(crate) fn left_out(standing: &Standing<'_>, removed: &[(String, LeftOut)]) -> Value {
     let row = |row: &LeftOut, title: &str| json!({"id": row.item, "what": row.what, "title": title, "from": row.from_block});
     let still_out = standing.left_out(&standing.owed(now_ms()));
-    let mut rows = still_out
-        .iter()
-        .map(|out| row(out, &standing.map.title(&out.item)))
-        .collect::<Vec<_>>();
-    rows.extend(removed.iter().map(|(title, out)| {
+    let still_out = still_out.iter();
+    let still_out = still_out.map(|out| row(out, &standing.map.title(&out.item)));
+    let removed = removed.iter().map(|(title, out)| {
         let mut value = row(out, title);
         value["removed"] = json!(true);
         value
-    }));
-    (!rows.is_empty()).then(|| {
-        json!({
-            "items": rows,
-            "note": "An earlier version of this plan owed these and nothing in the open blocks does now: they were never answered and nobody cut them. Put each in a block, or cut it by name with its reason. They stay in this list until then.",
-        })
-    })
+    });
+    noted(
+        "items",
+        still_out.chain(removed),
+        "An earlier version of this plan owed these and nothing in the open blocks does now: they were never answered and nobody cut them. Put each in a block, or cut it by name with its reason. They stay in this list until then.",
+    )
+}
+
+fn noted<T: Serialize>(key: &str, rows: impl Iterator<Item = T>, note: &str) -> Value {
+    some(rows).map_or(Value::Null, |rows| json!({key: rows, "note": note}))
 }
 
 fn forecast_value(standing: &Standing<'_>) -> Value {
@@ -153,12 +146,10 @@ fn forecast_value(standing: &Standing<'_>) -> Value {
     }
     let live = standing.scoped.slots();
     let is_set = |id: &String| {
+        let item = standing.map.item(id);
         standing.asked(id)
             || standing.in_block.contains_key(id.as_str())
-            || standing
-                .map
-                .item(id)
-                .is_some_and(|item| evidence.tried(&item.id))
+            || item.is_some_and(|item| evidence.tried(&item.id))
     };
     let unset = live.iter().filter(|slot| !slot.asks.keys().any(is_set));
     let is_live = |title: &str| live.iter().any(|slot| slot.title == title);
@@ -173,7 +164,7 @@ fn forecast_value(standing: &Standing<'_>) -> Value {
     }))
 }
 
-pub(crate) fn some<T: serde::Serialize>(list: impl Iterator<Item = T>) -> Option<Vec<T>> {
+pub(crate) fn some<T: Serialize>(list: impl Iterator<Item = T>) -> Option<Vec<T>> {
     let list = list.collect::<Vec<_>>();
     (!list.is_empty()).then_some(list)
 }
@@ -197,7 +188,7 @@ fn forms_value(standing: &Standing<'_>, full: bool) -> Value {
             "asked_as": ids.iter().map(way).collect::<Vec<_>>(),
         })
     };
-    let mut value = json!({
+    without_nulls(json!({
         "forms": of_kind("form"),
         "bridges": of_kind("bridge"),
         "tried": forms.all.values().filter(|form| form.tried).count(),
@@ -206,14 +197,8 @@ fn forms_value(standing: &Standing<'_>, full: bool) -> Value {
         "ideas": forms.ideas.iter().map(idea).collect::<Vec<_>>(),
         "ideas_with_one_form": forms.without,
         "note": "Each idea with the forms it is asked in and the bridges that join it to another idea. A form is tried once it, or anything that uses it, has an answer on the record. no_task lists the forms and bridges that were never tried, are in no open block's task and are not cut: each is something the learner will meet for the first time on the test. ideas_with_one_form names the ideas with no forms written: each counts as asked one way only.",
-    });
-    if !forms.no_form_link.is_empty() {
-        value["no_form_link"] = json!({
-            "items": forms.no_form_link,
-            "note": "These ask an idea that has forms and name none of them. Link each to the form or bridge it asks, or the record cannot tell that the form was tried.",
-        });
-    }
-    value
+        "no_form_link": noted("items", forms.no_form_link.iter(), "These ask an idea that has forms and name none of them. Link each to the form or bridge it asks, or the record cannot tell that the form was tried."),
+    }))
 }
 
 fn cut_values(scoped: &Scoped<'_>, full: bool) -> Vec<Value> {
@@ -226,18 +211,12 @@ fn cut_values(scoped: &Scoped<'_>, full: bool) -> Vec<Value> {
         let cut = |cut: &ScopeRow| json!({"ref": cut.r#ref, "title": title(cut), "reason": cut.reason, "agreed": cut.confirmed});
         return scoped.cuts().map(cut).collect();
     }
-    let mut groups: Vec<(&str, bool, Vec<&str>)> = Vec::new();
+    let mut groups: Vec<((&str, bool), Vec<&str>)> = Vec::new();
     for cut in scoped.cuts() {
         let reason = cut.reason.as_deref().unwrap_or_default();
-        let alike = groups
-            .iter_mut()
-            .find(|(known, agreed, _)| *known == reason && *agreed == cut.confirmed);
-        match alike {
-            Some((_, _, refs)) => refs.push(&cut.r#ref),
-            None => groups.push((reason, cut.confirmed, vec![&cut.r#ref])),
-        }
+        in_group(&mut groups, (reason, cut.confirmed)).push(&cut.r#ref);
     }
-    let group = |(reason, agreed, refs): (&str, bool, Vec<&str>)| {
+    let group = |((reason, agreed), refs): ((&str, bool), Vec<&str>)| {
         json!({
             "reason": reason,
             "agreed": agreed,
@@ -253,16 +232,13 @@ fn item_line(evidence: &Evidence<'_>, id: &str) -> Value {
     let Some(item) = map.item(id) else {
         return Value::Null;
     };
-    let mut value = json!({
+    without_nulls(json!({
         "id": id,
         "title": item.title,
         "kind": item.kind,
         "record": evidence.words(&item.id),
-    });
-    if let Some(known) = map.knowledge_type(id) {
-        value["knowledge_type"] = json!(known);
-    }
-    value
+        "knowledge_type": map.knowledge_type(id),
+    }))
 }
 
 fn section_values(standing: &Standing<'_>, full: bool) -> (Vec<Value>, String) {
@@ -324,31 +300,33 @@ fn time_check(standing: &Standing<'_>, assumed: Option<i64>) -> Value {
     })
 }
 
-fn listed_exercises<'a>(standing: &Standing<'a>, shown: usize) -> Value {
+fn listed_exercises(standing: &Standing<'_>, shown: usize) -> Value {
     let (map, scoped) = (standing.map, &standing.scoped);
-    let exercises = scoped.items.iter().copied();
-    let exercises = exercises.filter(|id| map.kind(id) == "exercise");
-    let exercises = exercises.collect::<Vec<_>>();
-    if exercises.is_empty() {
+    let mut left = scoped.items.clone();
+    left.retain(|id| map.kind(id) == "exercise");
+    if left.is_empty() {
         return Value::Null;
     }
-    let is_set = |id: &str| {
-        let mut tasks = standing.target.blocks.iter().flat_map(|b| b.tasks.iter());
-        tasks.any(|task| task == id)
+    let in_scope = left.len();
+    let mut take = |test: &dyn Fn(&str) -> bool| {
+        let before = left.len();
+        left.retain(|id| !test(id));
+        before - left.len()
     };
-    let apart = |ids: Vec<&'a str>, test: &dyn Fn(&str) -> bool| -> (Vec<&str>, Vec<&str>) {
-        ids.into_iter().partition(|id| test(id))
-    };
-    let in_scope = exercises.len();
-    let (set, left) = apart(exercises, &is_set);
-    let (carried, left) = apart(left, &|id| standing.carried(id).is_some());
-    let (in_reserve, unlinked) = apart(left, &|id| scoped.is_spare(id));
+    let blocks = &standing.target.blocks;
+    let set = take(&|id| {
+        blocks
+            .iter()
+            .any(|block| words(&block.tasks).any(|task| task == id))
+    });
+    let carried = take(&|id| standing.carried(id).is_some());
+    let in_reserve = take(&|id| scoped.is_spare(id));
     json!({
         "in_scope": in_scope,
-        "set": set.len(),
-        "carried": carried.len(),
-        "in_reserve": in_reserve.len(),
-        "no_use_links": unlinked.iter().take(shown).collect::<Vec<_>>(),
+        "set": set,
+        "carried": carried,
+        "in_reserve": in_reserve,
+        "no_use_links": left.iter().take(shown).collect::<Vec<_>>(),
         "note": "A listed exercise is the first place to take a task from: itself when it takes ten minutes or less, and otherwise its deciding part, in the instructor's wording, as a drill linked to it. in_reserve counts the ones no block sets that are linked to what they ask: spare problems for a form that breaks, once every form has a task of its own. no_use_links lists exercises linked to no idea, form or section in scope: link each to what it asks, or it stays in asked_by_no_planned_task until a block sets it or it is cut.",
     })
 }
@@ -372,22 +350,25 @@ pub(crate) fn target_view(
         .into_iter()
         .partition(|(_, counts)| full || counts.items > 0);
     let silent = silent.iter().filter_map(|(group, _)| map.file(group));
-    let silent = silent.map(|file| &file.path).collect::<Vec<_>>();
+    let silent = some(silent.map(|file| &file.path));
     let files = asking.into_iter().map(|(group, counts)| {
         let mut value = counts.to_json();
-        if let Some(file) = map.file(group) {
-            value["file"] = json!(file.path);
-            value["code"] = json!(file.code);
-            if !file.readable {
-                value["read_by_eye"] = json!(true);
-            }
-        } else {
-            value["group"] = json!(group);
-            value["title"] = json!(group_title(map, group));
-        }
+        let more = match map.file(group) {
+            Some(file) => json!({
+                "file": file.path,
+                "code": file.code,
+                "read_by_eye": (!file.readable).then_some(true),
+            }),
+            None => json!({"group": group, "title": group_title(map, group)}),
+        };
+        add(&mut value, without_nulls(more));
         value
     });
     let schedule = target.blocks.iter().map(|block| {
+        let rolled = target.rolled.iter();
+        let rolled = rolled.filter(|r| block.done.is_none() && block.tasks.contains(&r.task));
+        let rolled =
+            rolled.map(|r| json!({"task": r.task, "from": r.from_block, "closed": r.closed}));
         let mut row = json!({
             "n": block.n,
             "title": block.title,
@@ -399,21 +380,15 @@ pub(crate) fn target_view(
             "done": block.done,
             "spent": block.spent,
         });
-        let rolled = target.rolled.iter();
-        let rolled = rolled.filter(|r| block.done.is_none() && block.tasks.contains(&r.task));
-        let rolled =
-            rolled.map(|r| json!({"task": r.task, "from": r.from_block, "closed": r.closed}));
-        if let Some(rolled) = some(rolled) {
-            row["rolled_in"] = json!(rolled);
-        }
+        add(&mut row, without_nulls(json!({"rolled_in": some(rolled)})));
         row
     });
     let rules = map.rules.iter().take(8);
-    let rules = some(rules.map(|rule| json!({"rule": rule.rule, "after": rule.target})));
+    let rules = rules.map(|rule| json!({"rule": rule.rule, "after": rule.target}));
     let to_agree = cuts_not_agreed(scoped).into_iter();
-    let to_agree = some(to_agree.map(
-        |(reason, cuts, takes_out)| json!({"reason": reason, "cuts": cuts, "takes_out": takes_out}),
-    ));
+    let to_agree = to_agree.map(|(reason, (cuts, takes_out))| {
+        json!({"reason": reason, "cuts": cuts, "takes_out": takes_out})
+    });
     let assumed = days.filter(|days| *days > 0 && target.hours.is_none());
     let assumed = assumed.map(|days| days.min(HOURS_AT_MOST));
     let (sections, sections_note) = section_values(standing, full);
@@ -427,68 +402,6 @@ pub(crate) fn target_view(
     let cut_short = !full && (never.len() > LISTED || no_task.len() > LISTED);
     let indexed = crate::retrieval::indexed_files(&open.index).ok();
     let beside = beside_the_scope(standing, indexed.as_deref().unwrap_or_default(), shown);
-    let mut optional = without_nulls(beside);
-    let mut also = |key: &str, value: Option<Value>| {
-        if let Some(value) = value.filter(|value| !value.is_null()) {
-            optional[key] = value;
-        }
-    };
-    also(
-        "files_with_only_headings",
-        (!silent.is_empty()).then(|| {
-            json!({
-                "count": silent.len(),
-                "files": silent.iter().take(LISTED).collect::<Vec<_>>(),
-            })
-        }),
-    );
-    also("forms", Some(forms_value(standing, full)));
-    also("left_out", left_out(standing, &[]));
-    also(
-        "earlier_values",
-        some(open.earlier_values(slug).into_iter()).map(Value::from),
-    );
-    also("study_rules", rules.map(|rules| json!({
-        "rules": rules,
-        "note": "Rules the learner set for themselves after a test, newest first. Build each into this plan: say in the block's note which task practises it.",
-    })));
-    also("forecast", Some(forecast_value(standing)));
-    also("cuts_to_agree", to_agree.map(|groups| json!({
-        "groups": groups,
-        "note": "Each cut the learner has not agreed, grouped by its reason, with the headings of what it takes out. Ask about a cut by these topics, not by a count of files: a topic that no in-scope item teaches is lost with it.",
-    })));
-    also("hours_default", assumed.map(|hours| json!({
-        "hours": hours,
-        "note": "No hours from the learner, so plan for these: one hour a day from today to the day before the test, at most twelve. Leave hours unwritten and ask the learner for theirs; time_check holds the plan to these until they answer.",
-    })));
-    if !target.blocks.is_empty() {
-        also("time_check", Some(time_check(standing, assumed)));
-        let tasks = standing.open_blocks().flat_map(|block| block.tasks.iter());
-        let tasks = tasks.filter_map(|task| map.item(task));
-        let no_words = tasks.filter(|item| item.file.is_none() && item.kind != "task");
-        let no_words = some(no_words.map(|item| json!({"task": item.id, "title": item.title})));
-        also("tasks_with_no_words", no_words.map(|tasks| json!({
-            "tasks": tasks,
-            "note": "Planned questions that stand in no file: the learner would see a title and nothing to answer. Write each one out in full in drills.md, as a task with its own item and its link in the note, and set that task instead.",
-        })));
-        let skipped = standing.ahead().skipped.into_iter();
-        let skipped = some(
-            skipped.map(|(n, task)| json!({"task": task, "title": map.title(task), "block": n})),
-        );
-        also("skipped_on_evidence", skipped.map(|tasks| json!({
-            "tasks": tasks,
-            "note": "Planned tasks the lesson no longer sets: every item each one asks has a blank-page pass since it was planned. A later miss on one of its items brings the task back. On a re-plan, leave them out and give their minutes to forms never tried, then to what broke.",
-        })));
-    }
-    also("listed_exercises", Some(listed_exercises(standing, shown)));
-    also(
-        "note",
-        cut_short.then(|| {
-            json!(format!(
-                "Lists show the first {LISTED} in the instructor's order; map.md has every item."
-            ))
-        }),
-    );
     let mut value = json!({
         "target": slug,
         "label": target.label,
@@ -514,14 +427,70 @@ pub(crate) fn target_view(
     if full {
         add(&mut value, everything(open, standing, indexed));
     }
-    add(&mut value, optional);
+    add(&mut value, without_nulls(beside));
+    add(
+        &mut value,
+        without_nulls(json!({
+            "files_with_only_headings": silent.map(|files| json!({
+                "count": files.len(),
+                "files": files.iter().take(LISTED).collect::<Vec<_>>(),
+            })),
+            "forms": forms_value(standing, full),
+            "left_out": left_out(standing, &[]),
+            "earlier_values": some(open.earlier_values(slug).into_iter()),
+            "study_rules": noted("rules", rules, "Rules the learner set for themselves after a test, newest first. Build each into this plan: say in the block's note which task practises it."),
+            "forecast": forecast_value(standing),
+            "cuts_to_agree": noted("groups", to_agree, "Each cut the learner has not agreed, grouped by its reason, with the headings of what it takes out. Ask about a cut by these topics, not by a count of files: a topic that no in-scope item teaches is lost with it."),
+            "hours_default": assumed.map(|hours| json!({
+                "hours": hours,
+                "note": "No hours from the learner, so plan for these: one hour a day from today to the day before the test, at most twelve. Leave hours unwritten and ask the learner for theirs; time_check holds the plan to these until they answer.",
+            })),
+            "listed_exercises": listed_exercises(standing, shown),
+            "note": cut_short.then(|| format!("Lists show the first {LISTED} in the instructor's order; map.md has every item.")),
+        })),
+    );
+    if !target.blocks.is_empty() {
+        add(&mut value, checks(standing, assumed));
+    }
     value
+}
+
+fn checks(standing: &Standing<'_>, assumed: Option<i64>) -> Value {
+    let map = standing.map;
+    let tasks = standing.open_blocks().flat_map(|block| words(&block.tasks));
+    let tasks = tasks.filter_map(|task| map.item(task));
+    let no_words = tasks.filter(|item| item.file.is_none() && item.kind != "task");
+    let no_words = no_words.map(|item| json!({"task": item.id, "title": item.title}));
+    let skipped = standing.ahead().skipped.into_iter();
+    let skipped =
+        skipped.map(|(n, task)| json!({"task": task, "title": map.title(task), "block": n}));
+    without_nulls(json!({
+        "time_check": time_check(standing, assumed),
+        "tasks_with_no_words": noted("tasks", no_words, "Planned questions that stand in no file: the learner would see a title and nothing to answer. Write each one out in full in drills.md, as a task with its own item and its link in the note, and set that task instead."),
+        "skipped_on_evidence": noted("tasks", skipped, "Planned tasks the lesson no longer sets: every item each one asks has a blank-page pass since it was planned. A later miss on one of its items brings the task back. On a re-plan, leave them out and give their minutes to forms never tried, then to what broke."),
+    }))
 }
 
 pub(crate) fn add(value: &mut Value, more: Value) {
     if let (Some(value), Value::Object(more)) = (value.as_object_mut(), more) {
         value.extend(more);
     }
+}
+
+fn item_fields(evidence: &Evidence<'_>, item: &Item) -> Value {
+    json!({
+        "id": item.id,
+        "title": item.title,
+        "kind": item.kind,
+        "origin": item.origin,
+        "knowledge_type": item.knowledge_type,
+        "parent": item.parent,
+        "file": evidence.map.file_of(item).map(|file| &file.path),
+        "anchor_start": item.anchor_start,
+        "anchor_end": item.anchor_end,
+        "record": evidence.words(&item.id),
+        "reach": reach_of(evidence, &item.id),
+    })
 }
 
 fn everything(
@@ -534,25 +503,19 @@ fn everything(
     let workspace = open.workspace;
     let item = |item: &Item| {
         let id = item.id.as_str();
-        json!({
-            "id": id,
-            "title": item.title,
-            "kind": item.kind,
-            "origin": item.origin,
-            "knowledge_type": item.knowledge_type,
-            "parent": item.parent,
-            "file": map.file_of(item).map(|file| &file.path),
-            "anchor_start": item.anchor_start,
-            "anchor_end": item.anchor_end,
-            "leaf": map.counted(id),
-            "record": evidence.words(&item.id),
-            "evidence": evidence.detail_json(id),
-            "asked_by_plan": standing.asked(id),
-            "uses": map.uses(id).collect::<Vec<_>>(),
-            "used_by": map.used_by(id).collect::<Vec<_>>(),
-            "confusable_with": map.confusable.get(id).into_iter().flatten().collect::<Vec<_>>(),
-            "reach": reach_of(evidence, id),
-        })
+        let mut value = item_fields(evidence, item);
+        add(
+            &mut value,
+            json!({
+                "leaf": map.counted(id),
+                "evidence": evidence.detail_json(id),
+                "asked_by_plan": standing.asked(id),
+                "uses": map.uses(id).collect::<Vec<_>>(),
+                "used_by": map.used_by(id).collect::<Vec<_>>(),
+                "confusable_with": map.confusable.get(id).into_iter().flatten().collect::<Vec<_>>(),
+            }),
+        );
+        value
     };
     let items = standing.scoped.items.iter().filter_map(|id| map.item(id));
     let carried = standing.target.carried.iter();
@@ -662,24 +625,17 @@ pub(crate) fn item_view(
         let ids = ids.into_iter().flatten();
         ids.map(|id| item_line(evidence, id)).collect::<Vec<_>>()
     };
-    let mut value = json!({
-        "id": item.id,
-        "title": item.title,
-        "kind": item.kind,
-        "origin": item.origin,
-        "knowledge_type": item.knowledge_type,
-        "file": map.file_of(item).map(|file| &file.path),
-        "anchor_start": item.anchor_start,
-        "anchor_end": item.anchor_end,
-        "parent": item.parent,
-        "children": map.children(&id).collect::<Vec<_>>(),
-        "note": item.note,
-        "uses": lines(map.uses.get(&id)),
-        "used_by": lines(map.used_by.get(&id)),
-        "confusable_with": lines(map.confusable.get(&id)),
-        "record": evidence.words(&item.id),
-        "reach": reach_of(evidence, &item.id),
-    });
+    let mut value = item_fields(evidence, item);
+    add(
+        &mut value,
+        json!({
+            "children": map.children(&id).collect::<Vec<_>>(),
+            "note": item.note,
+            "uses": lines(map.uses.get(&id)),
+            "used_by": lines(map.used_by.get(&id)),
+            "confusable_with": lines(map.confusable.get(&id)),
+        }),
+    );
     if let Some(target) = slug.and_then(|slug| map.target(slug)) {
         let standing = Standing::new(evidence, target);
         if let Some(tasks) = standing.asked_by.get(id.as_str()) {

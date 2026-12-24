@@ -16,102 +16,55 @@ impl Named {
     }
 }
 
-const DESCRIBED: &[&str] = &[
-    "worked",
-    "practice",
-    "practise",
-    "sample",
-    "homework",
-    "review",
-    "exam",
-    "midterm",
-    "final",
-    "test",
-    "quiz",
-    "tutorial",
-    "lecture",
-    "challenge",
-    "bonus",
-    "extra",
-    "additional",
-    "optional",
-    "warm-up",
-    "warmup",
-    "motivating",
-    "running",
-    "past",
-];
-const ENDS_IN_A_PLACE: &[&str] = &[
-    "solution",
-    "solutions",
-    "cont",
-    "cont'd",
-    "cont’d",
-    "contd",
-    "con't",
-    "continued",
-];
+const DESCRIBED: &str = "worked practice practise sample homework review exam midterm final test \
+    quiz tutorial lecture challenge bonus extra additional optional warm-up warmup motivating \
+    running past";
+const ENDS_IN_A_PLACE: &str = "solution solutions cont cont'd cont’d contd con't continued";
+const ALONE_IN_A_PLACE: &str = "answer answers hint hints proof";
+
+fn listed(words: &str, word: &str) -> bool {
+    words.split(' ').any(|known| known == word)
+}
 
 fn keyword(word: &str) -> Option<(&'static str, bool)> {
-    Some(match word {
-        "exercise" => ("exercise", false),
-        "problem" => ("exercise", true),
-        "example" => ("example", false),
-        "question" => ("question", true),
-        "ex" | "prob" => ("exercise", true),
-        "q" => ("question", true),
-        _ => return None,
-    })
+    match word {
+        "exercise" => Some(("exercise", false)),
+        "example" => Some(("example", false)),
+        "problem" | "prob" | "ex" => Some(("exercise", true)),
+        "question" | "q" => Some(("question", true)),
+        _ => None,
+    }
 }
 
 fn after_outline_number(text: &str) -> &str {
     let rest = text.trim_start_matches(|c: char| c.is_ascii_digit() || c == '.');
-    if rest.len() == text.len() {
-        return text;
-    }
-    let rest = rest.strip_prefix(')').unwrap_or(rest);
-    if rest.starts_with(char::is_whitespace) {
-        rest.trim_start()
+    let after = rest.strip_prefix(')').unwrap_or(rest);
+    if rest.len() < text.len() && after.starts_with(char::is_whitespace) {
+        after.trim_start()
     } else {
         text
     }
 }
 
-fn words(text: &str) -> Vec<String> {
-    text.split_whitespace()
-        .map(|word| {
-            word.trim_matches(|c: char| !c.is_alphanumeric())
-                .to_lowercase()
-        })
-        .filter(|word| !word.is_empty())
-        .collect()
-}
-
 fn leads_elsewhere(rest: &str) -> bool {
-    let words = words(rest);
+    let words = rest.split_whitespace();
+    let words = words.map(|word| {
+        word.trim_matches(|c: char| !c.is_alphanumeric())
+            .to_lowercase()
+    });
+    let words = words.filter(|word| !word.is_empty()).collect::<Vec<_>>();
     let (Some(first), Some(last)) = (words.first(), words.last()) else {
         return false;
     };
-    ENDS_IN_A_PLACE.contains(&first.as_str())
-        || ENDS_IN_A_PLACE.contains(&last.as_str())
-        || (words.len() <= 2
-            && matches!(
-                first.as_str(),
-                "answer" | "answers" | "hint" | "hints" | "proof"
-            ))
+    listed(ENDS_IN_A_PLACE, first)
+        || listed(ENDS_IN_A_PLACE, last)
+        || (words.len() <= 2 && listed(ALONE_IN_A_PLACE, first))
 }
 
 fn number(text: &str) -> Option<(String, &str)> {
+    let digit = |at: usize| text.as_bytes().get(at).is_some_and(u8::is_ascii_digit);
     let mut end = 0;
-    let bytes = text.as_bytes();
-    while end < bytes.len() {
-        let byte = bytes[end];
-        let joins = matches!(byte, b'.' | b'-')
-            && end > 0
-            && bytes.get(end + 1).is_some_and(u8::is_ascii_digit);
-        if !byte.is_ascii_digit() && !joins {
-            break;
-        }
+    while digit(end) || (end > 0 && digit(end + 1) && text[end..].starts_with(['.', '-'])) {
         end += 1;
     }
     if end == 0 {
@@ -225,10 +178,7 @@ pub(crate) fn names(title: &str) -> Option<Named> {
                 part: None,
             });
         }
-        if described == 2
-            || !DESCRIBED.contains(&word.as_str())
-            || !rest.starts_with(char::is_whitespace)
-        {
+        if described == 2 || !listed(DESCRIBED, &word) || !rest.starts_with(char::is_whitespace) {
             return None;
         }
         described += 1;
@@ -352,13 +302,11 @@ pub(crate) fn become_items(
         .map(|heading| (&*heading.item.id, &heading.named))
         .collect();
     let in_a_whole = |heading: &Heading<'_>| {
-        let whole_of_it = |id: &&str| {
-            by_id.get(id).is_some_and(|named| {
-                named.part.is_none()
-                    && named.kind == heading.named.kind
-                    && named.number == heading.named.number
-            })
+        let whole = Named {
+            part: None,
+            ..heading.named.clone()
         };
+        let whole_of_it = |id: &&str| by_id.get(id) == Some(&&whole);
         heading.named.part.is_some()
             && (wholes.contains(&heading.place.whole())
                 || map.above(&heading.item.id).iter().any(whole_of_it))

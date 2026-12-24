@@ -5,8 +5,9 @@ use rusqlite::{Connection, OpenFlags};
 use serde_json::{Value, json};
 
 use super::evidence::Evidence;
-use super::map::Trace;
-use super::map::{Block, Carry, Item, LeftOut, Links, Map, Rolled, Schedule, ScopeRow, StudyRule};
+use super::map::{
+    Block, Carry, Item, LeftOut, Map, Rolled, Schedule, ScopeRow, StudyRule, Trace, relink,
+};
 use super::plan::Standing;
 use super::request::{
     BlockWrite, CarryWrite, CourseMapRequest, ForecastWrite, ItemKind, ItemWrite, LinkWrite, Quote,
@@ -143,15 +144,6 @@ fn anchors(start: Option<u32>, end: Option<u32>) -> Result<(Option<u32>, Option<
         (Some(start), Some(end)) if end < start => Err("anchor_end is before anchor_start".into()),
         (None, Some(_)) => Err("anchor_end needs anchor_start".into()),
         (start, end) => Ok((start, end.or(start))),
-    }
-}
-
-fn relink(links: &mut Links, from: &str, to: &str, add: bool) -> bool {
-    let linked = links.entry(from.to_owned()).or_default();
-    if add {
-        linked.insert(to.to_owned())
-    } else {
-        linked.remove(to)
     }
 }
 
@@ -503,21 +495,18 @@ impl Writing<'_> {
     fn link(&mut self, write: &LinkWrite, add: bool) -> Result<(), String> {
         let item = self.need_item(&write.item)?;
         for used in &write.uses {
-            let used = self.need_item(used)?;
-            if used != item && relink(&mut self.map.uses, &item, &used, add) {
-                let what = if add { "links_added" } else { "links_removed" };
+            let (item, used) = (item.clone(), self.need_item(used)?);
+            if used != item && relink(&mut self.map.uses, item, used, add) {
+                let what = ["links_removed", "links_added"][usize::from(add)];
                 self.report.count(what, 1);
             }
         }
         for other in &write.confusable_with {
-            let other = self.need_item(other)?;
-            if other != item && relink(&mut self.map.confusable, &item, &other, add) {
-                relink(&mut self.map.confusable, &other, &item, add);
-                let what = if add {
-                    "confusable_added"
-                } else {
-                    "confusable_removed"
-                };
+            let (item, other) = (item.clone(), self.need_item(other)?);
+            let alike = &mut self.map.confusable;
+            if other != item && relink(alike, item.clone(), other.clone(), add) {
+                relink(alike, other, item, add);
+                let what = ["confusable_removed", "confusable_added"][usize::from(add)];
                 self.report.count(what, 1);
             }
         }
