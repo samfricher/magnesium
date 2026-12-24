@@ -8,7 +8,7 @@ use rusqlite::{Connection, ErrorCode, Transaction, TransactionBehavior};
 use super::SourceError;
 use crate::request::OperationCancellation;
 use crate::sql::Sql;
-use crate::workspace::{apply_sync_policy, reject_symlink_components, restrict_private_path};
+use crate::workspace::{apply_sync_policy, reject_symlink_components};
 
 const CURRENT: (i64, i64) = (0x4d47_5349, 11);
 const LOCK_WAIT: Duration = Duration::from_secs(2);
@@ -88,12 +88,15 @@ impl Index {
     ) -> Result<Self, SourceError> {
         cancellation.check()?;
         reject_links(path)?;
+        #[cfg(unix)]
         let created = !path
             .try_exists()
             .map_err(|error| SourceError::io("inspect the source index", path, error))?;
         let connection = Connection::open(path)?;
+        #[cfg(unix)]
         if created {
-            restrict_private_path(path)
+            let private = std::os::unix::fs::PermissionsExt::from_mode(0o600);
+            std::fs::set_permissions(path, private)
                 .map_err(|error| SourceError::io("restrict the source index", path, error))?;
         }
         apply_sync_policy(&connection)?;
