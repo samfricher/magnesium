@@ -128,6 +128,7 @@ await check("an answer reaches the tutor as typed, and the mark in the record is
   await said("Right, the slope is");
   assert.equal(heard().at(-1), "$\\frac{6}{2}$\n\n(Study window)\nSent as: answer\nConfidence: sure\nSource: closed\nExpression: 6/2");
   await until("the mark is drawn", () => page.locator('.in-front [data-drive="margin-mark"]').count());
+  await until("the tab no longer says the tutor is writing", async () => (await page.locator(".live-dot").count()) === 0);
   const [kept] = attempts();
   assert.deepEqual([kept.mark, kept.confidence, kept.help], ["right", "sure", "none"]);
 });
