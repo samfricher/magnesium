@@ -86,7 +86,7 @@ type Props = {
   maths?: MathsWay;
   taskMaths?: string[];
   placeholder?: string;
-  end?: { keys: string; what: string } | null;
+  begins?: boolean;
   toolBeside?: ReactNode;
   more?: LineRow[];
   moreHeld?: boolean;
@@ -803,8 +803,8 @@ export const Composer = memo(
           {asTyped ? "Read as maths" : "As typed"}
         </button>,
       );
-    const sendWord = rest ? (props.end ? props.end.what.charAt(0).toUpperCase() + props.end.what.slice(1) : "Start") : "Send";
-    if (content || (rest && props.end))
+    const sendWord = rest ? "Start" : "Send";
+    if (content || props.begins)
       tools.push(
         <button key="send" type="button" className={`quiet-act send${content ? " ready" : ""}`} data-drive={card ? "send-answer" : "send"} data-stop={card ? "" : undefined} title={!rest && props.busy ? "Goes when the tutor finishes" : undefined} onMouseDown={keep_} onClick={() => send()}>
           {sendWord} <span className="keys">↩</span>
