@@ -95,7 +95,7 @@ const REPAIR = "Repair: reading $V_{max}$ and $K_m$";
 const PLANNED = plan("2026-11-17", ["Diagnostic paper", REPAIR, "Paper B", "Cold redos of the gap log", "Paper C"]);
 const MOVED = plan("2026-11-24", ["Diagnostic paper", REPAIR, "Cold redos of the gap log", "Paper B", "Paper C"]);
 
-const pdf = (lines) => {
+export const pdf = (lines) => {
   const pages = lines.map((line, n) => {
     const words = `BT /F1 30 Tf 60 700 Td (Week 4 slides) Tj ET BT /F1 22 Tf 60 640 Td (${line}) Tj ET`;
     return `${4 + n * 2} 0 obj <</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]/Contents ${5 + n * 2} 0 R/Resources<</Font<</F1 3 0 R>>>>>> endobj\n${5 + n * 2} 0 obj <</Length ${words.length}>> stream\n${words}\nendstream endobj\n`;
@@ -338,20 +338,18 @@ export function sceneOf(name) {
 
 const WIDE = { width: 1040, height: 720 };
 const NARROW = { width: 720, height: 560 };
-const view = (scene, { size = scene.startsWith("paper-long") ? NARROW : WIDE, line = null } = {}) => ({
-  name: [scene, size === NARROW && scene !== "paper-long" && "narrow", line].filter(Boolean).join("-"),
+const CHOSEN = { ruled: { line: "ruled" }, large: { size: 25 } };
+const view = (scene, { size = scene.startsWith("paper-long") ? NARROW : WIDE, as = null } = {}) => ({
+  name: [scene, size === NARROW && scene !== "paper-long" && "narrow", as].filter(Boolean).join("-"),
   scene,
   size,
-  line,
+  prefs: CHOSEN[as],
 });
-const BARE = ["new-session", "line-stuck", "line-stuck-typing", "line-more-typing", "symbols", "attach", "model-lesson", "permission", "permission-command", "permission-unknown", "model-unavailable"];
-const RULED = ["new-session", "line-stuck", "attach"];
 
 export const VIEWS = [
-  ...Object.keys(SCENES).map((scene) => view(scene)),
+  ...Object.keys(SCENES).flatMap((scene) => [view(scene), view(scene, { as: "large" })]),
   ...["s2-answer", "panel", "line-stuck", "model-lesson"].map((scene) => view(scene, { size: NARROW })),
-  ...BARE.map((scene) => view(scene, { line: "bare" })),
-  ...RULED.map((scene) => view(scene, { line: "ruled" })),
-  ...["bare", "ruled"].flatMap((line) => ["s2-answer", "line-stuck"].map((scene) => view(scene, { size: NARROW, line }))),
+  ...["new-session", "line-stuck", "attach"].map((scene) => view(scene, { as: "ruled" })),
+  ...["s2-answer", "line-stuck"].map((scene) => view(scene, { size: NARROW, as: "ruled" })),
 ];
-export const SMOKE = ["s1-cold", "s2-answer", "s2-answer-narrow", "workspace", "new-session-bare", "panel", "panel-narrow", "settings", "line-stuck-narrow-bare", "paper-long", "symbols-bare", "s2-answer-narrow-ruled"];
+export const SMOKE = ["s1-cold", "s2-answer", "s2-answer-large", "s2-answer-narrow", "workspace", "new-session", "panel-large", "panel-narrow", "settings", "line-stuck-narrow", "paper-long", "symbols", "s2-answer-narrow-ruled"];

@@ -71,7 +71,7 @@ function layoutFaults(controls) {
 }
 
 const problems = [];
-async function look({ name, scene, size, line, scheme }) {
+async function look({ name, scene, size, prefs, scheme }) {
   const say = (problem) => problems.push(`${name} (${scheme}): ${problem}`);
   const context = await browser.newContext({ viewport: size, deviceScaleFactor: 2, colorScheme: scheme });
   const page = await context.newPage();
@@ -79,7 +79,7 @@ async function look({ name, scene, size, line, scheme }) {
   page.on("pageerror", ({ message }) => say(message));
   page.on("console", (message) => message.type() === "error" && say(message.text()));
   await page.addInitScript(`${SILENT}\n${shim}`);
-  if (line) await page.addInitScript((line) => localStorage.setItem("mg.prefs.2", JSON.stringify({ line })), line);
+  if (prefs) await page.addInitScript((prefs) => localStorage.setItem("mg.prefs.2", JSON.stringify(prefs)), prefs);
   const { steps, answers } = sceneOf(scene);
   const { tell } = await play(page, new Proxy(answers, { has: () => true, get: (known, cmd) => known[cmd] ?? (() => null) }));
   const click = (what) => page.locator(`.in-front ${what}, .layer ${what}`).last().evaluate((control) => control.click());

@@ -31,7 +31,7 @@ export function Commands() {
     row("new-session", "New session", "new session lesson start", "command-new-session"),
     inSession && row("model", "Model and effort…", "model effort opus sonnet haiku fable claude change switch", "command-model"),
     inSession && row("close-session", "Close session", "close session stop end tab", "command-close-session"),
-    row("settings", "Settings", "settings preferences font size colour keys engine", "command-settings"),
+    row("settings", "Settings", "settings preferences font size colour keys", "command-settings"),
     inSession && row("plan", panel ? "Hide plan" : "Show plan", "plan show hide panel tasks documents", "command-plan"),
   ];
   return <Layer key="commands" name="Commands" placeholder="A command" rows={rows.filter((each) => each !== false)} onClose={close} />;

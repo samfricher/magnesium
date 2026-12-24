@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
 import { openPage, scratchCourse } from "./headless-host.mjs";
+import { pdf } from "./scenes.mjs";
 
 const { MAGNESIUM_HEADLESS_HOST: host, MAGNESIUM_HEADLESS_DIST: dist, MAGNESIUM_TEST_BINARY: program } = process.env;
 if (!host || !dist || !program) throw new Error("run sh scripts/check.sh --headless, or set MAGNESIUM_HEADLESS_HOST, MAGNESIUM_HEADLESS_DIST and MAGNESIUM_TEST_BINARY to ready-built parts");
@@ -25,6 +26,7 @@ const LESSON = [
       ["course_map", { action: "write", target: "midterm-1", blocks: [{ title: "Lines and slopes", tasks: ["task.two-points"], minutes: 30 }, { title: "Practice midterm", minutes: 50 }] }],
     ],
   },
+  { when: "^Where is it said", say: "On [Week 4 slides, p. 3](slides.pdf#page=3)." },
   { when: "^Count slowly", say: Array.from({ length: 60 }, (_, n) => `word${n}`).join(" "), pace: 0.05 },
   { when: "^/magnesium:papers Mark my Mock A", say: "Handed in: one page." },
 ];
@@ -33,6 +35,7 @@ const work = mkdtempSync(join(tmpdir(), "mg-headless-"));
 const { course, magnesium, env } = scratchCourse(work, program, LESSON);
 const photo = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
 const solutions = "%PDF-1.4\nthe slope is 2\n";
+writeFileSync(join(course, "slides.pdf"), pdf(["The rate equation", "The intercept", "The slope", "Units"]));
 env.MAGNESIUM_HEADLESS_PICK = join(work, "my work.pdf");
 writeFileSync(env.MAGNESIUM_HEADLESS_PICK, solutions);
 const log = createWriteStream(join(work, "host.log"));
@@ -148,10 +151,11 @@ await check("words typed while a reply is written stay, and Escape stops only th
   assert.equal(await by("composer").innerText(), "half a thought");
 });
 
-await check("a reload in the middle keeps the lesson and the half-typed words", async () => {
+await check("a reload in the middle keeps the lesson, the stopped reply and the half-typed words", async () => {
   await page.reload();
   await page.locator('[data-drive="tab-2"]').dispatchEvent("click");
   await said("Not quite");
+  await said("word3");
   await until("the words are back", async () => (await by("composer").innerText()) === "half a thought");
   await until("both marks are back", async () => (await page.locator('.in-front [data-drive="margin-mark"]').count()) === 2);
 });
@@ -183,6 +187,22 @@ await check("a tutor's request waits for the learner's word", async () => {
   await said("Which did you have in mind?");
   await page.getByText("the intercept is 1/Vmax").press("Enter");
   await said("You chose:");
+});
+
+await check("a citation opens its file beside the lesson, at the page it names", async () => {
+  await send("Where is it said?");
+  await press(page.locator(".in-front .tutor a.source").last());
+  await until("page 3 is drawn and in view", () =>
+    page.evaluate(() => {
+      const scroller = document.querySelector('.in-front [data-role="doc-pages"]');
+      const cited = scroller?.querySelector('[data-page="3"]');
+      if (!cited?.querySelector("canvas")?.width) return false;
+      const { top, height } = scroller.getBoundingClientRect();
+      return Math.abs(cited.getBoundingClientRect().top - top) < height / 2;
+    }),
+  );
+  await press(page.locator(".in-front .side-close"));
+  await page.keyboard.press("Meta+P");
 });
 
 await check("a plan the tutor writes shows beside the lesson, and on the course page", async () => {
