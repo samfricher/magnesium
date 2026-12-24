@@ -204,6 +204,11 @@ const ended = { type: "turn_ended", ok: true, interrupted: false, error: null };
   assert.equal(untriedWords(found), "3 problems you have never been asked. 1 comes up in the plan; 2 are in no block of it.");
 }
 
+if (process.platform !== "darwin") {
+  console.log("lesson: ok, without the checks that draw in WebKit");
+  process.exit(0);
+}
+
 const modules = ["render", "taskRule"].map((name) => `export * from "${new URL(`../src/${name}.ts`, import.meta.url).pathname}";`);
 const asEntry = { name: "entry", resolveId: (id) => (id.endsWith("/task-page") ? id : null), load: (id) => (id.endsWith("/task-page") ? modules.join("\n") : null) };
 const [{ output }] = await build({ configFile: false, logLevel: "error", build: { write: false, lib: { entry: "task-page", formats: ["iife"], name: "page" } }, plugins: [asEntry] });
