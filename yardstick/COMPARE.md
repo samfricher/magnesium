@@ -23,6 +23,8 @@ A version is a checkout with three things built: `target/release/magnesium`, `ap
 python3 yardstick/compare.py version <commit>
 ```
 
+A commit from before the headless window (`app/crates/headless`) can build plans but cannot play lessons.
+
 ## 2. Write down what would count as better
 
 Do it before you run anything, in one or two sentences about the learner: "After a wrong answer, the learner finds the step that broke instead of being shown it." It goes into the report. The reviewer never sees it, so do not expect it to look for your change.
@@ -52,7 +54,7 @@ The ordinary day always runs. `--situations` adds others, `--all` runs all of th
 
 Main situations decide, with three lessons for each version. Secondary ones get two and can only warn. If one warns, run it again with `--aim`, and let a person decide.
 
-A lesson takes about five minutes and two run at a time, so one situation takes about a quarter of an hour. Lessons use Opus at medium effort and count toward the subscription.
+A lesson takes about three minutes and two run at a time, so a main situation takes about ten minutes, and the reviews a few more. Lessons use Opus at medium effort and count toward the subscription.
 
 **Saved courses** are folders in `.context/yardstick/courses` of the main checkout, outside git. Each holds `course.json` and `start/map.sqlite`, and `start/record.sqlite` when the learner has a history. To make one out of a plan that `plans` or `plan_check.py` built:
 
@@ -82,11 +84,11 @@ Only files that every plan has are shown, so an extra file on one side cannot gi
 
 The command prints a short table and writes `report.md` beside the evidence, in `.context/yardstick/compare/<date>-<kind>`.
 
-- **Old against new** says which way each pair went. Pairs change places, so being shown first cannot help.
-- **One version against itself** shows how far two runs of the same version differ. If that is as large as old against new, the result is `unsettled`.
-- `better` or `worse` takes at least three pairs, none that goes the other way, two thirds that go that way, and more than the spread.
+- Every run is compared with every other run, also two of the same version, and the reviewer does not know which pairs those are. Sides change places, so being shown first cannot help.
+- **Old against new** counts which way those pairs went. **One version against itself** shows how far two runs of the same version differ by luck.
+- `better` or `worse` takes at least three runs of each version, two thirds of the pairs going that way, and a gap that no other way of sorting the same runs into two groups can match. With three runs each there are ten ways to sort them, so about one change in ten that does nothing can still pass. When much hangs on it, use `--runs 4`, or `--builds 4` for plans, which makes that one in 35, or repeat it on another course.
 - A point whose quote is not in the text is marked, and a verdict with no quote that holds counts as no difference.
-- A lesson whose learner fell out of the part is not counted.
+- A lesson is left out when most of its reviews say the learner fell out of the part.
 - A gain in one main situation does not pay for a loss in another. The result is then `unsettled` and a person chooses.
 
 Read two or three pairs yourself, in `runs/<situation>/<version>-<n>/`: `lesson.json` is what was said, `screen-*.png` is what the learner saw, `facts.json` is what was counted, and the course map and record are there from before and after.

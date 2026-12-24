@@ -63,8 +63,9 @@ class Version:
     def pages(self) -> Path:
         return self.root / "app/dist"
 
-    def missing(self) -> list[str]:
-        return [str(p.relative_to(self.root)) for p in (self.binary, self.host, self.pages) if not p.exists()]
+    def missing(self, lessons: bool = True) -> list[str]:
+        needs = (self.binary, self.host, self.pages) if lessons else (self.binary,)
+        return [str(p.relative_to(self.root)) for p in needs if not p.exists()]
 
 
 def situations(path: Path = SITUATIONS) -> dict[str, dict]:

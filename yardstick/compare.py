@@ -37,10 +37,10 @@ LIMITS = ("This shows how Magnesium behaved. It does not show that anybody learn
           "The reviewer is a model, and may miss what the tutor misses. Read a few of the pairs before you believe it.")
 
 
-def version_at(side: str, root: Path) -> Version:
+def version_at(side: str, root: Path, lessons: bool = True) -> Version:
     found = Version(side, Path(root).resolve())
-    if found.missing():
-        raise SystemExit(f"{found.root} is not built: {', '.join(found.missing())} missing. `compare.py version <commit>` builds one.")
+    if found.missing(lessons):
+        raise SystemExit(f"{found.root} is not built: {', '.join(found.missing(lessons))} missing. `compare.py version <commit>` builds one.")
     return found
 
 
@@ -56,12 +56,15 @@ def build_version(args) -> int:
                 subprocess.run(["cp", "-cR", str(REPO / warm), str(root / warm)], check=False)
         for old in (root / "target/release/magnesium", root / "app/target/debug/mg-headless"):
             old.unlink(missing_ok=True)
-    if Version("", root).missing():
-        subprocess.run(["npm", "ci", "--cache", str(CACHE / "npm"), "--prefer-offline", "--no-audit", "--no-fund"], cwd=root / "app", check=True)
+    window = (root / "app/crates/headless").is_dir()
+    if Version("", root).missing(window):
         subprocess.run(["cargo", "build", "--release", "--locked"], cwd=root, check=True)
+    if window and Version("", root).missing():
+        subprocess.run(["npm", "ci", "--cache", str(CACHE / "npm"), "--prefer-offline", "--no-audit", "--no-fund"], cwd=root / "app", check=True)
         subprocess.run(["cargo", "build", "--locked", "-p", "mg-headless"], cwd=root / "app", check=True)
         subprocess.run(["npm", "run", "build"], cwd=root / "app", check=True)
-    version_at("", root)
+    version_at("", root, window)
+    print("" if window else "\nThis commit is older than the headless window: it can build plans, and cannot play lessons.")
     print(f"\n{root}\nWhen you no longer need it: git worktree remove --force {root}")
     return 0
 
@@ -219,7 +222,7 @@ def plans(args) -> int:
     else:
         if not (args.old and args.new):
             raise SystemExit("name --old and --new to build plans, or --saved-old and --saved-new to read plans you have")
-        sides = {side: version_at(side, root) for side, root in (("old", args.old), ("new", args.new))}
+        sides = {side: version_at(side, root, lessons=False) for side, root in (("old", args.old), ("new", args.new))}
         found, given = {}, {"old": str(sides["old"].root), "new": str(sides["new"].root), "planner": args.planner, "effort": args.effort, "builds": args.builds}
     out = begin(args, "plans", {**given, "fixtures": [str(f.path) for f in fixtures]})
     print(f"Everything is kept in {out}", flush=True)
@@ -283,19 +286,26 @@ def report(rule: dict, told: dict, rows: dict, groups: dict[str, str], failed: l
     main = {name: value for name, value in told.items() if groups[name] == "main"}
     lines = [f"# Old and new, {rule['kind']}", f"**All together: {reviewer.overall(main)}.**", f"Written down before the run, {rule['written']}: {rule['better_means']}"]
     lines.append("| Case | Group | Verdict | Old against new | One version against itself |\n|---|---|---|---|---|\n" + "\n".join(
-        f"| {name} | {groups[name]} | {word_for(value, groups[name])}: {value.why} | {', '.join(SHOWS[lean] for lean in value.real) or 'none'} | {', '.join(('no difference', 'a little', 'a lot')[lean] for lean in value.same) or 'none'} |"
+        f"| {name} | {groups[name]} | {word_for(value, groups[name])}: {value.why} | {tally(SHOWS[lean] for lean in sorted(value.real, reverse=True))} | {tally(('no difference', 'a little', 'a lot')[lean] for lean in sorted(value.same))} |"
         for name, value in told.items()))
+    fell_out = [f"- {name}: {', '.join(value.out)}" for name, value in told.items() if value.out]
+    if fell_out:
+        lines.append("Lessons left out, because most reviews say the learner fell out of the part:\n" + "\n".join(fell_out))
     if failed:
         lines.append("Runs that failed and are not counted:\n" + "\n".join(f"- {why}" for why in failed))
     for name, found in rows.items():
         lines.append(f"## {name}")
         for row in found:
             better = "neither is better" if row["better"] == "neither" else f"{row['first' if row['better'] == 'A' else 'second']} is better, {row['by']}"
-            notes = ["the two sides are the same version"] * row["same"] + ["not counted: a learner fell out of the part"] * (not row["counts"]) + ["not counted as a difference: no quote that was found backs it"] * row["unbacked"]
+            notes = ["the two sides are the same version"] * row["same"] + ["not counted: a learner fell out of the part"] * bool({row["first"], row["second"]} & set(told[name].out)) + ["not counted as a difference: no quote that was found backs it"] * row["unbacked"]
             lines.append(f"### {row['first']} and {row['second']}: {better}" + (f" ({'; '.join(notes)})" if notes else ""))
             lines.append(row["because"])
             lines.append("\n".join(f"- {row['first' if p['side'] == 'A' else 'second']}, {'for' if p['helps'] else 'against'}: \"{' '.join(p['quote'].split())}\" {'' if p['found'] else '(**this quote was not found**) '}{p['why']}" for p in row["points"]))
     return "\n\n".join([*lines, "## What this cannot tell you", LIMITS]) + "\n"
+
+
+def tally(words) -> str:
+    return ", ".join(f"{word}: {count}" for word, count in Counter(words).items()) or "none"
 
 
 def word_for(told: reviewer.Told, group: str) -> str:

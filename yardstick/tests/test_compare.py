@@ -5,6 +5,7 @@ import sys
 import tempfile
 import unittest
 from contextlib import closing
+from itertools import combinations
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
@@ -28,8 +29,8 @@ def verdict(better="B", by="a lot", quote="what a wire carries", where=None, hel
     return {"points": [{"side": where or (better if better != "neither" else "A"), "helps": helps, "quote": quote, "why": "w"}], "better": better, "by": by, "because": "b"} | more
 
 
-def row(lean, same=False, first="old-1", second="new-1", counts=True):
-    return {"lean": lean, "same": same, "first": first, "second": second, "counts": counts}
+def row(lean, same=False, first="old-1", second="new-1"):
+    return {"lean": lean, "same": same, "first": first, "second": second}
 
 
 class Situations(unittest.TestCase):
@@ -69,12 +70,14 @@ class Situations(unittest.TestCase):
 
 
 class Reviewing(unittest.TestCase):
-    def test_pairs_change_places_and_each_version_meets_itself(self):
+    def test_every_run_meets_every_other_and_sides_change_places(self):
         old, new = [side(f"old-{n}") for n in (1, 2, 3)], [side(f"new-{n}") for n in (1, 2, 3)]
         pairs = reviewer.pairs_of(old, new)
-        self.assertEqual([(p.first.name, p.second.name) for p in pairs if not p.same], [("old-1", "new-1"), ("new-2", "old-2"), ("old-3", "new-3")])
-        self.assertEqual([(p.first.name, p.second.name) for p in pairs if p.same], [("old-1", "old-2"), ("old-2", "old-3"), ("new-1", "new-2"), ("new-2", "new-3")])
-        self.assertEqual(reviewer.pairs_of(old, new, 1)[0].first.name, "new-1")
+        self.assertEqual(len({frozenset((p.first.name, p.second.name)) for p in pairs}), 15)
+        self.assertEqual(sum(p.same for p in pairs), 6)
+        self.assertIn(sum(p.first.name.startswith("new") for p in pairs if not p.same), (4, 5))
+        flipped = {(p.first.name, p.second.name) for p in reviewer.pairs_of(old, new, 1)}
+        self.assertEqual(flipped, {(p.second.name, p.first.name) for p in pairs})
 
     def test_the_reviewer_is_not_told_which_side_is_new(self):
         with tempfile.TemporaryDirectory() as root, mock.patch.object(model, "ask", return_value=verdict(a_in_part=True, b_in_part=True)) as ask:
@@ -102,25 +105,30 @@ class Reviewing(unittest.TestCase):
         self.assertEqual(against["lean"], 2)
 
     def test_a_win_counts_for_the_version_and_not_for_the_place(self):
-        self.assertEqual(reviewer.toward_new(row(2)), 2)
-        self.assertEqual(reviewer.toward_new(row(2, first="new-2", second="old-2")), -2)
+        self.assertEqual(reviewer.toward({"new-1"}, [row(2)]), [2])
+        self.assertEqual(reviewer.toward({"new-2"}, [row(2, first="new-2", second="old-2")]), [-2])
+
+
+def played(worth, out=()):
+    size = lambda gap: max(-2, min(2, gap))
+    return [row(size(worth[b] - worth[a]), same=a[:3] == b[:3], first=a, second=b) | {"a_in_part": a not in out, "b_in_part": b not in out} for a, b in combinations(worth, 2)]
 
 
 class Settling(unittest.TestCase):
-    def same(self, *leans):
-        return [row(lean, same=True, first="old-1", second="old-2") for lean in leans]
+    def test_a_gain_that_no_other_sorting_matches_is_better(self):
+        self.assertEqual(reviewer.settle(played({"old-1": 0, "old-2": 0, "old-3": 1, "new-1": 2, "new-2": 2, "new-3": 3})).verdict, "better")
+        self.assertEqual(reviewer.settle(played({"old-1": 2, "old-2": 2, "old-3": 3, "new-1": 0, "new-2": 0, "new-3": 1})).verdict, "worse")
 
-    def test_a_gain_that_holds_and_beats_the_spread_is_better(self):
-        self.assertEqual(reviewer.settle([row(2), row(1), row(2), *self.same(0, 1, 0)]).verdict, "better")
-        self.assertEqual(reviewer.settle([row(-2), row(-1), row(-2), *self.same(0, 1, 0)]).verdict, "worse")
+    def test_a_gain_that_another_sorting_matches_is_luck(self):
+        told = reviewer.settle(played({"old-1": 0, "old-2": 2, "old-3": 1, "new-1": 2, "new-2": 0, "new-3": 2}))
+        self.assertEqual((told.verdict, told.stands_out), ("unsettled", False))
+        self.assertEqual(reviewer.settle(played(dict.fromkeys(("old-1", "old-2", "old-3", "new-1", "new-2", "new-3"), 0))).verdict, "unsettled")
 
-    def test_a_gain_no_larger_than_the_spread_is_unsettled(self):
-        self.assertEqual(reviewer.settle([row(1), row(1), row(1), *self.same(1, -1, 1)]).verdict, "unsettled")
-
-    def test_runs_that_disagree_or_are_too_few_are_unsettled(self):
-        self.assertEqual(reviewer.settle([row(2), row(2), row(-1), *self.same(0, 0)]).verdict, "unsettled")
-        self.assertEqual(reviewer.settle([row(2), row(2), *self.same(0, 0)]).verdict, "unsettled")
-        self.assertEqual(reviewer.settle([row(2), row(2), row(2, counts=False), *self.same(0, 0)]).verdict, "unsettled")
+    def test_a_learner_who_left_the_part_takes_the_lesson_out(self):
+        worth = {"old-1": 0, "old-2": 0, "old-3": 0, "new-1": 2, "new-2": 2, "new-3": 2}
+        told = reviewer.settle(played(worth, out={"new-3"}))
+        self.assertEqual((told.verdict, told.out), ("unsettled", ["new-3"]))
+        self.assertIn("too few", told.why)
 
     def test_a_gain_in_one_main_situation_does_not_pay_for_a_loss_in_another(self):
         told = lambda word: reviewer.Told(word, "")
@@ -129,7 +137,8 @@ class Settling(unittest.TestCase):
         self.assertEqual(reviewer.overall({"a": told("unsettled")}), "unsettled")
 
     def test_a_secondary_situation_warns_and_never_decides(self):
-        worse = reviewer.settle([row(-2), row(-1), *self.same(0, 1)])
+        worse = reviewer.settle(played({"old-1": 2, "old-2": 2, "new-1": 0, "new-2": 0}))
+        self.assertEqual(worse.verdict, "unsettled")
         self.assertEqual(compare.word_for(worse, "secondary"), "warning, run it more")
         text = compare.report({"kind": "lessons", "written": "now", "better_means": "m"}, {"ordinary-day": reviewer.Told("unsettled", "w"), "curious": reviewer.Told("better", "w", [2, 2])},
                               {}, {"ordinary-day": "main", "curious": "secondary"}, [])
