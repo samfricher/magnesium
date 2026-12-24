@@ -1,32 +1,25 @@
 # Contributing to Magnesium
 
-## Prerequisites & Checks
-
-Requires the Rust toolchain pinned in `rust-toolchain.toml`, Python 3.11+, and Node 22 (for `app/`).
+You need the Rust toolchain that `rust-toolchain.toml` pins, Python 3.11 or later, and Node 22 for `app/`.
 
 ```sh
-python3 ci/check.py              # core (fmt, clippy, cargo test), python, docs
-app/scripts/check.sh             # study window (--pages, --rust, or --window)
-app/scripts/prove.sh             # runs only checks affected by your diff
+python3 ci/check.py              # the core (fmt, clippy, tests), the Python tools and the docs
+sh app/scripts/check.sh          # the study window; --pages, --rust, --headless or --window for one part
+sh scripts/fast-check.sh         # quick checks of what you changed
+sh scripts/gate.sh               # everything your changes need before a merge
 ```
 
-- Pass `core`, `python`, or `docs` to `ci/check.py` to narrow scope (`--list`, `--offline`).
-- Run targeted Rust tests with `cargo test --lib <module>` or `cargo test --test it <name>`. New integration test files under `tests/it/` need a `mod` line in `tests/it/main.rs`.
-- GitHub Actions (`.github/workflows/ci.yml`) runs `ci/check.py` and `app/scripts/check.sh` automatically on pull requests and pushes to `main` (Linux + macOS), plus the full cross-OS matrix on pushes to `main` or manual dispatch.
+Name `core`, `python` or `docs` after `ci/check.py` to run one part. For one test, use `cargo test --lib <module>` or `cargo test --test it <name>`. A new file in `tests/it/` needs a `mod` line in `tests/it/main.rs`. GitHub Actions runs the same checks on Linux and macOS for each pull request, and on every supported system after a push to `main`.
 
 ## Rules
 
-- **Safety & data:** Never set `MAGNESIUM_UNSAFE_NO_SYNC=1` outside tests (it disables disk flushes). Never commit personal learning history or personal config. An ignored test is not a pass.
-- **Instructions:** Tutor prompts live in `src/workspace/learning/`. New files need an entry in `src/workspace/learning/manifest.json`.
-- **Workflow:** Start from a public issue; one issue per PR on `<type>/<issue>-<short-description>`. Add regression tests, update docs, and get an independent review before merging.
-- **Commits & merges:** Squash-merge into `main` using a conventional subject (`feat`, `fix`, `refactor`, `test`, `docs`, `chore`, under 72 chars) and end the body with `Closes #N` or `Refs #N`.
+- Never commit anybody's learning history or personal settings. Never set `MAGNESIUM_UNSAFE_NO_SYNC=1` outside tests: it stops records from being flushed to disk.
+- What the tutor is told is in `src/workspace/learning/` and `claude-plugin/`.
+- One issue for each pull request, on a branch named `<type>/<issue>-<short-description>`. Use `feat`, `fix`, `refactor`, `test`, `docs` or `chore`, in a subject under 72 characters, and end the body with `Closes #N` or `Refs #N`.
+- `sh scripts/land.sh <number>` merges: it gates the exact files and squashes them in. `sh scripts/install-gate.sh` says whether the result is safe to install.
 
 ## Releases
 
-1. Bump `version` in `Cargo.toml` (pre-1.0: minor for features/behavior changes, patch for fixes).
-2. Update matching version strings (`git grep -lF <old> -- claude-plugin tests app ':!*.lock' ':!app/package-lock.json'`) and run `cargo build` to update `Cargo.lock`.
-3. Merge the version-bump PR (`Refs #N`), then tag and publish the merge commit (see [docs/install.md](docs/install.md)):
-   ```sh
-   gh release create vX.Y.Z --target <squash-commit-sha> --generate-notes
-   ```
-4. **Mac DMG:** Manually run `.github/workflows/mac-download.yml` on `main` with tag `vX.Y.Z-rc.N` (built by `app/scripts/package.sh`). Test a browser-downloaded copy ([Download](README.md#download)), then publish the draft manually.
+1. Raise `version` in `Cargo.toml`: the minor number for features, the patch number for fixes. Change the same version where `git grep -lF <old> -- claude-plugin tests app ':!*.lock' ':!app/package-lock.json'` finds it, and run `cargo build`.
+2. Merge that, then publish it: `gh release create vX.Y.Z --target <commit> --generate-notes`.
+3. For the Mac download, run `.github/workflows/mac-download.yml` on `main` with the tag `vX.Y.Z-rc.N`. Try a copy downloaded in a browser, as the [README](README.md#download) says, then publish the draft by hand.
