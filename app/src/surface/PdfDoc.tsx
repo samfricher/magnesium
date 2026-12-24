@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { citedIn } from "../cite";
 import type { OpenDoc } from "../docs";
-import { pageSizes, paintPages, widen, wordsOn, type Across, type PageSize, type Pdf } from "../pdf";
+import { inkAcross, pageSizes, paintPages, wordsOn, type Across, type PageSize, type Pdf } from "../pdf";
 import { useTimer } from "../timer";
 import { CITED_FROM_TOP, citedRange, shownOnce } from "./cited";
 import type { Cited } from "./DocView";
@@ -16,26 +16,34 @@ const SAVE_MS = 300;
 
 const between = (least: number, value: number, most: number) => Math.min(most, Math.max(least, value));
 
-function useMeasured(pdf: Pdf): { sizes: PageSize[]; across: Across | null } | null {
-  const [measured, setMeasured] = useState<ReturnType<typeof useMeasured>>(null);
+const NO_INK: Across = { left: Infinity, right: -Infinity };
+const joined = (one: Across, other: Across | null): Across => (other ? { left: Math.min(one.left, other.left), right: Math.max(one.right, other.right) } : one);
+
+function useMeasured(pdf: Pdf, opening: number) {
+  const [sizes, setSizes] = useState<PageSize[] | null>(null);
+  const [ink, setInk] = useState(NO_INK);
+  const asked = useRef(new Set<number>());
+  const inkOn = async (n: number) => {
+    if (asked.current.has(n)) return null;
+    asked.current.add(n);
+    return inkAcross(pdf, n).catch(() => null);
+  };
   useEffect(() => {
-    let left = false;
-    const stopped = () => left;
     void (async () => {
       const sizes = await pageSizes(pdf);
-      const widest = Math.max(...sizes.map((size) => size.width));
-      const show = (ink: Across) => {
-        const across = ink.right - ink.left > NARROWEST_INK ? { left: Math.max(0, ink.left - INK_MARGIN), right: Math.min(widest, ink.right + INK_MARGIN) } : null;
-        if (!stopped()) setMeasured({ sizes, across });
-      };
-      const first = await widen({ left: Infinity, right: -Infinity }, pdf, 1, 3, stopped);
-      show(first);
-      const all = await widen(first, pdf, 4, pdf.numPages, stopped);
-      if (all.left < first.left - 0.5 || all.right > first.right + 0.5) show(all);
+      let first = NO_INK;
+      for (const n of [1, 2, 3, opening]) if (n <= pdf.numPages) first = joined(first, await inkOn(n));
+      setInk(first);
+      setSizes(sizes);
     })();
-    return () => void (left = true);
   }, [pdf]);
-  return measured;
+  const measure = async (n: number) => {
+    const seen = await inkOn(n);
+    if (seen) setInk((ink) => (seen.left < ink.left - INK_MARGIN || seen.right > ink.right + INK_MARGIN ? joined(ink, seen) : ink));
+  };
+  const widest = Math.max(0, ...(sizes ?? []).map((size) => size.width));
+  const across = ink.right - ink.left > NARROWEST_INK ? { left: Math.max(0, ink.left - INK_MARGIN), right: Math.min(widest, ink.right + INK_MARGIN) } : null;
+  return { sizes, across, widest, measure };
 }
 
 async function pageCiting(pdf: Pdf, first: number, text: string): Promise<number | null> {
@@ -74,14 +82,14 @@ export function PdfDoc({ pdf, doc, goTo, find, onPlace, onNote, onZoom }: Props)
   const box = useRef<HTMLDivElement>(null);
   const [room, setRoom] = useState(0);
   const [cited, setCited] = useState<{ page: number; find: Cited } | null>(null);
-  const { sizes, across } = useMeasured(pdf) ?? { sizes: null, across: null };
   const saveSoon = useTimer();
   const real = (page: number) => between(1, page, pdf.numPages);
   const place = useRef({ page: real(doc.page), within: doc.scroll });
+  const { sizes, across, widest, measure } = useMeasured(pdf, place.current.page);
 
   const fitting = doc.zoom === "fit" && across !== null;
   const lead = fitting ? 0 : PAD;
-  const fitted = across ? across.right - across.left : Math.max(0, ...(sizes ?? []).map((size) => size.width));
+  const fitted = across ? across.right - across.left : widest;
   const zoom = doc.zoom !== "fit" ? doc.zoom : fitted > 0 && room > 0 ? between(0.2, (room - 2 * PAD) / (fitted * CSS_PER_POINT), 4) : 1;
   const scale = zoom * CSS_PER_POINT;
   const pageAt = (n: number) => box.current!.children[n - 1] as HTMLElement | undefined;
@@ -117,7 +125,10 @@ export function PdfDoc({ pdf, doc, goTo, find, onPlace, onNote, onZoom }: Props)
     goToPlace(n, Math.max(0, Math.min(...lines.map((line) => down(line.top))) - CITED_FROM_TOP));
   };
   const onPainted = useRef(shade);
-  onPainted.current = shade;
+  onPainted.current = (n) => {
+    shade(n);
+    void measure(n);
+  };
 
   useLayoutEffect(() => {
     const root = box.current!;

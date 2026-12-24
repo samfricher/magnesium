@@ -36,7 +36,7 @@ const work = mkdtempSync(join(tmpdir(), "mg-headless-"));
 const { course, magnesium, env } = scratchCourse(work, program, LESSON);
 const photo = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
 const solutions = "%PDF-1.4\nthe slope is 2\n";
-writeFileSync(join(course, "slides.pdf"), pdf(["The rate equation", "The intercept", "The slope", "Units"]));
+writeFileSync(join(course, "slides.pdf"), pdf([..."abcdefghijk"].map((part) => (part === "j" ? "A line that runs much further across than any before it" : `Part ${part}`))));
 env.MAGNESIUM_HEADLESS_PICK = join(work, "my work.pdf");
 writeFileSync(env.MAGNESIUM_HEADLESS_PICK, solutions);
 const log = createWriteStream(join(work, "host.log"));
@@ -228,6 +228,14 @@ await check("a citation opens its file beside the lesson, at the page it names",
       if (!cited?.querySelector("canvas")?.width) return false;
       const { top, height } = scroller.getBoundingClientRect();
       return Math.abs(cited.getBoundingClientRect().top - top) < height / 2;
+    }),
+  );
+  const wide = page.locator('.in-front [data-page="10"]');
+  await wide.evaluate((sheet) => sheet.scrollIntoView());
+  await until("a page wider than the ones before it is shown whole", () =>
+    wide.evaluate((sheet) => {
+      const ends = [...sheet.querySelectorAll(".textLayer span")].map((words) => words.getBoundingClientRect().right);
+      return ends.length > 0 && Math.max(...ends) <= sheet.parentElement.getBoundingClientRect().right;
     }),
   );
   await press(page.locator(".in-front .side-close"));
