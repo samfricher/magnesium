@@ -18,7 +18,7 @@ from contextlib import closing
 from datetime import datetime
 from pathlib import Path
 
-from common import default_out, save, table
+from common import RESULTS, save, table
 from earlier import study_day
 
 STORE = ("record.sqlite", "record.sqlite-wal", "map.sqlite", "map.sqlite-wal", "config.toml")
@@ -47,10 +47,9 @@ def later_day_answers(store: Path) -> list[dict]:
             alone = number not in struck and helped == "none" and source not in ("open", "peeked") and mark in MARKS
             events.append((at, 0, day, item, mark == "right" and not guess if alone else None))
         old = dict(db.execute("SELECT answer, answered_ms FROM earlier_answers")) if has(db, "earlier_answers") else {}
-    if old and (store / "map.sqlite").is_file():
-        with closing(sqlite3.connect(store / "map.sqlite")) as db:
-            placed = db.execute("SELECT DISTINCT answer, item FROM earlier_placements WHERE item IS NOT NULL").fetchall() if has(db, "earlier_placements") else []
-        events += [(old[a], 1, study_day(datetime.fromtimestamp(old[a] / 1000).astimezone()).isoformat(), item, None) for a, item in placed if a in old]
+    with closing(sqlite3.connect(store / "map.sqlite")) as db:
+        placed = db.execute("SELECT DISTINCT answer, item FROM earlier_placements WHERE item IS NOT NULL").fetchall() if has(db, "earlier_placements") else []
+    events += [(old[a], 1, study_day(datetime.fromtimestamp(old[a] / 1000).astimezone()).isoformat(), item, None) for a, item in placed if a in old]
     first_met, seen, found = {}, set(), []
     for at, _, day, item, right in sorted(events, key=lambda e: e[:2]):
         item = home(moves, item)
@@ -159,7 +158,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--binary", type=Path, required=True)
     p.add_argument("--against", type=Path, help="the scheduler to compare it with")
     p.add_argument("--parallel", type=int, default=4)
-    p.add_argument("--out", type=Path, default=default_out() / "forecast")
+    p.add_argument("--out", type=Path, default=RESULTS / "forecast")
     args = p.parse_args(argv)
     binaries = {"new": args.binary, **({"old": args.against} if args.against else {})}
     rows = with_running_share([row for folder in args.course for row in replayed(folder.resolve(), binaries, args.parallel)])

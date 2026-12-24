@@ -2,23 +2,40 @@ from __future__ import annotations
 
 import json
 import os
+import queue
 import shutil
+import signal
 import subprocess
 import tempfile
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
 from pathlib import Path
-
-import claude_code
 
 SONNET, OPUS = "claude-sonnet-5-6", "claude-opus-5-6"
 AT_ONCE = 8
 SPENT = {"calls": 0, "usd": 0.0}
 LOCK = threading.Lock()
+SIGNED_OUT = ("not logged in", "please run /login", "invalid api key", "authentication_error", "oauth token has expired")
+NO_FORMS = "The learner cannot answer a question form here. Ask it in your reply."
+QUIET, QUIET_AFTER_RESULT = 180, 10
+
+
+class SignedOut(RuntimeError):
+    pass
 
 
 class Unanswered(RuntimeError):
     pass
+
+
+def program() -> str:
+    return str(Path(shutil.which("claude") or Path.home() / ".local/bin/claude").resolve())
+
+
+def signed_out(text: str) -> bool:
+    return any(marker in text.lower() for marker in SIGNED_OUT)
 
 
 def shape(**fields) -> dict:
@@ -48,7 +65,7 @@ def ask(prompt: str, schema: dict, model: str = SONNET, effort: str = "medium", 
         named = [placed(Path(path), Path(cwd) / f"{n}-{Path(path).stem[:40]}{Path(path).suffix.lower()}").name for n, path in enumerate(pictures, 1)]
         if named:
             prompt += f"\n\nThese pictures are in the current folder. Read each one before you answer: {', '.join(named)}"
-        command = [claude_code.program(), "-p", "--model", model, "--effort", effort, "--output-format", "json", "--json-schema", json.dumps(schema),
+        command = [program(), "-p", "--model", model, "--effort", effort, "--output-format", "json", "--json-schema", json.dumps(schema),
                    "--tools", "Read" if named else "", "--strict-mcp-config", "--no-session-persistence", "--setting-sources", ""]
         if named:
             command += ["--allowedTools", "Read"]
@@ -56,8 +73,8 @@ def ask(prompt: str, schema: dict, model: str = SONNET, effort: str = "medium", 
         for _ in range(3):
             try:
                 out = subprocess.run(command, input=prompt, capture_output=True, text=True, cwd=cwd, env=env, timeout=timeout)
-                if claude_code.signed_out(out.stdout + out.stderr):
-                    raise claude_code.SignedOut(out.stdout[:300] or out.stderr[:300])
+                if signed_out(out.stdout + out.stderr):
+                    raise SignedOut(out.stdout[:300] or out.stderr[:300])
                 value = json.loads(out.stdout)
                 answer = value.get("structured_output") or json.loads(value["result"])
             except (subprocess.TimeoutExpired, json.JSONDecodeError, KeyError, TypeError) as error:
@@ -73,3 +90,115 @@ def ask(prompt: str, schema: dict, model: str = SONNET, effort: str = "medium", 
 def ask_all(work, items: list, at_once: int = AT_ONCE) -> list:
     with ThreadPoolExecutor(at_once) as pool:
         return list(pool.map(work, items))
+
+
+@dataclass
+class Reply:
+    text: str = ""
+    error: str = ""
+
+
+class Conversation:
+    def __init__(self, cwd: Path, env: dict, args: list[str], log: Path):
+        self.log, self.errors = open(log, "a", encoding="utf-8"), log.with_suffix(".errors")
+        command = [program(), "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--permission-prompt-tool", "stdio", *args]
+        self.proc = subprocess.Popen(command, cwd=cwd, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=open(self.errors, "a"), text=True, bufsize=1,
+                                     start_new_session=True)
+        self.lines: queue.Queue = queue.Queue()
+        self.background: set[str] = set()
+        self.ended, self.spent = False, 0.0
+        threading.Thread(target=self._read, daemon=True).start()
+        self._write({"type": "control_request", "request_id": "begin", "request": {"subtype": "initialize", "hooks": None}})
+
+    def _read(self):
+        for line in self.proc.stdout:
+            self.log.write(line)
+            self.log.flush()
+            try:
+                self.lines.put(json.loads(line))
+            except json.JSONDecodeError:
+                continue
+        self.lines.put(None)
+
+    def _write(self, value: dict):
+        self.proc.stdin.write(json.dumps(value) + "\n")
+        self.proc.stdin.flush()
+
+    def _allow(self, asked: dict):
+        request = asked.get("request") or {}
+        said = {"subtype": "success", "request_id": asked.get("request_id"), "response": {"behavior": "allow", "updatedInput": request.get("input") or {}}}
+        if request.get("subtype") != "can_use_tool":
+            said = {"subtype": "error", "request_id": asked.get("request_id"), "error": "not handled"}
+        elif request.get("tool_name") == "AskUserQuestion":
+            said["response"] = {"behavior": "deny", "message": NO_FORMS}
+        self._write({"type": "control_response", "response": said})
+
+    def say(self, text: str, timeout: float) -> Reply:
+        self._write({"type": "user", "message": {"role": "user", "content": text}, "parent_tool_use_id": None, "session_id": "default"})
+        return self._collect(timeout)
+
+    def wait_background(self, timeout: float) -> Reply:
+        if not self.background and not self.ended:
+            return Reply()
+        reply = self._collect(timeout, QUIET if self.background else QUIET_AFTER_RESULT)
+        self.ended = False
+        return reply
+
+    def _collect(self, timeout: float, quiet: float | None = None) -> Reply:
+        reply, ends, idle = Reply(), time.monotonic() + timeout, None
+        while time.monotonic() < ends:
+            try:
+                value = self.lines.get(timeout=1)
+            except queue.Empty:
+                if self.proc.poll() is None:
+                    if quiet is not None and not self.background:
+                        idle = idle or time.monotonic()
+                        if time.monotonic() - idle > quiet:
+                            return reply
+                    continue
+                value = None
+            if value is None:
+                reply.error = f"Claude Code exited: {self.errors.read_text(errors='replace')[-1500:]}"
+                return reply
+            idle = None
+            self._note(value, reply)
+            if value.get("type") == "result" and quiet is None:
+                said = str(value.get("result") or "")
+                if signed_out(said) or signed_out(reply.text):
+                    raise SignedOut((said or reply.text)[:500])
+                reply.error = said or str(value.get("subtype")) if value.get("is_error") else ""
+                return reply
+            if value.get("type") == "result" and not self.background:
+                quiet = min(quiet, QUIET_AFTER_RESULT)
+        reply.error = "timed out"
+        return reply
+
+    def _note(self, value: dict, reply: Reply):
+        kind, what = value.get("type"), value.get("subtype")
+        if kind == "control_request":
+            self._allow(value)
+        elif kind == "result":
+            self.spent = float(value.get("total_cost_usd") or 0)
+        elif kind == "assistant" and not value.get("parent_tool_use_id"):
+            reply.text += "".join(block.get("text", "") for block in value["message"].get("content") or [] if block.get("type") == "text")
+        elif kind == "system" and what == "background_tasks_changed":
+            self.background = {str(task.get("task_id")) for task in value.get("tasks") or []}
+        elif kind == "system" and what in ("task_updated", "task_notification"):
+            if ((value.get("patch") or {}).get("status") or value.get("status")) in ("completed", "failed", "killed", "stopped"):
+                self.background.discard(str(value.get("task_id")))
+                self.ended = True
+
+    def close(self):
+        try:
+            self.proc.stdin.close()
+        except OSError:
+            pass
+        try:
+            self.proc.wait(timeout=20)
+        except subprocess.TimeoutExpired:
+            try:
+                os.killpg(self.proc.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            self.proc.wait()
+        self.log.close()

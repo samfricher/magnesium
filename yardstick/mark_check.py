@@ -16,10 +16,9 @@ from datetime import datetime
 from pathlib import Path
 
 import model
-from common import HERE, default_out, load, save, table
+from common import HERE, PRIVATE, RESULTS, load, save, table
 from earlier import study_day
 from lesson_faults import filled
-from plan_check import PRIVATE
 
 KNOWN = HERE / "known_passes.json"
 JUDGES = (model.SONNET, model.OPUS)
@@ -171,7 +170,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--most", type=int, default=32, help="passes to look at in each course")
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--kept", type=Path, default=PRIVATE / "mark-check")
-    p.add_argument("--out", type=Path, default=default_out() / "marks")
+    p.add_argument("--out", type=Path, default=RESULTS / "marks")
     args = p.parse_args(argv)
     if not args.prove and not args.course:
         p.error("name a --course, or --prove")

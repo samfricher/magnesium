@@ -6,33 +6,27 @@ import hashlib
 import json
 import os
 import shutil
-import sqlite3
 import subprocess
 import sys
 import tempfile
-from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import closing
 from pathlib import Path
-from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import model
 import page
-import plan_check
-import plan_marks
-import reader
+import planning
 import reviewer
 import served
 import situation
 import story
-from adapter import outside_instructions
-from common import REPO, Fixture, load, now_local, save
+from common import PRIVATE, REPO, copied, load, now_local, save
+from course_world import blocks_in, outside_instructions
+from planning import Fixture
 from reviewer import Side
 from situation import Version
 
-HERE_NOW = plan_check.PRIVATE / "compare"
 CACHE = Path(os.environ.get("MAGNESIUM_DEV_CACHE") or Path.home() / "Library/Caches/magnesium-dev")
 RUNS = {"main": 3, "secondary": 2}
 PLAN_FILES = ("plan.md", "drills.md", "drills-key.md")
@@ -90,18 +84,18 @@ def make_course(args) -> int:
     if root.exists():
         raise SystemExit(f"{root} is already there")
     (root / "start").mkdir(parents=True)
-    situation.copied(args.map, root / "start/map.sqlite")
+    copied(args.map, root / "start/map.sqlite")
     shutil.copytree(fixture.folder, root / "materials", ignore=shutil.ignore_patterns(".magnesium", ".claude"))
     if own.is_dir():
         shutil.copytree(own, root / "materials", dirs_exist_ok=True)
-    save(root / "course.json", {"name": args.name, "label": fixture.test_label or args.name, "target": served.target_in(args.map), "as_of": fixture.as_of, "test_at": fixture.test_at,
-                                "exams": [], "materials": str((root / "materials").resolve())})
+    save(root / "course.json", {"name": args.name, "label": fixture.about, "target": served.target_in(args.map), "as_of": fixture.as_of, "test_at": fixture.test_at,
+                                "materials": str((root / "materials").resolve())})
     print(root)
     return 0
 
 
 def begin(args, kind: str, more: dict) -> Path:
-    out = Path(args.out or HERE_NOW / f"{now_local():%Y-%m-%d-%H%M}-{kind}").resolve()
+    out = Path(args.out or PRIVATE / "compare" / f"{now_local():%Y-%m-%d-%H%M}-{kind}").resolve()
     said = {"better_means": args.better_means, "written": now_local().isoformat(timespec="seconds"), "kind": kind, "judge": args.judge, "names": args.names, **more}
     if (out / "rule.json").is_file():
         was = load(out / "rule.json")
@@ -199,24 +193,6 @@ def files_of(folder: Path) -> dict[str, Path]:
     return {name: plan.parent / name for name in PLAN_FILES if (plan.parent / name).is_file()}
 
 
-def counts_of(map_file: Path, own: Path, fixture: Fixture, binary: Path | None, kept: Path, judge: str) -> dict:
-    blocks = plan_marks.blocks_in(map_file)
-    refs = list(dict.fromkeys(task for block in blocks for task in block["tasks"]))
-    tasks = reader.tasks_in(map_file, refs)
-    kinds = Counter(task.kind for task in tasks)
-    read = reader.read(tasks, fixture.folder, own, kept / "read", judge)
-    walk = plan_marks.steps(blocks, tasks, read, {}, {"parts": []})
-    hours = plan_check.hours_of(fixture)
-    guessed = {"hours by the plan's own count": round(sum(b["minutes"] or 0 for b in blocks) / 60, 1), "hours by a reader's guess": round(sum(s.minutes for s in walk) / 60, 1), "hours the learner has": hours}
-    if binary and walk:
-        takes = {s.id: s.minutes for s in walk}
-        for label, misses in (("tasks reached by a learner who is always right", 0.0), ("tasks reached by a learner who misses a third", served.MISSES)):
-            order = served.served(map_file, binary, 60 * hours, plan_check.days_of(fixture), takes, sorted(takes.values())[len(takes) // 2], misses=misses)
-            guessed[label] = len({row["ref"] for row in order if row["why"] != "check"})
-    return {"facts": {"tasks": len(refs), "exercises from the course": kinds["exercise"], "questions from past tests": kinds["question"],
-                      "percent that are the course's own or linked to one": plan_check.of_the_course(map_file)}, "estimates": guessed}
-
-
 def plan_sides(folders: dict[str, Path], counts: dict[str, dict]) -> list[Side]:
     held = {run: files_of(folder) for run, folder in folders.items()}
     common = [name for name in PLAN_FILES if all(name in files for files in held.values())]
@@ -240,10 +216,6 @@ def aim_text(aims: list[dict]) -> str:
 
 def plans(args) -> int:
     fixtures = [Fixture(path) for path in args.fixture]
-    for fixture in fixtures:
-        if fixture.data.get("hidden"):
-            raise SystemExit(f"{fixture.name} is hidden, and the report would show its test. Only `plan_climb.py confirm` may use it.")
-        plan_check.aims(fixture), plan_check.hours_of(fixture)
     if args.saved_old or args.saved_new:
         if len(fixtures) != 1 or not (args.saved_old and args.saved_new) or args.old or args.new:
             raise SystemExit("saved plans take one --fixture, --saved-old and --saved-new, and no versions to build with")
@@ -264,14 +236,14 @@ def plans_in(out: Path, rule: dict, fixture: Fixture) -> dict[str, Path]:
         return {f"{side}-{n}": Path(path) for side, paths in rule["saved"].items() for n, path in enumerate(paths, 1)}
     found = {}
     for side in ("old", "new"):
-        kept = [stem for n in range(1, rule["builds"] + 1) for stem, map_file in [plan_check.saved_as((side, None, fixture, n), SimpleNamespace(out=out / "plans"))] if usable(stem, map_file)]
+        kept = [stem for n in range(1, rule["builds"] + 1) for stem, map_file in [planning.saved_as(out / "plans", side, fixture, n)] if usable(stem, map_file)]
         found |= {f"{side}-{n}": stem for n, stem in enumerate(kept, 1)}
     return found
 
 
 def usable(stem: Path, map_file: Path) -> bool:
     note = stem.with_name(stem.name + "-built.json")
-    return note.is_file() and not load(note).get("leaked") and bool(plan_marks.blocks_in(map_file))
+    return note.is_file() and not load(note).get("leaked") and bool(blocks_in(map_file))
 
 
 def counts_in(out: Path, rule: dict, fixture: Fixture, folders: dict[str, Path]) -> dict[str, dict]:
@@ -282,7 +254,7 @@ def counts_in(out: Path, rule: dict, fixture: Fixture, folders: dict[str, Path])
         if str(folder) not in known and map_file.is_file():
             root = REPO if "saved" in rule else Path(rule[run.split("-")[0]]["folder"])
             binary = Version("", root).binary
-            known[str(folder)] = counts_of(map_file, folder, fixture, binary if binary.is_file() else None, plan_check.PRIVATE / "plan-check", model.SONNET)
+            known[str(folder)] = planning.counts_of(map_file, folder, fixture, binary if binary.is_file() else None)
     save(kept, known)
     return {run: known[str(folder)] for run, folder in folders.items() if str(folder) in known}
 
@@ -291,11 +263,11 @@ def review_plans(out: Path, failed: list[str]) -> int:
     rule, told, rows, runs, counts, titles = load(out / "rule.json"), {}, {}, {}, {}, {}
     for turn, fixture in enumerate(map(Fixture, rule["fixtures"])):
         name = fixture.name
-        titles[name] = (fixture.test_label or fixture.goal or name).split(" (")[0]
+        titles[name] = fixture.about.split(" (")[0]
         folders = plans_in(out, rule, fixture)
         counts[name] = counts_in(out, rule, fixture, folders)
         sides = plan_sides(folders, counts[name] if len(counts[name]) == len(folders) else {})
-        case = reviewer.PLAN.format(hours=f"{plan_check.hours_of(fixture):g}", what=fixture.test_label or fixture.goal or name, aim=aim_text(plan_check.aims(fixture)))
+        case = reviewer.PLAN.format(hours=f"{fixture.hours:g}", what=fixture.about, aim=aim_text(fixture.aims))
         rows[name] = judged("plan", case, reviewer.pairs_of(*halves(sides), turn), out, rule["judge"])
         told[name] = reviewer.settle(rows[name])
         runs[name] = {side.name: story.Run(name, side.name, side.text, folders[side.name]) for side in sides}
@@ -303,31 +275,20 @@ def review_plans(out: Path, failed: list[str]) -> int:
 
 
 def build_plans(fixtures: list[Fixture], sides: dict[str, Version], out: Path, args) -> list[str]:
-    inner = SimpleNamespace(out=out / "plans", work=None, model=args.planner, effort=args.effort, turn_timeout=2400)
-    jobs = [(side, version.binary, fixture, n) for n in range(1, args.builds + 1) for fixture in fixtures for side, version in sides.items()]
-
-    def one(job: tuple) -> dict:
-        stem, map_file = plan_check.saved_as(job, inner)
+    def one(job: tuple) -> str | None:
+        n, fixture, side = job
+        stem, map_file = planning.saved_as(out / "plans", side, fixture, n)
         note = stem.with_name(stem.name + "-built.json")
-        if note.is_file():
-            return load(note)
         try:
-            row = plan_check.build_plan(job, inner)
+            row = load(note) if note.is_file() else planning.build(out / "plans", side, sides[side].binary, fixture, n, args.planner, args.effort)
         except Exception as failed:
-            return {"side": job[0], "fixture": job[2].name, "n": job[3], "errors": [f"{type(failed).__name__}: {failed}"[:300]]}
-        if stem.is_dir() and map_file.is_file() and not row["signed_out"]:
-            save(note, row)
-        return row
+            return f"{fixture.name}, {side} {n}: {type(failed).__name__}: {failed}"[:400]
+        save(note, row)
+        why = "saw the test" if row["leaked"] else "" if usable(stem, map_file) else "; ".join(row["errors"]) or "no plan came of it"
+        return why and f"{fixture.name}, {side} {n}: {why}"
 
     with ThreadPoolExecutor(args.parallel) as pool:
-        rows = list(pool.map(one, jobs))
-    failed = []
-    for job, row in zip(jobs, rows):
-        stem, map_file = plan_check.saved_as(job, inner)
-        why = "saw the test" if row.get("leaked") else "" if usable(stem, map_file) else "; ".join(row.get("errors") or []) or "no plan came of it"
-        if why:
-            failed.append(f"{job[2].name}, {job[0]} {job[3]}: {why}")
-    return failed
+        return [said for said in pool.map(one, [(n, fixture, side) for n in range(1, args.builds + 1) for fixture in fixtures for side in sides]) if said]
 
 
 def tell(tale: story.Tale, out: Path) -> int:
@@ -358,7 +319,7 @@ def parser() -> argparse.ArgumentParser:
     one.add_argument("--fixture", type=Path, required=True)
     one.add_argument("--map", type=Path, required=True, help="the -map.sqlite of a built plan")
     one.add_argument("--name", required=True)
-    one.add_argument("--to", type=Path, default=plan_check.PRIVATE / "courses")
+    one.add_argument("--to", type=Path, default=PRIVATE / "courses")
     for name, about in (("lessons", "play situations in the real window with both versions"), ("plans", "compare the plans that both versions write")):
         one = sub.add_parser(name, help=about)
         one.add_argument("--old", type=Path, required=name == "lessons", help="a built checkout")
@@ -370,7 +331,7 @@ def parser() -> argparse.ArgumentParser:
         one.add_argument("--parallel", type=int, default=2)
         one.add_argument("--judge", default=model.OPUS)
         if name == "lessons":
-            one.add_argument("--courses", type=Path, default=plan_check.PRIVATE / "courses")
+            one.add_argument("--courses", type=Path, default=PRIVATE / "courses")
             one.add_argument("--course", required=True, help="a saved course: a map, and a record if there is one")
             one.add_argument("--situations", nargs="*", help="run these as well as the ordinary day")
             one.add_argument("--aim", help="the situation that the change is for; it counts as a main one")

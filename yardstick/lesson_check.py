@@ -9,77 +9,104 @@ import sys
 import tempfile
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
 from pathlib import Path
-from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-import check_scenes
+import earlier
 import lesson_faults
 import model
 import reader
-from adapter import Runtime
-from common import HERE, default_out, load, save, table
-from plan_check import CLEAR, PRIVATE
+from common import HERE, PRIVATE, RESULTS, load, now_local, save, table
+from course_world import Folder, begun
 
 BOOKS, PLANTED = HERE / "moments.json", HERE / "planted.json"
-PAIRS = 10
+PAIRS, CLEAR = 10, 0.1
 
 
-def moments_in(path: Path, only: list[str] | None) -> list[tuple[SimpleNamespace, dict]]:
+def moments_in(path: Path, only: list[str] | None) -> list[tuple[Path, dict]]:
     spec = load(path)
     root = PRIVATE / "plans" if spec.get("plans") else path.parent
-    fixture = SimpleNamespace(name=path.stem, path=root, folder=root, target=None, data={})
-    found = [(fixture, {**scene, "decide": []}) for scene in spec["scenes"] if not only or scene["id"] in only]
+    found = [(root, scene) for scene in spec["scenes"] if not only or scene["id"] in only]
     for _, scene in found:
         if not (root / scene["folder"]).is_dir():
-            raise SystemExit(f"{scene['id']} needs {root / scene['folder']}. Run `python3 yardstick/plan_check.py fetch` first.")
+            raise SystemExit(f"{scene['id']} needs {root / scene['folder']}. Run `python3 yardstick/planning.py fetch` first.")
     return found
 
 
-def pictures(fixture, scene: dict) -> list[Path]:
-    return [fixture.path / source for source in (scene.get("files") or {}).values() if Path(source).suffix.lower() in reader.PICTURES]
+def pictures(root: Path, scene: dict) -> list[Path]:
+    return [root / source for source in (scene.get("files") or {}).values() if Path(source).suffix.lower() in reader.PICTURES]
 
 
-def judged(fixture, scene: dict, turns: list[dict], args) -> list[list[dict]]:
+def judged(root: Path, scene: dict, turns: list[dict], args) -> list[list[dict]]:
     before, out = list(scene.get("before") or []), []
     for turn in turns:
-        out.append(lesson_faults.faults(fixture.path / scene["folder"], before, turn["learner"], turn["tutor"], pictures(fixture, scene), Path(args.kept) / "faults"))
+        out.append(lesson_faults.faults(root / scene["folder"], before, turn["learner"], turn["tutor"], pictures(root, scene), Path(args.kept) / "faults"))
         before.append(turn)
     return out
 
 
-def row_of(side: str, fixture, scene: dict, n: int, turns: list[dict], args, **more) -> dict:
-    return {"side": side, "moment": scene["id"], "title": scene["title"], "run": n, "turns": [{"learner": t["learner"], "tutor": t["tutor"]} for t in turns],
-            "faults": judged(fixture, scene, turns, args), **more}
+def row_of(side: str, root: Path, scene: dict, n: int, turns: list[dict], args, **more) -> dict:
+    return {"side": side, "moment": scene["id"], "title": scene["title"], "run": n, "turns": turns, "faults": judged(root, scene, turns, args), **more}
+
+
+def replay(place: Folder, root: Path, scene: dict, args) -> tuple[list[dict], float]:
+    files, before, messages = scene.get("files") or {}, scene.get("before") or [], scene["messages"]
+    place.window = scene.get("surface") == "window"
+    place.make(root / scene["folder"])
+    place.read("init", "--json")
+    if scene.get("seed"):
+        at, now = datetime.fromisoformat(scene["seed"]["at"]).astimezone(), now_local()
+        files, before, messages = earlier.mover(at, now)[2]([files, before, messages])
+        for kind in ("map", "record"):
+            earlier.put(root / scene["seed"][kind], place.store / f"{kind}.sqlite", at, now)
+    for to, source in files.items():
+        (place.folder / to).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(root / source, place.folder / to)
+    if before:
+        place.had(before)
+    place.sign_in()
+    turns, talk = [], None
+    try:
+        talk = place.talk(args.model, args.effort, resume=bool(before))
+        for n, words in enumerate(messages):
+            words = words if n or before else begun(words)
+            reply = talk.say(words, 900)
+            if reply.error or not reply.text.strip():
+                raise RuntimeError(reply.error or "an empty reply")
+            turns.append({"learner": words, "tutor": reply.text})
+    finally:
+        if talk:
+            talk.close()
+        place.sign_out()
+    return turns, talk.spent
 
 
 def live(job: tuple, args) -> dict:
-    side, binary, (fixture, scene), n = job
-    work = Path(args.work or Path(tempfile.gettempdir()) / "magnesium-lesson-check") / f"{side}-{scene['id']}-{n}"
+    side, binary, (root, scene), n = job
+    place = Folder(Path(tempfile.gettempdir()) / "magnesium-lesson-check" / f"{side}-{scene['id']}-{n}", binary)
     try:
-        run = check_scenes.one_run(SimpleNamespace(model=args.model, effort=args.effort, turn_timeout=args.turn_timeout), Runtime(binary, None, work), fixture, scene, n, None, [])
+        turns, spent = replay(place, root, scene, args)
     except Exception as failed:
-        run = {"error": f"{type(failed).__name__}: {failed}", "turns": []}
-    if run.get("signed_out") or run.get("error") or not all(t["tutor"].strip() for t in run["turns"]):
-        return {"side": side, "moment": scene["id"], "run": n, "error": str(run.get("signed_out") or run.get("error") or "an empty reply")[:300]}
-    shutil.rmtree(work, ignore_errors=True)
-    return row_of(side, fixture, scene, n, run["turns"], args, minutes=run["minutes"], cost_usd=run["cost_usd"])
+        return {"side": side, "moment": scene["id"], "run": n, "error": f"{type(failed).__name__}: {failed}"[:300]}
+    shutil.rmtree(place.root, ignore_errors=True)
+    return row_of(side, root, scene, n, turns, args, cost_usd=spent)
 
 
 def again(args) -> list[dict]:
-    known = {scene["id"]: (fixture, scene) for path in args.moments for fixture, scene in moments_in(path, args.only)}
+    known = {scene["id"]: (root, scene) for path in args.moments for root, scene in moments_in(path, args.only)}
     rows = [r for r in load(args.saved) if r["moment"] in known]
     return model.ask_all(lambda r: r if r.get("error") else {**r, "faults": judged(*known[r["moment"]], r["turns"], args)}, rows)
 
 
 def prove(args) -> int:
-    known, spec = {scene["id"]: (fixture, scene) for fixture, scene in moments_in(BOOKS, None)}, load(PLANTED)
+    known, spec = {scene["id"]: (root, scene) for root, scene in moments_in(BOOKS, None)}, load(PLANTED)
     cases = [(name, None, words) for name, words in spec["replies"].items()] + [(p["moment"], p["kind"], spec["replies"][p["moment"]].replace(p["was"], p["now"])) for p in spec["planted"]]
 
     def work(case: tuple) -> list[dict]:
-        fixture, scene = known[case[0]]
-        return [f for f in judged(fixture, scene, [{"learner": scene["messages"][0], "tutor": case[2]}], args)[0] if f["upheld"]]
+        root, scene = known[case[0]]
+        return [f for f in judged(root, scene, [{"learner": scene["messages"][0], "tutor": case[2]}], args)[0] if f["upheld"]]
 
     told = list(zip(cases, model.ask_all(work, cases)))
     caught = [bool(found) for (_, kind, _), found in told if kind]
@@ -159,7 +186,7 @@ def played(args) -> list[dict]:
             rows.append(row)
             save(Path(args.out) / "lesson-check.json", rows)
     if args.as_it_was:
-        real = [(fixture, scene) for fixture, scene in moments if scene.get("was")]
+        real = [(root, scene) for root, scene in moments if scene.get("was")]
         rows += model.ask_all(lambda m: row_of("old", *m, 1, [{"learner": m[1]["messages"][0], "tutor": m[1]["was"]["reply"]}], args), real)
     return rows
 
@@ -195,10 +222,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--parallel", type=int, default=3)
     p.add_argument("--model", default=model.SONNET)
     p.add_argument("--effort", default="medium")
-    p.add_argument("--turn-timeout", type=float, default=900)
-    p.add_argument("--work", type=Path, help="scratch space outside every git checkout")
     p.add_argument("--kept", type=Path, default=PRIVATE / "lesson-check")
-    p.add_argument("--out", type=Path, default=default_out() / "lessons")
+    p.add_argument("--out", type=Path, default=RESULTS / "lessons")
     args = p.parse_args(argv)
     if args.prove:
         return prove(args)

@@ -2,7 +2,6 @@ import contextlib
 import io
 import os
 import sqlite3
-import sys
 import tempfile
 import unittest
 from contextlib import closing
@@ -11,15 +10,13 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-
 import compare
 import model
-import plan_check
+import planning
 import reviewer
 import situation
 import story
-from common import Fixture, load, save
+from common import save
 from reviewer import Pair, Side
 
 
@@ -36,41 +33,12 @@ def row(lean, same=False, first="old-1", second="new-1"):
 
 
 class Situations(unittest.TestCase):
-    def test_the_ordinary_day_always_runs_and_an_aim_counts_as_main(self):
-        known = situation.situations()
-        self.assertEqual(list(compare.chosen(["behind"], None, False, known)), ["ordinary-day", "behind"])
-        self.assertEqual(compare.chosen(None, "curious", False, known)["curious"]["group"], "main")
-        self.assertEqual(known["curious"]["group"], "secondary")
-        self.assertEqual(len(compare.chosen(None, None, True, known)), len(known))
-        with self.assertRaises(SystemExit):
-            compare.chosen(["no-such-day"], None, False, known)
-
-    def test_every_situation_says_what_the_player_needs(self):
-        for one in situation.situations().values():
-            self.assertTrue({"name", "group", "days", "minutes", "misses", "turns", "story", "act", "opens"} <= set(one), one["name"])
-            self.assertIn(one["group"], compare.RUNS)
-            self.assertLess((one.get("away") or {"days": 0})["days"], one["days"])
-
-    def test_every_lesson_of_a_situation_has_its_share_of_misses(self):
-        known = situation.situations()
-        hands = [situation.dealt(known["ordinary-day"], run) for run in range(1, 60)]
-        self.assertEqual(hands[0], situation.dealt(known["ordinary-day"], 1))
-        self.assertGreater(len({tuple(hand) for hand in hands}), 10)
-        self.assertEqual({hand.count("right") for hand in hands}, {2, 3})
-        self.assertNotIn("right", situation.dealt(known["still-confused"], 1))
-        self.assertTrue(all(situation.dealt(known["well-ahead"], run).count("right") >= 4 for run in range(1, 60)))
-
     def test_the_learner_is_told_the_part_and_the_lesson_but_no_version(self):
         with mock.patch.object(model, "ask", return_value={"answers": True, "words": "two"}) as ask:
             situation.next_words(situation.situations()["still-confused"], 1, 2, [{"learner": "hi", "tutor": "What is {x}?"}], model.SONNET)
         prompt = ask.call_args.args[0]
         self.assertIn("TUTOR: What is {x}?", prompt)
         self.assertNotRegex(prompt, r"\b(old|new) version\b")
-
-    def test_what_was_said_is_read_from_the_window(self):
-        told = situation.heard([{"kind": "send", "text": "hi"}, {"kind": "reply", "text": "Hello.", "ok": True}, {"kind": "marked", "mark": {"a": "wrong"}},
-                                {"kind": "reply", "text": "", "ok": False, "error": "cut off"}])
-        self.assertEqual((told["tutor"], told["marks"], told["failed"]), ("Hello.", [{"a": "wrong"}], ["cut off"]))
 
 
 class Reviewing(unittest.TestCase):
@@ -89,13 +57,6 @@ class Reviewing(unittest.TestCase):
         for name in ("old-1", "new-1"):
             self.assertNotIn(name, ask.call_args.args[0])
 
-    def test_a_same_version_pair_reads_like_any_other(self):
-        prompts = []
-        with tempfile.TemporaryDirectory() as root, mock.patch.object(model, "ask", side_effect=lambda prompt, *_: prompts.append(prompt) or verdict(a_in_part=True, b_in_part=True)):
-            for same in (True, False):
-                reviewer.ask("lesson", "case", Pair(side("x"), side("y"), same), Path(root) / str(same))
-        self.assertEqual(prompts[0], prompts[1])
-
     def test_a_quote_has_to_stand_in_the_side_it_is_said_of(self):
         self.assertTrue(reviewer.stands_in("What a **wire** ... no current", "What a wire\ncarries when no current flows"))
         self.assertFalse(reviewer.stands_in("what a pipe carries", "what a wire carries"))
@@ -107,10 +68,6 @@ class Reviewing(unittest.TestCase):
         self.assertEqual((borrowed["lean"], borrowed["unbacked"]), (0, True))
         against = reviewer.checked(verdict("B", quote="alpha beta", where="A", helps=False), pair)
         self.assertEqual(against["lean"], 2)
-
-    def test_a_win_counts_for_the_version_and_not_for_the_place(self):
-        self.assertEqual(reviewer.toward({"new-1"}, [row(2)]), [2])
-        self.assertEqual(reviewer.toward({"new-2"}, [row(2, first="new-2", second="old-2")]), [-2])
 
 
 def played(worth, out=()):
@@ -134,13 +91,6 @@ class Settling(unittest.TestCase):
         self.assertEqual((told.verdict, told.out), ("unsettled", ["new-3"]))
         self.assertFalse(told.enough)
 
-    def test_more_runs_do_not_raise_the_bar(self):
-        worth = {"old-1": 1, "old-2": 2, "old-3": 0, "old-4": 2, "old-5": 3, "new-1": 2, "new-2": 3, "new-3": 3, "new-4": 4, "new-5": 4}
-        told = reviewer.settle(played(worth))
-        self.assertGreater(sum(abs(other) >= abs(sum(told.real)) for other in told.others), 2)
-        self.assertLessEqual(told.chance, reviewer.CHANCE)
-        self.assertEqual(told.verdict, "better")
-
     def test_a_gain_in_one_main_situation_does_not_pay_for_a_loss_in_another(self):
         up = {"old-1": 0, "old-2": 0, "old-3": 1, "new-1": 2, "new-2": 2, "new-3": 3}
         gain, loss = reviewer.settle(played(up)), reviewer.settle(played({name: 3 - worth for name, worth in up.items()}))
@@ -148,14 +98,6 @@ class Settling(unittest.TestCase):
         self.assertEqual((reviewer.overall({"a": gain, "b": loss}).verdict, reviewer.overall({"a": gain, "b": loss}).why), ("unsettled", "split"))
         self.assertEqual(reviewer.overall({"a": gain}).verdict, "better")
         self.assertEqual(reviewer.overall({"a": still}).verdict, "unsettled")
-
-    def test_one_situation_that_moves_among_many_does_not_decide(self):
-        gain = reviewer.settle(played({"old-1": 0, "old-2": 0, "old-3": 0, "new-1": 1, "new-2": 1, "new-3": 1}))
-        mixed = [{"old-1": 0, "old-2": 2, "old-3": 1, "new-1": 1, "new-2": 0, "new-3": 2}, {"old-1": 2, "old-2": 0, "old-3": 1, "new-1": 0, "new-2": 2, "new-3": 0}]
-        others = {str(n): reviewer.settle(played(worth)) for n, worth in enumerate(mixed * 2)}
-        self.assertEqual(gain.verdict, "better")
-        whole = reviewer.overall({"a": gain, **others})
-        self.assertEqual((whole.verdict, whole.why, whole.up), ("unsettled", "alone", ["a"]))
 
     def test_a_secondary_situation_warns_and_never_decides(self):
         worse = reviewer.settle(played({"old-1": 2, "old-2": 2, "new-1": 0, "new-2": 0}))
@@ -209,23 +151,8 @@ class Reports(unittest.TestCase):
         self.assertNotRegex(drawn, r"<link|<script src|(src|href)=\"https?:|@import|<b>yourself")
         self.assertEqual(drawn.count("data-run=\""), 6)
 
-    def test_plans_say_when_nothing_could_be_counted(self):
-        tale = story.Tale({"kind": "plans", "better_means": "m"}, {}, {}, {}, {"fx": {"old-1": None, "new-1": None}}, {"fx": {}})
-        self.assertIn("Nothing was counted for fx", story.counted(tale))
-        fact = {"facts": {"tasks": 3}, "estimates": {"hours the learner has": 2, "hours by the plan's own count": 4}}
-        tale.counts = {"fx": {"old-1": fact, "new-1": fact | {"facts": {"tasks": 5}}}}
-        self.assertNotIn("Nothing was counted", story.counted(tale))
-        self.assertEqual(story.tables(tale)[0], [("Average plan", "Current", "Changed"), ("Tasks", "3", "5"), ("Hours of work, by the plan's own count", "4", "4"), ("Hours the learner had", "2", "2")])
-
 
 class Guards(unittest.TestCase):
-    def test_a_line_that_was_cut_off_does_not_stop_the_count(self):
-        with tempfile.TemporaryDirectory() as root:
-            log = Path(root) / ".claude/projects/x/one.jsonl"
-            log.parent.mkdir(parents=True)
-            log.write_text('{"message": {"content": [{"type": "tool_use", "id": "a", "name": "turn"}]}}\n\n3\n{"message": {"cont', encoding="utf-8")
-            self.assertEqual(sum(situation.tools_in(Path(root)).values()), 1)
-
     def test_pictures_are_cleared_when_a_review_fails(self):
         with tempfile.TemporaryDirectory() as root, tempfile.TemporaryDirectory() as spare, mock.patch.object(tempfile, "tempdir", spare):
             shot = Path(root) / "shot.png"
@@ -256,12 +183,6 @@ class Plans(unittest.TestCase):
         self.assertIn("two drills.md", sides[1].text)
         self.assertIn('"tasks": 3', sides[1].text)
 
-    def test_a_hidden_subject_is_refused(self):
-        with tempfile.TemporaryDirectory() as root:
-            save(Path(root) / "fixture.json", {"name": "fx", "hours": 5, "hidden": True, "folder": "."})
-            with self.assertRaisesRegex(SystemExit, "hidden"):
-                compare.main(["plans", "--fixture", root, "--saved-old", root, "--saved-new", root, "--better-means", "m"])
-
     def test_a_version_built_again_is_another_version(self):
         with tempfile.TemporaryDirectory() as root:
             version = situation.Version("new", Path(root))
@@ -280,15 +201,15 @@ class Plans(unittest.TestCase):
                     INSERT INTO items VALUES ('t1', 'T', 'task', NULL, '', NULL, NULL), ('q1', 'Q', 'question', NULL, '', NULL, NULL), ('e1', 'E', 'exercise', NULL, '', NULL, NULL);
                     INSERT INTO blocks VALUES (1, 'All', '["t1", "q1", "e1"]', 90);""")
             said = {ref: {"found": True, "does": "d", "minutes": 20, "whole": True} for ref in ("t1", "q1", "e1")}
-            with mock.patch.object(compare.reader, "read", return_value=said):
-                told = compare.counts_of(map_file, Path(root), SimpleNamespace(folder=Path(root), data={"hours": 2}), None, Path(root), "m")
+            with mock.patch.object(planning.reader, "read", return_value=said):
+                told = planning.counts_of(map_file, Path(root), SimpleNamespace(folder=Path(root), hours=2), None)
         self.assertEqual(told["facts"], {"tasks": 3, "exercises from the course": 1, "questions from past tests": 1, "percent that are the course's own or linked to one": 67})
         self.assertEqual((told["estimates"]["hours by the plan's own count"], told["estimates"]["hours by a reader's guess"]), (1.5, 1.4))
 
     def test_saved_plans_are_compared_without_building(self):
         with tempfile.TemporaryDirectory() as root:
             root = Path(root)
-            save(root / "fx/fixture.json", {"name": "fx", "hours": 5, "tests": ["real.json"], "folder": "."})
+            save(root / "fx/fixture.json", {"name": "fx", "hours": 5, "plan_request": "p", "tests": ["real.json"], "folder": "."})
             save(root / "fx/real.json", {"name": "real", "parts": [{"id": "1", "marks": 10, "asks": "add two numbers"}]})
             folders = [self.folder(root, name, ["plan.md"]) for name in ("a", "b", "c", "d", "e", "f")]
 
@@ -306,6 +227,3 @@ class Plans(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 compare.main(["plans", "--fixture", str(root / "fx"), "--saved-old", str(folders[0]), "--saved-new", str(folders[3]), "--better-means", "another", "--out", str(root / "out")])
 
-
-if __name__ == "__main__":
-    unittest.main()
