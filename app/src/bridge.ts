@@ -94,4 +94,3 @@ export const api = {
   setGlass: (material: T.GlassMaterial | null, dark: boolean | null) => invoke<void>("set_glass", { material, dark }),
 };
 
-export type Core = typeof api;

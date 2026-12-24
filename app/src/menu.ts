@@ -10,7 +10,7 @@ import { displayName } from "./words";
 
 export function docsInFront(): Docs | null {
   const tab = frontTab();
-  if (tab.kind === "session") return handles[tab.key]?.docs() ?? null;
+  if (tab.kind === "session") return state.lessons[tab.key]?.docs ?? null;
   return tab.kind === "home" && tab.folder ? docsBeside(tab.folder) : null;
 }
 
@@ -18,22 +18,22 @@ function commandsOff(): string[] {
   const tab = frontTab();
   const inSession = tab.kind === "session";
   const folder = tab.kind === "settings" ? null : tab.folder;
+  const lesson = state.lessons[tab.key];
   const about = folder ?? mostRecent(state.spaces)?.folder;
   const off: Partial<Record<KeyAction, boolean>> = {
     attach: !inSession,
     symbols: !inSession,
     model: !inSession,
     plan: !inSession,
-    hint: !inSession || !state.taskOpen[tab.key],
-    lost: !inSession || !state.taskOpen[tab.key],
-    unknown: !inSession || !state.taskOpen[tab.key],
-    "look-back": !inSession || !state.answerPage[tab.key],
+    hint: !lesson?.taskOpen,
+    lost: !lesson?.taskOpen,
+    unknown: !lesson?.taskOpen,
+    "look-back": !lesson?.page,
     "open-document": folder === null,
     "stop-reply": state.busy === null,
     "just-checks": !about || (knownOf(about).home && checksAlone(knownOf(about).home!) === 0) || false,
   };
-  const covered = inSession && (handles[tab.key]?.docCovered() ?? false);
-  return [...Object.keys(off).filter((command) => off[command as KeyAction]), ...docCommandsOff(docsInFront(), { session: inSession, panel: state.panel, covered })];
+  return [...Object.keys(off).filter((command) => off[command as KeyAction]), ...docCommandsOff(docsInFront(), { session: inSession, panel: state.panel, covered: lesson?.covered ?? false })];
 }
 
 function menuSpec(): MenuSpec {
@@ -50,7 +50,7 @@ function menuSpec(): MenuSpec {
       plan: state.panel ? "Hide Plan" : "Show Plan",
       "expand-panel": filling ? `Put the Panel Beside the ${page}` : "Expand Panel",
       "flip-panel": filling ? `Switch to the ${page}` : "Switch to the Document",
-      "look-back": state.answerPage[tab.key] === "open" ? "Hide the Lesson" : "Show the Lesson",
+      "look-back": state.lessons[tab.key]?.page === "open" ? "Hide the Lesson" : "Show the Lesson",
       ...(tab.kind !== "session" && { "close-session": tab.kind === "settings" ? "Close Settings" : "Close Tab" }),
     },
   };
@@ -86,7 +86,7 @@ export function onKey(event: KeyboardEvent): void {
   };
   if (action) {
     if (state.overlay && action !== "commands") return;
-    if (action === "look-back" && !handles[tab.key]?.answerPage()) return;
+    if (action === "look-back" && !state.lessons[tab.key]?.page) return;
     return now(() => press(action));
   }
   if (state.overlay) return;

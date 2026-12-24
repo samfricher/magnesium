@@ -1,7 +1,6 @@
 import { useEffect } from "react";
 
 import { api } from "./bridge";
-import { fitPanelWidth } from "./docs";
 import { loadSession, loadSettings, useKit } from "./later";
 import { docsInFront, keepWindowTold, onKey } from "./menu";
 import { HomePage } from "./pages/Home";
@@ -10,7 +9,6 @@ import { Tabs } from "./pages/Tabs";
 import { WorkspacePage } from "./pages/Workspace";
 import { whenBuilt, whenDrawn } from "./reveal";
 import * as shell from "./shell";
-import { onPanelWidth } from "./space";
 import { change, useShell } from "./state";
 import { Commands } from "./surface/Commands";
 import { PasteSheet } from "./surface/Sheets";
@@ -69,39 +67,7 @@ export function App() {
             </TabPage>
           );
         })}
-        {lesson &&
-          tabs.map(
-            (tab) =>
-              tab.kind === "session" && (
-                <lesson.Session
-                  key={tab.key}
-                  tab={tab}
-                  active={tab.key === active}
-                  live={tab.key === state.live}
-                  api={api}
-                  setup={state.setup}
-                  setupWait={shell.setupWait}
-                  prefs={state.prefs}
-                  panel={panel}
-                  covered={covered}
-                  elsewhereBusy={state.busy !== null && state.busy !== tab.key}
-                  claim={shell.claim}
-                  register={shell.register}
-                  onSession={shell.onSession}
-                  onTitle={shell.onTitle}
-                  onBusy={shell.onBusy}
-                  onAsking={shell.onAsking}
-                  onSignIn={shell.signIn}
-                  panelWidth={fitPanelWidth(state.panelWidth)}
-                  onPanelWidth={onPanelWidth}
-                  onShowPanel={shell.onShowPanel}
-                  onDocsChange={redraw}
-                  onTaskChange={shell.onTaskChange}
-                  onAnswerPage={shell.onAnswerPage}
-                  onStarted={shell.onStarted}
-                />
-              ),
-          )}
+        {lesson && tabs.map((tab) => tab.kind === "session" && <lesson.Session key={tab.key} tab={tab} />)}
       </div>
       {state.dragging && folder && (
         <div className="veil" aria-hidden="true">

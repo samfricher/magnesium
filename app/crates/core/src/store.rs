@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value};
+use serde_json::Value;
 
 use crate::agent::{Payment, Permissions, Signals};
 use crate::clock::now_ms;
@@ -145,6 +145,19 @@ pub struct Turn {
     pub check: bool,
     pub mark_ids: Option<Vec<String>>,
     pub closing: Option<Vec<String>>,
+}
+
+impl Turn {
+    fn add(&mut self, found: Turn) {
+        if found.noted {
+            self.noted = true;
+            self.task = found.task;
+            self.posed = found.posed;
+            self.check = found.check;
+        }
+        self.mark_ids = found.mark_ids.or(self.mark_ids.take());
+        self.closing = found.closing.or(self.closing.take());
+    }
 }
 
 pub struct Store {
@@ -377,29 +390,25 @@ impl Store {
     }
 
     pub fn turns(&self, folder: &Path, session: &str) -> Vec<Turn> {
-        let mut turns: Vec<Map<String, Value>> = Vec::new();
+        let mut turns: Vec<Turn> = Vec::new();
         for line in self.saved_lines(folder).lines() {
             if !line.contains(session) {
                 continue;
             }
-            let Ok(said) = serde_json::from_str::<Map<String, Value>>(line) else {
+            let Ok(said) = serde_json::from_str::<Turn>(line) else {
                 continue;
             };
-            if said.get("session").and_then(Value::as_str) != Some(session) {
+            if said.session != session {
                 continue;
             }
-            let ms = said.get("ms");
-            if said.contains_key("learner") {
+            if line.contains("\"learner\":") {
                 turns.push(said);
-            } else if let Some(turn) = turns.iter_mut().rfind(|turn| turn.get("ms") == ms) {
-                turn.extend(said);
+            } else if let Some(turn) = turns.iter_mut().rfind(|turn| turn.ms == said.ms) {
+                turn.add(said);
             }
         }
         turns.drain(..turns.len().saturating_sub(MOST_TURNS));
         turns
-            .into_iter()
-            .filter_map(|turn| serde_json::from_value(Value::Object(turn)).ok())
-            .collect()
     }
 
     pub fn page(

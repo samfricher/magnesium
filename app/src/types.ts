@@ -1,4 +1,3 @@
-export type { Core } from "./bridge";
 
 export type Paper = { target: string; name: string; path: string; minutes: number | null; sat: boolean };
 

@@ -1,21 +1,25 @@
-import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
 
 import { DRAWN_AT_MOST, FIRST_PAGE, takeTurns } from "../ahead";
-import type { Docs } from "../docs";
+import { api } from "../bridge";
+import { fitPanelWidth } from "../docs";
 import { keptAmong, markedSince, marksSoFar, NO_DRAFT, type Draft, type Sent } from "../draft";
 import { answerLabel } from "../formats";
 import { onStruck, tellStruck } from "../itemMarks";
 import { busy as isReplying, CHECKS_WORDS, disputeWords, emptySession, joinDiffs, opening, openingWords, pickedWords, reduce, STUCK, unanswered, withMark, type LessonTurn, type Live, type Said, type SessionState } from "../lesson";
 import { openTaskOf, taskText, type OpenTask } from "../openTask";
-import { actionOf, keepChange, keepPlace, keyName, movePlace, placeKey, placeOf, type KeyAction, type Prefs } from "../prefs";
+import { actionOf, keepChange, keepPlace, keyName, movePlace, placeKey, placeOf, type KeyAction } from "../prefs";
 import { AT_FOOT, fromFootOf, readingSpot } from "../reading";
 import { coverage, hasTask, liftMath, poses } from "../render";
 import { onCopyMaths, quotable, selectedWords, selecting } from "../selection";
 import { setupReady } from "../setup";
+import { claim, handles, onBusy, onSession, onShowPanel, onStarted, onTitle, setupWait, signIn, tellLesson } from "../shell";
+import { onPanelWidth } from "../space";
 import { useLatest, useMoved, useStable } from "../stable";
+import { useShell } from "../state";
 import { askInShort, askOf, parkedAsk } from "../taskLine";
 import { liftTask, setDown, taskBox } from "../taskRule";
-import type { AgentEvent, Core, Home, Mark, Plan, Setup, Signals, Struck } from "../types";
+import type { AgentEvent, Home, Mark, Plan, Signals, Struck } from "../types";
 import { visualNews, type News } from "../visual/store";
 import { displayName, firstWords, markWords, passDaySpoken, passWords, planDiff, withoutPaths, type PlanDiff } from "../words";
 import { wordsBatch } from "../wordsBatch";
@@ -48,40 +52,6 @@ export type SessionHandle = {
   drop: (paths: string[]) => void;
   close: () => Promise<void>;
   release: () => void;
-  state: () => SessionState;
-  say: (text: string, said?: Said) => Promise<void>;
-  start: (words?: string) => Promise<boolean>;
-  checks: () => Promise<boolean>;
-  answerPage: () => AnswerPage;
-  docs: () => Docs;
-  docCovered: () => boolean;
-};
-
-type Props = {
-  tab: SessionTab;
-  active: boolean;
-  live: boolean;
-  api: Core;
-  setup: Setup | null;
-  setupWait: Promise<Setup> | null;
-  prefs: Prefs;
-  panel: boolean;
-  panelWidth: number;
-  onPanelWidth: (width: number) => void;
-  onShowPanel: () => void;
-  onDocsChange: () => void;
-  covered: boolean;
-  elsewhereBusy: boolean;
-  claim: (key: string) => void;
-  register: (key: string, handle: SessionHandle | null) => void;
-  onSession: (key: string, session: string) => void;
-  onTitle: (key: string, title: string) => void;
-  onBusy: (key: string, busy: boolean) => void;
-  onAsking: (key: string, asking: boolean) => void;
-  onSignIn: () => void;
-  onTaskChange: (key: string, open: boolean) => void;
-  onAnswerPage: (key: string, page: AnswerPage) => void;
-  onStarted: (key: string) => void;
 };
 
 type Beginning = { resume: boolean; shown: string; said?: Said; title: string; sent?: Sent; send?: () => Promise<void> };
@@ -104,9 +74,13 @@ function asksSomething(live: Live): boolean {
 
 const keepKeys = (event: React.MouseEvent) => event.preventDefault();
 
-export const Session = forwardRef<HTMLDivElement, Props>(function Session(props, outer) {
-  const { tab, api, active, panel, prefs } = props;
+export function Session({ tab }: { tab: SessionTab }) {
+  const shell = useShell();
+  const { prefs, panel, setup } = shell;
   const { folder } = tab;
+  const active = shell.active === tab.key;
+  const hasTutor = shell.live === tab.key;
+  const covered = shell.overlay !== null;
   const place = placeKey(folder, tab.session, tab.key);
   useMoved(place, movePlace);
 
@@ -134,7 +108,6 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
   const box = useRef<HTMLDivElement>(null);
   const view = useRef<HTMLElement>(null);
   const section = useRef<HTMLElement>(null);
-  useImperativeHandle(outer, () => box.current!);
   const [spot] = useState(() => readingSpot(() => view.current, () => section.current));
 
   const { live } = session;
@@ -165,8 +138,8 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
   const cardNumber = cardTask ? cardWas.current.n : 0;
   const answering = live?.said === "answer" && (replying || deciding || (settling && early === null));
   const cardUp = cardTask !== null && !answering && !asking;
-  const busy = replying || deciding || props.elsewhereBusy;
-  const paused = props.covered || !active || asking;
+  const busy = replying || deciding || (shell.busy !== null && shell.busy !== tab.key);
+  const paused = covered || !active || asking;
 
   const page: AnswerPage = inLesson && task !== null && !replying && !asking ? (onlyTask ? "folded" : "open") : null;
   const folded = page === "folded";
@@ -198,7 +171,6 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
     onGivenBack: settleSent,
   });
   const beside = useBeside({
-    api,
     folder,
     session: tab.session,
     tab: tab.key,
@@ -214,19 +186,16 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
     box,
     toWords,
     onNote: note,
-    onShowPanel: props.onShowPanel,
-    onDocsChange: props.onDocsChange,
   });
-  const kept = useKeptTurns({ api, folder, session: tab.session, turns, view, reads: inLesson && active && !folded, panel, dispatch });
+  const kept = useKeptTurns({ folder, session: tab.session, turns, view, reads: inLesson && active && !folded, panel, dispatch });
   const attaching = useAttaching({
-    api,
     folder,
     active,
     boxInFront: boxes.boxInFront,
     toWorking: () => boxes.onCard() || (!cards && task !== null),
     onNote: note,
   });
-  const picker = useModelPicker({ api, at: { folder, session: tab.session, live: props.live }, onClose: toWords });
+  const picker = useModelPicker({ at: { folder, session: tab.session, live: hasTutor }, onClose: toWords });
   const togglePicker = useStable(() => picker.toggle());
   useTurnSizes(view, section, { inLesson, active, folded, drawn: turns.length > 0 });
 
@@ -248,7 +217,7 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
 
   const nameTab = (name: string) => {
     setTitle(name);
-    props.onTitle(tab.key, name);
+    onTitle(tab.key, name);
   };
 
   const setRaised = (up: boolean) => {
@@ -417,9 +386,14 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
     setLifted(done);
   });
 
-  useEffect(() => props.onAsking(tab.key, asking), [asking]);
-  useEffect(() => props.onTaskChange(tab.key, task !== null), [task !== null, phase]);
-  useEffect(() => props.onAnswerPage(tab.key, page), [page]);
+  const { open } = session;
+  const begun = live !== null;
+  const taskOpen = task !== null;
+  const { docs, fills } = beside;
+  useEffect(() => {
+    const shown = { ...docs, expanded: docs.expanded && fills };
+    tellLesson(tab.key, { open, begun, asking, taskOpen, page, docs: shown, covered: beside.covered });
+  }, [open, begun, asking, taskOpen, page, docs, fills, beside.covered]);
 
   const heard = useRef(false);
   const going = useRef<News | null>(null);
@@ -459,7 +433,7 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
       const marking = api.marks(folder).catch(() => null);
       const reading = refreshHome();
       void refreshPlan();
-      const first = await takeTurns(api, folder, id);
+      const first = await takeTurns(folder, id);
       if (!alive) return;
       kept.open(id, first);
       restoring.current = seenMs > 0 ? fromFoot : 0;
@@ -513,10 +487,10 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
         return;
       case "ready":
         if (event.plugin_missing) void api.interrupt().catch(() => {});
-        if (event.session_id && event.session_id !== tab.session) props.onSession(tab.key, event.session_id);
+        if (event.session_id && event.session_id !== tab.session) onSession(tab.key, event.session_id);
         return;
       case "turn_started":
-        props.onBusy(tab.key, true);
+        onBusy(tab.key, true);
         setOnlyTask(false);
         setSettling(true);
         setMarkSaid("");
@@ -534,7 +508,7 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
         if (!unheard) going.current?.told();
         going.current = null;
         if (!ended || session.task === undefined) setSettling(false);
-        props.onBusy(tab.key, false);
+        onBusy(tab.key, false);
         if (ended) void refreshHome();
         return;
       }
@@ -553,8 +527,7 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
 
   const begin = async ({ resume, shown, said, title: name, sent, send = () => api.sendNewLesson(shown) }: Beginning): Promise<boolean> => {
     const titleWas = tab.title;
-    const setup = props.setup ?? (await props.setupWait?.catch(() => null)) ?? null;
-    if (!setupReady(setup)) {
+    if (!setupReady(setup ?? (await setupWait.catch(() => null)))) {
       setError("This Mac is not set up for lessons yet. Home says what it needs.");
       return false;
     }
@@ -565,7 +538,7 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
     spot.follow();
     setPhase("lesson");
     keepPlace(now.current.place, { inLesson: true });
-    props.claim(tab.key);
+    claim(tab.key);
     try {
       await api.openSession(resume, { folder, session: resume ? tab.session : null, title: name });
       if (!resume) kept.forget();
@@ -630,8 +603,8 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
     const told = news ? { ...signals, picture: news.line } : signals;
     let shown = false;
     try {
-      if (!session.open || !props.live) {
-        props.claim(tab.key);
+      if (!session.open || !hasTutor) {
+        claim(tab.key);
         await api.openSession(true, { folder, session: tab.session });
         dispatch({ type: "reopened" });
       }
@@ -668,12 +641,12 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
   });
   const askHelp = useStable((words: string, signals: Signals) => void say(words, { said: "help", signals }));
   const interrupt = useStable(() => {
-    if (props.live) void api.interrupt().catch((problem) => note(String(problem)));
+    if (hasTutor) void api.interrupt().catch((problem) => note(String(problem)));
   });
 
   const openMark = useStable((mark: Mark) => {
     setAskedMark(mark.id);
-    props.onShowPanel();
+    onShowPanel();
   });
   const dispute = useStable((mark: Mark) => {
     if (!replying) void say(disputeWords(mark), { signals: { dispute: mark.id } });
@@ -704,19 +677,17 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
     void refreshHome();
   });
 
-  const started = useRef(false);
   useEffect(() => {
     const { pending } = tab;
-    if (!pending || started.current || phase === "loading") return;
-    started.current = true;
-    props.onStarted(tab.key);
+    if (!pending || phase === "loading") return;
+    onStarted(tab.key);
     if (pending.kind === "start") void start();
     else if (pending.kind === "checks") void checks();
     else void begin({ resume: true, shown: pending.shown, title: title || "The paper", send: () => api.sendShown(pending.shown, pending.sent) });
   }, [phase, tab.pending]);
 
   const close = async () => {
-    if (!props.live || !session.open) return;
+    if (!hasTutor || !session.open) return;
     await api.stop(task ? firstWords(askInShort(task.text)) : null).catch((problem) => setError(String(problem)));
     keepPlace(now.current.place, { inLesson: false });
   };
@@ -781,27 +752,20 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
   };
 
   useLayoutEffect(() => {
-    props.register(tab.key, {
+    handles[tab.key] = {
       event: hear,
       command,
       escape,
       drop: attaching.drop,
       close,
       release,
-      state: () => session,
-      say: (text, said) => say(text, { said, signals: said === "answer" ? { answer: true } : undefined }),
-      start: (words) => start(words),
-      checks,
-      answerPage: () => page,
-      docs: () => beside.docsDrawn,
-      docCovered: () => beside.covered,
-    });
+    };
   });
-  useEffect(() => () => props.register(tab.key, null), []);
+  useEffect(() => () => void delete handles[tab.key], []);
 
   const { keys } = prefs;
   const onKey = useStable((event: KeyboardEvent) => {
-    if (event.defaultPrevented || props.covered || asking) return;
+    if (event.defaultPrevented || covered || asking) return;
     const target = event.target instanceof HTMLElement ? event.target : null;
     if (target?.closest("input, textarea, select, [contenteditable], .layer, .card") || actionOf(event, keys)) return;
     const commanded = event.metaKey || event.ctrlKey;
@@ -859,6 +823,7 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
   const placeOfTask = ({ at }: OpenTask) => (at >= 0 ? placeOfTurn(at) : undefined);
   const lookKey = keyFor("look-back");
   const expanded = panel && beside.fills;
+  const width = fitPanelWidth(shell.panelWidth);
 
   const drawTurn = (turn: LessonTurn, at: number) => {
     if (at < shownFrom) return null;
@@ -888,7 +853,7 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
     <div
       ref={box}
       className={`session${active ? " in-front" : ""}${panel ? " with-panel" : ""}${expanded ? " expanded" : ""}${expanded && beside.docs.lessonFront ? " lesson-front" : ""}`}
-      style={panel ? ({ "--side-w": `${props.panelWidth}px` } as React.CSSProperties) : undefined}
+      style={panel ? ({ "--side-w": `${width}px` } as React.CSSProperties) : undefined}
       data-phase={phase}
       data-busy={replying ? "yes" : "no"}
       data-tab={tab.key}
@@ -901,7 +866,7 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
         <div className="column">
           <section className={`now ${phase}${page !== null ? " turnable" : ""}${folded ? " folded" : ""}`} ref={section}>
             {resting && (
-              <Rest on={resting} focus={active && !props.covered} error={error} notes={notes} onStart={(skip) => void start("", skip)} onLookAgain={() => void refreshHome()}>
+              <Rest on={resting} focus={active && !covered} error={error} notes={notes} onStart={(skip) => void start("", skip)} onLookAgain={() => void refreshHome()}>
                 {resting.line && (
                   <Composer
                     key={`rest-${place}`}
@@ -947,7 +912,7 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
                   notices={session.notices}
                   onDismiss={(text) => dispatch({ type: "dismiss", text })}
                   onStartAgain={startAgain}
-                  onSignIn={props.onSignIn}
+                  onSignIn={signIn}
                   onPickModel={togglePicker}
                 />
                 <Cards
@@ -1051,8 +1016,8 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
             </PlanPanel>
           }
           folder={folder}
-          width={props.panelWidth}
-          onWidth={props.onPanelWidth}
+          width={width}
+          onWidth={onPanelWidth}
           onNote={note}
           id={active ? "plan-panel" : undefined}
           {...beside.panel}
@@ -1060,4 +1025,4 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
       )}
     </div>
   );
-});
+}

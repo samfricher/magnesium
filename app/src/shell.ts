@@ -4,8 +4,8 @@ import { putOnLine } from "./lineWords";
 import { checksAlone } from "./next";
 import { applyPrefs, panelWidthKept, placeKey, savePrefs, type Prefs } from "./prefs";
 import { keepKnown, knownOf, widenPanel } from "./space";
-import { attempt, change, note, state, type HomeTab, type Tab } from "./state";
-import type { AnswerPage, Pending, SessionHandle, SessionTab } from "./surface/Session";
+import { attempt, change, note, state, type HomeTab, type LessonNow, type Tab } from "./state";
+import type { Pending, SessionHandle, SessionTab } from "./surface/Session";
 import type { Account, Added, AgentEvent, MenuChoice, Payment, Permissions, Setup, Workspace } from "./types";
 import { displayName } from "./words";
 
@@ -127,12 +127,10 @@ export function newSession(folder = folderInFront(), pending?: Pending): void {
     goWorkspace(null);
     return note("Open a space first.");
   }
-  const waiting = state.tabs.find((tab) => isSession(tab) && tab.folder === folder && !tab.session && !tab.pending && !handles[tab.key]?.state().live);
+  const waiting = state.tabs.find((tab) => isSession(tab) && tab.folder === folder && !tab.session && !tab.pending && !state.lessons[tab.key]?.begun);
   if (waiting) {
     activate(waiting.key);
-    if (pending?.kind === "start") void handles[waiting.key]?.start();
-    if (pending?.kind === "checks") void handles[waiting.key]?.checks();
-    return;
+    return editTab(waiting.key, { pending });
   }
   addSession(folder, { pending });
   void loadSpaces();
@@ -299,14 +297,7 @@ export function choosePermissions(permissions: Permissions): void {
   void api.setPermissions(permissions).catch(() => {});
 }
 
-const keptFor = <Name extends "asking" | "taskOpen" | "answerPage">(name: Name) =>
-  (key: string, now: (typeof state)[Name][string]) => {
-    if (state[name][key] !== now) change({ [name]: { ...state[name], [key]: now } });
-  };
-
-export const onAsking = keptFor("asking");
-export const onTaskChange = keptFor("taskOpen");
-export const onAnswerPage: (key: string, page: AnswerPage) => void = keptFor("answerPage");
+export const tellLesson = (key: string, now: LessonNow) => change({ lessons: { ...state.lessons, [key]: now } });
 
 export function onBusy(key: string, busy: boolean): void {
   if (busy) change({ busy: key });
@@ -320,11 +311,6 @@ export function claim(key: string): void {
     onBusy(before, false);
   }
   change({ live: key });
-}
-
-export function register(key: string, handle: SessionHandle | null): void {
-  if (handle) handles[key] = handle;
-  else delete handles[key];
 }
 
 export function onSession(key: string, session: string): void {

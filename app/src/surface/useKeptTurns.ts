@@ -1,11 +1,12 @@
 import { startTransition, useEffect, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type RefObject } from "react";
 
 import { DRAWN_AT_MOST, OLDER_PAGE } from "../ahead";
+import { api } from "../bridge";
 import type { Action, LessonTurn } from "../lesson";
 import { rebuild, type PageStart } from "../rebuild";
 import { renderMarkdown } from "../render";
 import { useLatest, useStable } from "../stable";
-import type { Core, LessonPage, Mark, Turn } from "../types";
+import type { LessonPage, Mark, Turn } from "../types";
 
 type Held = { id: string | null; turns: Turn[]; start: PageStart; asking: boolean };
 type Before = { id: string; turns: Turn[]; start: PageStart };
@@ -34,7 +35,6 @@ async function warmReplies(turns: Turn[]): Promise<void> {
 }
 
 type Given = {
-  api: Core;
   folder: string;
   session: string | null;
   turns: LessonTurn[];
@@ -44,7 +44,7 @@ type Given = {
   dispatch: Dispatch<Action>;
 };
 
-export function useKeptTurns({ api, folder, session, turns, view, reads, panel, dispatch }: Given) {
+export function useKeptTurns({ folder, session, turns, view, reads, panel, dispatch }: Given) {
   const held = useRef<Held>(heldFrom(null, NO_PAGE));
   const [unloaded, setUnloaded] = useState(0);
   const [before, setBefore] = useState<Before | null>(null);

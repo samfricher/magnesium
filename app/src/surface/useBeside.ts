@@ -1,18 +1,19 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 
+import { api } from "../bridge";
 import { docsOf, isVisual, keepDocs, moveDocs, onLooked, sessionDocsKey, tellLooked, withClosed, withOpened, type Docs } from "../docs";
 import { fromMemory, linksOpenBeside, lookedAt, sourceOf, turnMemory, type SessionState } from "../lesson";
 import type { OpenTask } from "../openTask";
 import { flushPlaces, keepPlace, placeOf, type Memory } from "../prefs";
 import type { SourceRef } from "../sources";
+import { onShowPanel } from "../shell";
 import { useLatest, useMoved, useStable } from "../stable";
-import type { Core, Paper } from "../types";
+import type { Paper } from "../types";
 import { pictureAt } from "../visual/store";
 import type { MemoryControl } from "./AnswerRow";
 import type { Cited, DocHandle } from "./DocView";
 
 type Given = {
-  api: Core;
   folder: string;
   session: string | null;
   tab: string;
@@ -28,12 +29,10 @@ type Given = {
   box: RefObject<HTMLElement>;
   toWords: () => void;
   onNote: (text: string) => void;
-  onShowPanel: () => void;
-  onDocsChange: () => void;
 };
 
 export function useBeside(given: Given) {
-  const { api, folder, active, panel, place, state, task, inLesson, onShowPanel, toWords } = given;
+  const { folder, active, panel, place, state, task, inLesson, toWords } = given;
 
   const key = sessionDocsKey(folder, given.session, given.tab);
   const [docs, drawDocs] = useState<Docs>(() => docsOf(key));
@@ -43,7 +42,6 @@ export function useBeside(given: Given) {
     docsNow.current = next;
     drawDocs(next);
     keepDocs(key, next);
-    given.onDocsChange();
   });
 
   const [cited, setCited] = useState<{ find: Cited | null; goTo: number }>({ find: null, goTo: 0 });
@@ -90,7 +88,6 @@ export function useBeside(given: Given) {
   }, [looking, text, folder]);
 
   const fills = docs.expanded && (docs.lessonFront || !covered);
-  useEffect(given.onDocsChange, [fills, covered]);
 
   const onSource = useStable((source: SourceRef) => {
     if (isVisual(source.path)) {
@@ -172,7 +169,6 @@ export function useBeside(given: Given) {
 
   return {
     docs,
-    docsDrawn: fills === docs.expanded ? docs : { ...docs, expanded: false },
     fills,
     covered,
     inPanel,

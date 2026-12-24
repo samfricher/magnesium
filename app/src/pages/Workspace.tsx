@@ -7,7 +7,7 @@ import { fitPanelWidth, tellLooked, withClosed } from "../docs";
 import { onStruck } from "../itemMarks";
 import { loadSide, useKit } from "../later";
 import { namedSessions } from "../next";
-import { addMaterial, folderName, forgetFolder, goWorkspace, handedIn, handles, newSession, openSession, spacePanel } from "../shell";
+import { addMaterial, folderName, forgetFolder, goWorkspace, handedIn, newSession, openSession, spacePanel } from "../shell";
 import { sourceRef } from "../sources";
 import { docsBeside, keepKnown, knownOf, onPanelWidth, openBeside, readHome, readMap, readMapAgain, readMaterials, readSessions, setDocsBeside, widenPanel } from "../space";
 import { attempt, change, note, useShell } from "../state";
@@ -51,7 +51,7 @@ function Sessions({ folder, blocked }: { folder: string; blocked: boolean }) {
         {shown.map(({ info: { session, opened_ms }, title }) => {
           const open = tabs.find((tab) => tab.kind === "session" && tab.folder === folder && tab.session === session);
           const live = open !== undefined && open.key === busy;
-          const readAhead = () => readAheadTurns(api, folder, session);
+          const readAhead = () => readAheadTurns(folder, session);
           return (
             <div role="listitem" key={session}>
               <button
@@ -277,7 +277,7 @@ export function WorkspacePage({ folder, front, focus }: { folder: string; front:
       if (words) handedIn(folder, words, sitting!.name);
     });
   const openPaper = (path: string) => (sourceRef(path) ? openBeside(folder, path) : void attempt(() => api.openFile(path, folder)));
-  const running = state.tabs.some((tab) => tab.kind === "session" && tab.folder === folder && handles[tab.key]?.state().open);
+  const running = state.tabs.some((tab) => tab.kind === "session" && tab.folder === folder && state.lessons[tab.key]?.open);
 
   const link = (part: string, label: string, drive: string) => {
     const on = parts.includes(part);

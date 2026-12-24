@@ -1,4 +1,5 @@
-import type { Core, LessonPage } from "./types";
+import { api } from "./bridge";
+import type { LessonPage } from "./types";
 
 export const FIRST_PAGE = 6;
 export const OLDER_PAGE = 12;
@@ -9,14 +10,14 @@ const read = new Map<string, { at: number; page: Promise<LessonPage> }>();
 const keyOf = (folder: string, session: string) => `${folder}\u0000${session}`;
 const empty = (): LessonPage => ({ total: 0, from: 0, turns: [] });
 
-export function readAheadTurns(api: Core, folder: string, session: string): void {
+export function readAheadTurns(folder: string, session: string): void {
   const key = keyOf(folder, session);
   const kept = read.get(key);
   if (kept && performance.now() - kept.at < KEPT_MS) return;
   read.set(key, { at: performance.now(), page: api.lessonPage(folder, session, null, FIRST_PAGE).catch(empty) });
 }
 
-export function takeTurns(api: Core, folder: string, session: string): Promise<LessonPage> {
+export function takeTurns(folder: string, session: string): Promise<LessonPage> {
   const key = keyOf(folder, session);
   const kept = read.get(key);
   read.delete(key);

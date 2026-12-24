@@ -11,12 +11,12 @@ export const tabId = (key: string) => `tab-${key}`;
 const byKeys = (event: React.KeyboardEvent) => !event.metaKey && !event.ctrlKey && !event.altKey;
 
 function TabButton({ tab, at, onKeyDown }: { tab: Tab; at: number; onKeyDown: (event: React.KeyboardEvent) => void }) {
-  const { active, busy, asking, prefs } = useShell();
+  const { active, busy, lessons, prefs } = useShell();
   const here = tab.key === active;
   const title = tabTitle(tab);
   const own = Object.values(prefs.keys).includes(`cmd+${at + 1}`);
   const keys = at < 9 && !own ? `⌘${at + 1}` : tab.kind === "home" && tab.folder === null ? keyName(prefs.keys.home) : "";
-  const waits = asking[tab.key] ? "ask" : tab.key === busy ? "live" : null;
+  const waits = lessons[tab.key]?.asking ? "ask" : tab.key === busy ? "live" : null;
   const pick = () => (here && tab.kind === "home" && tab.folder ? showSpace(null, tab) : activate(tab.key));
   return (
     <span className={`tab${here ? " here" : ""}${tab.kind === "home" ? " home" : ""}`} data-kind={tab.kind}>

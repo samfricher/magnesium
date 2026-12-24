@@ -1,14 +1,13 @@
 import { useEffect, useState } from "react";
 
+import { api } from "../bridge";
 import { useStable } from "../stable";
-import type { Core } from "../types";
 import type { ComposerHandle } from "./Composer";
 
 const KINDS = /\.(jpe?g|png|heic|heif|tiff?|webp|bmp|pdf)$/i;
 const groupOf = (working: boolean) => (working ? "working" : "attached");
 
 type Given = {
-  api: Core;
   folder: string;
   active: boolean;
   boxInFront: () => () => ComposerHandle | null;
@@ -16,7 +15,7 @@ type Given = {
   onNote: (text: string) => void;
 };
 
-export function useAttaching({ api, folder, active, boxInFront, toWorking, onNote }: Given) {
+export function useAttaching({ folder, active, boxInFront, toWorking, onNote }: Given) {
   const onPick = useStable(() => api.pickFiles());
   const onAttach = useStable(async (paths: string[], working: boolean) => {
     const saved: string[] = [];

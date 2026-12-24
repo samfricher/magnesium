@@ -1,7 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
+import { api } from "../bridge";
 import { useClosing, useStable } from "../stable";
-import type { Core, ModelAt, ModelChoice, ModelOption } from "../types";
+import type { ModelAt, ModelChoice, ModelOption } from "../types";
 
 const EFFORT_WORDS: Record<string, string> = { low: "Low", medium: "Medium", high: "High", xhigh: "Extra high", max: "Max" };
 
@@ -102,11 +103,11 @@ const placed = ({ height, top, shift }: Room) => ({
   ...(shift > 0 ? { translate: `${shift}px 0` } : {}),
 });
 
-type Props = { api: Core; at: ModelAt; onClose: () => void };
+type Props = { at: ModelAt; onClose: () => void };
 
 export type ModelPicker = { name: string | null; list: ReactNode; open: boolean; toggle: () => void };
 
-export function useModelPicker({ api, at, onClose }: Props): ModelPicker {
+export function useModelPicker({ at, onClose }: Props): ModelPicker {
   const [choice, setChoice] = useState<ModelChoice | null>(null);
   const [open, setOpen] = useState(false);
   const [older, setOlder] = useState(false);
