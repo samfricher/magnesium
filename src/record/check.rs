@@ -3,8 +3,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use rusqlite::{Connection, params};
 use serde_json::{Value, json};
 
-use super::book::{self, Book, Task};
+use super::book::{self, Answer, Book, Task};
 use super::commit::Answered;
+use super::facts::clip;
 use super::store::Done;
 use super::turn::{Mark, Posed, TaskRecord, TurnRequest, kept_words, part_of};
 use crate::sql::{Sql, rows_of};
@@ -18,11 +19,6 @@ const RECHECK: &str = "Re-read the learner's working against the key. If your ma
 
 rows_of! {
     struct Check {
-        kind: String,
-        source: String,
-    }
-
-    struct Stored {
         no: i64,
         kind: String,
         source: String,
@@ -67,6 +63,7 @@ enum Ran {
 impl Check {
     pub(crate) fn chosen(expr: &Option<String>, script: &Option<String>) -> Option<Self> {
         let of = |kind: &str, source: &str| Self {
+            no: 0,
             kind: kind.to_owned(),
             source: source.to_owned(),
         };
@@ -186,12 +183,7 @@ fn run(jobs: &[Value]) -> Vec<Ran> {
 }
 
 fn told(value: &Value, key: &str) -> Option<String> {
-    let text = value[key].as_str()?.split_whitespace();
-    let text = text.collect::<Vec<_>>().join(" ");
-    Some(match text.char_indices().nth(TOLD_CHARS) {
-        Some((end, _)) => format!("{}…", &text[..end]),
-        None => text,
-    })
+    Some(clip(value[key].as_str()?, TOLD_CHARS))
 }
 
 fn posed(check: Check, ran: Ran) -> Result<Option<Kept>, String> {
@@ -239,7 +231,7 @@ fn check_for(
     task: &Task,
     named: Option<&str>,
     alone: bool,
-) -> rusqlite::Result<Option<Stored>> {
+) -> rusqlite::Result<Option<Check>> {
     let whole = task.reference.trim();
     let question = named.unwrap_or(whole);
     if alone || question == whole {
@@ -282,18 +274,13 @@ pub(crate) fn prepare(book: &Book, open: Option<&Task>, request: &TurnRequest) -
         asked.push(match open.zip(expr) {
             Some((task, expr)) if task.takes(book.conn, named)? => {
                 let found = check_for(book.conn, task, named, request.answers.len() == 1)?;
-                found.map(|found| (found.no, expr.to_owned(), found))
+                found.map(|check| (expr.to_owned(), check))
             }
             _ => None,
         });
     }
-    for (_, expr, Stored { kind, source, .. }) in asked.iter().flatten() {
-        let check = Check {
-            kind: kind.clone(),
-            source: source.clone(),
-        };
-        jobs.push(check.job("judge", Some(expr)));
-    }
+    let asked_of = asked.iter().flatten();
+    jobs.extend(asked_of.map(|(expr, check)| check.job("judge", Some(expr))));
     let mut ran = run(&jobs).into_iter();
     let mut next = || ran.next().unwrap_or(Ran::Unavailable);
     let mut keep = |one: Option<(String, Check)>| {
@@ -311,7 +298,7 @@ pub(crate) fn prepare(book: &Book, open: Option<&Task>, request: &TurnRequest) -
         .into_iter()
         .map(&mut keep)
         .collect::<Result<_, _>>()?;
-    let mut judge = |(check_no, expr, _)| (check_no, expr, judged(&next()));
+    let mut judge = |(expr, check): (_, Check)| (check.no, expr, judged(&next()));
     Ok(Prepared {
         task,
         openings,
@@ -349,9 +336,10 @@ fn clash(judged: &Judged, answered: &Answered) -> Option<String> {
         .expected
         .as_ref()
         .map(|value| format!(" (expected {value})"));
-    let name = match &answered.question {
-        Some(question) => format!("{question} ({})", answered.id),
-        None => answered.id.clone(),
+    let Answer { id, reference, .. } = &answered.answer;
+    let name = match reference {
+        Some(question) => format!("{question} ({id})"),
+        None => id.clone(),
     };
     Some(format!(
         "{name}: marked {marked}, but the answer sent in expr {how} the pre-committed check{}",
@@ -377,7 +365,7 @@ impl Prepared {
                 tx.execute(
                     "INSERT INTO main.answer_checks(answer_no, check_no, given, verdict, expected, why, at_ms)
                      VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-                    params![answered.no, check_no, expr, verdict, expected, why, now_ms],
+                    params![answered.answer.no, check_no, expr, verdict, expected, why, now_ms],
                 )?;
                 clashes.extend(clash(judged, answered));
             }

@@ -5,8 +5,8 @@ use rusqlite::{Connection, TransactionBehavior, params};
 use serde::Deserialize;
 
 use super::book::{self, Answer, Book, NO_MAP, Task};
-use super::rules::{FOREVER, Fix, Given, Met, Past, Verdict};
-use super::store::fail;
+use super::rules::{FOREVER, Fix, Met, Past, Verdict};
+use super::store::Done;
 use super::turn::{ErrorKind, Mark, Posed, SourceState};
 use crate::sql::Sql;
 
@@ -32,20 +32,17 @@ SELECT k.turn_no, k.at_ms,
             THEN 'talk' ELSE k.message END AS message
   FROM main.turn_kinds k;";
 
-pub(super) fn leave_out(conn: &Connection) -> Result<(), String> {
-    let hide = || {
-        if !conn.value("SELECT EXISTS(SELECT 1 FROM main.answer_strikes)", [])? {
-            return Ok(());
-        }
-        for table in OF_AN_ANSWER {
-            conn.execute_batch(&format!(
-                "CREATE TEMP VIEW IF NOT EXISTS {table} AS
-                 SELECT * FROM main.{table} WHERE answer_no NOT IN ({LATEST})"
-            ))?;
-        }
-        conn.execute_batch(WITHOUT_THEM)
-    };
-    hide().map_err(fail)
+pub(super) fn leave_out(conn: &Connection) -> rusqlite::Result<()> {
+    if !conn.value("SELECT EXISTS(SELECT 1 FROM main.answer_strikes)", [])? {
+        return Ok(());
+    }
+    for table in OF_AN_ANSWER {
+        conn.execute_batch(&format!(
+            "CREATE TEMP VIEW IF NOT EXISTS {table} AS
+             SELECT * FROM main.{table} WHERE answer_no NOT IN ({LATEST})"
+        ))?;
+    }
+    conn.execute_batch(WITHOUT_THEM)
 }
 
 #[derive(Default, Deserialize)]
@@ -190,7 +187,7 @@ impl<'a> Log<'a> {
             }));
     }
 
-    fn without(&self, conn: &Connection, struck: &BTreeSet<i64>) -> Result<World, String> {
+    fn without(&self, conn: &Connection, struck: &BTreeSet<i64>) -> Done<World> {
         let book = &self.book;
         let mut past = Past::taught(book);
         let mut world = World::default();
@@ -212,13 +209,10 @@ impl<'a> Log<'a> {
                 };
                 closes |= on.is_some();
                 world.on.insert(*no, on);
-                past.give(
-                    *no,
-                    Given {
-                        task: on,
-                        ..Given::of(answer)
-                    },
-                );
+                past.give(Answer {
+                    task: on,
+                    ..answer.clone()
+                });
                 for part in &sent.items {
                     let verdict =
                         past.mark(*no, &part.item, part.mark, part.error, calls.marked_ms);
@@ -326,27 +320,19 @@ impl World {
     }
 }
 
-fn struck_now(conn: &Connection) -> Result<BTreeSet<i64>, String> {
-    let struck = conn.values(LATEST, []).map_err(fail)?;
+fn struck_now(conn: &Connection) -> rusqlite::Result<BTreeSet<i64>> {
+    let struck = conn.values(LATEST, [])?;
     Ok(struck.into_iter().collect())
 }
 
-pub(crate) fn strike(
-    conn: &mut Connection,
-    answer: &str,
-    struck: bool,
-    now_ms: i64,
-) -> Result<bool, String> {
+pub(crate) fn strike(conn: &mut Connection, answer: &str, struck: bool, now_ms: i64) -> Done<bool> {
     let answer = answer.trim();
-    let tx = conn
-        .transaction_with_behavior(TransactionBehavior::Immediate)
-        .map_err(fail)?;
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let (no,) = tx
         .row::<(i64,)>(
             "SELECT answer_no FROM main.answers WHERE answer_id = ?1",
             [answer],
-        )
-        .map_err(fail)?
+        )?
         .ok_or_else(|| format!("record: no answer {answer} to strike"))?;
     let before = struck_now(&tx)?;
     if before.contains(&no) == struck {
@@ -355,18 +341,17 @@ pub(crate) fn strike(
     tx.execute(
         "INSERT INTO main.answer_strikes(answer_no, struck, at_ms) VALUES(?1, ?2, ?3)",
         params![no, struck, now_ms],
-    )
-    .map_err(fail)?;
-    let log = Log::read(&tx).map_err(fail)?;
+    )?;
+    let log = Log::read(&tx)?;
     let was = log.without(&tx, &before)?;
     let now = log.without(&tx, &struck_now(&tx)?)?;
     let written_once = |on| tx.set_db_config(DbConfig::SQLITE_DBCONFIG_ENABLE_TRIGGER, on);
-    written_once(false).map_err(fail)?;
+    written_once(false)?;
     let replaced = now.replace(&was, &log, &tx);
-    written_once(true).map_err(fail)?;
-    replaced.map_err(fail)?;
+    written_once(true)?;
+    replaced?;
     leave_out(&tx)?;
-    tx.commit().map_err(fail)?;
+    tx.commit()?;
     Ok(true)
 }
 

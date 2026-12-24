@@ -1,6 +1,6 @@
 use rusqlite::{Connection, Transaction, TransactionBehavior, params};
 
-use super::store::{self, fail};
+use super::store::{self, Done, fail};
 use super::turn::thread_key;
 use crate::message::{
     ASIDE, DELIVERY, HostContext, KEY_BYTES, METADATA_BYTES, Metadata, NewMessage, Origin, Speaker,
@@ -35,7 +35,7 @@ pub(crate) fn number_of(conn: &Connection, event: &str) -> rusqlite::Result<Opti
     Ok(found.map(|(number,)| number))
 }
 
-fn kept(conn: &Connection, event: &str) -> Option<Kept> {
+pub(crate) fn kept(conn: &Connection, event: &str) -> Option<Kept> {
     let found = conn.row(
         "SELECT event_id, speaker, origin, text, metadata, coalesce(occurred_ms, captured_ms) AS at
            FROM messages WHERE event_id = ?1",
@@ -53,21 +53,8 @@ pub(crate) fn text(conn: &Connection, event: &str) -> Option<String> {
     Some(kept(conn, event)?.text)
 }
 
-pub(crate) fn message(conn: &Connection, event: &str) -> Option<(String, String)> {
-    let kept = kept(conn, event)?;
-    Some((kept.speaker, kept.text))
-}
-
 pub(crate) fn metadata(conn: &Connection, event: &str) -> Option<Metadata> {
     metadata_of(&kept(conn, event)?.metadata)
-}
-
-pub(crate) fn sent_at(conn: &Connection, event: &str) -> Option<i64> {
-    Some(kept(conn, event)?.at)
-}
-
-pub(crate) fn reported(conn: &Connection, event: &str) -> bool {
-    kept(conn, event).is_some_and(|kept| kept.origin != Origin::HostObserved.as_str())
 }
 
 pub(crate) fn lesson_open(conn: &Connection, host: &HostContext) -> Result<bool, String> {
@@ -129,12 +116,15 @@ pub(crate) fn capture_opening(
 
 fn in_one_step(
     conn: &Connection,
-    write: impl FnOnce(&Connection) -> Result<String, String>,
+    write: impl FnOnce(&Connection) -> Done<String>,
 ) -> Result<String, String> {
-    let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate).map_err(fail)?;
-    let event = write(&tx)?;
-    tx.commit().map_err(fail)?;
-    Ok(event)
+    let kept = || {
+        let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
+        let event = write(&tx)?;
+        tx.commit()?;
+        Ok::<_, store::Refused>(event)
+    };
+    Ok(kept()?)
 }
 
 fn keep(
@@ -143,8 +133,8 @@ fn keep(
     message: &NewMessage,
     origin: Origin,
     now_ms: i64,
-) -> Result<String, String> {
-    let metadata = serde_json::to_string(&message.metadata).map_err(fail)?;
+) -> Done<String> {
+    let metadata = serde_json::to_string(&message.metadata)?;
     for (field, length, limit) in [
         ("text", message.text.len(), TEXT_BYTES),
         ("key", message.key.len(), KEY_BYTES),
@@ -153,7 +143,8 @@ fn keep(
         if length > limit {
             return Err(format!(
                 "field_too_large: {field} is {length} bytes, over its limit of {limit}"
-            ));
+            )
+            .into());
         }
     }
     if origin != Origin::HostObserved && message.metadata != Metadata::default() {
@@ -169,17 +160,19 @@ fn keep(
             message.kind
         ],
     );
-    if let Some(held) = held.map_err(fail)? {
+    if let Some(held) = held? {
         let same = held.speaker == message.speaker.as_str()
             && held.origin == origin.as_str()
             && held.text == message.text
             && metadata_of(&held.metadata).as_ref() == Some(&message.metadata);
-        return same.then_some(held.event_id).ok_or_else(|| {
-            format!(
+        return match same {
+            true => Ok(held.event_id),
+            false => Err(format!(
                 "{ALREADY_KEPT}: a different message is already kept under {}",
                 message.key
             )
-        });
+            .into()),
+        };
     }
     let event = crate::ids::new_id("e")?;
     tx.execute(
@@ -198,8 +191,7 @@ fn keep(
             metadata,
             now_ms
         ],
-    )
-    .map_err(fail)?;
+    )?;
     Ok(event)
 }
 

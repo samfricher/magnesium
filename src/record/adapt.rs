@@ -4,6 +4,7 @@ use serde_json::{Value, json};
 
 use super::book::{Book, Turn};
 use super::commit::Committed;
+use super::facts::named;
 use super::schedule::Schedule;
 use super::turn::{Mark, PLANNER_BRIEF_BYTES, TurnRequest};
 use crate::course_map::{Plan, PlanFacts};
@@ -57,16 +58,8 @@ pub(crate) fn read(book: &Book, without_turn: Option<i64>) -> PlanEvidence {
     evidence
 }
 
-fn named(facts: &PlanFacts, ids: &[String]) -> String {
-    let mut names = ids
-        .iter()
-        .take(NAMED)
-        .map(|id| facts.named(id))
-        .collect::<Vec<_>>();
-    if ids.len() > NAMED {
-        names.push(format!("and {} more", ids.len() - NAMED));
-    }
-    names.join(", ")
+fn tasks(facts: &PlanFacts, ids: &[String]) -> String {
+    named(ids, NAMED, ", ", |id| facts.named(id))
 }
 
 fn lines_for(facts: &PlanFacts) -> Vec<String> {
@@ -77,12 +70,12 @@ fn lines_for(facts: &PlanFacts) -> Vec<String> {
     if !facts.skipped.is_empty() {
         let mut line = format!(
             "Skipped on evidence: {}. Every item each one asks has a blank-page pass since it was planned, so the plan does not set it.",
-            named(facts, &facts.skipped)
+            tasks(facts, &facts.skipped)
         );
         if !facts.broke.is_empty() {
             line.push_str(&format!(
                 " The minutes go to what broke since the plan was written: {}.",
-                named(facts, &facts.broke)
+                tasks(facts, &facts.broke)
             ));
         }
         lines.push(line);
@@ -92,32 +85,26 @@ fn lines_for(facts: &PlanFacts) -> Vec<String> {
 }
 
 fn cuts_line(reasons: &[String]) -> Option<String> {
-    let mut named = reasons
-        .iter()
-        .take(CUTS_NAMED)
-        .map(|reason| {
-            let reason = reason.trim().trim_end_matches('.');
-            match reason.char_indices().nth(CUT_CHARS) {
-                Some((end, _)) => format!("{}…", reason[..end].trim_end()),
-                None => reason.to_owned(),
-            }
-        })
-        .collect::<Vec<_>>();
-    if reasons.len() > CUTS_NAMED {
-        named.push(format!("and {} more", reasons.len() - CUTS_NAMED));
-    }
+    let clipped = |reason: &str| {
+        let reason = reason.trim().trim_end_matches('.');
+        match reason.char_indices().nth(CUT_CHARS) {
+            Some((end, _)) => format!("{}…", reason[..end].trim_end()),
+            None => reason.to_owned(),
+        }
+    };
+    let named = named(reasons, CUTS_NAMED, "; ", clipped);
     (!named.is_empty()).then(|| {
         format!(
             "Left out of the plan, and the learner has not agreed to it: {}. With no task open, ask them about it once, by topic. On a yes, send course_map the cut's ref with state \"confirm\"; on a no, send it with state \"in\".",
-            named.join("; ")
+            named
         )
     })
 }
 
 fn written_since_last_turn(book: &Book, committed: &Committed, facts: &PlanFacts) -> bool {
-    let turns = book.turns.iter();
-    let own = turns.filter(|t| t.thread == committed.thread && t.no < committed.turn_no);
-    let before = own.map(|turn| turn.at).max();
+    let own = book.on_thread(&committed.thread);
+    let before = own.filter(|turn| turn.no < committed.turn_no);
+    let before = before.map(|turn| turn.at).max();
     before.is_some_and(|before| facts.written_ms > Some(before))
 }
 
@@ -239,7 +226,7 @@ fn overrun(book: &Book, slug: &str, facts: &PlanFacts) -> Option<(String, String
         ("Forms and bridges not tried yet", &facts.untried),
     ] {
         if !ids.is_empty() {
-            brief.push(format!("{what}: {}.", named(facts, ids)));
+            brief.push(format!("{what}: {}.", tasks(facts, ids)));
         }
     }
     brief.push(
@@ -284,13 +271,13 @@ pub(crate) fn after_turn(
         if !newly.is_empty() {
             out["skipped"] = json!(format!(
                 "These passes make {} unnecessary: every item each one asks now has a blank-page pass since it was planned, so the plan skips it.",
-                named(&facts, &newly)
+                tasks(&facts, &newly)
             ));
         }
     }
     let window = crate::mcp::catalog::window_surface();
     let between_tasks =
-        request.end_sitting || (window && book.open_task(Some(&committed.thread)).is_none());
+        request.end_sitting || (window && book.open_task(&committed.thread).is_none());
     if request.plan.is_none()
         && between_tasks
         && let Some((brief, why)) = overrun(book, slug, &facts)

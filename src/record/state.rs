@@ -6,7 +6,7 @@ use rusqlite::{Connection, params};
 use super::book::{Answer, Book, Part};
 use super::memory::{Memory, Rating};
 use super::noticed::{self, Row};
-use super::store::fail;
+use super::store::{Done, fail};
 use super::turn::{Help, Mark, Posed, SourceState, Sureness};
 use crate::sql::Sql;
 
@@ -172,11 +172,11 @@ pub(crate) fn write_moves(
     conn: &Connection,
     rows: &[(String, Option<String>)],
     at_ms: i64,
-) -> Result<(), String> {
-    let mut moves = Moves::load(conn).map_err(fail)?;
+) -> Done {
+    let mut moves = Moves::load(conn)?;
     for (item, to) in rows {
         if to.as_deref() == Some(item.as_str()) {
-            return Err(fail(format!("{item} cannot move into itself")));
+            return Err(fail(format!("{item} cannot move into itself")).into());
         }
         moves.0.insert(item.clone(), to.clone());
     }
@@ -189,8 +189,7 @@ pub(crate) fn write_moves(
         conn.execute(
             "INSERT INTO item_moves(item, moved_to, at_ms) VALUES(?1, ?2, ?3)",
             params![item, to, at_ms],
-        )
-        .map_err(fail)?;
+        )?;
     }
     Ok(())
 }

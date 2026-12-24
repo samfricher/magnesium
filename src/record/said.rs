@@ -68,7 +68,7 @@ impl Said {
         };
         said.message = (!messages.is_empty()).then(|| messages.join("\n"));
         said.assent = said.message.as_deref().is_some_and(only_assent);
-        said.sent_ms = earlier.and_then(|event| log::sent_at(conn, event));
+        said.sent_ms = earlier.and_then(|event| Some(log::kept(conn, event)?.at));
         if crate::mcp::catalog::window_surface() {
             let disputed = |event: &&str| in_window(event).into_iter().flat_map(disputes).collect();
             let disputed: Vec<Vec<Dispute>> = own.iter().map(disputed).collect();

@@ -4,9 +4,9 @@ use chrono::NaiveDate;
 use rusqlite::{Connection, Transaction, TransactionBehavior, params};
 use serde_json::{Value, json};
 
-use super::book::{self, Book, Task};
+use super::book::{self, Answer, Book, Task};
 use super::check::{self, Prepared};
-use super::rules::{FOREVER, Fix, Given, Past, Verdict};
+use super::rules::{FOREVER, Fix, Past, Verdict};
 use super::said::{Captured, Said};
 use super::schedule::{Schedule, current_target, only_test_to_come};
 use super::shape::{SAT_ON_DAY, check_shape, place_items};
@@ -37,20 +37,9 @@ pub(crate) struct Marked {
     pub(crate) verdict: Verdict,
 }
 
-pub(crate) struct Corrected {
-    pub(crate) answer: String,
-    pub(crate) item: String,
-    pub(crate) mark: Mark,
-    pub(crate) verdict: Verdict,
-}
-
 pub(crate) struct Answered {
-    pub(crate) no: i64,
-    pub(crate) id: String,
     pub(crate) named: Option<String>,
-    pub(crate) question: Option<String>,
-    pub(crate) confidence: Option<Sureness>,
-    pub(crate) guess: bool,
+    pub(crate) answer: Answer,
     pub(crate) marks: Vec<Marked>,
 }
 
@@ -69,7 +58,7 @@ pub(crate) struct Cut {
 
 pub(crate) struct Committed {
     pub(crate) thread: String,
-    pub(crate) corrected: Vec<Corrected>,
+    pub(crate) corrected: Vec<(String, Marked)>,
     pub(crate) disputed: Vec<Disputed>,
     pub(crate) turn_no: i64,
     pub(crate) task: Option<i64>,
@@ -140,9 +129,8 @@ fn sat_when(
         return Ok((at_ms, today));
     }
     let test = answer.test.as_deref().unwrap_or_default().trim();
-    let latest = chrono::DateTime::from_timestamp_millis(at_ms)
-        .map(|t| t.with_timezone(&chrono::Local).date_naive())
-        .map_or(today, |calendar| calendar.max(today));
+    let calendar = day_in(&crate::attempts::local_time(at_ms));
+    let latest = calendar.map_or(today, |calendar| calendar.max(today));
     let sat = if let Some(text) = &answer.sat_on {
         let sat = day_in(text).ok_or(SAT_ON_DAY)?;
         if sat > latest {
@@ -244,7 +232,8 @@ fn capture(
     let mut waiting = log::waiting(conn, host)?;
     if !waiting.is_empty() {
         let newest = waiting.remove(0);
-        let reported = log::reported(conn, &newest);
+        let host = Origin::HostObserved.as_str();
+        let reported = log::kept(conn, &newest).is_some_and(|kept| kept.origin != host);
         return Ok(of(newest, waiting, reported));
     }
     let text = kept_words(learner_text)
@@ -264,7 +253,7 @@ fn capture(
 }
 
 fn unsent_turn<'a>(book: &'a Book, thread: &str) -> Option<&'a book::Turn> {
-    let last = book.turns.iter().rfind(|turn| turn.thread == thread);
+    let last = book.on_thread(thread).next_back();
     last.filter(|turn| turn.reply_event.is_none() && !turn.reported)
 }
 
@@ -340,7 +329,7 @@ fn write_answers(
     sent: &Sent,
 ) -> Done<Vec<Answered>> {
     let Sent { request, said, .. } = sent;
-    let open = book.open_before(Some(sent.thread), turn.no);
+    let open = book.open_before(sent.thread, turn.no);
     let single = request.answers.len() == 1;
     let sent_ms = said
         .sent_ms
@@ -349,65 +338,58 @@ fn write_answers(
     let mut answers = Vec::new();
     let mut closes = None;
     for sent_as in &request.answers {
-        let answer = as_said(sent_as, said, single);
-        let named = answer.question();
+        let marked = as_said(sent_as, said, single);
+        let named = marked.question();
         let on = match open {
             Some(task) if task.takes(tx, named)? => Some(task),
             _ => None,
         };
-        if marked_before(book, said, &answer, on) {
+        if marked_before(book, said, &marked, on) {
             return Err(LOOK_AGAIN.into());
         }
         closes = closes.or(on);
-        let task = on.map(|task| task.no);
+        let posed = posed_how(&marked, open, on)?;
+        let (at, day) = sat_when(&marked, book.view, sent_ms)?;
         let question = named.or(on.map(|task| task.reference.as_str()));
-        let posed = posed_how(&answer, open, on)?;
-        let (at_ms, day) = sat_when(&answer, book.view, sent_ms)?;
-        let AnswerRecord {
-            kind,
-            help,
-            confidence,
-            source,
-            guess,
-            ..
-        } = answer;
-        let test = answer.test.clone();
-        let id = crate::ids::new_id("a")?;
+        let mut answer = Answer {
+            no: 0,
+            id: crate::ids::new_id("a")?,
+            turn: turn.no,
+            task: on.map(|task| task.no),
+            kind: marked.kind,
+            test: marked.test.clone(),
+            posed,
+            help: marked.help,
+            sure: marked.confidence,
+            source: marked.source,
+            at,
+            day,
+            reference: question.map(str::to_owned),
+            guess: marked.guess,
+            parts: Vec::new(),
+        };
         tx.execute(
             "INSERT INTO main.answers(answer_id, turn_no, task_no, kind, test, posed, help, confidence, source, at_ms, day, ref, guess)
              VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
             params![
-                id, turn.no, task, kind, test, posed, help, confidence, source, at_ms, day, question,
-                guess.then_some(1)
+                answer.id, answer.turn, answer.task, answer.kind, answer.test, posed, answer.help, answer.sure,
+                answer.source, at, day, question, marked.guess.then_some(1)
             ],
         )?;
-        let no = tx.last_insert_rowid();
-        past.give(
-            no,
-            Given {
-                turn: turn.no,
-                task,
-                posed,
-                at_ms,
-                kind,
-                test,
-                help,
-                source,
-                guess,
-            },
-        );
+        answer.no = tx.last_insert_rowid();
+        past.give(answer.clone());
         let mut marks = Vec::new();
-        for part in &answer.items {
-            let verdict = past.mark(no, &part.item, part.mark, part.error, sent.now_ms);
+        for part in &marked.items {
+            let verdict = past.mark(answer.no, &part.item, part.mark, part.error, sent.now_ms);
             tx.execute(
                 "INSERT INTO main.answer_items(answer_no, item, mark, outcome, why, error) VALUES(?1, ?2, ?3, ?4, ?5, ?6)",
-                params![no, part.item, part.mark, verdict.outcome, verdict.why, verdict.error],
+                params![answer.no, part.item, part.mark, verdict.outcome, verdict.why, verdict.error],
             )?;
             let beside = || request.noticed_beside(part, named.filter(|_| !single));
             if let Some(note) = kept_words(part.note.as_deref()).or_else(beside) {
                 tx.execute(
                     "INSERT INTO main.notes(answer_no, item, text) VALUES(?1, ?2, ?3)",
-                    params![no, part.item, note],
+                    params![answer.no, part.item, note],
                 )?;
             }
             marks.push(Marked {
@@ -417,12 +399,8 @@ fn write_answers(
             });
         }
         answers.push(Answered {
-            no,
-            id,
             named: named.map(str::to_owned),
-            question: question.map(str::to_owned),
-            confidence,
-            guess,
+            answer,
             marks,
         });
     }
@@ -502,7 +480,7 @@ fn correct(
     past: &mut Past,
     turn_no: i64,
     sent: &Sent,
-) -> Done<Vec<Corrected>> {
+) -> Done<Vec<(String, Marked)>> {
     let mut ids = BTreeMap::new();
     let mut fixes = Vec::new();
     for fix in &sent.request.correct {
@@ -547,12 +525,12 @@ fn correct(
                 fix.at_ms, verdict.error, fix.source
             ],
         )?;
-        corrected.push(Corrected {
-            answer: ids[&fix.answer].to_owned(),
+        let marked = Marked {
             item: fix.item,
             mark: fix.mark,
             verdict,
-        });
+        };
+        corrected.push((ids[&fix.answer].to_owned(), marked));
     }
     Ok(corrected)
 }
@@ -622,7 +600,7 @@ pub(crate) fn write(
     let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
     let book = Book::read(&tx, "", view, FOREVER)?;
     let mut past = Past::of(&book)?;
-    let first = !book.turns.iter().any(|turn| turn.thread == *thread);
+    let first = book.on_thread(thread).next().is_none();
     let turn = write_call(&tx, &book, &sent)?;
     let answers = write_answers(&tx, &book, &mut past, &turn, &sent)?;
     let recheck = prepared.judge(&tx, &answers, now_ms)?;
@@ -773,7 +751,7 @@ fn planning(conn: Option<&Connection>, request: &TurnRequest) -> Option<Value> {
 }
 
 fn replay(book: &Book, thread: &str, request: &TurnRequest) -> Done<Option<Value>> {
-    let Some(turn) = book.turns.iter().rfind(|turn| turn.thread == thread) else {
+    let Some(turn) = book.on_thread(thread).next_back() else {
         return Ok(None);
     };
     let kept = "SELECT record_json FROM turns WHERE turn_no = ?1";
@@ -788,7 +766,7 @@ fn replay(book: &Book, thread: &str, request: &TurnRequest) -> Done<Option<Value
     if turn.ended {
         out["sitting_ended"] = json!("Sitting ended.");
     }
-    if let Some(task) = book.open_task(Some(thread)) {
+    if let Some(task) = book.open_task(thread) {
         out["open_task"] = json!(facts::task_words(book, task, false));
     }
     if let Some(plan) = planning(Some(book.conn), request) {
@@ -872,7 +850,7 @@ fn record(
     let adds = adds_to_message(request) && !message_waits;
     let unsent = unsent_turn(&book, &thread).filter(|_| adds);
     let until = unsent.map_or(i64::MAX, |turn| turn.no);
-    let prepared = check::prepare(&book, book.open_before(Some(&thread), until), request)?;
+    let prepared = check::prepare(&book, book.open_before(&thread, until), request)?;
     let id = crate::ids::new_id("t")?;
     let captured = match unsent.map(|turn| &turn.learner_event) {
         Some(event) => Captured {

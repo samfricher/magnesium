@@ -17,8 +17,8 @@ pub(crate) use words::text;
 const SETTLED_NEVER_MISSED: usize = 2;
 const SETTLED_AFTER_A_MISS: usize = 3;
 const LAST_DAYS: i64 = 3;
-pub(super) const RETENTION_FOR_A_TEST: f64 = 0.90;
-pub(super) const RETENTION_WITH_NO_TEST: f64 = 0.85;
+const RETENTION_FOR_A_TEST: f64 = 0.90;
+const RETENTION_WITH_NO_TEST: f64 = 0.85;
 const HORIZON_WITH_NO_TEST: i64 = 30;
 const TRIAGE_DAYS: i64 = 2;
 const CARRY_LINKS: u8 = 2;
@@ -39,7 +39,6 @@ const NOTE_CHARS: usize = 120;
 
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Forecast {
-    pub(crate) stability: Option<f64>,
     pub(crate) today: Option<f64>,
     pub(crate) then: Option<f64>,
     pub(crate) gain: f64,
@@ -58,18 +57,10 @@ fn forecast(memory: Option<&Memory>, today: NaiveDate, then: NaiveDate) -> Forec
     let now = memory.recall(today);
     let without = memory.recall(then.max(today));
     Forecast {
-        stability: Some(f64::from(memory.stability)),
         today: Some(now),
         then: Some(without),
         gain: (now * after(Rating::Good) + (1.0 - now) * after(Rating::Again) - without).max(0.0),
     }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Credit {
-    pub(crate) by: String,
-    pub(crate) links: u8,
-    pub(crate) days: i64,
 }
 
 fn carriers(view: &RecordView, item: &str) -> Vec<(String, u8)> {
@@ -88,16 +79,14 @@ fn carriers(view: &RecordView, item: &str) -> Vec<(String, u8)> {
     found
 }
 
-fn credit_of(book: &Book, item: &str, memory: &Memory) -> Option<Credit> {
-    carriers(book.view, item)
-        .into_iter()
-        .filter_map(|(by, links)| {
-            let passed = book.items.get(&by)?.state.answer_passed?;
-            let since = (passed - memory.day).num_days();
-            let days = (since as f64 * CARRY_SHARE.powi(i32::from(links))).floor() as i64;
-            (days > 0).then_some(Credit { by, links, days })
-        })
-        .max_by(|a, b| a.days.cmp(&b.days).then(b.by.cmp(&a.by)))
+fn credit_of(book: &Book, item: &str, memory: &Memory) -> i64 {
+    let days = |(by, links): (String, u8)| {
+        let passed = book.items.get(&by)?.state.answer_passed?;
+        let since = (passed - memory.day).num_days() as f64;
+        Some((since * CARRY_SHARE.powi(i32::from(links))).floor() as i64)
+    };
+    let carried = carriers(book.view, item).into_iter().filter_map(days);
+    carried.max().unwrap_or(0).max(0)
 }
 
 pub(crate) struct ItemPlan<'a> {
@@ -116,12 +105,9 @@ pub(crate) struct ItemPlan<'a> {
     pub(crate) share: f64,
     pub(crate) recheck: bool,
     pub(crate) forecast: Forecast,
-    pub(crate) minutes: f64,
     pub(crate) value: f64,
     pub(crate) ready_ms: i64,
     pub(crate) ready: bool,
-    pub(crate) certainty: &'static str,
-    pub(crate) credit: Option<Credit>,
     pub(crate) rests_on: Vec<Unsure<'a>>,
     pub(crate) confusable: &'a [String],
     pub(crate) missed_days: usize,
@@ -191,12 +177,10 @@ pub(crate) struct Unchecked {
 }
 
 pub(crate) struct Sitting {
-    pub(crate) minutes: i64,
-    pub(crate) minutes_from: &'static str,
     pub(crate) entries: Vec<Entry>,
     pub(crate) checks: Vec<String>,
     pub(crate) back_to_back: Vec<(String, String)>,
-    pub(crate) carried: Vec<(String, String)>,
+    pub(crate) carried: usize,
     pub(crate) later: Vec<String>,
     pub(crate) repeats: Vec<String>,
 }
@@ -560,15 +544,13 @@ impl<'a> Schedule<'a> {
             RETENTION_WITH_NO_TEST
         };
         let then = horizon.unwrap_or(today + Duration::days(HORIZON_WITH_NO_TEST));
-        let credit = state
-            .memory
-            .as_ref()
+        let mut memory = state.memory;
+        if let Some(memory) = memory
+            .as_mut()
             .filter(|_| !passes.is_empty() && !state.sure_wrong)
-            .and_then(|memory| credit_of(self.book, item, memory));
-        let memory = state.memory.map(|memory| Memory {
-            day: memory.day + Duration::days(credit.as_ref().map_or(0, |credit| credit.days)),
-            ..memory
-        });
+        {
+            memory.day += Duration::days(credit_of(self.book, item, memory));
+        }
         let forecast = forecast(memory.as_ref(), today, then);
         let mut due = match (last_pass, memory) {
             (Some(_), Some(memory)) => memory.day + Duration::days(memory.days_until(retention)),
@@ -636,7 +618,6 @@ impl<'a> Schedule<'a> {
         let missed_since = |(answer, _): &(&Answer, &Part)| {
             state.last_pass_at.is_none_or(|passed| answer.at > passed)
         };
-        let remembered = forecast.today.is_some_and(|recall| recall >= retention);
         Some(ItemPlan {
             item,
             needed,
@@ -656,16 +637,9 @@ impl<'a> Schedule<'a> {
             share,
             recheck,
             forecast,
-            minutes,
             value: forecast.gain * weight / minutes.max(0.5),
             ready_ms,
             ready: recheck || aside || now >= ready_ms,
-            certainty: match () {
-                () if passes.is_empty() => "low",
-                () if settled && gap_day.is_none() && remembered => "high",
-                () => "medium",
-            },
-            credit,
             rests_on: self.book.unsure_under([item]),
             confusable: view.confusable.get(item).map_or(&[], Vec::as_slice),
             missed_days: misses()
@@ -797,26 +771,21 @@ impl<'a> Schedule<'a> {
         }
     }
 
-    fn minutes(&self) -> (i64, &'static str) {
+    fn minutes(&self) -> i64 {
         let planned = self.target.and_then(|target| target.next_minutes);
         if let Some(minutes) = planned.filter(|minutes| *minutes > 0) {
-            return (minutes, "the plan's next block");
+            return minutes;
         }
         let Some((target, test)) = self.target.zip(self.test_day) else {
-            return (SITTING_WITH_NOTHING, "no plan and no test date");
+            return SITTING_WITH_NOTHING;
         };
         let days = (test - self.book.today).num_days().max(1);
         let hours = target.hours.unwrap_or(days.min(HOURS_AT_MOST) as f64);
-        let from = if target.hours.is_some() {
-            "the learner's hours shared over the days left"
-        } else {
-            "the default hours shared over the days left"
-        };
-        (((hours * 60.0) / days as f64).round() as i64, from)
+        ((hours * 60.0) / days as f64).round() as i64
     }
 
     pub(crate) fn sitting(&self, checks_only: bool) -> Sitting {
-        let (minutes, minutes_from) = self.minutes();
+        let minutes = self.minutes();
         let line = self.line(checks_only);
         let mut spent = 0.0;
         let fit = line
@@ -838,22 +807,14 @@ impl<'a> Schedule<'a> {
                     .confusable
                     .contains(&pair[1].item)
         };
-        let carried = line.iter().flat_map(|entry| {
-            entry
-                .carries
-                .iter()
-                .map(|item| (item.clone(), entry.item.clone()))
-        });
         Sitting {
-            minutes,
-            minutes_from,
             checks: checks_in(entries),
             back_to_back: entries
                 .windows(2)
                 .filter(confused)
                 .map(|pair| (pair[0].item.clone(), pair[1].item.clone()))
                 .collect(),
-            carried: carried.collect(),
+            carried: line.iter().map(|entry| entry.carries.len()).sum(),
             later: checks_in(after),
             repeats: if checks_only {
                 Vec::new()
@@ -877,7 +838,7 @@ impl<'a> Schedule<'a> {
             .collect();
         never.sort_by(|a, b| order(a, b));
         let days = (test - self.book.today).num_days().max(1);
-        let mut left = days as f64 * self.minutes().0 as f64;
+        let mut left = days as f64 * self.minutes() as f64;
         let room = self.until_the_test.iter().take_while(|entry| {
             left -= entry.minutes;
             left >= 0.0

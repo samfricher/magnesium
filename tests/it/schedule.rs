@@ -151,7 +151,6 @@ fn a_right_answer_to_a_question_steadies_what_it_uses_and_a_miss_warns_of_what_r
         l.due_in("outline.a") > alone,
         "credit from the question that uses it"
     );
-    assert_eq!(l.plan("outline.a")["credit"]["from"], "outline.a1");
     assert_eq!(
         l.plan("outline.a")["pass_days"].as_array().unwrap().len(),
         1
@@ -185,9 +184,14 @@ fn an_idea_is_asked_in_the_form_never_tried_and_two_look_alikes_come_back_to_bac
     l.days(1);
     let sitting = l.read(&["schedule"])["sitting"].clone();
     assert_eq!(sitting["asked_as"], json!({"outline.a": "outline.a.plain"}));
-    let mut pair = sitting["back_to_back"][0].as_array().unwrap().clone();
-    pair.sort_by_key(Value::to_string);
-    assert_eq!(pair, ["outline.b", "outline.c"]);
+    let told = l.starts();
+    let pair = told
+        .lines()
+        .find(|line| line.starts_with("Easily confused"));
+    assert!(
+        pair.is_some_and(|line| line.contains("outline.b (B)") && line.contains("outline.c (C)")),
+        "{told}"
+    );
     assert_eq!(l.line().len(), 4);
 }
 

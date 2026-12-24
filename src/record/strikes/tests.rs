@@ -186,7 +186,7 @@ impl Lesson {
             request["reply"] = reply;
             send(&self.conn, thread, false, request, at)
         };
-        let mut ids = made.answers.into_iter().map(|made| made.id);
+        let mut ids = made.answers.into_iter().map(|made| made.answer.id);
         for given in &step.answers {
             let made = kept(given).then(|| (ids.next().unwrap(), given.clone()));
             self.answers.push(made);
@@ -268,7 +268,7 @@ fn an_answer_struck_beside_another_leaves_what_the_other_showed() {
         let made = send(&conn, THREADS[0], false, answered, NOON + MINUTE);
         send(&conn, THREADS[0], false, ask("b"), NOON + 2 * MINUTE);
         if struck {
-            strike(&mut conn, &made.answers[1].id, true, NOON + DAY).unwrap();
+            strike(&mut conn, &made.answers[1].answer.id, true, NOON + DAY).unwrap();
         }
         let book = Book::open(&conn, &NO_MAP, NOON + DAY).unwrap();
         let kept = state::histories(&book, noticed::rows(&book).unwrap()).unwrap();

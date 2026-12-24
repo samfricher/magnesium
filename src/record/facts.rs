@@ -25,12 +25,25 @@ const WRAPPER: [&str; 3] = [
 pub(crate) const DISPUTED: &str = "The learner disputes these marks. Look again at what they sent, attachments included, and at your key. Send correct for a mark that was wrong; where it stands, say why in a line or two.";
 pub(crate) const OWN_IDS: &str = "No course map yet: name each item by a short id of your own for the idea, such as variance-definition, and use the same id every time. The record cannot tell two ids apart, so an id first named in a reply that explains, works or hints at another counts as practice that day, not a pass.";
 
-fn clip(text: &str, chars: usize) -> String {
+pub(super) fn clip(text: &str, chars: usize) -> String {
     let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
     match text.char_indices().nth(chars) {
         Some((end, _)) => format!("{}…", &text[..end]),
         None => text,
     }
+}
+
+pub(super) fn named(
+    items: &[String],
+    most: usize,
+    joined: &str,
+    name: impl Fn(&str) -> String,
+) -> String {
+    let mut names: Vec<String> = items.iter().take(most).map(|item| name(item)).collect();
+    if items.len() > most {
+        names.push(format!("and {} more", items.len() - most));
+    }
+    names.join(joined)
 }
 
 pub(crate) fn phrase(book: &Book, item: &str) -> String {
@@ -305,7 +318,7 @@ pub(crate) fn turn_facts(
     checks_only: bool,
 ) -> Vec<(&'static str, String)> {
     let book = schedule.book;
-    let task = book.open_task(Some(thread));
+    let task = book.open_task(thread);
     let mut open: Vec<&str> = Vec::new();
     if let Some(task) = task {
         open.extend(
@@ -368,7 +381,7 @@ pub(crate) fn state_lines(
         lines.push(OWN_IDS.into());
     }
     lines.extend(opening_lines(book));
-    if let Some(task) = book.open_task(Some(thread)) {
+    if let Some(task) = book.open_task(thread) {
         lines.push(format!("Open task: {}.", task_words(book, task, true)));
     }
     if answers_only(book) {
@@ -482,12 +495,13 @@ fn tell_learner(committed: &Committed) -> Option<String> {
         let marks: Vec<_> = answer.marks.iter().map(|m| (m.mark, &m.verdict)).collect();
         if only_the_source(&marks) {
             let items: Vec<&str> = answer.marks.iter().map(|m| m.item.as_str()).collect();
-            names.push(answer.question.clone().unwrap_or_else(|| items.join(", ")));
+            let question = answer.answer.reference.clone();
+            names.push(question.unwrap_or_else(|| items.join(", ")));
         }
     }
     let mut corrected: BTreeMap<&str, (Vec<&str>, Vec<(Mark, &Verdict)>)> = BTreeMap::new();
-    for fix in &committed.corrected {
-        let (items, marks) = corrected.entry(&fix.answer).or_default();
+    for (answer, fix) in &committed.corrected {
+        let (items, marks) = corrected.entry(answer).or_default();
         items.push(&fix.item);
         marks.push((fix.mark, &fix.verdict));
     }
@@ -506,11 +520,11 @@ fn recorded(committed: &Committed) -> Vec<String> {
     let several = committed.answers.len() > 1;
     let mut lines = Vec::new();
     for answer in &committed.answers {
-        let question = answer.question.as_ref().filter(|_| several);
+        let question = answer.answer.reference.as_ref().filter(|_| several);
         let head = question
             .map(|question| format!("{question}: "))
             .unwrap_or_default();
-        let sure = answer.confidence.map(|sure| format!(" ({})", wire(&sure)));
+        let sure = answer.answer.sure.map(|sure| format!(" ({})", wire(&sure)));
         let sure = sure.unwrap_or_default();
         lines.extend(answer.marks.iter().map(|part| {
             let decided = decided(part.mark, &part.verdict);
@@ -535,7 +549,7 @@ fn named_items(committed: &Committed, request: &TurnRequest) -> Vec<String> {
             .chain(task);
         named.extend(shown.flatten().cloned());
     }
-    named.extend(committed.corrected.iter().map(|fix| fix.item.clone()));
+    named.extend(committed.corrected.iter().map(|(_, fix)| fix.item.clone()));
     named.extend(committed.disputed.iter().map(|one| one.item.clone()));
     let mut seen = BTreeSet::new();
     named.retain(|item| seen.insert(item.clone()));
@@ -607,20 +621,16 @@ pub(crate) fn result(schedule: &Schedule, committed: &Committed, request: &TurnR
     say("recorded", some(recorded(committed)));
     match &committed.answers[..] {
         [] => {}
-        [only] => say("answer", Some(json!(only.id))),
+        [only] => say("answer", Some(json!(only.answer.id))),
         several => {
-            let id = |a: &Answered| json!({"ref": a.question, "answer": a.id});
+            let id = |a: &Answered| json!({"ref": a.answer.reference, "answer": a.answer.id});
             say("answers", Some(several.iter().map(id).collect()));
         }
     }
-    let fixes = committed.corrected.iter().map(|fix| {
+    let fixes = committed.corrected.iter().map(|(answer, fix)| {
         let decided = decided(fix.mark, &fix.verdict);
-        format!(
-            "{} in {} now {}: {decided}",
-            fix.item,
-            fix.answer,
-            wire(&fix.mark)
-        )
+        let mark = wire(&fix.mark);
+        format!("{} in {answer} now {mark}: {decided}", fix.item)
     });
     say("corrected", some(fixes.collect()));
     let disputed = committed.disputed.iter().map(|one| {
@@ -637,15 +647,16 @@ pub(crate) fn result(schedule: &Schedule, committed: &Committed, request: &TurnR
         disputed.map(|marks| json!({"marks": marks, "note": DISPUTED})),
     );
     say("tell_learner", tell_learner(committed).map(Value::from));
-    let sure = committed.answers.iter();
-    let sure = sure.filter(|answer| answer.confidence == Some(Sureness::Sure) && !answer.guess);
-    let sure_and_wrong = sure
+    let sure = |one: &&Answered| one.answer.sure == Some(Sureness::Sure) && !one.answer.guess;
+    let answers = committed.answers.iter();
+    let sure_and_wrong = answers
+        .filter(sure)
         .flat_map(|answer| &answer.marks)
         .filter(|part| part.mark != Mark::Right && !part.verdict.is_slip())
         .map(|part| part.item.clone());
     say("hypercorrection", some(sure_and_wrong.collect()));
     say("exam_wrapper", exam_wrapper(schedule, request));
-    let open = book.open_task(Some(&committed.thread));
+    let open = book.open_task(&committed.thread);
     say(
         "open_task",
         open.map(|task| json!(task_words(book, task, true))),

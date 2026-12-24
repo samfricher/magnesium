@@ -4,13 +4,11 @@ use chrono::NaiveDate;
 use serde_json::{Value, json};
 
 use super::super::evidence;
-use super::super::facts::written_openings;
+use super::super::facts::{named, written_openings};
 use super::super::queue::{Entry, Why};
 use super::super::turn::{Help, Mark, wire};
 use super::super::untried::{self, Untried, full_title, idea_of, title};
-use super::{
-    ItemPlan, RETENTION_FOR_A_TEST, RETENTION_WITH_NO_TEST, Schedule, Sitting, order, pace,
-};
+use super::{ItemPlan, Schedule, Sitting, order, pace};
 use crate::closing::{Closing, FirstTried};
 use crate::record::book::Unsure;
 
@@ -25,14 +23,6 @@ fn counted(count: usize, one: &str) -> String {
     } else {
         format!("{count} {one}s")
     }
-}
-
-fn named(items: &[String], most: usize, name: impl Fn(&str) -> String) -> String {
-    let mut names: Vec<String> = items.iter().take(most).map(|item| name(item)).collect();
-    if items.len() > most {
-        names.push(format!("and {} more", items.len() - most));
-    }
-    names.join(", ")
 }
 
 fn untried_count(untried: &[Untried]) -> String {
@@ -192,7 +182,7 @@ impl Schedule<'_> {
             let name = block
                 .map(|(n, title)| format!(" {title} (block {n})"))
                 .unwrap_or_default();
-            let tasks = named(&entry.paper, TASKS_NAMED, id);
+            let tasks = named(&entry.paper, TASKS_NAMED, ", ", id);
             return format!("the whole paper in one sitting,{name}: {tasks}");
         }
         let own = title(view, &entry.item);
@@ -203,7 +193,7 @@ impl Schedule<'_> {
         let others = entry.tries.iter().filter(|item| **item != entry.item);
         let tries: Vec<String> = others.cloned().collect();
         if !tries.is_empty() {
-            words.push(format!("trying {}", named(&tries, TASKS_NAMED, id)));
+            words.push(format!("trying {}", named(&tries, TASKS_NAMED, ", ", id)));
         }
         words.extend(
             entry
@@ -330,7 +320,7 @@ impl Schedule<'_> {
             repeats,
             ..
         } = &sitting;
-        let due = checks.len() + carried.len() + later.len() + repeats.len();
+        let due = checks.len() + carried + later.len() + repeats.len();
         if checks_only && due == 0 {
             let next = self
                 .on_list()
@@ -391,7 +381,7 @@ impl Schedule<'_> {
         if !repeats.is_empty() {
             lines.push(format!(
                 "Right at least twice with no gap since, so only inside a larger task while anything is untried: {}.",
-                named(repeats, LATER_NAMED, name)
+                named(repeats, LATER_NAMED, ", ", name)
             ));
         }
         if !later.is_empty() {
@@ -400,7 +390,10 @@ impl Schedule<'_> {
             } else {
                 "Also to come back, later in the line or inside a larger task"
             };
-            lines.push(format!("{head}: {}.", named(later, LATER_NAMED, name)));
+            lines.push(format!(
+                "{head}: {}.",
+                named(later, LATER_NAMED, ", ", name)
+            ));
         }
         if on_list > 0 {
             lines.extend(evidence::errors_line(self.book));
@@ -497,7 +490,7 @@ impl Schedule<'_> {
     }
 
     pub(crate) fn to_json(&self) -> Value {
-        let (book, view, target) = (self.book, self.book.view, self.target);
+        let (book, view) = (self.book, self.book.view);
         let titled = |item: &String| full_title(view, item);
         let day = |day: NaiveDate| day.to_string();
         let sitting = self.sitting(false);
@@ -517,32 +510,10 @@ impl Schedule<'_> {
                 "due": wanted.then(|| day(plan.due)),
                 "pass_days": state.passes.iter().map(|(at, new)| json!({"day": day(*at), "new_setting": new})).collect::<Vec<_>>(),
                 "due_now": plan.due_on(book.today) && wanted,
-                "left_out": self.leaves_out(plan),
                 "settled": plan.settled,
-                "needed": plan.needed,
-                "slips": state.slips,
                 "order": plan.why(),
-                "repeat": plan.repeat,
-                "last": state.last.as_ref().map(|last| json!({
-                    "day": day(last.day),
-                    "mark": last.mark,
-                    "help": last.help,
-                    "confidence": last.sure,
-                    "error": last.slip.then_some("slip"),
-                    "note": plan.broke,
-                })),
                 "status": self.status(plan),
-                "certainty": plan.certainty,
-                "forecast": {
-                    "stability_days": plan.forecast.stability.map(thousandths),
-                    "recall_today": plan.forecast.today.map(thousandths),
-                    "recall_at_horizon": plan.forecast.then.map(thousandths),
-                    "gain_from_a_check": thousandths(plan.forecast.gain),
-                    "minutes": thousandths(plan.minutes),
-                },
-                "credit": plan.credit.as_ref().map(|credit| json!({"from": credit.by, "links": credit.links, "days": credit.days})),
-                "foundation_risk": plan.rests_on.iter().map(|one| one.item).collect::<Vec<_>>(),
-                "confusable_with": plan.confusable,
+                "forecast": {"recall_today": plan.forecast.today.map(thousandths)},
             })
         };
         let queued = |entry: &Entry| {
@@ -556,57 +527,29 @@ impl Schedule<'_> {
                 "why": entry.why.as_str(),
                 "asked_as": entry.form,
                 "asked_in": entry.form_in,
-                "tries": entry.tries,
                 "carries": entry.carries,
                 "paper": entry.paper,
-                "first_of_topic": entry.first_pass,
-                "likely": entry.likely,
                 "block": entry.block.as_ref().map(|(n, title)| json!({"n": n, "title": title})),
                 "last_day": last.map(|last| day(last.day)),
-                "minutes": thousandths(entry.minutes),
             })
         };
         let entries = &sitting.entries;
         let forms = entries
             .iter()
             .filter_map(|entry| Some((&entry.item, entry.form.as_ref()?)));
-        let untried = entries.iter().filter(|entry| !entry.is_check());
         json!({
             "today": day(book.today),
             "test_day": self.test_day.map(day),
-            "spacing": {
-                "model": "FSRS-6",
-                "retention_for_a_test": RETENTION_FOR_A_TEST,
-                "retention_with_no_test": RETENTION_WITH_NO_TEST,
-            },
             "pace_minutes": pace(book),
-            "minutes_a_check": (self.costs.check * 10.0).round() / 10.0,
             "sitting": {
                 "begins": book.since == book.now,
-                "minutes": sitting.minutes,
-                "from": sitting.minutes_from,
                 "queue": entries.iter().map(queued).collect::<Vec<_>>(),
                 "checks": sitting.checks,
-                "back_to_back": sitting.back_to_back,
-                "carried": sitting.carried.iter().map(|(item, by)| json!({"item": item, "by": by})).collect::<Vec<_>>(),
                 "later": sitting.later,
                 "repeats": sitting.repeats,
                 "asked_as": forms.collect::<BTreeMap<_, _>>(),
-                "next_untried": untried.map(|entry| json!({"item": entry.item, "title": titled(&entry.item)})).collect::<Vec<_>>(),
             },
-            "line": self.queue.iter().map(|entry| json!({"item": entry.item, "why": entry.why.as_str(), "carries": entry.carries})).collect::<Vec<_>>(),
-            "untried": {
-                "count": self.untried.len(),
-                "items": self.untried.iter().map(|one| json!({
-                    "item": one.item,
-                    "title": titled(&one.item),
-                    "kind": one.kind,
-                    "set_by": one.by,
-                    "block": one.block.as_ref().map(|(n, _)| n),
-                    "share": target.and_then(|target| target.shares.get(&one.item)),
-                    "topic": target.and_then(|target| target.topics.get(&one.item)),
-                })).collect::<Vec<_>>(),
-            },
+            "untried": {"count": self.untried.len()},
             "unchecked": self.unchecked().map(|unchecked| json!({
                 "never_passed": unchecked.never_passed,
                 "fit": unchecked.fit,

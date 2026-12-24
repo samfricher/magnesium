@@ -1,42 +1,14 @@
 use std::collections::BTreeMap;
 
 use super::book::{Answer, Book};
-use super::turn::{AnswerKind, ErrorKind, Help, Mark, Posed, SourceState, wire};
+use super::turn::{AnswerKind, ErrorKind, Help, Mark, Posed, SourceState, day_in, wire};
+use crate::attempts::local_time;
 use crate::sql::Sql;
 use crate::study_day::{PassWait, Rollover, earliest_pass_ms, pass_wait};
 
 pub(crate) const SOURCE_NOT_SAID: &str = "nobody said whether it was from memory";
 pub(super) const FOREVER: i64 = 1 << 50;
 const GUESSED: &str = "a guess asked for before teaching: it earns no pass and clears none";
-
-#[derive(Clone, Debug)]
-pub(super) struct Given {
-    pub(super) turn: i64,
-    pub(super) task: Option<i64>,
-    pub(super) posed: Posed,
-    pub(super) at_ms: i64,
-    pub(super) kind: AnswerKind,
-    pub(super) test: Option<String>,
-    pub(super) help: Help,
-    pub(super) source: Option<SourceState>,
-    pub(super) guess: bool,
-}
-
-impl Given {
-    pub(super) fn of(answer: &Answer) -> Self {
-        Self {
-            turn: answer.turn,
-            task: answer.task,
-            posed: answer.posed,
-            at_ms: answer.at,
-            kind: answer.kind,
-            test: answer.test.clone(),
-            help: answer.help,
-            source: answer.source,
-            guess: answer.guess,
-        }
-    }
-}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Verdict {
@@ -114,7 +86,7 @@ pub(super) struct Past {
     met: BTreeMap<String, Vec<Meeting>>,
     replies: BTreeMap<i64, Reply>,
     tasks: BTreeMap<i64, i64>,
-    answers: BTreeMap<i64, Given>,
+    answers: BTreeMap<i64, Answer>,
     marks: BTreeMap<String, BTreeMap<(i64, i64), Marked>>,
 }
 
@@ -150,7 +122,7 @@ impl Past {
         past.answers = book
             .answers
             .iter()
-            .map(|answer| (answer.no, Given::of(answer)))
+            .map(|answer| (answer.no, answer.clone()))
             .collect();
         Ok(past)
     }
@@ -180,12 +152,12 @@ impl Past {
             .insert(at, marked);
     }
 
-    pub(super) fn give(&mut self, answer: i64, given: Given) {
-        self.answers.insert(answer, given);
+    pub(super) fn give(&mut self, answer: Answer) {
+        self.answers.insert(answer.no, answer);
     }
 
     fn marked(&self, answer: i64, item: &str) -> Option<&Marked> {
-        let at = self.answers.get(&answer)?.at_ms;
+        let at = self.answers.get(&answer)?.at;
         self.marks.get(item)?.get(&(at, answer))
     }
 
@@ -255,7 +227,7 @@ impl Past {
         let slipped = said == Some(ErrorKind::Slip) && given.help == Help::None;
         let error = match said {
             _ if given.guess || mark == Mark::Right => None,
-            Some(_) if slipped && self.second_slip(item, (given.at_ms, answer)) => {
+            Some(_) if slipped && self.second_slip(item, (given.at, answer)) => {
                 Some(ErrorKind::Gap)
             }
             said => said,
@@ -313,13 +285,13 @@ impl Past {
 
     fn too_soon(
         &self,
-        given: &Given,
+        given: &Answer,
         item: &str,
         shown: Option<i64>,
         now_ms: i64,
     ) -> Option<String> {
         let rollover = Rollover::current();
-        let why = match pass_wait(shown, given.at_ms, rollover) {
+        let why = match pass_wait(shown, given.at, rollover) {
             PassWait::SameDay { shown_ms } => {
                 format!(
                     "shown or asked earlier the same day, at {}",
@@ -330,9 +302,9 @@ impl Past {
                 "shown or asked at {}, under 6 hours before: a pass needs a night's sleep and 6 hours between",
                 clock(shown_ms)
             ),
-            PassWait::Open => self.named_beside(item, given.task, given.at_ms)?,
+            PassWait::Open => self.named_beside(item, given.task, given.at)?,
         };
-        let from = earliest_pass_ms(given.at_ms, rollover);
+        let from = earliest_pass_ms(given.at, rollover);
         Some(if from > now_ms {
             format!("{why}, so it can count from {}", moment(from, now_ms))
         } else {
@@ -351,13 +323,13 @@ impl Past {
         let verdict = self.judge(answer, item, mark, said, now_ms);
         let given = &self.answers[&answer];
         let marked = Marked::of(given.kind, given.help, mark, verdict.outcome, verdict.error);
-        self.keep(item, (given.at_ms, answer), marked);
+        self.keep(item, (given.at, answer), marked);
         verdict
     }
 
     pub(super) fn step_passes(&self, answer: i64, item: &str) -> bool {
         self.answers.get(&answer).is_some_and(|given| {
-            let verdict = self.judge(answer, item, Mark::Right, None, given.at_ms);
+            let verdict = self.judge(answer, item, Mark::Right, None, given.at);
             matches!(verdict.outcome, "pass" | "test")
         })
     }
@@ -426,20 +398,16 @@ impl Met {
 }
 
 pub(super) fn clock(at_ms: i64) -> String {
-    chrono::DateTime::from_timestamp_millis(at_ms)
-        .map(|t| t.with_timezone(&chrono::Local).format("%H:%M").to_string())
-        .unwrap_or_default()
+    local_time(at_ms).get(11..).unwrap_or_default().to_owned()
 }
 
 fn moment(at_ms: i64, now_ms: i64) -> String {
-    let day = |ms: i64| {
-        chrono::DateTime::from_timestamp_millis(ms)
-            .map(|t| t.with_timezone(&chrono::Local).date_naive())
-    };
+    let day = |ms| day_in(&local_time(ms));
+    let clock = clock(at_ms);
     match (day(at_ms), day(now_ms)) {
-        (Some(at), Some(now)) if at == now => clock(at_ms),
-        (Some(at), Some(now)) if at.pred_opt() == Some(now) => format!("{} tomorrow", clock(at_ms)),
-        (Some(at), _) => format!("{} on {at}", clock(at_ms)),
-        _ => clock(at_ms),
+        (Some(at), Some(now)) if at == now => clock,
+        (Some(at), Some(now)) if at.pred_opt() == Some(now) => format!("{clock} tomorrow"),
+        (Some(at), _) => format!("{clock} on {at}"),
+        _ => clock,
     }
 }

@@ -8,7 +8,7 @@ use super::book::{Answer, Book};
 use super::commit::Answered;
 use super::rules::Past;
 use super::state::{Event, History, ItemState, Kind};
-use super::store::fail;
+use super::store::Done;
 use super::turn::{Help, Noticed, Posed, SourceState};
 use crate::sql::{Sql, rows_of};
 
@@ -172,7 +172,7 @@ pub(super) fn write(
                  VALUES(?1, ?2, ?3, ?4, ?5, ?6)",
                 params![
                     turn_no,
-                    answer.map(|answer| answer.no),
+                    answer.map(|one| one.answer.no),
                     one.item.trim(),
                     saw,
                     one.words.trim(),
@@ -189,20 +189,19 @@ pub(crate) fn strike(
     observation: i64,
     struck: bool,
     now_ms: i64,
-) -> Result<String, String> {
+) -> Done<String> {
     let found = conn.row::<(String, bool)>(
         &format!("SELECT o.item, {STRUCK} FROM observations o WHERE o.observation_no = ?1"),
         [observation],
     );
-    let Some((item, already)) = found.map_err(fail)? else {
-        return Err(format!("no line {observation} in this record"));
+    let Some((item, already)) = found? else {
+        return Err(format!("no line {observation} in this record").into());
     };
     if already != struck {
         conn.execute(
             "INSERT INTO observation_strikes(observation_no, struck, at_ms) VALUES(?1, ?2, ?3)",
             params![observation, struck, now_ms],
-        )
-        .map_err(fail)?;
+        )?;
     }
     Ok(item)
 }
@@ -213,22 +212,19 @@ pub(crate) fn strike_form(
     item: &str,
     struck: bool,
     now_ms: i64,
-) -> Result<String, String> {
+) -> Done<String> {
     let already = conn.row::<(bool,)>(
         &format!("SELECT {FORM_STRUCK} FROM explained_as x WHERE x.turn_no = ?1 AND x.item = ?2"),
         params![turn, item],
     );
-    let Some((already,)) = already.map_err(fail)? else {
-        return Err(format!(
-            "no explanation of {item} in turn {turn} of this record"
-        ));
+    let Some((already,)) = already? else {
+        return Err(format!("no explanation of {item} in turn {turn} of this record").into());
     };
     if already != struck {
         conn.execute(
             "INSERT INTO explained_strikes(turn_no, item, struck, at_ms) VALUES(?1, ?2, ?3, ?4)",
             params![turn, item, struck, now_ms],
-        )
-        .map_err(fail)?;
+        )?;
     }
     Ok(item.to_owned())
 }

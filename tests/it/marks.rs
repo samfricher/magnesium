@@ -148,9 +148,9 @@ fn a_correction_takes_a_pass_back_or_gives_one_and_the_first_mark_stays_on_the_r
         let fix = with(json!({"answer": answer, "item": "a"}), more);
         l.turn(json!({"message": "talk", "correct": [fix]}))
     };
-    correct(json!({"mark": "wrong", "error": "gap", "note": "lost the sign"}));
+    let wrong = json!({"mark": "wrong", "error": "gap", "note": "lost the sign"});
+    correct(wrong.clone());
     assert_eq!(l.outcome("a"), "missed");
-    assert_eq!(l.plan("a")["last"]["note"], "lost the sign");
     correct(json!({"mark": "right"}));
     assert_eq!(l.outcome("a"), "pass");
     correct(json!({"mark": "right", "source": "open"}));
@@ -163,6 +163,13 @@ fn a_correction_takes_a_pass_back_or_gives_one_and_the_first_mark_stays_on_the_r
     assert_eq!(l.outcome("a"), "pass");
     let first = l.rows("SELECT mark, outcome FROM answer_items");
     assert_eq!(first, [[json!("right"), json!("pass")]]);
+    correct(wrong);
+    l.days(1);
+    let told = l.starts();
+    assert!(
+        told.contains("last answer wrong") && told.contains(": lost the sign"),
+        "{told}"
+    );
 }
 
 #[test]

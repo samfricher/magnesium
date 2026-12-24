@@ -84,14 +84,14 @@ pub(crate) fn path(workspace: &Workspace) -> PathBuf {
     workspace.control().join(STORE_FILE)
 }
 
-fn unlinked(workspace: &Workspace, path: &Path) -> Result<(), String> {
+fn unlinked(workspace: &Workspace, path: &Path) -> Done {
     crate::workspace::reject_symlink_components(path, workspace.control()).map_err(fail)?;
     let linked = |suffix: &&str| {
         let beside = PathBuf::from(format!("{}{suffix}", path.display()));
         std::fs::symlink_metadata(beside).is_ok_and(|found| found.file_type().is_symlink())
     };
     match ["", "-wal", "-shm", "-journal"].into_iter().find(linked) {
-        Some(_) => Err(fail("a symlinked record store is not allowed")),
+        Some(_) => Err(fail("a symlinked record store is not allowed").into()),
         None => Ok(()),
     }
 }
@@ -117,10 +117,10 @@ thread_local! {
     pub(crate) static OPENINGS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-fn connect(path: &Path, flags: OpenFlags) -> Result<Connection, String> {
+fn connect(path: &Path, flags: OpenFlags) -> rusqlite::Result<Connection> {
     #[cfg(test)]
     OPENINGS.set(OPENINGS.get() + 1);
-    Connection::open_with_flags(path, flags).map_err(fail)
+    Connection::open_with_flags(path, flags)
 }
 
 pub(crate) struct OpenedOnce(());
@@ -153,8 +153,8 @@ impl Record {
         })
     }
 
-    fn reading_only(self, only: bool) -> Result<Self, String> {
-        self.pragma_update(None, "query_only", only).map_err(fail)?;
+    fn reading_only(self, only: bool) -> Done<Self> {
+        self.pragma_update(None, "query_only", only)?;
         Ok(self)
     }
 }
@@ -192,7 +192,7 @@ impl Drop for Record {
     }
 }
 
-pub(crate) fn open(workspace: &Workspace) -> Result<Record, String> {
+pub(crate) fn open(workspace: &Workspace) -> Done<Record> {
     let path = path(workspace);
     if let Some(record) = Record::kept_open(&path) {
         return record.reading_only(false);
@@ -202,7 +202,7 @@ pub(crate) fn open(workspace: &Workspace) -> Result<Record, String> {
     let conn = prepare(connect(&path, OpenFlags::SQLITE_OPEN_READ_WRITE)?)?;
     if let Some(id) = still_to_own(workspace, &conn)? {
         let own = "INSERT OR IGNORE INTO meta(key, value) VALUES('workspace_id', ?1)";
-        conn.execute(own, [id]).map_err(fail)?;
+        conn.execute(own, [id])?;
     }
     Ok(Record {
         conn: Some(conn),
@@ -247,7 +247,7 @@ pub(crate) fn version(conn: &Connection) -> Done<i64> {
     .into())
 }
 
-pub(crate) fn open_read(workspace: &Workspace) -> Result<Option<Record>, String> {
+pub(crate) fn open_read(workspace: &Workspace) -> Done<Option<Record>> {
     let path = path(workspace);
     if let Some(record) = Record::kept_open(&path) {
         return record.reading_only(true).map(Some);
@@ -262,8 +262,8 @@ pub(crate) fn open_read(workspace: &Workspace) -> Result<Option<Record>, String>
     let read = || {
         let conn = connect(&path, OpenFlags::SQLITE_OPEN_READ_WRITE)
             .or_else(|_| connect(&path, OpenFlags::SQLITE_OPEN_READ_ONLY))?;
-        crate::locks::wait(&conn, WAIT).map_err(fail)?;
-        Ok::<_, String>(conn)
+        crate::locks::wait(&conn, WAIT)?;
+        Ok::<_, rusqlite::Error>(conn)
     };
     let mut conn = read()?;
     if version(&conn)? == VERSION {
@@ -273,8 +273,7 @@ pub(crate) fn open_read(workspace: &Workspace) -> Result<Option<Record>, String>
         drop(open(workspace)?);
         conn = read()?;
     }
-    conn.execute_batch("PRAGMA temp_store=MEMORY;")
-        .map_err(fail)?;
+    conn.execute_batch("PRAGMA temp_store=MEMORY;")?;
     super::strikes::leave_out(&conn)?;
     Record {
         conn: Some(conn),
@@ -284,8 +283,8 @@ pub(crate) fn open_read(workspace: &Workspace) -> Result<Option<Record>, String>
     .map(Some)
 }
 
-pub(crate) fn in_memory() -> Result<Connection, String> {
-    prepare(Connection::open_in_memory().map_err(fail)?)
+pub(crate) fn in_memory() -> Done<Connection> {
+    prepare(Connection::open_in_memory()?)
 }
 
 fn keep_a_write_ahead_log(conn: &Connection) -> rusqlite::Result<()> {
@@ -306,14 +305,13 @@ fn keep_a_write_ahead_log(conn: &Connection) -> rusqlite::Result<()> {
     }
 }
 
-pub(super) fn prepare(conn: Connection) -> Result<Connection, String> {
-    crate::locks::wait(&conn, WAIT).map_err(fail)?;
-    keep_a_write_ahead_log(&conn).map_err(fail)?;
+pub(super) fn prepare(conn: Connection) -> Done<Connection> {
+    crate::locks::wait(&conn, WAIT)?;
+    keep_a_write_ahead_log(&conn)?;
     conn.execute_batch(
         "PRAGMA foreign_keys=ON; PRAGMA recursive_triggers=ON; PRAGMA synchronous=NORMAL; PRAGMA temp_store=MEMORY;",
-    )
-    .map_err(fail)?;
-    crate::workspace::apply_sync_policy(&conn).map_err(fail)?;
+    )?;
+    crate::workspace::apply_sync_policy(&conn)?;
     if version(&conn)? != VERSION {
         create(&conn)?;
     }

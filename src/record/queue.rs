@@ -4,9 +4,10 @@ use super::schedule::ItemPlan;
 use super::untried::{Untried, idea_of, is_idea};
 use crate::course_map::{RecordTarget, RecordView, Slot};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum Why {
     Again,
+    #[default]
     New,
     Held,
 }
@@ -27,6 +28,12 @@ pub(super) enum Home {
     Slot(usize),
 }
 
+impl Default for Home {
+    fn default() -> Self {
+        Self::Topic(String::new())
+    }
+}
+
 impl Home {
     fn is_unknown(&self) -> bool {
         matches!(self, Self::Topic(topic) if topic.is_empty())
@@ -35,7 +42,7 @@ impl Home {
 
 type Level = BTreeMap<Home, usize>;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub(crate) struct Entry {
     pub(crate) item: String,
     pub(crate) why: Why,
@@ -61,21 +68,9 @@ impl Entry {
         Self {
             item: item.to_owned(),
             why,
-            form: None,
-            form_in: None,
-            carries: Vec::new(),
-            tries: Vec::new(),
-            block: None,
-            paper: Vec::new(),
-            first_pass: false,
-            likely: Vec::new(),
             minutes,
-            home: Home::Topic(String::new()),
-            homes: Vec::new(),
             need: 1.0,
-            opening: false,
-            teaches: BTreeSet::new(),
-            needs: BTreeSet::new(),
+            ..Self::default()
         }
     }
 

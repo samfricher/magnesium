@@ -31,7 +31,7 @@ use serde_json::{Value, json};
 
 use book::{Book, NO_MAP, Task};
 use schedule::{Schedule, current_target};
-use store::fail;
+use store::{Done, fail};
 
 use crate::course_map::{RecordView, record_view};
 use crate::message::{HostContext, NewMessage, Origin};
@@ -54,9 +54,8 @@ fn read_in<T>(
     view: Option<&RecordView>,
     now_ms: i64,
     then: impl FnOnce(&Book) -> T,
-) -> Result<T, String> {
-    let book = Book::open(conn, view.unwrap_or(&NO_MAP), now_ms).map_err(fail)?;
-    Ok(then(&book))
+) -> Done<T> {
+    Ok(then(&Book::open(conn, view.unwrap_or(&NO_MAP), now_ms)?))
 }
 
 fn read_with<T>(
@@ -64,17 +63,13 @@ fn read_with<T>(
     view: Option<&RecordView>,
     now_ms: i64,
     then: impl FnOnce(&Book) -> T,
-) -> Result<Option<T>, String> {
+) -> Done<Option<T>> {
     let conn = store::open_read(workspace)?;
     conn.map(|conn| read_in(&conn, view, now_ms, then))
         .transpose()
 }
 
-fn read<T>(
-    workspace: &Workspace,
-    now_ms: i64,
-    then: impl FnOnce(&Book) -> T,
-) -> Result<Option<T>, String> {
+fn read<T>(workspace: &Workspace, now_ms: i64, then: impl FnOnce(&Book) -> T) -> Done<Option<T>> {
     read_with(workspace, record_view(workspace).as_ref(), now_ms, then)
 }
 
@@ -94,7 +89,9 @@ pub(crate) fn errors(workspace: &Workspace, view: Option<&RecordView>) -> Value 
 }
 
 pub(crate) fn plan_evidence(workspace: &Workspace) -> Option<PlanEvidence> {
-    read_with(workspace, None, now_ms(), |book| adapt::read(book, None)).ok()?
+    let conn = store::open_read(workspace).ok()??;
+    let book = Book::read(&conn, "", &NO_MAP, now_ms()).ok()?;
+    Some(adapt::read(&book, None))
 }
 
 pub(crate) fn not_tried(
@@ -273,7 +270,7 @@ pub(crate) fn opening_facts(
     let conn = store::open(workspace).ok()?;
     let thread = thread_key(host);
     let found = read_in(&conn, record_view(workspace).as_ref(), now_ms, |book| {
-        let on_thread = book.turns.iter().any(|turn| turn.thread == thread);
+        let on_thread = book.on_thread(&thread).next().is_some();
         if carried.is_none() && on_thread && book.since < now_ms {
             return Vec::new();
         }
@@ -289,7 +286,7 @@ pub(crate) fn opening_facts(
 }
 
 fn open_task_words(book: &Book, thread: &str) -> Option<String> {
-    let set = book.turn(book.open_task(Some(thread))?.turn);
+    let set = book.turn(book.open_task(thread)?.turn);
     let text = log::text(book.conn, set.reply_event.as_ref()?)?;
     let text = text.trim();
     let start = text
@@ -333,29 +330,28 @@ fn lesson_in(book: &Book, thread: Option<&str>) -> Option<Value> {
         conn.value(known, [thread]).unwrap_or(false)
     };
     let thread: String = match thread {
-        Some(thread) => {
-            let taught = book.turns.iter().any(|turn| turn.thread == thread);
-            (taught || opened(thread)).then(|| thread.to_owned())?
-        }
+        Some(thread) => (book.on_thread(thread).next().is_some() || opened(thread))
+            .then(|| thread.to_owned())?,
         None => book
             .turns
             .last()
             .map(|turn| turn.thread.clone())
             .or_else(last_message)?,
     };
-    let turns = || book.turns.iter().rev().filter(|turn| turn.thread == thread);
-    let target = turns().find_map(|turn| turn.target.clone());
-    let mut tasks = book.tasks.iter();
-    let open = tasks.rfind(|task| task.closed.is_none() && task.thread == thread);
-    let open_task = open.and_then(|task| {
+    let target = book
+        .on_thread(&thread)
+        .rev()
+        .find_map(|turn| turn.target.clone());
+    let open_task = book.left_open(&thread).and_then(|task| {
         let set = book.turn(task.turn);
         let text = log::text(conn, set.reply_event.as_ref()?)?;
         let check = task.posed != turn::Posed::StepSupplied
             && (can_pass(book, task) || asked_again_today(book, target.as_deref(), task));
         Some(json!({"kind": "task", "text": text, "posed_at_ms": set.at, "whole_reply": true, "check": check}))
     });
-    let last_day = turns()
-        .next()
+    let last_day = book
+        .on_thread(&thread)
+        .next_back()
         .map(|turn| turn.day)
         .or_else(|| log::last_day(conn, &thread));
     Some(json!({
@@ -397,12 +393,9 @@ fn can_pass(book: &Book, task: &Task) -> bool {
 
 pub(crate) const SCHEMA: &str = "magnesium-record/1";
 
-pub(crate) fn info(workspace: &Workspace) -> Result<Value, String> {
+pub(crate) fn info(workspace: &Workspace) -> Done<Value> {
     let conn = store::open(workspace)?;
-    let count = |table: &str| -> Result<i64, String> {
-        conn.value(&format!("SELECT count(*) FROM {table}"), [])
-            .map_err(fail)
-    };
+    let count = |table: &str| conn.value::<i64>(&format!("SELECT count(*) FROM {table}"), []);
     Ok(json!({
         "version": store::version(&conn)?,
         "messages": count("messages")?,
@@ -412,7 +405,7 @@ pub(crate) fn info(workspace: &Workspace) -> Result<Value, String> {
 }
 
 pub(crate) fn check_owner(workspace: &Workspace) -> Result<(), String> {
-    store::open_read(workspace).map(drop)
+    Ok(store::open_read(workspace).map(drop)?)
 }
 
 pub(crate) fn any_lesson(workspace: &Workspace) -> Result<bool, String> {
@@ -519,8 +512,8 @@ pub(crate) fn strike_by_hand(
 
 pub(crate) fn message_by_hand(workspace: &Workspace, event: &str) -> Result<Value, String> {
     store::open_read(workspace)?
-        .and_then(|conn| log::message(&conn, event))
-        .map(|(speaker, text)| json!({"speaker": speaker, "text": text}))
+        .and_then(|conn| log::kept(&conn, event))
+        .map(|kept| json!({"speaker": kept.speaker, "text": kept.text}))
         .ok_or_else(|| "that message is not in this folder's log".to_owned())
 }
 
@@ -553,19 +546,16 @@ pub(crate) fn standing_by_hand(
     Ok(json!({"standing": standing::to_json(Some(&conn))}))
 }
 
-pub(crate) fn answer_rows(
-    workspace: &Workspace,
-    now_ms: i64,
-) -> Result<Option<Vec<Value>>, String> {
+pub(crate) fn answer_rows(workspace: &Workspace, now_ms: i64) -> Done<Option<Vec<Value>>> {
     read(workspace, now_ms, attempts::rows)
 }
 
-pub(crate) fn struck_rows(workspace: &Workspace) -> Result<Vec<Value>, String> {
+pub(crate) fn struck_rows(workspace: &Workspace) -> Done<Vec<Value>> {
     let Some(conn) = store::open_read(workspace)? else {
         return Ok(Vec::new());
     };
     let view = record_view(workspace).unwrap_or_default();
-    let mut struck = strikes::struck(&conn).map_err(fail)?;
+    let mut struck = strikes::struck(&conn)?;
     struck.sort_by_key(|answer| answer.at);
     let mut rows = Vec::new();
     for (answer, part) in struck
@@ -579,19 +569,10 @@ pub(crate) fn struck_rows(workspace: &Workspace) -> Result<Vec<Value>, String> {
     Ok(rows)
 }
 
-pub(crate) fn strike(
-    workspace: &Workspace,
-    answer: &str,
-    struck: bool,
-    now_ms: i64,
-) -> Result<bool, String> {
-    strikes::strike(&mut *store::open(workspace)?, answer, struck, now_ms)
-}
-
 pub(crate) fn print_strike(answer: &str, struck: bool) -> ExitCode {
     by_hand(|workspace, now_ms| {
-        let changed = strike(workspace, answer, struck, now_ms)?;
-        let conn = store::open(workspace)?;
+        let mut conn = store::open(workspace)?;
+        let changed = strikes::strike(&mut conn, answer, struck, now_ms)?;
         let thread = conn.row::<(String,)>(
             "SELECT t.thread FROM main.answers a JOIN main.turns t ON t.turn_no = a.turn_no WHERE a.answer_id = ?1",
             [answer.trim()],
@@ -611,7 +592,7 @@ pub(crate) struct Conversation {
     pub(crate) open_task: bool,
 }
 
-pub(crate) fn conversations(workspace: &Workspace) -> Result<Vec<Conversation>, String> {
+pub(crate) fn conversations(workspace: &Workspace) -> Done<Vec<Conversation>> {
     let found = read_with(workspace, None, now_ms(), |book| {
         let mut threads: BTreeMap<&str, (i64, i64)> = BTreeMap::new();
         for turn in &book.turns {
@@ -620,14 +601,13 @@ pub(crate) fn conversations(workspace: &Workspace) -> Result<Vec<Conversation>, 
         }
         let mut latest: Vec<_> = threads.into_iter().collect();
         latest.sort_by_key(|(_, last)| std::cmp::Reverse(*last));
-        let conversation = |(thread, (last_ms, _)): (&str, _)| {
-            let mut turns = book.turns.iter().rev().filter(|turn| turn.thread == thread);
-            let mut tasks = book.tasks.iter();
-            Conversation {
-                target: turns.find_map(|turn| turn.target.clone()),
-                last_ms,
-                open_task: tasks.any(|task| task.closed.is_none() && task.thread == thread),
-            }
+        let conversation = |(thread, (last_ms, _)): (&str, _)| Conversation {
+            target: book
+                .on_thread(thread)
+                .rev()
+                .find_map(|turn| turn.target.clone()),
+            last_ms,
+            open_task: book.left_open(thread).is_some(),
         };
         latest.into_iter().take(50).map(conversation).collect()
     });
@@ -638,7 +618,7 @@ pub(crate) fn schedule_value(
     workspace: &Workspace,
     target: Option<&str>,
     now_ms: i64,
-) -> Result<Option<Value>, String> {
+) -> Done<Option<Value>> {
     read(workspace, now_ms, |book| {
         let target = target
             .map(str::to_owned)

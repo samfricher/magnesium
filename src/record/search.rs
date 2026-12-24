@@ -6,6 +6,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::store::Done;
+use crate::attempts::local_time;
 use crate::sql::{Sql, rows_of};
 use crate::workspace::Workspace;
 
@@ -60,16 +61,6 @@ rows_of! {
 const SAID: &str =
     "SELECT event_id AS event, speaker, coalesce(occurred_ms, captured_ms) AS at, text
    FROM messages WHERE kind IN ('message', 'delivery')";
-
-fn stamp(ms: i64) -> String {
-    let at = chrono::DateTime::from_timestamp_millis(ms);
-    at.map(|t| {
-        t.with_timezone(&chrono::Local)
-            .format("%Y-%m-%d %H:%M")
-            .to_string()
-    })
-    .unwrap_or_default()
-}
 
 pub(super) fn excerpt(text: &str, word: &str) -> String {
     let mut lower = String::with_capacity(text.len());
@@ -143,11 +134,11 @@ fn search(workspace: &Workspace, conn: &Connection, request: &RecordRequest) -> 
     )?;
     let mut out = json!({
         "hits": hits.iter().map(|Said { event, speaker, at, text }| {
-            json!({"event": event, "speaker": speaker, "at": stamp(*at), "excerpt": excerpt(text, words[0])})
+            json!({"event": event, "speaker": speaker, "at": local_time(*at), "excerpt": excerpt(text, words[0])})
         }).collect::<Vec<_>>(),
     });
     if !notes.is_empty() {
-        let note = |(item, note, answer, at)| json!({"item": item, "note": note, "answer": answer, "at": stamp(at)});
+        let note = |(item, note, answer, at)| json!({"item": item, "note": note, "answer": answer, "at": local_time(at)});
         out["notes"] = notes.into_iter().map(note).collect();
     } else if hits.is_empty() {
         out["empty"] = json!(
@@ -196,7 +187,8 @@ fn read(conn: &Connection, request: &RecordRequest) -> Done<Value> {
         if used > BYTES_BACK && !turns.is_empty() {
             break;
         }
-        let mut row = json!({"event": event, "speaker": speaker, "at": stamp(at), "text": text});
+        let mut row =
+            json!({"event": event, "speaker": speaker, "at": local_time(at), "text": text});
         if length > TEXT_CHARS {
             row["cut"] = json!(format!(
                 "the first {TEXT_CHARS} of {length} characters; read on with query: SELECT substr(text, {}, {TEXT_CHARS}) FROM messages WHERE event_id = '{event}'",

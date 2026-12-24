@@ -266,12 +266,21 @@ impl<'a> Book<'a> {
         counted
     }
 
-    pub(crate) fn open_task(&self, thread: Option<&str>) -> Option<&Task> {
+    pub(crate) fn on_thread(&self, thread: &str) -> impl DoubleEndedIterator<Item = &Turn> {
+        self.turns.iter().filter(move |turn| turn.thread == thread)
+    }
+
+    pub(crate) fn left_open(&self, thread: &str) -> Option<&Task> {
+        let mut tasks = self.tasks.iter();
+        tasks.rfind(|task| task.closed.is_none() && task.thread == thread)
+    }
+
+    pub(crate) fn open_task(&self, thread: &str) -> Option<&Task> {
         self.open_before(thread, i64::MAX)
     }
 
-    pub(crate) fn open_before(&self, thread: Option<&str>, turn: i64) -> Option<&Task> {
-        let own = |task: &Task| thread.is_none_or(|thread| task.thread == thread);
+    pub(crate) fn open_before(&self, thread: &str, turn: i64) -> Option<&Task> {
+        let own = |task: &Task| task.thread == thread;
         let mut before = self.tasks.iter().filter(|task| task.turn < turn);
         let any = !crate::mcp::catalog::window_surface() && !before.clone().any(own);
         before.rfind(|task| task.closed.is_none_or(|closed| closed == turn) && (any || own(task)))

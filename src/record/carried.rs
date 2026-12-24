@@ -292,8 +292,7 @@ fn no_task_open(book: &Book, thread: &str, recorded: bool) -> Option<String> {
             REPLY,
         )
     };
-    let mut turns = book.turns.iter();
-    let ended = match turns.rfind(|turn| turn.thread == thread) {
+    let ended = match book.on_thread(thread).next_back() {
         Some(last) if last.ended => ", and closed that sitting",
         _ => "",
     };
@@ -302,11 +301,6 @@ fn no_task_open(book: &Book, thread: &str, recorded: bool) -> Option<String> {
         moment(book, reply.at_ms),
         end_within(&reply.text, room)
     ))
-}
-
-fn last_marked<'a>(book: &'a Book, thread: &str) -> Option<&'a str> {
-    let own = book.turns.iter().rev().filter(|turn| turn.thread == thread);
-    own.filter_map(|turn| turn.learner_event.as_deref()).next()
 }
 
 fn said(conn: &Connection, thread: &str, from: Option<&str>) -> Vec<Spoken> {
@@ -321,14 +315,14 @@ fn said(conn: &Connection, thread: &str, from: Option<&str>) -> Vec<Spoken> {
 
 pub(super) fn text(book: &Book, thread: &str, room: usize) -> String {
     let conn = book.conn;
-    let marked = last_marked(book, thread);
+    let mut turns = book.on_thread(thread).rev();
+    let marked = turns.find_map(|turn| turn.learner_event.as_deref());
     let after = marked
         .map(|event| said(conn, thread, Some(event)))
         .unwrap_or_default();
     let new = after.iter().filter(|spoken| !spoken.tutor);
     let unmarked: Vec<String> = new.map(|spoken| spoken.event.clone()).collect();
-    let mut tasks = book.tasks.iter();
-    let task = tasks.rfind(|task| task.closed.is_none() && task.thread == thread);
+    let task = book.left_open(thread);
     let mut opening = vec![GOES_ON.to_owned()];
     let (mut question, mut key, mut ask_again) = (None, Vec::new(), None);
     let spoken = match task {
