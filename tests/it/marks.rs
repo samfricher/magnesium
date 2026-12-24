@@ -78,6 +78,22 @@ fn on_a_course_map_a_first_sight_right_answer_passes_and_without_one_an_id_named
 }
 
 #[test]
+fn a_remark_marked_as_a_gap_gives_the_passes_back_once_it_is_put_right() {
+    let passes = |l: &Lesson| l.plan("a")["pass_days"].as_array().unwrap().len();
+    let l = Lesson::new();
+    for _ in 0..2 {
+        l.answers_alone("a", "right");
+        l.days(1);
+    }
+    l.asks(&["a"]);
+    let gap = l.answers(marked("a", "wrong"));
+    assert_eq!(passes(&l), 0);
+    let fix = json!({"answer": gap["answer"], "item": "a", "mark": "wrong", "error": "slip", "note": "a question, not an answer"});
+    l.turn(json!({"message": "talk", "correct": [fix]}));
+    assert_eq!(passes(&l), 2);
+}
+
+#[test]
 fn a_gap_starts_the_passes_again_a_slip_does_not_and_a_second_slip_is_a_gap() {
     let passes = |l: &Lesson| l.plan("a")["pass_days"].as_array().unwrap().len();
     let miss = |l: &Lesson, error: &str| {

@@ -84,7 +84,7 @@ A right answer counts as a pass only if it came from memory. When nobody has sai
 
 **A sitting** is one stretch of study. It begins with your first message after about three hours without one, and opens with the checks that are due: short new problems, set without saying which idea they test. You can decline any check at no cost. It stays due.
 
-**For the checks alone**, type `/magnesium:checks`, or say "just the checks" in a lesson. In the study window, choose Just the quick checks beside Start, or press ⌘⇧N. The tutor asks them one at a time and stops after the last.
+**For the checks alone**, say so, such as "just ask me what is due".
 
 **When you stop**, say so in your own words, such as "that's enough for today". The tutor sets no more tasks, and up to two lines from your record show what you earned today and when a skill can count again:
 
@@ -97,23 +97,19 @@ Can count from tomorrow: units of a rate.
 
 Tell the tutor what really happened, such as "that wasn't a gap, I misread the question". It looks at your original work again, and corrects the mark or says why it stands. In the study window, point at the mark and press Disagree. The first mark is kept beside the correction.
 
-If the tutor marked something that was not an answer, choose "Not an answer" beside the mark in the study window. The mark is crossed out and counts for nothing. "Put it back" undoes this.
+If it marked something you did not mean as an answer, say that too. The miss becomes a slip, which clears none of your passes.
 
 ## The study window
 
 **Home** shows the step to study next, how many checks are due, and your spaces. Each space has a page with its sessions, your work, its papers and its material. Your work is the course map with your answers on it: press an idea to see the days behind it and what broke last time.
 
-**The open task** is a card with its own place to answer. The line under it is for everything else, such as a question in the middle of a task. The tutor reads what you write on the line too, and marks work you hand in there. If you prefer one place for both, choose Settings, Your line, Where you answer, On the one line.
+**The open task** is a card with its own place to answer. The line under it is for everything else, such as a question in the middle of a task. The tutor reads what you write on the line too, and marks work you hand in there. If you prefer one place for both, choose Settings, Reading, Where you answer, On the one line.
 
-- **Stuck** offers Hint, I'm lost and I don't know. They ask for help and are not answers.
-- **Sure, Unsure and Guess** say how sure you are, before the mark. They are optional. Press ⇥ from your answer, then S, U or G.
 - **From memory** says you are answering without the material. It starts on for a check and off for other tasks. While it is on, a document beside the lesson is covered and links to it are plain text. If you turn it off or open a document, the answer counts as practice. Past papers are never covered.
 - **⌘↑** hides the lesson and leaves only the task. Press it again to bring the lesson back.
 - **Copying** from a lesson gives the mathematics as TeX.
 
 **Marks** show under your answer. A mark that earns a pass shows a ring for each day the idea needs, with the earned days filled, and when the next check can count.
-
-**A timed paper** shows the time left in words, with a disc that empties as the time goes.
 
 **To add material**, drop files on a space or a lesson, use the paperclip, or paste text. The window copies them into `Study/materials/`, and says what search cannot read. Search reads PDFs and every kind of text file, code included. It does not read pictures, slide decks, Word files, spreadsheets, or a scan with no text in it, so save slides and documents as PDFs.
 
@@ -146,7 +142,7 @@ Run these in the study folder. None of them changes your record. Each has `--hel
 
 ## Privacy
 
-- **When it is off**, Magnesium keeps nothing and reads nothing. Each new Claude Code session starts off. Only `/magnesium:learn`, `/magnesium:papers` and `/magnesium:checks` turn it on, and Claude cannot do it by itself. The study window starts its sessions on.
+- **When it is off**, Magnesium keeps nothing and reads nothing. Each new Claude Code session starts off. Only `/magnesium:learn` and `/magnesium:papers` turn it on, and Claude cannot do it by itself. The study window starts its sessions on.
 - **When it is on**, everything you type, the replies, your answers and their marks are kept in `.magnesium/` in the study folder, on your computer, until the session ends. When something fails, the tutor may note it in one line in `.magnesium/problems.jsonl`.
 - **To talk off the record**, start a new Claude Code session and type no Magnesium command. Claude Code keeps its own chat history either way.
 - **What leaves your computer** is what Claude Code sends to its model: your messages, and the parts of your record and files that the tutor looks up. Magnesium has no server and no account of its own.
