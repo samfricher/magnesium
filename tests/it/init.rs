@@ -5,7 +5,7 @@ use std::process::Command;
 use rusqlite::Connection;
 use serde_json::{Value, json};
 
-use crate::support::{TestEnvironment, repo_root};
+use crate::support::{TestEnvironment, files_under, repo_root};
 
 fn new_folder() -> TestEnvironment {
     TestEnvironment::from_fixture("basic").unwrap()
@@ -54,19 +54,6 @@ fn rules(report: &Value) -> Value {
         "Skill(magnesium:help)",
         "Bash(magnesium digest)",
     ])
-}
-
-fn files_under(root: &Path) -> Vec<PathBuf> {
-    let mut found = Vec::new();
-    for entry in fs::read_dir(root).unwrap() {
-        let path = entry.unwrap().path();
-        if path.is_dir() {
-            found.extend(files_under(&path));
-        } else {
-            found.push(path);
-        }
-    }
-    found
 }
 
 #[test]

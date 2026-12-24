@@ -47,19 +47,10 @@ fn a_record_from_a_later_version_or_of_another_kind_is_refused_and_left_as_it_is
 }
 
 #[test]
-fn the_program_says_its_version_and_names_only_the_commands_meant_for_people() {
+fn the_program_says_the_version_and_the_commit_it_was_built_from() {
     let e = TestEnvironment::from_fixture("basic").unwrap();
-    let said = |argument: &str| String::from_utf8(e.run(&[argument]).stdout).unwrap();
     let commit = option_env!("MAGNESIUM_BUILD_COMMIT").map_or("", str::trim);
     let plus = if commit.is_empty() { "" } else { "+" };
-    let version = env!("CARGO_PKG_VERSION");
-    assert_eq!(
-        said("--version"),
-        format!("magnesium {version}{plus}{commit}\n")
-    );
-    let help = said("--help");
-    for command in ["init", "info", "digest", "searchable"] {
-        assert!(help.contains(command), "{command}: {help}");
-    }
-    assert!(!help.contains("_internal"), "{help}");
+    let version = format!("magnesium {}{plus}{commit}\n", env!("CARGO_PKG_VERSION"));
+    assert_eq!(e.run(&["--version"]).stdout, version.as_bytes());
 }

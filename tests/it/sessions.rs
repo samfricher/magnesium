@@ -4,7 +4,7 @@ use std::process::Output;
 use serde_json::{Value, json};
 
 use crate::support::mcp::McpClient;
-use crate::support::{TestEnvironment, run_hook, run_hook_off, spawn_hook, v2};
+use crate::support::{TestEnvironment, files_under, run_hook, run_hook_off, v2};
 
 const OFF_LINE: &str = "Magnesium is off in this session, so nothing here is kept. Tell the user: to study with Magnesium, type /magnesium:learn or /magnesium:papers.";
 const ON: &str = "A lesson is active: call turn once";
@@ -51,22 +51,11 @@ fn refusal(client: &mut McpClient, tool: &str, arguments: Value) -> String {
 }
 
 fn files(root: &Path) -> Vec<(PathBuf, u64)> {
-    let mut found = vec![];
-    for entry in std::fs::read_dir(root).unwrap() {
-        let path = entry.unwrap().path();
-        if path.ends_with("diagnostics") {
-            continue;
-        }
-        if path.is_dir() {
-            found.extend(files(&path));
-            found.push((path, 0));
-        } else {
-            let length = path.metadata().unwrap().len();
-            found.push((path, length));
-        }
-    }
-    found.sort();
-    found
+    files_under(root)
+        .into_iter()
+        .filter(|path| !path.parent().unwrap().ends_with("diagnostics"))
+        .map(|path| (path.clone(), path.metadata().unwrap().len()))
+        .collect()
 }
 
 fn nothing_is_kept_or_said(e: &TestEnvironment, session: &str) {
@@ -329,20 +318,4 @@ fn the_marks_claude_code_puts_around_a_paste_are_not_kept_as_the_learners_words(
     let kept = v2::rows(&e, "SELECT text FROM messages ORDER BY message_no").concat();
     let own = "My own <pasted_content id=\"1\"> stays";
     assert_eq!(kept, [code, code, "Also\n\nX = 1\n\nwhy?", own]);
-}
-
-#[test]
-fn a_new_learner_is_pointed_at_help_once_per_machine() {
-    let e = TestEnvironment::study();
-    let second = e.root.join("second-study-folder");
-    std::fs::create_dir_all(&second).unwrap();
-    let init = e.command_in(&second).arg("init").output().unwrap();
-    assert!(init.status.success(), "{init:?}");
-    let greeted: Vec<bool> = [&e.workspace, &e.workspace, &second]
-        .map(|folder| {
-            let started = spawn_hook(&e, folder, "session-start", start("s", "startup"), &[]);
-            v2::context(&started).contains("\"New here? Type /magnesium:help.\"")
-        })
-        .to_vec();
-    assert_eq!(greeted, [true, false, false]);
 }

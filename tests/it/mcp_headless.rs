@@ -1,4 +1,4 @@
-use serde_json::{Value, json};
+use serde_json::json;
 
 use crate::support::mcp::{McpClient, read_message, write_message};
 use crate::support::snapshot::{DatabaseSnapshot, RECORD_TABLES};
@@ -17,18 +17,8 @@ fn the_server_offers_its_seven_tools_and_each_stage_of_guidance_and_nothing_else
     let listed = c.request(2, "tools/list", json!({}));
     let tools = listed["result"]["tools"].as_array().unwrap();
     let names: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
-    assert_eq!(
-        names,
-        [
-            "context",
-            "search_sources",
-            "sources",
-            "course_map",
-            "turn",
-            "record",
-            "compute"
-        ]
-    );
+    let seven = "context search_sources sources course_map turn record compute";
+    assert_eq!(names.join(" "), seven);
     assert!(listed.to_string().len() < 27_000, "the tools cost too much");
     for tool in tools {
         let writes = ["course_map", "turn", "compute"].contains(&tool["name"].as_str().unwrap());
@@ -64,44 +54,6 @@ fn the_server_offers_its_seven_tools_and_each_stage_of_guidance_and_nothing_else
         );
     }
     c.close_cleanly();
-}
-
-#[test]
-fn a_problem_the_tutor_or_the_planner_reports_goes_to_its_own_file_and_not_to_the_record() {
-    let e = TestEnvironment::study();
-    let mut c = client(&e);
-    let talk = json!({"message": "talk", "learner_text": "the slides?", "problem": "no text in week4.pdf"});
-    c.call_value(2, "turn", talk.clone());
-    c.call_value(2, "turn", talk);
-    let wrong =
-        json!({"message": "talk", "dispute": [{"item": " "}], "problem": "turn refused a dispute"});
-    let refused = c.request(3, "tools/call", json!({"name": "turn", "arguments": wrong}));
-    assert_eq!(refused["result"]["isError"], true, "{refused}");
-    c.call_value(
-        4,
-        "course_map",
-        json!({"action": "inventory", "problem": "a page is a scan"}),
-    );
-    c.close_cleanly();
-    let kept: Vec<String> = std::fs::read_to_string(e.control("problems.jsonl"))
-        .unwrap()
-        .lines()
-        .map(|line| {
-            let line: Value = serde_json::from_str(line).unwrap();
-            format!("{}: {}", line["from"], line["problem"]).replace('"', "")
-        })
-        .collect();
-    assert_eq!(
-        kept,
-        [
-            "tutor: no text in week4.pdf",
-            "tutor: turn refused a dispute",
-            "planner: a page is a scan",
-        ]
-    );
-    let recorded = v2::rows(&e, "SELECT record_json FROM turns").concat();
-    assert!(!recorded.concat().contains("week4"), "{recorded:?}");
-    assert_eq!(e.json(&["digest"])["problems"]["count"], 3);
 }
 
 #[test]

@@ -1,5 +1,5 @@
 use std::io::{BufRead, BufReader, Write};
-use std::process::{Child, ChildStdin, ChildStdout, Stdio};
+use std::process::{Child, ChildStdin, ChildStdout};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -30,15 +30,11 @@ impl McpClient {
         if initialized {
             assert!(environment.workspace.join(super::CONTROL_DIR).is_dir());
         }
-        let mut child = environment
-            .command()
+        let mut command = environment.command();
+        command
             .envs(variables.iter().copied())
-            .args(super::plugin_command(".mcp.json", "/mcpServers/magnesium"))
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .expect("spawn MCP process");
+            .args(super::plugin_command(".mcp.json", "/mcpServers/magnesium"));
+        let mut child = super::piped(&mut command);
         let stdin = child.stdin.take().expect("MCP stdin");
         let stdout = BufReader::new(child.stdout.take().expect("MCP stdout"));
         Self {

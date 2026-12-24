@@ -177,34 +177,32 @@ fn prompt_notice(
 }
 
 fn turn_notice(clauses: &[(&'static str, String)]) -> String {
-    let mut used = TURN_GUIDANCE.len();
-    let mut kept: Vec<bool> = clauses
-        .iter()
-        .map(|(_, clause)| {
-            let fits = used + clause.len() <= PROMPT_ROOM;
-            used += if fits { clause.len() } else { 0 };
-            fits
-        })
-        .collect();
-    let left_out = |kept: &[bool]| {
-        let names: Vec<&str> = std::iter::zip(clauses, kept)
-            .filter(|(_, kept)| !**kept)
-            .map(|((name, _), _)| *name)
-            .collect();
-        match names.is_empty() {
-            true => String::new(),
-            false => format!(" Left out for room: {}.", names.join(", ")),
+    let notice = |kept: &[bool]| {
+        let mut notice = TURN_GUIDANCE.to_owned();
+        let mut left_out = Vec::new();
+        for ((name, clause), kept) in std::iter::zip(clauses, kept) {
+            if *kept {
+                notice.push_str(clause);
+            } else {
+                left_out.push(*name);
+            }
         }
+        if !left_out.is_empty() {
+            notice.push_str(&format!(" Left out for room: {}.", left_out.join(", ")));
+        }
+        notice
     };
-    while used + left_out(&kept).len() > PROMPT_ROOM
+    let mut room = PROMPT_ROOM - TURN_GUIDANCE.len();
+    let mut kept = Vec::new();
+    for (_, clause) in clauses {
+        let fits = clause.len() <= room;
+        room -= if fits { clause.len() } else { 0 };
+        kept.push(fits);
+    }
+    while notice(&kept).len() > PROMPT_ROOM
         && let Some(last) = kept.iter().rposition(|kept| *kept)
     {
         kept[last] = false;
-        used -= clauses[last].1.len();
     }
-    let told: String = std::iter::zip(clauses, &kept)
-        .filter(|(_, kept)| **kept)
-        .map(|((_, clause), _)| clause.as_str())
-        .collect();
-    format!("{TURN_GUIDANCE}{told}{}", left_out(&kept))
+    notice(&kept)
 }

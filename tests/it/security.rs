@@ -1,27 +1,14 @@
 use std::fs;
-use std::path::Path;
 
 use rusqlite::Connection;
 use serde_json::json;
 
-use crate::support::{TestEnvironment, repo_root, sources, v2};
+use crate::support::{TestEnvironment, files_under, repo_root, sources, v2};
 
 fn holds(bytes: &[u8], secret: &str) -> bool {
     bytes
         .windows(secret.len())
         .any(|window| window == secret.as_bytes())
-}
-
-fn assert_nowhere(folder: &Path, secret: &str) {
-    for entry in fs::read_dir(folder).unwrap() {
-        let path = entry.unwrap().path();
-        if path.is_dir() {
-            assert_nowhere(&path, secret);
-        } else {
-            let found = holds(&fs::read(&path).unwrap(), secret);
-            assert!(!found, "the secret is in {}", path.display());
-        }
-    }
 }
 
 #[test]
@@ -54,7 +41,10 @@ fn a_file_with_a_secret_in_it_is_never_indexed_or_shown() {
         )
         .unwrap();
     assert_eq!(kept, (None, 0));
-    assert_nowhere(&e.control(""), "fixture-only-not-a-real-secret");
+    for path in files_under(&e.control("")) {
+        let leaked = holds(&fs::read(&path).unwrap(), "fixture-only-not-a-real-secret");
+        assert!(!leaked, "the secret is in {}", path.display());
+    }
 }
 
 #[test]

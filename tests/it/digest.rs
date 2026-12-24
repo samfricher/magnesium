@@ -1,28 +1,18 @@
 use std::fs;
 
-use chrono::{Datelike, Local, Weekday};
+use chrono::{Local, TimeDelta};
 use serde_json::{Value, json};
 
 use crate::support::{TestEnvironment, lessons, v2};
 
-fn day(weekday: Weekday) -> &'static str {
-    [
-        "Monday",
-        "Tuesday",
-        "Wednesday",
-        "Thursday",
-        "Friday",
-        "Saturday",
-        "Sunday",
-    ][weekday.num_days_from_monday() as usize]
-}
-
 #[test]
 fn the_digest_tells_of_each_target_what_is_planned_today_and_what_is_due() {
     let e = TestEnvironment::study();
-    let today = Local::now().weekday();
-    let (before, after) = (day(today.pred()), day(today.succ()));
-    let today = day(today);
+    let [before, today, after] = [-1, 0, 1].map(|days| {
+        (Local::now() + TimeDelta::days(days))
+            .format("%A")
+            .to_string()
+    });
     let sessions = [
         format!("If it is {today} at 18:00, then I do a paper at my desk."),
         format!("If it is {before} to {after} at 7:30, then I do the checks."),
@@ -47,7 +37,10 @@ fn the_digest_tells_of_each_target_what_is_planned_today_and_what_is_due() {
         }),
     );
     lessons::prompt(&e, "p0", "/magnesium:papers final");
-    lessons::turn(&e, json!({"message": "talk", "target": "final"}));
+    lessons::turn(
+        &e,
+        json!({"message": "talk", "target": "final", "problem": "a slide is a scan"}),
+    );
     lessons::answered_before(&e, "task.a1", 2, "wrong", "missed");
     fs::write(e.workspace.join("AGENTS.md"), "setup text").unwrap();
     fs::write(e.workspace.join(".hidden"), "").unwrap();
@@ -55,6 +48,7 @@ fn the_digest_tells_of_each_target_what_is_planned_today_and_what_is_due() {
     let digest = e.json(&["digest"]);
 
     assert_eq!(digest["window_features"], 9);
+    assert_eq!(digest["problems"]["count"], 1);
     assert_eq!(
         digest["files"],
         json!({"count": 3, "listed": ["Study/", "Study/final/", "lesson.md"], "truncated": false})

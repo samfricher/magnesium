@@ -2,6 +2,7 @@ use rmcp::model::{JsonObject, Tool, ToolAnnotations};
 use schemars::JsonSchema;
 use serde_json::{Value, json};
 use std::sync::Arc;
+
 pub(crate) const TOOLS: [&str; 7] = [
     "context",
     "search_sources",
@@ -11,14 +12,17 @@ pub(crate) const TOOLS: [&str; 7] = [
     "record",
     "compute",
 ];
+
 const SURFACE_ENV: &str = "MAGNESIUM_SURFACE";
 pub(crate) fn window_surface() -> bool {
     std::env::var(SURFACE_ENV).is_ok_and(|surface| surface == "window")
 }
+
 const GUIDANCE_ENV: &str = "MAGNESIUM_GUIDANCE";
 pub(crate) fn guided_by_the_window() -> bool {
     window_surface() && std::env::var(GUIDANCE_ENV).is_ok_and(|place| place == "system")
 }
+
 pub(crate) fn get_tool(name: &str) -> Option<Tool> {
     let (description, schema) = match name {
         "context" => (
@@ -169,6 +173,7 @@ fn compute_description() -> String {
         "Run short {stack} code in an OS-sandboxed scratch dir (5 s limit, no network, no workspace access) to compute answer keys and check learner answers with preloaded equiv(a, b)."
     )
 }
+
 fn without_empty_defaults(value: &mut Value) {
     match value {
         Value::Object(fields) => {

@@ -1,3 +1,4 @@
+use std::fs::Metadata;
 use std::io;
 use std::path::{Component, Path, PathBuf};
 
@@ -18,10 +19,7 @@ impl GlobalPaths {
                 root: data.join("magnesium"),
             })
             .ok_or_else(|| {
-                io::Error::new(
-                    io::ErrorKind::NotFound,
-                    "the operating system did not provide a per-user data directory",
-                )
+                io::Error::other("the operating system did not provide a per-user data directory")
             })
     }
 
@@ -49,25 +47,22 @@ pub(crate) fn reject_symlink_components(path: &Path, boundary: &Path) -> io::Res
         .ancestors()
         .take_while(|part| part.starts_with(boundary))
     {
-        match std::fs::symlink_metadata(part) {
-            Ok(found) if found.is_symlink() => {
-                return Err(io::Error::new(
-                    io::ErrorKind::PermissionDenied,
-                    format!("managed path {} contains a symbolic link", part.display()),
-                ));
-            }
-            Err(error)
-                if !matches!(
-                    error.kind(),
-                    io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
-                ) =>
-            {
-                return Err(error);
-            }
-            _ => {}
+        if found(part)?.is_some_and(|found| found.is_symlink()) {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                format!("managed path {} contains a symbolic link", part.display()),
+            ));
         }
     }
     Ok(())
+}
+
+pub(super) fn found(path: &Path) -> io::Result<Option<Metadata>> {
+    use io::ErrorKind::{NotADirectory, NotFound};
+    match std::fs::symlink_metadata(path) {
+        Err(error) if matches!(error.kind(), NotFound | NotADirectory) => Ok(None),
+        found => found.map(Some),
+    }
 }
 
 #[cfg(unix)]

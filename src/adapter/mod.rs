@@ -36,7 +36,6 @@ pub(crate) struct InstructionRequest {
     #[serde(default)]
     pub action: InstructionAction,
     pub stage: instructions::InstructionStage,
-    #[serde(default)]
     pub host: Option<String>,
 }
 

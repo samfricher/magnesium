@@ -1,6 +1,6 @@
 use std::env;
 use std::fs;
-use std::io::{self, Write};
+use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{self, Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -59,23 +59,9 @@ impl TestEnvironment {
     pub fn command_in(&self, current_dir: &Path) -> Command {
         let mut command = Command::new(test_binary());
         command.env_clear();
-        for variable in [
-            "PATH",
-            "PATHEXT",
-            "SYSTEMROOT",
-            "WINDIR",
-            "COMSPEC",
-            "SystemDrive",
-            "LANG",
-            "LC_ALL",
-            "LC_CTYPE",
-            "TZ",
-            "RUST_BACKTRACE",
-        ] {
-            if let Some(value) = env::var_os(variable) {
-                command.env(variable, value);
-            }
-        }
+        let kept =
+            "PATH PATHEXT SYSTEMROOT WINDIR COMSPEC SystemDrive LANG LC_ALL TZ RUST_BACKTRACE";
+        command.envs(env::vars_os().filter(|(name, _)| kept.split(' ').any(|kept| name == kept)));
         for (variable, folder) in [
             ("HOME", &self.fake_home),
             ("USERPROFILE", &self.fake_home),
@@ -148,6 +134,20 @@ pub fn test_binary() -> PathBuf {
         Some(configured) => repo_root().join(configured),
         None => PathBuf::from(env!("CARGO_BIN_EXE_magnesium")),
     }
+}
+
+pub fn files_under(root: &Path) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    for entry in fs::read_dir(root).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            found.extend(files_under(&path));
+        } else {
+            found.push(path);
+        }
+    }
+    found.sort();
+    found
 }
 
 pub fn plugin_command(from: &str, at: &str) -> Vec<String> {
@@ -232,22 +232,19 @@ pub fn spawn_hook(
             input[field] = value;
         }
     }
-    let mut child = environment
-        .command_in(current_dir)
+    let mut command = environment.command_in(current_dir);
+    let at = format!("/hooks/{name}/0/hooks/0/command");
+    command
         .envs(variables.iter().copied())
-        .args(plugin_command(
-            "hooks/hooks.json",
-            &format!("/hooks/{name}/0/hooks/0/command"),
-        ))
+        .args(plugin_command("hooks/hooks.json", &at));
+    v2::feed(piped(&mut command), &input)
+}
+
+pub fn piped(command: &mut Command) -> process::Child {
+    command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .expect("spawn hook process");
-    let mut stdin = child.stdin.take().expect("piped hook stdin");
-    stdin
-        .write_all(input.to_string().as_bytes())
-        .expect("write hook input");
-    drop(stdin);
-    child.wait_with_output().expect("wait for hook process")
+        .expect("the program starts")
 }

@@ -110,12 +110,9 @@ fn names(shown: &[String], rest: usize) -> String {
 
 fn fit(prefix: &str, skills: &[String], suffix: &str) -> String {
     let length = |text: &str| text.chars().count();
-    let most = skills.len().min(NAMES_IN_LINE);
-    for shown in (1..=most).rev() {
-        let line = format!(
-            "{prefix}{}{suffix}",
-            names(&skills[..shown], skills.len() - shown)
-        );
+    for shown in (1..=skills.len().min(NAMES_IN_LINE)).rev() {
+        let names = names(&skills[..shown], skills.len() - shown);
+        let line = format!("{prefix}{names}{suffix}");
         if length(&line) <= LINE_CHARS {
             return line;
         }
@@ -123,34 +120,22 @@ fn fit(prefix: &str, skills: &[String], suffix: &str) -> String {
     let Some(first) = skills.first() else {
         return format!("{prefix}{suffix}");
     };
-    let rest = match skills.len() - 1 {
-        0 => String::new(),
-        more => format!(" and {more} more"),
+    let end = match skills.len() - 1 {
+        0 if suffix == "." => String::new(),
+        0 => suffix.to_owned(),
+        more => format!(" and {more} more{suffix}"),
     };
-    let suffix = if rest.is_empty() && suffix == "." {
-        ""
-    } else {
-        suffix
-    };
-    let room = LINE_CHARS.saturating_sub(length(prefix) + length(&rest) + length(suffix) + 1);
-    format!("{prefix}{}…{rest}{suffix}", clip_at_word(first, room))
+    let room = LINE_CHARS.saturating_sub(length(prefix) + length(&end) + 1);
+    format!("{prefix}{}…{end}", clip_at_word(first, room))
 }
 
 pub(crate) fn clip_at_word(name: &str, room: usize) -> String {
-    let mut kept = String::new();
-    for word in name.split_whitespace() {
-        let next = if kept.is_empty() {
-            word.to_owned()
-        } else {
-            format!("{kept} {word}")
-        };
-        if next.chars().count() > room {
-            break;
-        }
-        kept = next;
-    }
-    if kept.is_empty() {
-        kept = name.chars().take(room).collect();
+    let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut kept: String = name.chars().take(room).collect();
+    if name.chars().nth(room).is_some_and(|next| next != ' ')
+        && let Some(space) = kept.rfind(' ')
+    {
+        kept.truncate(space);
     }
     kept.trim_end_matches([',', ';', ':']).to_owned()
 }

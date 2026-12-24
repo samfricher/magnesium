@@ -98,13 +98,9 @@ pub(crate) fn available_libraries() -> Vec<String> {
 
 fn python() -> Result<Python, String> {
     static DISCOVERED: OnceLock<Option<Python>> = OnceLock::new();
-    if let Some(path) = env::var_os(PYTHON_ENV_OVERRIDE).map(PathBuf::from) {
-        return probe(&path).ok_or_else(|| {
-            format!(
-                "compute: {PYTHON_ENV_OVERRIDE} ({}) failed to start",
-                path.display()
-            )
-        });
+    if let Some(path) = env::var_os(PYTHON_ENV_OVERRIDE) {
+        let failed = || format!("compute: {PYTHON_ENV_OVERRIDE} ({path:?}) failed to start");
+        return probe(Path::new(&path)).ok_or_else(failed);
     }
     DISCOVERED
         .get_or_init(discover)
@@ -126,23 +122,15 @@ fn discover() -> Option<Python> {
     let mut tried = BTreeSet::new();
     let mut best: Option<Python> = None;
     for candidate in candidates.filter_map(|path| fs::canonicalize(path).ok()) {
-        if !tried.insert(candidate.clone()) {
-            continue;
+        let most = best.as_ref().map_or(0, |best| best.libraries.len());
+        if most == MATH_LIBS {
+            break;
         }
-        let Some(found) = probe(&candidate) else {
-            continue;
-        };
-        if best
-            .as_ref()
-            .is_none_or(|best| found.libraries.len() > best.libraries.len())
+        if tried.insert(candidate.clone())
+            && let Some(found) = probe(&candidate)
+            && (best.is_none() || found.libraries.len() > most)
         {
             best = Some(found);
-        }
-        if best
-            .as_ref()
-            .is_some_and(|best| best.libraries.len() == MATH_LIBS)
-        {
-            break;
         }
     }
     best

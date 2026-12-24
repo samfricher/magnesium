@@ -1,7 +1,7 @@
 use std::ffi::OsString;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
-use std::path::{Component, Path, PathBuf, Prefix};
+use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
 
 use serde_json::{Map, Value, json};
@@ -11,7 +11,6 @@ use super::{
     sync_to_disk, write_private_atomic, write_user_owned_atomic,
 };
 
-const CONTROL_DIRS: [&str; 4] = ["index", "cache", "scratch", "backups"];
 const LOCAL_SETTINGS: &str = ".claude/settings.local.json";
 const PLUGIN_ID: &str = "magnesium@magnesium";
 const TOOLS_RULE: &str = "mcp__plugin_magnesium_magnesium__*";
@@ -86,19 +85,34 @@ pub(crate) fn run_init(path: Option<&PathBuf>, as_json: bool) -> ExitCode {
 }
 
 #[derive(Default)]
-struct Paths {
-    created: Vec<PathBuf>,
-    modified: Vec<PathBuf>,
-    verified: Vec<PathBuf>,
-}
+struct Paths(Vec<(&'static str, PathBuf)>);
 
 impl Paths {
-    fn found(&mut self, path: PathBuf, existed: bool) {
-        if existed {
-            self.verified.push(path);
-        } else {
-            self.created.push(path);
+    fn add(&mut self, change: &'static str, path: PathBuf) {
+        if !self.0.contains(&(change, path.clone())) {
+            self.0.push((change, path));
         }
+    }
+
+    fn add_file(
+        &mut self,
+        path: io::Result<PathBuf>,
+        make: impl FnOnce(&Path, bool) -> Result<(), String>,
+    ) -> Result<bool, String> {
+        let path = path.map_err(|error| {
+            format!("{error}; replace it with a real file or directory and rerun initialization")
+        })?;
+        let existed = path.exists();
+        make(&path, existed)?;
+        self.add(if existed { "verified" } else { "created" }, path);
+        Ok(existed)
+    }
+
+    fn list(&self, change: &str) -> Vec<String> {
+        let changed = self.0.iter().filter(|(kind, _)| *kind == change);
+        changed
+            .map(|(_, path)| path.display().to_string())
+            .collect()
     }
 }
 
@@ -115,41 +129,34 @@ fn initialize(folder: &Path) -> Result<Value, String> {
     let mut paths = Paths::default();
     let mut warnings = Vec::new();
 
-    let directories = CONTROL_DIRS.map(|name| workspace.control().join(name));
-    for path in [workspace.control().to_path_buf()]
-        .into_iter()
-        .chain(directories)
-    {
-        reject_symlink_components(&path, workspace.control()).map_err(replace_it)?;
-        let existed = path.exists();
-        create_private_dir_all(&path).told("create private directory", &path)?;
-        paths.found(path, existed);
+    for folder in ["", "index", "cache", "scratch", "backups"] {
+        paths.add_file(workspace.private_file(folder), |path, _| {
+            create_private_dir_all(path).told("create private directory", path)
+        })?;
     }
-    let config = managed(&workspace, "config.toml")?;
-    let existed = config.exists();
-    if existed {
-        config::load(&config)?;
-    } else {
-        config::create(&config).told("create Magnesium config", &config)?;
-    }
-    paths.found(config, existed);
-
-    let record = managed(&workspace, "record.sqlite")?;
-    let had_record = record.exists();
-    crate::record::any_lesson(&workspace)?;
-    paths.found(record, had_record);
-
-    let index = managed(&workspace, "index/source-search.sqlite")?;
-    let existed = index.exists();
-    prepare_index(&index, existed)?;
-    paths.found(index, existed);
-
-    let ignore = managed(&workspace, "magnesiumignore")?;
-    let existed = ignore.exists();
-    if !existed {
-        write_private_atomic(&ignore, b"").told("create magnesiumignore", &ignore)?;
-    }
-    paths.found(ignore, existed);
+    paths.add_file(workspace.private_file("config.toml"), |path, existed| {
+        if existed {
+            config::load(path).map(|_| ())
+        } else {
+            config::create(path).told("create Magnesium config", path)
+        }
+    })?;
+    let had_record = paths.add_file(workspace.private_file("record.sqlite"), |_, _| {
+        crate::record::any_lesson(&workspace).map(|_| ())
+    })?;
+    paths.add_file(
+        workspace.private_file("index/source-search.sqlite"),
+        prepare_index,
+    )?;
+    paths.add_file(
+        workspace.private_file("magnesiumignore"),
+        |path, existed| {
+            if existed {
+                return Ok(());
+            }
+            write_private_atomic(path, b"").told("create magnesiumignore", path)
+        },
+    )?;
 
     exclude_from_git(&root, &format!("{CONTROL_DIR}/"), &mut paths)?;
     let claude = set_up_plugin(&root, &global.claude_plugin(), &mut warnings)
@@ -164,32 +171,13 @@ fn initialize(folder: &Path) -> Result<Value, String> {
     Ok(json!({
         "root": root.display().to_string(),
         "warnings": warnings,
-        "created": shown(&paths.created),
-        "modified": shown(&paths.modified),
-        "verified": shown(&paths.verified),
+        "created": paths.list("created"),
+        "modified": paths.list("modified"),
+        "verified": paths.list("verified"),
         "sessions": "off_until_a_study_command",
         "learner_state": if had_record { "preserved" } else { "empty" },
         "claude": claude,
     }))
-}
-
-fn managed(workspace: &Workspace, file: &str) -> Result<PathBuf, String> {
-    workspace.private_file(file).map_err(replace_it)
-}
-
-fn replace_it(error: io::Error) -> String {
-    format!("{error}; replace it with a real file or directory and rerun initialization")
-}
-
-fn shown(paths: &[PathBuf]) -> Vec<String> {
-    let mut shown: Vec<String> = Vec::new();
-    for path in paths {
-        let path = path.display().to_string();
-        if !shown.contains(&path) {
-            shown.push(path);
-        }
-    }
-    shown
 }
 
 fn prepare_index(path: &Path, existed: bool) -> Result<(), String> {
@@ -226,16 +214,15 @@ fn exclude_from_git(root: &Path, managed: &str, paths: &mut Paths) -> Result<(),
         ));
     }
     let existed = exclude.exists();
-    let current = if existed {
-        fs::read(&exclude).told("read Git private exclude", &exclude)?
-    } else {
-        Vec::new()
+    let current = match existed {
+        true => fs::read(&exclude).told("read Git private exclude", &exclude)?,
+        false => Vec::new(),
     };
     if current
         .split(|byte| *byte == b'\n')
         .any(|line| line.trim_ascii_end() == pattern.as_bytes())
     {
-        paths.verified.push(exclude);
+        paths.add("verified", exclude);
         return Ok(());
     }
     let separator = match current.last() {
@@ -252,11 +239,7 @@ fn exclude_from_git(root: &Path, managed: &str, paths: &mut Paths) -> Result<(),
             sync_to_disk(&file)
         })
         .told("write Git private exclude", &exclude)?;
-    if existed {
-        paths.modified.push(exclude);
-    } else {
-        paths.created.push(exclude);
-    }
+    paths.add(if existed { "modified" } else { "created" }, exclude);
     Ok(())
 }
 
@@ -431,17 +414,16 @@ fn permission_rules(plugin: &Path) -> Vec<String> {
 }
 
 fn absolute_for_claude(path: &Path) -> String {
-    let parts = path.components().filter_map(|part| match part {
-        Component::Prefix(prefix) => Some(match prefix.kind() {
-            Prefix::Disk(drive) | Prefix::VerbatimDisk(drive) => {
-                char::from(drive).to_ascii_lowercase().to_string()
-            }
-            _ => prefix.as_os_str().to_string_lossy().replace('\\', "/"),
-        }),
-        Component::Normal(name) => Some(name.to_string_lossy().into_owned()),
-        _ => None,
-    });
-    format!("//{}", parts.collect::<Vec<_>>().join("/"))
+    let path = path.to_string_lossy();
+    if !cfg!(windows) {
+        return format!("/{path}");
+    }
+    let path = path.replace('\\', "/");
+    let path = path.trim_start_matches("//?/");
+    match path.split_once(':') {
+        Some((drive, rest)) => format!("//{}{rest}", drive.to_ascii_lowercase()),
+        None => format!("/{path}"),
+    }
 }
 
 fn enable_here(

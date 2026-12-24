@@ -60,6 +60,10 @@ fn the_lines_name_what_was_earned_today_and_what_can_count_next() {
                 "Can count from Thu 19 Nov: when to use the t distribution…",
             ],
         ),
+        (
+            closing(&["slope and Km"], &[LONG], &[]),
+            &["Settled today: when to use the t…, and a pass on 1 more."],
+        ),
         (closing(&[], &[], &[]), &[]),
     ] {
         assert_eq!(closing.lines(), lines);
@@ -68,11 +72,11 @@ fn the_lines_name_what_was_earned_today_and_what_can_count_next() {
 
 #[test]
 fn every_line_fits_whatever_the_names_and_their_number() {
-    let names = [LONG, "margin of error", "sign of b in the formula", LONG];
-    for count in 1..=names.len() {
-        let mut closing = closing(&names[..count], &names[..1], &[(17, &names[..count])]);
+    for count in 1..=4 {
+        let names = &[LONG; 4][..count];
+        let mut closing = closing(names, names, &[(17, names)]);
         closing.first_tried = FirstTried {
-            problems: named(&names[..count]),
+            problems: named(names),
             left: 140,
             up_next: Some(LONG.to_owned()),
         };

@@ -2,7 +2,7 @@ use super::TestEnvironment;
 use rusqlite::Connection;
 use serde_json::{Value, json};
 use std::io::{ErrorKind, Write};
-use std::process::{Child, Output, Stdio};
+use std::process::{Child, Output};
 
 pub fn init(environment: &TestEnvironment) {
     let output = environment.command().arg("init").output().unwrap();
@@ -19,36 +19,18 @@ pub fn tool_output(
 }
 pub fn tool_output_with(
     environment: &TestEnvironment,
-    host: &str,
+    _host: &str,
     thread: &str,
     tool: &str,
     request: Value,
     variables: &[(&str, &str)],
 ) -> Output {
-    feed(
-        spawn_call(environment, host, thread, tool, variables),
-        &request,
-    )
-}
-pub fn spawn_call(
-    environment: &TestEnvironment,
-    _host: &str,
-    thread: &str,
-    tool: &str,
-    variables: &[(&str, &str)],
-) -> Child {
     let mut command = environment.command();
-    for (name, value) in variables {
-        command.env(name, value);
-    }
     command
+        .envs(variables.iter().copied())
         .env("CLAUDE_CODE_SESSION_ID", thread)
-        .args(["adapter", "call", tool])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap()
+        .args(["adapter", "call", tool]);
+    feed(super::piped(&mut command), &request)
 }
 pub fn feed(mut child: Child, request: &Value) -> Output {
     let written = child
@@ -100,7 +82,7 @@ pub fn prompt(
     turn: Option<&str>,
     text: &str,
 ) -> Output {
-    let mut input = json!({"session_id":thread,"cwd":environment.workspace,"hook_event_name":"UserPromptSubmit","prompt":text});
+    let mut input = json!({"session_id": thread, "prompt": text});
     if let Some(turn) = turn {
         input["prompt_id"] = json!(turn);
     }
@@ -113,13 +95,7 @@ pub fn prompt(
     )
 }
 pub fn record(environment: &TestEnvironment) -> Connection {
-    Connection::open(
-        environment
-            .workspace
-            .join(super::CONTROL_DIR)
-            .join("record.sqlite"),
-    )
-    .unwrap()
+    Connection::open(environment.control("record.sqlite")).unwrap()
 }
 pub fn count(environment: &TestEnvironment, table: &str) -> i64 {
     record(environment)

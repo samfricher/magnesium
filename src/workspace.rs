@@ -42,26 +42,18 @@ impl Workspace {
     pub(crate) fn discover(start: &Path) -> io::Result<Option<Self>> {
         for folder in fs::canonicalize(start)?.ancestors() {
             let workspace = Self::at(folder.to_path_buf());
-            match fs::symlink_metadata(&workspace.control) {
-                Ok(found) if found.is_dir() => {
+            match paths::found(&workspace.control)? {
+                None => {}
+                Some(found) if found.is_dir() => {
                     workspace.rollover().make_current();
                     return Ok(Some(workspace));
                 }
-                Ok(_) => {
-                    return Err(io::Error::new(
-                        io::ErrorKind::InvalidInput,
-                        format!(
-                            "Magnesium control path {} must be a real directory, not a file or symlink",
-                            workspace.control.display()
-                        ),
-                    ));
+                Some(_) => {
+                    return Err(io::Error::other(format!(
+                        "Magnesium control path {} must be a real directory, not a file or symlink",
+                        workspace.control.display()
+                    )));
                 }
-                Err(error)
-                    if matches!(
-                        error.kind(),
-                        io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
-                    ) => {}
-                Err(error) => return Err(error),
             }
         }
         Ok(None)
@@ -106,7 +98,10 @@ impl Workspace {
     }
 
     pub(crate) fn private_file(&self, relative: &str) -> io::Result<PathBuf> {
-        let path = self.control.join(relative);
+        let path = match relative {
+            "" => self.control.clone(),
+            _ => self.control.join(relative),
+        };
         reject_symlink_components(&path, &self.control)?;
         Ok(path)
     }
