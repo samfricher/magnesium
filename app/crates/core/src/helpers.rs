@@ -463,3 +463,107 @@ impl Helpers {
         });
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    const CLAUDE: &str = r#"#!/bin/sh
+say() { echo "{\"type\":\"result\",\"subtype\":\"success\",\"result\":\"$1\"}"; }
+read -r asked
+case $asked in *quick*) say 'Plan built.'; exit ;; esac
+read -r warned
+case $asked in *heeds*) case $warned in *'nearly up'*) say 'Half a plan.'; exit ;; esac ;; esac
+exec sleep 60
+"#;
+
+    fn helpers(folder: &std::path::Path) -> Helpers {
+        let claude = folder.join("claude");
+        std::fs::write(&claude, CLAUDE).unwrap();
+        std::fs::set_permissions(&claude, PermissionsExt::from_mode(0o755)).unwrap();
+        Helpers {
+            claude,
+            runtime: "/usr/bin/false".into(),
+            folder: folder.join("stats"),
+            root: folder.into(),
+            payment: Payment::Plan,
+            pick: Arc::default(),
+            going: Arc::default(),
+        }
+    }
+
+    #[test]
+    fn a_planning_run_is_warned_stopped_at_its_limit_and_gives_way_to_the_learners() {
+        let dir = tempfile::tempdir().unwrap();
+        let helpers = helpers(dir.path());
+        std::fs::create_dir_all(&helpers.folder).unwrap();
+        let (tell, reports) = channel();
+        let plan = |brief: &str, seconds: u64, asked: bool| {
+            let tell = tell.clone();
+            let time = Time {
+                limit: Duration::from_secs(seconds),
+                warned_before: Duration::from_secs(1),
+            };
+            helpers.plan("test-1", brief, time, asked, move |report| {
+                let _ = tell.send(report);
+            });
+        };
+        let report = || reports.recv_timeout(Duration::from_secs(10)).unwrap();
+
+        plan("unasked and slow", 60, false);
+        assert!(helpers.planning());
+        plan("quick", 60, true);
+        assert!(report().contains("\nPlan built.\n"));
+        plan("heeds the warning", 3, true);
+        plan("another at once", 3, true);
+        assert!(report().contains("this one for test-1 was not started"));
+        assert!(report().contains("\nHalf a plan.\n"));
+
+        let drills = dir.path().join("Study/test-1");
+        std::fs::create_dir_all(&drills).unwrap();
+        plan("ignores the warning", 2, true);
+        thread::sleep(Duration::from_secs(1));
+        std::fs::write(drills.join("drills.md"), "1.").unwrap();
+        let stopped = report();
+        assert!(
+            stopped.contains("stopped at its limit of 2 seconds"),
+            "{stopped}"
+        );
+        assert!(
+            stopped.contains("It wrote Study/test-1/drills.md."),
+            "{stopped}"
+        );
+        assert!(!helpers.planning());
+        assert!(
+            reports.try_recv().is_err(),
+            "an unasked run reports nothing"
+        );
+    }
+
+    #[test]
+    fn a_planning_run_cannot_mark_and_what_reads_the_folder_cannot_reach_the_web() {
+        let args = planner_args(&helpers(tempfile::tempdir().unwrap().path()), "test-1");
+        let after = |flag: &str| {
+            let at = args.iter().position(|arg| arg == flag).unwrap();
+            args[at + 1].as_str()
+        };
+        let refused = after("--disallowedTools");
+        assert!(refused.contains("/.magnesium/**)") && refused.contains("mcp__magnesium__turn"));
+        let writes: Vec<_> = after("--allowedTools")
+            .split(',')
+            .filter(|rule| rule.starts_with("Write"))
+            .collect();
+        assert_eq!(writes.len(), 2, "{writes:?}");
+        assert!(
+            writes
+                .iter()
+                .all(|rule| rule.contains("/Study/test-1/drills"))
+        );
+        assert_eq!(after("--setting-sources"), "");
+        let agents: Value = serde_json::from_str(after("--agents")).unwrap();
+        let web = |agent: &str| agents[agent]["tools"].to_string().contains("Web");
+        assert!(!web("planner") && !web("examiner"), "{agents}");
+        assert_eq!(agents["lookup"]["tools"], json!(WEB_TOOLS));
+    }
+}
