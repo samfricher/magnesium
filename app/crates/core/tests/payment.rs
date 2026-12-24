@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use mg_core::agent::{AgentEvent, NoticeKind, Payment};
 use mg_core::claude::ClaudeCode;
-use mg_core::{Harness, Manager, Store};
+use mg_core::{Manager, Store};
 use serde_json::Value;
 
 struct Bench {

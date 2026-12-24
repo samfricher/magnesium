@@ -10,10 +10,10 @@ use serde::Serialize;
 use crate::activity::{self, Activity};
 
 use crate::agent::{
-    Account, AgentError, AgentEvent, AgentResult, Answer, Conversation, Decision, EventSink,
-    Harness, NoticeKind, Payment, Permissions, SavedWaiter, Signals, SourceSeen, StartOptions,
-    WINDOW_SAYS,
+    Account, AgentError, AgentEvent, AgentResult, Answer, Decision, EventSink, NoticeKind, Payment,
+    Permissions, Signals, SourceSeen, StartOptions, WINDOW_SAYS,
 };
+use crate::claude::{ClaudeCode, Conversation};
 use crate::files;
 use crate::find;
 use crate::install::{self, RuntimeSetup};
@@ -50,7 +50,7 @@ struct Buffer {
 
 struct Inner {
     folder: Option<PathBuf>,
-    conversation: Option<Box<dyn Conversation>>,
+    conversation: Option<Conversation>,
     buffer: Arc<Mutex<Buffer>>,
 }
 
@@ -62,7 +62,7 @@ struct Sent {
 }
 
 struct Earlier {
-    conversation: Box<dyn Conversation>,
+    conversation: Conversation,
     buffer: Arc<Mutex<Buffer>>,
     generation: u64,
     after: u64,
@@ -115,7 +115,7 @@ fn fall_back(
         turn_running.store(sent, Ordering::SeqCst);
     }
     drop(inner);
-    if let Some(mut dead) = dead {
+    if let Some(dead) = dead {
         dead.close();
     }
 }
@@ -142,7 +142,6 @@ struct Settling {
     pending: Arc<AtomicUsize>,
 }
 
-const SAVE_WAIT: Duration = Duration::from_secs(35);
 const MARK_LOOKS_MS: [u64; 6] = [0, 1_000, 2_500, 5_000, 10_000, 20_000];
 const BUSY_LOOKS: usize = 3;
 const QUIET: Duration = Duration::from_secs(60 * 60);
@@ -157,7 +156,7 @@ pub struct Struck {
 
 pub struct Manager {
     store: Arc<Store>,
-    harness: Arc<dyn Harness>,
+    harness: Arc<ClaudeCode>,
     sink: EventSink,
     inner: Arc<Mutex<Inner>>,
     earlier: Arc<Mutex<Option<Earlier>>>,
@@ -208,7 +207,7 @@ fn none_open() -> AgentError {
 }
 
 impl Manager {
-    pub fn new(store: Arc<Store>, harness: Arc<dyn Harness>, sink: EventSink) -> Self {
+    pub fn new(store: Arc<Store>, harness: Arc<ClaudeCode>, sink: EventSink) -> Self {
         Self {
             store,
             harness,
@@ -266,7 +265,7 @@ impl Manager {
                 .is_some_and(|at| crate::clock::now_ms() - at < 30_000);
         if !fresh {
             let listed = self.harness.models(self.store.payment());
-            self.store.received_models(listed.ok().flatten());
+            self.store.received_models(listed);
         }
         self.models()
     }
@@ -430,7 +429,7 @@ impl Manager {
         folder: &Path,
         session: Option<&str>,
         live: bool,
-    ) -> Option<&'a mut Box<dyn Conversation>> {
+    ) -> Option<&'a mut Conversation> {
         if inner.folder.as_deref() != Some(folder) {
             return None;
         }
@@ -490,11 +489,11 @@ impl Manager {
 
     fn close_conversation(&self, inner: &mut Inner) {
         self.make_current();
-        if let Some(mut conversation) = inner.conversation.take() {
+        if let Some(conversation) = inner.conversation.take() {
             conversation.close();
         }
         let kept = lock(&self.earlier).take();
-        if let Some(mut kept) = kept {
+        if let Some(kept) = kept {
             kept.conversation.close();
         }
         self.settling.turn_running.store(false, Ordering::SeqCst);
@@ -819,13 +818,7 @@ impl Manager {
         self.harness.sign_in(self.store.payment())
     }
 
-    fn sink_for(
-        &self,
-        folder: PathBuf,
-        buffer: Arc<Mutex<Buffer>>,
-        generation: u64,
-        waiter: Arc<Mutex<Option<SavedWaiter>>>,
-    ) -> EventSink {
+    fn sink_for(&self, folder: PathBuf, buffer: Arc<Mutex<Buffer>>, generation: u64) -> EventSink {
         let store = Arc::clone(&self.store);
         let out = Arc::clone(&self.sink);
         let current = Arc::clone(&self.current);
@@ -854,7 +847,7 @@ impl Manager {
                     return;
                 }
                 AgentEvent::Ready { .. } if live => {
-                    if let Some(mut proven) = earlier_for(&earlier, generation) {
+                    if let Some(proven) = earlier_for(&earlier, generation) {
                         std::thread::spawn(move || proven.conversation.close());
                     }
                 }
@@ -985,7 +978,6 @@ impl Manager {
                 AgentEvent::SittingEnded if live => {
                     lock(&settling.watch).sitting_ended = true;
                 }
-                AgentEvent::QueuedDropped { count } => lock(&buffer).ended_turns += *count,
                 AgentEvent::OpenTask {
                     task, posed, check, ..
                 } if live => {
@@ -998,12 +990,7 @@ impl Manager {
             }
             let ended = matches!(event, AgentEvent::TurnEnded { .. });
             if live {
-                if !matches!(
-                    event,
-                    AgentEvent::Models { .. }
-                        | AgentEvent::SittingEnded
-                        | AgentEvent::QueuedDropped { .. }
-                ) {
+                if !matches!(event, AgentEvent::Models { .. } | AgentEvent::SittingEnded) {
                     out(event);
                 }
                 if let Some(notice) = also {
@@ -1012,12 +999,10 @@ impl Manager {
             }
             if live && ended {
                 settling.turn_running.store(false, Ordering::SeqCst);
-                let waiter = lock(&waiter).clone();
                 let task_of = lock(&buffer).session.clone();
                 settle(
                     settling.clone(),
                     folder.clone(),
-                    waiter,
                     Arc::clone(&out),
                     Arc::clone(&current),
                     generation,
@@ -1186,9 +1171,8 @@ impl Manager {
             clean: resume.is_none(),
             ..Buffer::default()
         }));
-        let waiter = Arc::new(Mutex::new(None));
         let stale = lock(&self.earlier).take();
-        if let Some(mut stale) = stale {
+        if let Some(stale) = stale {
             stale.conversation.close();
         }
         let (generation, before) = self.make_current();
@@ -1203,12 +1187,7 @@ impl Manager {
                 effort,
                 permissions: self.store.permissions(),
             },
-            self.sink_for(
-                folder.to_path_buf(),
-                Arc::clone(&buffer),
-                generation,
-                Arc::clone(&waiter),
-            ),
+            self.sink_for(folder.to_path_buf(), Arc::clone(&buffer), generation),
         );
         let conversation = match started {
             Ok(conversation) => conversation,
@@ -1217,8 +1196,7 @@ impl Manager {
                 return Err(error);
             }
         };
-        *lock(&waiter) = conversation.saved_waiter();
-        if let Some(mut earlier) = inner.conversation.replace(conversation) {
+        if let Some(earlier) = inner.conversation.replace(conversation) {
             earlier.close();
         }
         self.settling.turn_running.store(false, Ordering::SeqCst);
@@ -1272,7 +1250,7 @@ impl Manager {
             std::mem::swap(&mut *lock(&self.earlier), &mut kept);
         }
         drop(current);
-        if let Some(mut proven) = kept {
+        if let Some(proven) = kept {
             proven.conversation.close();
         }
     }
@@ -1293,7 +1271,7 @@ impl Manager {
 
     fn with_conversation<T>(
         &self,
-        act: impl FnOnce(&mut dyn Conversation) -> AgentResult<T>,
+        act: impl FnOnce(&mut Conversation) -> AgentResult<T>,
     ) -> AgentResult<T> {
         let mut inner = lock(&self.inner);
         let ended = lock(&inner.buffer).ended;
@@ -1304,7 +1282,7 @@ impl Manager {
             .ok_or_else(|| {
                 AgentError("The tutor is not running. Send your message again to start it.".into())
             })?;
-        act(conversation.as_mut())
+        act(conversation)
     }
 
     fn send_as(
@@ -1416,14 +1394,7 @@ impl Manager {
         if goal.is_empty() {
             return Ok(());
         }
-        self.send_as(goal, &self.harness.new_lesson(goal), false, None)
-    }
-
-    pub fn wait_saved(&self, limit: Duration) -> bool {
-        lock(&self.inner)
-            .conversation
-            .as_ref()
-            .is_none_or(|conversation| conversation.wait_saved(limit))
+        self.send_as(goal, &format!("/magnesium:learn {goal}"), false, None)
     }
 
     pub fn interrupt(&self) -> AgentResult<()> {
@@ -1623,7 +1594,7 @@ impl Manager {
             source: Some(SourceSeen::Closed),
             ..Signals::default()
         }
-        .after(&self.harness.papers(&words));
+        .after(&format!("/magnesium:papers {words}"));
         Ok(Some((words, papers)))
     }
 
@@ -1653,7 +1624,6 @@ fn step_in_hand(steps: &[runtime::Step]) -> Option<StepBegun> {
 fn settle(
     settling: Settling,
     folder: PathBuf,
-    waiter: Option<SavedWaiter>,
     out: EventSink,
     current: Arc<Mutex<u64>>,
     generation: u64,
@@ -1673,7 +1643,6 @@ fn settle(
             }
         };
         let live = || *lock(&current) == generation;
-        let kept = waiter.as_ref().map(|wait| wait(SAVE_WAIT));
         let mut after = plan::read(&folder);
         let what = {
             let mut seen = lock(&settling.seen);
@@ -1820,7 +1789,6 @@ fn settle(
         let mut marked_late = false;
         let mut found: Option<Vec<String>> = None;
         if let Some(mut before) = before {
-            let once = kept == Some(true);
             let mut waited = 0;
             let mut read = false;
             let mut cut = false;
@@ -1857,9 +1825,6 @@ fn settle(
                             out(AgentEvent::Marked { mark, quiet: false });
                         }
                     }
-                    break;
-                }
-                if once {
                     break;
                 }
             }

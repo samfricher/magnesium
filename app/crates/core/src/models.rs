@@ -1,15 +1,7 @@
-use std::collections::HashMap;
-use std::io::{BufRead, BufReader, Write};
-use std::process::{Command, Stdio};
-use std::sync::Mutex;
-use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
-use std::thread;
-use std::time::Duration;
-
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::Value;
 
-use crate::agent::{AgentError, AgentResult, Applied};
+use crate::agent::clip;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ModelOption {
@@ -31,7 +23,7 @@ impl ModelOption {
     }
 
     fn is_alias(&self) -> bool {
-        self.resolved.as_deref().is_some_and(|id| id != self.value)
+        self.id() != self.value
     }
 }
 
@@ -44,102 +36,93 @@ pub struct Pick {
     pub effort: Option<String>,
 }
 
-pub fn parse(reply: &Value) -> Option<Vec<ModelOption>> {
-    let rows = reply["models"].as_array()?;
-    let mut models: Vec<ModelOption> = rows
-        .iter()
-        .filter(|row| row["disabled"].as_bool() != Some(true))
-        .filter_map(|row| {
-            let value = row["value"].as_str().filter(|v| usable_model(v))?;
-            let resolved = row["resolvedModel"]
-                .as_str()
-                .filter(|id| usable_model(id))
-                .map(str::to_owned);
-            let name = row["displayName"]
-                .as_str()
-                .map(str::trim)
-                .filter(|name| !name.is_empty())
-                .unwrap_or(value);
-            let efforts = if row["supportsEffort"].as_bool() == Some(true) {
-                row["supportedEffortLevels"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .filter_map(Value::as_str)
-                    .filter(|level| usable_effort(level))
-                    .map(str::to_owned)
-                    .collect()
-            } else {
-                Vec::new()
-            };
-            Some(ModelOption {
-                value: value.to_owned(),
-                resolved,
-                name: clip(name, 80),
-                description: clip(row["description"].as_str().unwrap_or_default().trim(), 300),
-                efforts,
-                current: false,
-            })
-        })
+fn read_row(row: &Value) -> Option<ModelOption> {
+    let value = row["value"].as_str().filter(|value| usable_model(value))?;
+    let efforts = row["supportedEffortLevels"]
+        .as_array()
+        .filter(|_| row["supportsEffort"] == true)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .filter(|level| usable_effort(level))
+        .map(str::to_owned)
         .collect();
-    let split = models.iter().any(ModelOption::is_alias);
+    let name = row["displayName"].as_str().unwrap_or_default().trim();
+    Some(ModelOption {
+        value: value.to_owned(),
+        resolved: row["resolvedModel"]
+            .as_str()
+            .filter(|id| usable_model(id))
+            .map(str::to_owned),
+        name: clip(if name.is_empty() { value } else { name }, 80),
+        description: clip(row["description"].as_str().unwrap_or_default(), 300),
+        efforts,
+        current: false,
+    })
+}
+
+pub fn parse(reply: &Value) -> Option<Vec<ModelOption>> {
+    let mut models: Vec<ModelOption> = reply["models"]
+        .as_array()?
+        .iter()
+        .filter(|row| row["disabled"] != true)
+        .filter_map(read_row)
+        .collect();
     let last_alias = models.iter().rposition(ModelOption::is_alias);
     let covered: Vec<String> = models
         .iter()
-        .filter(|m| m.is_alias())
-        .map(|m| m.id().to_owned())
+        .filter(|model| model.is_alias())
+        .map(|model| model.id().to_owned())
         .collect();
     for (at, model) in models.iter_mut().enumerate() {
-        model.current = !split
-            || model.is_alias()
+        model.current = last_alias.is_none_or(|last| at <= last)
             || model.resolved.is_none()
-            || last_alias.is_some_and(|last| at < last)
             || covered.iter().any(|id| id == model.id());
     }
     Some(models)
 }
 
 pub fn find<'a>(models: &'a [ModelOption], model: &str) -> Option<&'a ModelOption> {
-    let matches = |m: &&ModelOption| m.id() == model || m.value == model;
     models
         .iter()
-        .filter(matches)
-        .find(|m| m.current && m.value != "default")
-        .or_else(|| models.iter().filter(matches).find(|m| m.value == "default"))
-        .or_else(|| models.iter().find(matches))
+        .filter(|row| row.id() == model || row.value == model)
+        .min_by_key(|row| match row.value.as_str() {
+            "default" => 1,
+            _ if row.current => 0,
+            _ => 2,
+        })
 }
 
 pub fn default_of(models: &[ModelOption]) -> Option<&ModelOption> {
-    models.iter().find(|m| m.value == "default")
+    models.iter().find(|model| model.value == "default")
 }
 
-pub fn waiting_in(settings: &Value, models: &[ModelOption]) -> Vec<String> {
-    if models.is_empty() {
-        return Vec::new();
-    }
+fn waiting_in(settings: &Value, models: &[ModelOption]) -> Vec<String> {
     settings["additionalModelOptionsCache"]
         .as_array()
         .into_iter()
         .flatten()
-        .filter(|row| row["disabled"].as_bool() == Some(true))
         .filter(|row| {
-            row["description"]
-                .as_str()
-                .is_some_and(|why| why.trim_start().starts_with("Update to "))
+            let why = row["description"].as_str().unwrap_or_default();
+            row["disabled"] == true && why.trim_start().starts_with("Update to ")
         })
         .filter_map(|row| {
             let label = row["label"].as_str()?.trim();
             let name = label.strip_suffix("(disabled)").unwrap_or(label).trim();
-            (!name.is_empty() && !models.iter().any(|m| m.name == name)).then(|| clip(name, 80))
+            (!name.is_empty() && !models.iter().any(|model| model.name == name))
+                .then(|| clip(name, 80))
         })
         .take(6)
         .collect()
 }
 
 pub fn waiting(models: &[ModelOption]) -> Vec<String> {
+    if models.is_empty() {
+        return Vec::new();
+    }
     std::fs::read(crate::paths::home().join(".claude.json"))
         .ok()
-        .and_then(|text| serde_json::from_slice::<Value>(&text).ok())
+        .and_then(|text| serde_json::from_slice(&text).ok())
         .map(|settings| waiting_in(&settings, models))
         .unwrap_or_default()
 }
@@ -155,172 +138,6 @@ pub fn usable_model(value: &str) -> bool {
 
 pub fn usable_effort(level: &str) -> bool {
     (1..=16).contains(&level.len()) && level.chars().all(|c| c.is_ascii_lowercase())
-}
-
-const LIST_LIMIT: Duration = Duration::from_secs(20);
-const LIST_ID: &str = "models_1";
-
-pub(crate) fn list(mut command: Command) -> AgentResult<Option<Vec<ModelOption>>> {
-    let mut child = command
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|e| AgentError(format!("The window could not start Claude Code: {e}.")))?;
-    let (tell, answer) = channel();
-    if let (Some(mut stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) {
-        let request = json!({
-            "type": "control_request",
-            "request_id": LIST_ID,
-            "request": {"subtype": "initialize", "hooks": null},
-        });
-        thread::spawn(move || {
-            if writeln!(stdin, "{request}")
-                .and_then(|()| stdin.flush())
-                .is_err()
-            {
-                return;
-            }
-            for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-                let Ok(value) = serde_json::from_str::<Value>(&line) else {
-                    continue;
-                };
-                let response = &value["response"];
-                if value["type"] == "control_response" && response["request_id"] == LIST_ID {
-                    let _ = tell.send(response.clone());
-                    break;
-                }
-            }
-            drop(stdin);
-        });
-    }
-    let response = answer.recv_timeout(LIST_LIMIT);
-    let _ = child.kill();
-    let _ = child.wait();
-    match response {
-        Ok(response) if response["subtype"] == "success" => Ok(parse(&response["response"])),
-        Ok(response) => Err(AgentError(format!(
-            "Claude Code did not list its models: {}.",
-            response["error"]
-                .as_str()
-                .map_or_else(|| "it refused".to_owned(), |why| clip(why.trim(), 300))
-        ))),
-        Err(RecvTimeoutError::Timeout) => Err(AgentError(
-            "Claude Code did not list its models in time.".into(),
-        )),
-        Err(RecvTimeoutError::Disconnected) => Err(AgentError(
-            "Claude Code stopped before it listed its models.".into(),
-        )),
-    }
-}
-
-const ASK_LIMIT: Duration = Duration::from_secs(8);
-
-#[derive(Default)]
-pub(crate) struct Asked(Mutex<HashMap<String, Sender<Result<Value, String>>>>);
-
-impl Asked {
-    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<String, Sender<Result<Value, String>>>> {
-        self.0
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-    }
-
-    pub(crate) fn deliver(&self, value: &Value) -> bool {
-        let response = &value["response"];
-        let Some(id) = response["request_id"].as_str() else {
-            return false;
-        };
-        let Some(waiting) = self.lock().remove(id) else {
-            return false;
-        };
-        let answer = if response["subtype"] == "success" {
-            Ok(response["response"].clone())
-        } else {
-            Err(response["error"]
-                .as_str()
-                .map_or_else(|| "it refused".to_owned(), |why| clip(why.trim(), 300)))
-        };
-        let _ = waiting.send(answer);
-        true
-    }
-
-    pub(crate) fn drop_all(&self) {
-        self.lock().clear();
-    }
-
-    pub(crate) fn ask(
-        &self,
-        id: String,
-        request: Value,
-        write: impl FnOnce(&Value) -> AgentResult<()>,
-    ) -> Result<Value, String> {
-        let (tell, answer): (_, Receiver<_>) = channel();
-        self.lock().insert(id.clone(), tell);
-        let line = json!({"type": "control_request", "request_id": id, "request": request});
-        if let Err(why) = write(&line) {
-            self.lock().remove(&id);
-            return Err(why.0);
-        }
-        match answer.recv_timeout(ASK_LIMIT) {
-            Ok(answer) => answer,
-            Err(RecvTimeoutError::Timeout) => {
-                self.lock().remove(&id);
-                Err("it did not answer in time".into())
-            }
-            Err(RecvTimeoutError::Disconnected) => Err("it stopped before it answered".into()),
-        }
-    }
-}
-
-pub(crate) fn read_applied(settings: &Value) -> Option<Applied> {
-    let applied = &settings["applied"];
-    let model = applied["model"].as_str().filter(|m| usable_model(m))?;
-    Some(Applied {
-        model: model.to_owned(),
-        effort: applied["effort"]
-            .as_str()
-            .filter(|e| usable_effort(e))
-            .map(str::to_owned),
-    })
-}
-
-pub(crate) fn applied(ask: impl Fn(Value) -> Result<Value, String>) -> AgentResult<Applied> {
-    let settings = ask(json!({"subtype": "get_settings"})).map_err(|why| {
-        AgentError(format!(
-            "Claude Code did not say which model it runs on: {why}."
-        ))
-    })?;
-    read_applied(&settings)
-        .ok_or_else(|| AgentError("Claude Code did not say which model it runs on.".into()))
-}
-
-pub(crate) fn change(
-    ask: impl Fn(Value) -> Result<Value, String>,
-    model: &str,
-    effort: Option<&str>,
-) -> AgentResult<Applied> {
-    if !usable_model(model) || effort.is_some_and(|e| !usable_effort(e)) {
-        return Err(AgentError("That model cannot be picked.".into()));
-    }
-    ask(json!({"subtype": "set_model", "model": model}))
-        .map_err(|why| AgentError(format!("Claude Code did not change the model: {why}.")))?;
-    ask(json!({"subtype": "apply_flag_settings", "settings": {"effortLevel": effort}}))
-        .map_err(|why| AgentError(format!("Claude Code did not change the effort: {why}.")))?;
-    let now = applied(&ask)?;
-    if let Some(wanted) = effort
-        && now.effort.as_deref() != Some(wanted)
-    {
-        return Err(AgentError(format!(
-            "Claude Code runs this session at {}, not {wanted}.",
-            now.effort.as_deref().unwrap_or("no effort level")
-        )));
-    }
-    Ok(now)
-}
-
-fn clip(text: &str, limit: usize) -> String {
-    text.chars().take(limit).collect()
 }
 
 #[cfg(test)]
@@ -411,10 +228,6 @@ pub(crate) mod tests {
         ]});
         let mut models = parse(&fourteen()).unwrap();
         assert_eq!(waiting_in(&settings, &models), ["Opus 5.6", "Sonnet 5.6"]);
-        assert!(
-            waiting_in(&settings, &[]).is_empty(),
-            "with no list yet, nothing says these are missing from it"
-        );
         models[1].name = "Opus 5.6".into();
         assert_eq!(waiting_in(&settings, &models), ["Sonnet 5.6"]);
         for other in [
