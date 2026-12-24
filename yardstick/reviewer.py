@@ -3,8 +3,10 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-import statistics
+import shutil
+import tempfile
 from dataclasses import dataclass, field
+from fractions import Fraction
 from itertools import combinations
 from pathlib import Path
 
@@ -12,7 +14,7 @@ import model
 from common import load, save
 
 SIZES = {"nothing": 0, "a little": 1, "a lot": 2}
-FEWEST, MOST_OF = 3, 2 / 3
+FEWEST, CHANCE, WARNING = 3, 0.1, 1 / 3 + 1e-9
 PICTURES = 3
 
 WHAT_COUNTS = """What matters is what the learner will be able to do later, alone, on something new. Fluent lessons and tidy pages can hide that nothing was learned, so ask:
@@ -86,7 +88,19 @@ class Told:
     real: list[int] = field(default_factory=list)
     same: list[int] = field(default_factory=list)
     out: list[str] = field(default_factory=list)
-    stands_out: bool = False
+    others: list[int] = field(default_factory=list)
+    push: Fraction = Fraction(0)
+    chance: float = 1.0
+    enough: bool = False
+
+
+@dataclass
+class Whole:
+    verdict: str
+    why: str
+    up: list[str] = field(default_factory=list)
+    down: list[str] = field(default_factory=list)
+    chance: float = 1.0
 
 
 def plain(text: str) -> str:
@@ -117,18 +131,12 @@ def ask(kind: str, case: str, pair: Pair, into: Path, name: str = model.OPUS) ->
     facts, more = (LESSON_FACTS, LESSON_MORE) if kind == "lesson" else (PLAN_FACTS, "")
     code = hashlib.sha256((pair.first.text + pair.second.text).encode()).hexdigest()[:12]
     prompt = COMMON.format(case=f"{case}\n\n{WHAT_COUNTS}", counts=facts, code=code, a=pair.first.text, b=pair.second.text, more=more)
-    pictures = []
-    for n, (letter, picture) in enumerate(shown(pair), 1):
-        copy = into / f"{code}-{letter}-{n}.png"
-        copy.parent.mkdir(parents=True, exist_ok=True)
-        copy.write_bytes(picture.read_bytes())
-        pictures.append(copy)
-    seen = [hashlib.sha256(p.read_bytes()).hexdigest() for p in pictures]
+    seen = [hashlib.sha256(picture.read_bytes()).hexdigest() for _, picture in shown(pair)]
     kept = into / f"{hashlib.sha256(json.dumps([prompt, seen, name]).encode()).hexdigest()[:20]}.json"
     if not kept.is_file():
-        save(kept, model.ask(prompt, SHAPES[kind], name, "medium", pictures))
-    for copy in pictures:
-        copy.unlink(missing_ok=True)
+        with tempfile.TemporaryDirectory(prefix="yardstick-pictures-") as unnamed:
+            pictures = [Path(shutil.copy(picture, Path(unnamed) / f"{letter}-{n}.png")) for n, (letter, picture) in enumerate(shown(pair), 1)]
+            save(kept, model.ask(prompt, SHAPES[kind], name, "medium", pictures))
     return checked(load(kept), pair) | {"first": pair.first.name, "second": pair.second.name, "same": pair.same}
 
 
@@ -152,37 +160,65 @@ def toward(group: set[str], rows: list[dict]) -> list[int]:
     return [row["lean"] if row["second"] in group else -row["lean"] for row in rows if (row["first"] in group) != (row["second"] in group)]
 
 
+def splits(new: set[str], old: set[str], rows: list[dict]) -> list[int]:
+    return [sum(toward(set(group), rows)) for group in combinations(sorted(new | old), len(new))]
+
+
+def share_as_far(push: Fraction, others: dict[Fraction, Fraction]) -> float:
+    return float(sum(weight for value, weight in others.items() if abs(value) >= abs(push)))
+
+
+def spread(told: Told) -> dict[Fraction, Fraction]:
+    each = Fraction(1, len(told.others))
+    found: dict[Fraction, Fraction] = {}
+    for value in told.others:
+        key = Fraction(value, len(told.real))
+        found[key] = found.get(key, Fraction(0)) + each
+    return found
+
+
 def settle(rows: list[dict]) -> Told:
     out = out_of_part(rows)
     counted = [row for row in rows if not {row["first"], row["second"]} & out]
-    runs = sorted({name for row in counted for name in (row["first"], row["second"])})
+    runs = {name for row in counted for name in (row["first"], row["second"])}
     new, old = {r for r in runs if r.startswith("new")}, {r for r in runs if r.startswith("old")}
-    real, same = toward(new, counted), [abs(row["lean"]) for row in counted if row["same"]]
-    told = Told("unsettled", "", real, same, sorted(out))
+    told = Told("unsettled", "", toward(new, counted), [abs(row["lean"]) for row in counted if row["same"]], sorted(out))
     if not new or not old:
         told.why = "no runs of one version are left to compare"
         return told
-    push = statistics.mean(real)
-    others = [set(group) for group in combinations(runs, len(new)) if set(group) not in (new, old)]
-    told.stands_out = all(abs(push) > abs(statistics.mean(toward(group, counted))) for group in others)
-    way = 1 if push > 0 else -1
-    if min(len(new), len(old)) < FEWEST:
-        told.why = f"too few runs that count: {len(old)} old and {len(new)} new, and it takes {FEWEST} of each"
-    elif not push or not told.stands_out:
-        told.why = "sorting the same runs another way sets them at least as far apart, so this can be luck, and more runs would tell"
-    elif sum(lean * way > 0 for lean in real) < MOST_OF * len(real):
-        told.why = "too many of the comparisons do not go that way"
+    told.others = splits(new, old, counted)
+    told.push = Fraction(sum(told.real), len(told.real))
+    told.chance = share_as_far(told.push, spread(told))
+    told.enough = min(len(new), len(old)) >= FEWEST
+    if not told.enough:
+        told.why = f"it takes {FEWEST} runs of each version to settle anything, and {len(old)} and {len(new)} count here"
+    elif told.push and told.chance <= CHANCE:
+        told.verdict, told.why = "better" if told.push > 0 else "worse", "luck seldom sets the runs this far apart"
     else:
-        told.verdict, told.why = "better" if way > 0 else "worse", "no other way to sort the runs sets them this far apart"
+        told.why = "luck could set the runs this far apart"
     return told
 
 
 def warned(told: Told) -> bool:
-    return bool(told.real) and told.stands_out and statistics.mean(told.real) < 0
+    return told.push < 0 and told.chance <= WARNING
 
 
-def overall(main: dict[str, Told]) -> str:
-    said = {told.verdict for told in main.values()}
-    if {"better", "worse"} <= said:
-        return "unsettled: better in one main situation and worse in another, so a person has to choose"
-    return next((word for word in ("worse", "better") if word in said), "unsettled")
+def overall(main: dict[str, Told]) -> Whole:
+    tried = {name: told for name, told in main.items() if told.enough}
+    up, down = ([name for name, told in tried.items() if told.verdict == word] for word in ("better", "worse"))
+    if not tried:
+        return Whole("unsettled", "few")
+    if up and down:
+        return Whole("unsettled", "split", up, down)
+    push, others = Fraction(0), {Fraction(0): Fraction(1)}
+    for told in tried.values():
+        push += told.push
+        joined: dict[Fraction, Fraction] = {}
+        for value, weight in others.items():
+            for other, share in spread(told).items():
+                joined[value + other] = joined.get(value + other, Fraction(0)) + weight * share
+        others = joined
+    chance = share_as_far(push, others)
+    if push and chance <= CHANCE and not (down if push > 0 else up):
+        return Whole("better" if push > 0 else "worse", "clear", up, down, chance)
+    return Whole("unsettled", "alone" if up or down else "luck", up, down, chance)

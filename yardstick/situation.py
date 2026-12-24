@@ -165,7 +165,10 @@ def tools_in(home: Path) -> Counter:
     found: dict[str, str] = {}
     for path in (home / ".claude/projects").rglob("*.jsonl"):
         for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
-            content = (json.loads(line).get("message") or {}).get("content")
+            try:
+                content = (json.loads(line).get("message") or {}).get("content")
+            except (json.JSONDecodeError, AttributeError):
+                continue
             found |= {b["id"]: b["name"] for b in content if b.get("type") == "tool_use"} if isinstance(content, list) else {}
     return Counter(found.values())
 

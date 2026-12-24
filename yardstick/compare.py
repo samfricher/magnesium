@@ -19,12 +19,14 @@ from types import SimpleNamespace
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import model
+import page
 import plan_check
 import plan_marks
 import reader
 import reviewer
 import served
 import situation
+import story
 from adapter import outside_instructions
 from common import REPO, Fixture, load, now_local, save
 from reviewer import Side
@@ -34,8 +36,8 @@ HERE_NOW = plan_check.PRIVATE / "compare"
 CACHE = Path(os.environ.get("MAGNESIUM_DEV_CACHE") or Path.home() / "Library/Caches/magnesium-dev")
 RUNS = {"main": 3, "secondary": 2}
 PLAN_FILES = ("plan.md", "drills.md", "drills-key.md")
-LIMITS = ("This shows how Magnesium behaved. It does not show that anybody learned more: that takes what a learner can do alone on a later day, and real marks. "
-          "The reviewer is a model, and may miss what the tutor misses. Read a few of the pairs before you believe it.")
+NAMED = f"a word each for the two versions in the report, as in \"the current planner\" (default: {' '.join(story.NAMES)})"
+LIMITS = f"{story.LIMIT} That takes what a learner can do alone on a later day, and real marks. The reviewer is a model and can miss things, so read a lesson or a plan yourself before you believe it."
 
 
 def version_at(side: str, root: Path, lessons: bool = True) -> Version:
@@ -100,10 +102,10 @@ def make_course(args) -> int:
 
 def begin(args, kind: str, more: dict) -> Path:
     out = Path(args.out or HERE_NOW / f"{now_local():%Y-%m-%d-%H%M}-{kind}").resolve()
-    said = {"better_means": args.better_means, "written": now_local().isoformat(timespec="seconds"), "kind": kind, "judge": args.judge, **more}
+    said = {"better_means": args.better_means, "written": now_local().isoformat(timespec="seconds"), "kind": kind, "judge": args.judge, "names": args.names, **more}
     if (out / "rule.json").is_file():
         was = load(out / "rule.json")
-        if {k: v for k, v in was.items() if k != "written"} != {k: v for k, v in said.items() if k != "written"}:
+        if {k: v for k, v in was.items() if k not in ("written", "names")} != {k: v for k, v in said.items() if k not in ("written", "names")}:
             raise SystemExit(f"{out} was begun with another rule or other versions; use a new --out")
     else:
         save(out / "rule.json", said)
@@ -165,12 +167,19 @@ def lessons(args) -> int:
 
 
 def review_lessons(out: Path, failed: list[str]) -> int:
-    rule, told, rows = load(out / "rule.json"), {}, {}
+    rule, told, rows, runs, counts = load(out / "rule.json"), {}, {}, {}, {}
     for turn, (name, case) in enumerate(rule["situations"].items()):
-        have = {side: [lesson_side(f"{side}-{n}", out / "runs" / name / f"{side}-{n}") for n in range(1, rule["runs"][name] + 1) if (out / "runs" / name / f"{side}-{n}" / "done.json").is_file()] for side in ("old", "new")}
-        rows[name] = judged("lesson", reviewer.LESSON.format(story=case["story"]), reviewer.pairs_of(have["old"], have["new"], turn), out, rule["judge"])
+        folders = {f"{side}-{n}": out / "runs" / name / f"{side}-{n}" for side in ("old", "new") for n in range(1, rule["runs"][name] + 1)}
+        sides = [lesson_side(run, folder) for run, folder in folders.items() if (folder / "done.json").is_file()]
+        rows[name] = judged("lesson", reviewer.LESSON.format(story=case["story"]), reviewer.pairs_of(*halves(sides), turn), out, rule["judge"])
         told[name] = reviewer.settle(rows[name])
-    return tell(out, rule, told, rows, {name: case["group"] for name, case in rule["situations"].items()}, failed)
+        runs[name] = {side.name: story.Run(name, side.name, side.text, folders[side.name]) for side in sides}
+        counts[name] = {side.name: load(folders[side.name] / "facts.json") for side in sides}
+    return tell(story.Tale(rule, told, rows, {name: case["group"] for name, case in rule["situations"].items()}, runs, counts, failed, tuple(rule.get("names") or story.NAMES)), out)
+
+
+def halves(sides: list[Side]) -> tuple[list[Side], list[Side]]:
+    return [s for s in sides if s.name.startswith("old")], [s for s in sides if s.name.startswith("new")]
 
 
 def too_few(runs: dict[str, int]) -> None:
@@ -208,15 +217,15 @@ def counts_of(map_file: Path, own: Path, fixture: Fixture, binary: Path | None, 
                       "percent that are the course's own or linked to one": plan_check.of_the_course(map_file)}, "estimates": guessed}
 
 
-def plan_sides(folders: dict[str, list[Path]], counts: dict[Path, dict]) -> dict[str, list[Side]]:
-    held = {folder: files_of(folder) for side in folders.values() for folder in side}
+def plan_sides(folders: dict[str, Path], counts: dict[str, dict]) -> list[Side]:
+    held = {run: files_of(folder) for run, folder in folders.items()}
     common = [name for name in PLAN_FILES if all(name in files for files in held.values())]
 
-    def text(folder: Path) -> str:
-        head = "\n\n".join(f"{name.upper()}\n{json.dumps(value, ensure_ascii=False)}" for name, value in counts.get(folder, {}).items())
-        return "\n\n".join(filter(None, [head, *(f"FILE {name}\n\n{held[folder][name].read_text(encoding='utf-8')}" for name in common)]))
+    def text(run: str) -> str:
+        head = "\n\n".join(f"{name.upper()}\n{json.dumps(value, ensure_ascii=False)}" for name, value in counts.get(run, {}).items())
+        return "\n\n".join(filter(None, [head, *(f"FILE {name}\n\n{held[run][name].read_text(encoding='utf-8')}" for name in common)]))
 
-    return {side: [Side(f"{side}-{n}", text(folder)) for n, folder in enumerate(found, 1)] for side, found in folders.items()}
+    return [Side(run, text(run)) for run in folders]
 
 
 def aim_text(aims: list[dict]) -> str:
@@ -238,39 +247,62 @@ def plans(args) -> int:
     if args.saved_old or args.saved_new:
         if len(fixtures) != 1 or not (args.saved_old and args.saved_new) or args.old or args.new:
             raise SystemExit("saved plans take one --fixture, --saved-old and --saved-new, and no versions to build with")
-        found = {fixtures[0].name: {"old": [p.resolve() for p in args.saved_old], "new": [p.resolve() for p in args.saved_new]}}
-        sides, given = {}, {"saved": {side: [str(p) for p in paths] for side, paths in found[fixtures[0].name].items()}}
+        sides, given = {}, {"saved": {side: [str(path.resolve()) for path in paths] for side, paths in (("old", args.saved_old), ("new", args.saved_new))}}
     else:
         if not (args.old and args.new):
             raise SystemExit("name --old and --new to build plans, or --saved-old and --saved-new to read plans you have")
         sides = {side: version_at(side, root, lessons=False) for side, root in (("old", args.old), ("new", args.new))}
-        found, given = {}, {"old": named(sides["old"]), "new": named(sides["new"]), "planner": args.planner, "effort": args.effort, "builds": args.builds}
+        given = {"old": named(sides["old"]), "new": named(sides["new"]), "planner": args.planner, "effort": args.effort, "builds": args.builds}
     out = begin(args, "plans", {**given, "fixtures": [str(f.path) for f in fixtures]})
     print(f"Everything is kept in {out}", flush=True)
-    too_few({name: args.builds if sides else min(map(len, folders.values())) for name, folders in (dict.fromkeys((f.name for f in fixtures), {}) if sides else found).items()})
-    failed = []
-    if sides:
-        found, failed = build_plans(fixtures, sides, out, args)
-    told, rows = {}, {}
-    for turn, fixture in enumerate(fixtures):
-        folders = found[fixture.name]
-        counts = {}
-        for side, paths in folders.items():
-            for path in paths:
-                map_file = path.with_name(path.name + "-map.sqlite")
-                if map_file.is_file():
-                    counts[path] = counts_of(map_file, path, fixture, sides[side].binary if sides else None, plan_check.PRIVATE / "plan-check", model.SONNET)
-        save(out / "counts" / f"{fixture.name}.json", {str(path): value for path, value in counts.items()})
-        whole = counts if len(counts) == sum(map(len, folders.values())) else {}
-        ready = plan_sides(folders, whole)
-        what = fixture.test_label or fixture.goal or fixture.name
-        case = reviewer.PLAN.format(hours=f"{plan_check.hours_of(fixture):g}", what=what, aim=aim_text(plan_check.aims(fixture)))
-        rows[fixture.name] = judged("plan", case, reviewer.pairs_of(ready["old"], ready["new"], turn), out, args.judge)
-        told[fixture.name] = reviewer.settle(rows[fixture.name])
-    return tell(out, load(out / "rule.json"), told, rows, dict.fromkeys(told, "main"), failed)
+    too_few({fixture.name: args.builds if sides else min(len(args.saved_old), len(args.saved_new)) for fixture in fixtures})
+    return review_plans(out, build_plans(fixtures, sides, out, args) if sides else [])
 
 
-def build_plans(fixtures: list[Fixture], sides: dict[str, Version], out: Path, args) -> tuple[dict, list[str]]:
+def plans_in(out: Path, rule: dict, fixture: Fixture) -> dict[str, Path]:
+    if "saved" in rule:
+        return {f"{side}-{n}": Path(path) for side, paths in rule["saved"].items() for n, path in enumerate(paths, 1)}
+    found = {}
+    for side in ("old", "new"):
+        kept = [stem for n in range(1, rule["builds"] + 1) for stem, map_file in [plan_check.saved_as((side, None, fixture, n), SimpleNamespace(out=out / "plans"))] if usable(stem, map_file)]
+        found |= {f"{side}-{n}": stem for n, stem in enumerate(kept, 1)}
+    return found
+
+
+def usable(stem: Path, map_file: Path) -> bool:
+    note = stem.with_name(stem.name + "-built.json")
+    return note.is_file() and not load(note).get("leaked") and bool(plan_marks.blocks_in(map_file))
+
+
+def counts_in(out: Path, rule: dict, fixture: Fixture, folders: dict[str, Path]) -> dict[str, dict]:
+    kept = out / "counts" / f"{fixture.name}.json"
+    known = load(kept) if kept.is_file() else {}
+    for run, folder in folders.items():
+        map_file = folder.with_name(folder.name + "-map.sqlite")
+        if str(folder) not in known and map_file.is_file():
+            root = REPO if "saved" in rule else Path(rule[run.split("-")[0]]["folder"])
+            binary = Version("", root).binary
+            known[str(folder)] = counts_of(map_file, folder, fixture, binary if binary.is_file() else None, plan_check.PRIVATE / "plan-check", model.SONNET)
+    save(kept, known)
+    return {run: known[str(folder)] for run, folder in folders.items() if str(folder) in known}
+
+
+def review_plans(out: Path, failed: list[str]) -> int:
+    rule, told, rows, runs, counts, titles = load(out / "rule.json"), {}, {}, {}, {}, {}
+    for turn, fixture in enumerate(map(Fixture, rule["fixtures"])):
+        name = fixture.name
+        titles[name] = (fixture.test_label or fixture.goal or name).split(" (")[0]
+        folders = plans_in(out, rule, fixture)
+        counts[name] = counts_in(out, rule, fixture, folders)
+        sides = plan_sides(folders, counts[name] if len(counts[name]) == len(folders) else {})
+        case = reviewer.PLAN.format(hours=f"{plan_check.hours_of(fixture):g}", what=fixture.test_label or fixture.goal or name, aim=aim_text(plan_check.aims(fixture)))
+        rows[name] = judged("plan", case, reviewer.pairs_of(*halves(sides), turn), out, rule["judge"])
+        told[name] = reviewer.settle(rows[name])
+        runs[name] = {side.name: story.Run(name, side.name, side.text, folders[side.name]) for side in sides}
+    return tell(story.Tale(rule, told, rows, dict.fromkeys(told, "main"), runs, counts, failed, tuple(rule.get("names") or story.NAMES), titles), out)
+
+
+def build_plans(fixtures: list[Fixture], sides: dict[str, Version], out: Path, args) -> list[str]:
     inner = SimpleNamespace(out=out / "plans", work=None, model=args.planner, effort=args.effort, turn_timeout=2400)
     jobs = [(side, version.binary, fixture, n) for n in range(1, args.builds + 1) for fixture in fixtures for side, version in sides.items()]
 
@@ -289,83 +321,32 @@ def build_plans(fixtures: list[Fixture], sides: dict[str, Version], out: Path, a
 
     with ThreadPoolExecutor(args.parallel) as pool:
         rows = list(pool.map(one, jobs))
-    found = {fixture.name: {"old": [], "new": []} for fixture in fixtures}
     failed = []
     for job, row in zip(jobs, rows):
         stem, map_file = plan_check.saved_as(job, inner)
-        why = "saw the test" if row.get("leaked") else "" if map_file.is_file() and stem.is_dir() and plan_marks.blocks_in(map_file) else "; ".join(row.get("errors") or []) or "no plan came of it"
+        why = "saw the test" if row.get("leaked") else "" if usable(stem, map_file) else "; ".join(row.get("errors") or []) or "no plan came of it"
         if why:
             failed.append(f"{job[2].name}, {job[0]} {job[3]}: {why}")
-        else:
-            found[job[2].name][job[0]].append(stem)
-    return found, failed
+    return failed
 
 
-SHOWS = {-2: "old, a lot", -1: "old, a little", 0: "no difference", 1: "new, a little", 2: "new, a lot"}
-
-
-def counted(out: Path, rule: dict) -> str:
-    lines = []
-    for name in rule.get("situations", {}):
-        for side in ("old", "new"):
-            facts = [load(path) for path in sorted((out / "runs" / name).glob(f"{side}-*/facts.json"))]
-            if facts:
-                waits = sorted(f["median_wait_s"] for f in facts if f["median_wait_s"] is not None)
-                faults = [sum(len(f[key]) for f in facts) for key in ("formulas_not_drawn", "pictures_failed", "wider_than_the_page", "window_errors")]
-                lines.append(f"| {name} | {side} | {len(facts)} | {sum(bool(row.get('marks')) for f in facts for row in f['answers_recorded'])} | {waits[len(waits) // 2] if waits else 'none'} | {max(f['longest_wait_s'] or 0 for f in facts)} | {sum(f['failed_replies'] for f in facts)} | {' | '.join(map(str, faults))} |")
-    return "\n".join(["Counted, not judged:\n", "| Case | Version | Lessons | Answers marked | Usual wait, s | Longest wait, s | Failed replies | Formulas not drawn | Pictures failed | Too wide | Window errors |", "|---|---|---|---|---|---|---|---|---|---|---|", *lines]) if lines else ""
-
-
-def report(rule: dict, told: dict, rows: dict, groups: dict[str, str], failed: list[str], facts: str = "") -> str:
-    main = {name: value for name, value in told.items() if groups[name] == "main"}
-    lines = [f"# Old and new, {rule['kind']}", f"**All together: {reviewer.overall(main)}.**", f"Written down before the run, {rule['written']}: {rule['better_means']}"]
-    lines.append("| Case | Group | Verdict | Old against new | One version against itself |\n|---|---|---|---|---|\n" + "\n".join(
-        f"| {name} | {groups[name]} | {word_for(value, groups[name])}: {value.why} | {tally(SHOWS[lean] for lean in sorted(value.real, reverse=True))} | {tally(('no difference', 'a little', 'a lot')[lean] for lean in sorted(value.same))} |"
-        for name, value in told.items()))
-    fell_out = [f"- {name}: {', '.join(value.out)}" for name, value in told.items() if value.out]
-    if fell_out:
-        lines.append("Lessons left out, because most reviews say the learner fell out of the part:\n\n" + "\n".join(fell_out))
-    elif rule["kind"] == "lessons":
-        lines.append("No lesson was left out for a learner who fell out of the part.")
-    if facts:
-        lines.append(facts)
-    if failed:
-        lines.append("Runs that failed and are not counted:\n\n" + "\n".join(f"- {why}" for why in failed))
-    for name, found in rows.items():
-        lines.append(f"## {name}")
-        for row in found:
-            better = "neither is better" if row["better"] == "neither" else f"{row['first' if row['better'] == 'A' else 'second']} is better, {row['by']}"
-            notes = ["the two sides are the same version"] * row["same"] + ["not counted: a learner fell out of the part"] * bool({row["first"], row["second"]} & set(told[name].out)) + ["not counted as a difference: no quote that was found backs it"] * row["unbacked"]
-            lines.append(f"### {row['first']} and {row['second']}: {better}" + (f" ({'; '.join(notes)})" if notes else ""))
-            lines.append(f"A is {row['first']} and B is {row['second']}. {row['because']}")
-            lines.append("\n".join(f"- {row['first' if p['side'] == 'A' else 'second']}, {'for' if p['helps'] else 'against'}: \"{' '.join(p['quote'].split())}\" {'' if p['found'] else '(**this quote was not found**) '}{p['why']}" for p in row["points"]))
-    return "\n\n".join([*lines, "## What this cannot tell you", LIMITS]) + "\n"
-
-
-def tally(words) -> str:
-    return ", ".join(f"{word}: {count}" for word, count in Counter(words).items()) or "none"
-
-
-def word_for(told: reviewer.Told, group: str) -> str:
-    if group == "main":
-        return told.verdict
-    return "warning, run it more" if reviewer.warned(told) and told.verdict != "better" else "no warning"
-
-
-def tell(out: Path, rule: dict, told: dict, rows: dict, groups: dict[str, str], failed: list[str]) -> int:
-    save(out / "reviews.json", rows)
-    text = report(rule, told, rows, groups, failed, counted(out, rule))
+def tell(tale: story.Tale, out: Path) -> int:
+    save(out / "reviews.json", tale.rows)
+    story.narrate(tale, out / "reviews", tale.rule["judge"])
+    text = story.report(tale)
     (out / "report.md").write_text(text, encoding="utf-8")
-    print("\n" + text.split("\n## ")[0])
-    print(f"\n{LIMITS}\n\nThe reasons and quotes: {out / 'report.md'}\nModels that played, read and reviewed: {model.SPENT['calls']} calls, ${model.SPENT['usd']:.2f} at list prices. The tutor and the planner are not in that.")
-    return 1 if failed else 0
+    (out / "details.md").write_text(story.details(tale), encoding="utf-8")
+    page.write(tale, out / "report.html")
+    print(f"\n{text}\n{LIMITS}\n\nEverything is in {out}\nModels that played, read and reviewed: {model.SPENT['calls']} calls, ${model.SPENT['usd']:.2f} at list prices. The tutor and the planner are not in that.")
+    return 1 if tale.failed else 0
 
 
 def again(args) -> int:
-    rule = load(args.out / "rule.json")
-    if rule["kind"] != "lessons":
-        raise SystemExit("run `plans` again with the same words and the same --out: built plans are kept and only read again")
-    return review_lessons(args.out.resolve(), [])
+    out = args.out.resolve()
+    rule = load(out / "rule.json")
+    if args.names:
+        save(out / "rule.json", rule | {"names": args.names})
+    return (review_lessons if rule["kind"] == "lessons" else review_plans)(out, [])
 
 
 def parser() -> argparse.ArgumentParser:
@@ -384,6 +365,7 @@ def parser() -> argparse.ArgumentParser:
         one.add_argument("--new", type=Path, required=name == "lessons", help="a built checkout")
         one.add_argument("--better-means", required=True, help="what would count as better, written before the run; the reviewer is not shown it")
         one.add_argument("--out", type=Path, help="where everything is kept; name the same folder again to go on with a run that stopped")
+        one.add_argument("--names", nargs=2, metavar=("OLD", "NEW"), help=NAMED)
         one.add_argument("--effort", default="medium")
         one.add_argument("--parallel", type=int, default=2)
         one.add_argument("--judge", default=model.OPUS)
@@ -403,8 +385,9 @@ def parser() -> argparse.ArgumentParser:
             one.add_argument("--planner", default=model.OPUS)
             one.add_argument("--saved-old", type=Path, nargs="+", help="folders with plans you have, in place of building")
             one.add_argument("--saved-new", type=Path, nargs="+")
-    one = sub.add_parser("review", help="review lessons that were played before, without playing them again")
+    one = sub.add_parser("review", help="write the reports again from what a run kept, without playing or building anything")
     one.add_argument("out", type=Path)
+    one.add_argument("--names", nargs=2, metavar=("OLD", "NEW"), help=NAMED)
     return p
 
 

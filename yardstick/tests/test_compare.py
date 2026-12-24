@@ -1,5 +1,6 @@
 import contextlib
 import io
+import os
 import sqlite3
 import sys
 import tempfile
@@ -17,6 +18,7 @@ import model
 import plan_check
 import reviewer
 import situation
+import story
 from common import Fixture, load, save
 from reviewer import Pair, Side
 
@@ -123,39 +125,119 @@ class Settling(unittest.TestCase):
 
     def test_a_gain_that_another_sorting_matches_is_luck(self):
         told = reviewer.settle(played({"old-1": 0, "old-2": 2, "old-3": 1, "new-1": 2, "new-2": 0, "new-3": 2}))
-        self.assertEqual((told.verdict, told.stands_out), ("unsettled", False))
+        self.assertEqual((told.verdict, told.enough), ("unsettled", True))
         self.assertEqual(reviewer.settle(played(dict.fromkeys(("old-1", "old-2", "old-3", "new-1", "new-2", "new-3"), 0))).verdict, "unsettled")
 
     def test_a_learner_who_left_the_part_takes_the_lesson_out(self):
         worth = {"old-1": 0, "old-2": 0, "old-3": 0, "new-1": 2, "new-2": 2, "new-3": 2}
         told = reviewer.settle(played(worth, out={"new-3"}))
         self.assertEqual((told.verdict, told.out), ("unsettled", ["new-3"]))
-        self.assertIn("too few", told.why)
+        self.assertFalse(told.enough)
+
+    def test_more_runs_do_not_raise_the_bar(self):
+        worth = {"old-1": 1, "old-2": 2, "old-3": 0, "old-4": 2, "old-5": 3, "new-1": 2, "new-2": 3, "new-3": 3, "new-4": 4, "new-5": 4}
+        told = reviewer.settle(played(worth))
+        self.assertGreater(sum(abs(other) >= abs(sum(told.real)) for other in told.others), 2)
+        self.assertLessEqual(told.chance, reviewer.CHANCE)
+        self.assertEqual(told.verdict, "better")
 
     def test_a_gain_in_one_main_situation_does_not_pay_for_a_loss_in_another(self):
-        told = lambda word: reviewer.Told(word, "")
-        self.assertTrue(reviewer.overall({"a": told("better"), "b": told("worse")}).startswith("unsettled"))
-        self.assertEqual(reviewer.overall({"a": told("better"), "b": told("unsettled")}), "better")
-        self.assertEqual(reviewer.overall({"a": told("unsettled")}), "unsettled")
+        up = {"old-1": 0, "old-2": 0, "old-3": 1, "new-1": 2, "new-2": 2, "new-3": 3}
+        gain, loss = reviewer.settle(played(up)), reviewer.settle(played({name: 3 - worth for name, worth in up.items()}))
+        still = reviewer.settle(played(dict.fromkeys(up, 0)))
+        self.assertEqual((reviewer.overall({"a": gain, "b": loss}).verdict, reviewer.overall({"a": gain, "b": loss}).why), ("unsettled", "split"))
+        self.assertEqual(reviewer.overall({"a": gain}).verdict, "better")
+        self.assertEqual(reviewer.overall({"a": still}).verdict, "unsettled")
+
+    def test_one_situation_that_moves_among_many_does_not_decide(self):
+        gain = reviewer.settle(played({"old-1": 0, "old-2": 0, "old-3": 0, "new-1": 1, "new-2": 1, "new-3": 1}))
+        mixed = [{"old-1": 0, "old-2": 2, "old-3": 1, "new-1": 1, "new-2": 0, "new-3": 2}, {"old-1": 2, "old-2": 0, "old-3": 1, "new-1": 0, "new-2": 2, "new-3": 0}]
+        others = {str(n): reviewer.settle(played(worth)) for n, worth in enumerate(mixed * 2)}
+        self.assertEqual(gain.verdict, "better")
+        whole = reviewer.overall({"a": gain, **others})
+        self.assertEqual((whole.verdict, whole.why, whole.up), ("unsettled", "alone", ["a"]))
 
     def test_a_secondary_situation_warns_and_never_decides(self):
         worse = reviewer.settle(played({"old-1": 2, "old-2": 2, "new-1": 0, "new-2": 0}))
         self.assertEqual(worse.verdict, "unsettled")
-        self.assertEqual(compare.word_for(worse, "secondary"), "warning, run it more")
-        text = compare.report({"kind": "lessons", "written": "now", "better_means": "m"}, {"ordinary-day": reviewer.Told("unsettled", "w"), "curious": reviewer.Told("better", "w", [2, 2])},
-                              {}, {"ordinary-day": "main", "curious": "secondary"}, [])
-        self.assertIn("All together: unsettled", text)
+        still = reviewer.settle(played(dict.fromkeys(("old-1", "old-2", "old-3", "new-1", "new-2", "new-3"), 0)))
+        tale = story.Tale({"kind": "lessons", "better_means": "m"}, {"ordinary-day": still, "curious": worse}, {"ordinary-day": [], "curious": []}, {"ordinary-day": "main", "curious": "secondary"},
+                          {"ordinary-day": {}, "curious": {}}, {"ordinary-day": {}, "curious": {}})
+        text = story.report(tale)
+        self.assertTrue(text.startswith("# Too close to call"))
+        self.assertIn("| Curious | Side case: looks worse |", text)
 
-    def test_the_report_says_which_side_is_which_and_what_was_counted(self):
-        fact = {"median_wait_s": 12.0, "longest_wait_s": 30.0, "failed_replies": 1, "formulas_not_drawn": ["x"], "pictures_failed": [], "wider_than_the_page": [], "window_errors": [], "answers_recorded": [{"marks": {"a": "right"}}, {"marks": {}}]}
-        rule = {"kind": "lessons", "written": "now", "better_means": "m", "situations": {"ordinary-day": {}}}
-        found = {"ordinary-day": [verdict() | row(2) | {"points": [], "unbacked": False}]}
+
+FACT = {"median_wait_s": 12.0, "longest_wait_s": 30.0, "failed_replies": 1, "formulas_not_drawn": ["x"], "pictures_failed": [], "wider_than_the_page": [], "window_errors": [], "next_after": "", "answers_recorded": [{"marks": {"a": "right"}, "clean": True}, {"marks": {}, "clean": False}]}
+
+
+class Reports(unittest.TestCase):
+    def told(self, root):
+        worth = {"old-1": 0, "old-2": 0, "old-3": 0, "new-1": 2, "new-2": 2, "new-3": 2}
+        rule = {"kind": "lessons", "written": "now", "better_means": "The learner does more.", "judge": "m", "runs": {"ordinary-day": 3}, "situations": {"ordinary-day": {"group": "main", "story": "s"}}}
+        save(root / "rule.json", rule)
+        for name in worth:
+            words = "Try the next one <b>yourself</b>." if name.startswith("new") else "Here is the answer: $x^2$."
+            save(root / "runs/ordinary-day" / name / "lesson.json", [{"learner": "I am lost", "tutor": words, "marks": [], "notices": [], "failed": [], "gap": None, "picture": None}])
+            save(root / "runs/ordinary-day" / name / "facts.json", FACT)
+            save(root / "runs/ordinary-day" / name / "done.json", {})
+        rows = [r | {"better": "neither" if not r["lean"] else "B" if r["lean"] > 0 else "A", "by": "a lot", "because": "because", "unbacked": False,
+                     "points": [{"side": "A" if r["first"].startswith("new") else "B", "helps": True, "quote": "Try the next one", "why": "w", "found": not r["same"]}]} for r in played(worth)]
+
+        def ask(prompt, *_):
+            self.assertIn("just before: \"I am lost\"", prompt)
+            return {"headline": "it had the learner try", "differences": [{"title": "Who works", "story": "It asked.", "asked": "", "shown": [{"point": 1, "moment": "after the learner says they are lost"}, {"point": 99, "moment": "nowhere"}]}]}
+
+        with mock.patch.object(compare, "judged", return_value=rows), mock.patch.object(model, "ask", side_effect=ask), contextlib.redirect_stdout(io.StringIO()):
+            compare.main(["review", str(root), "--names", "Plain", "Asking"])
+        return [(root / name).read_text() for name in ("report.md", "details.md", "report.html")]
+
+    def test_the_report_says_who_spoke_and_when_in_plain_words(self):
         with tempfile.TemporaryDirectory() as root:
-            for name in ("old-1", "new-1"):
-                save(Path(root) / "runs/ordinary-day" / name / "facts.json", fact)
-            text = compare.report(rule, {"ordinary-day": reviewer.Told("unsettled", "w")}, found, {"ordinary-day": "main"}, [], compare.counted(Path(root), rule))
-        self.assertIn("A is old-1 and B is new-1.", text)
-        self.assertIn("| ordinary-day | new | 1 | 1 | 12.0 | 30.0 | 1 | 1 | 0 | 0 | 0 |", text)
+            short, long, drawn = self.told(Path(root))
+        self.assertTrue(short.startswith("# Better: it had the learner try\n"))
+        self.assertIn("The asking lesson was better in all 9 comparisons, each by a lot. Even the weakest asking one beat the best plain one.", short)
+        self.assertIn("- After the learner says they are lost, **Asking tutor**: \"Try the next one\"", short)
+        self.assertIn("replies that failed (plain: 3)", short)
+        for page in (short, long, drawn.split("<body>")[1].split("<section")[0]):
+            self.assertNotRegex(page, r"\b(old|new)-\d|nowhere")
+        self.assertIn("### Plain lesson 1 and Asking lesson 1: Asking lesson 1 is better, by a lot", long)
+
+    def test_the_page_stands_alone_and_shows_every_run(self):
+        with tempfile.TemporaryDirectory() as root:
+            drawn = self.told(Path(root))[2]
+        self.assertNotRegex(drawn, r"<link|<script src|(src|href)=\"https?:|@import|<b>yourself")
+        self.assertEqual(drawn.count("data-run=\""), 6)
+
+    def test_plans_say_when_nothing_could_be_counted(self):
+        tale = story.Tale({"kind": "plans", "better_means": "m"}, {}, {}, {}, {"fx": {"old-1": None, "new-1": None}}, {"fx": {}})
+        self.assertIn("Nothing was counted for fx", story.counted(tale))
+        fact = {"facts": {"tasks": 3}, "estimates": {"hours the learner has": 2, "hours by the plan's own count": 4}}
+        tale.counts = {"fx": {"old-1": fact, "new-1": fact | {"facts": {"tasks": 5}}}}
+        self.assertNotIn("Nothing was counted", story.counted(tale))
+        self.assertEqual(story.tables(tale)[0], [("Average plan", "Current", "Changed"), ("Tasks", "3", "5"), ("Hours of work, by the plan's own count", "4", "4"), ("Hours the learner had", "2", "2")])
+
+
+class Guards(unittest.TestCase):
+    def test_a_line_that_was_cut_off_does_not_stop_the_count(self):
+        with tempfile.TemporaryDirectory() as root:
+            log = Path(root) / ".claude/projects/x/one.jsonl"
+            log.parent.mkdir(parents=True)
+            log.write_text('{"message": {"content": [{"type": "tool_use", "id": "a", "name": "turn"}]}}\n\n3\n{"message": {"cont', encoding="utf-8")
+            self.assertEqual(sum(situation.tools_in(Path(root)).values()), 1)
+
+    def test_pictures_are_cleared_when_a_review_fails(self):
+        with tempfile.TemporaryDirectory() as root, tempfile.TemporaryDirectory() as spare, mock.patch.object(tempfile, "tempdir", spare):
+            shot = Path(root) / "shot.png"
+            shot.write_bytes(b"png")
+
+            def ask(*said):
+                self.assertTrue(said[-1] and all(path.is_file() for path in said[-1]))
+                raise model.Unanswered("no")
+
+            with mock.patch.object(model, "ask", side_effect=ask), self.assertRaises(model.Unanswered):
+                reviewer.ask("lesson", "case", Pair(Side("old-1", "a", [shot]), Side("new-1", "b", [shot]), False), Path(root) / "reviews")
+            self.assertEqual((os.listdir(spare), list(Path(root).rglob("reviews/*.png"))), ([], []))
 
 
 class Plans(unittest.TestCase):
@@ -169,10 +251,10 @@ class Plans(unittest.TestCase):
     def test_only_files_that_every_plan_has_are_shown(self):
         with tempfile.TemporaryDirectory() as root:
             one, two = self.folder(root, "one", ["plan.md", "drills.md"]), self.folder(root, "two", ["plan.md", "drills.md", "drills-key.md", "map.md"])
-            sides = compare.plan_sides({"old": [one], "new": [two]}, {two: {"facts": {"tasks": 3}}})
-        self.assertNotIn("drills-key", sides["new"][0].text)
-        self.assertIn("two drills.md", sides["new"][0].text)
-        self.assertIn('"tasks": 3', sides["new"][0].text)
+            sides = compare.plan_sides({"old-1": one, "new-1": two}, {"new-1": {"facts": {"tasks": 3}}})
+        self.assertNotIn("drills-key", sides[1].text)
+        self.assertIn("two drills.md", sides[1].text)
+        self.assertIn('"tasks": 3', sides[1].text)
 
     def test_a_hidden_subject_is_refused(self):
         with tempfile.TemporaryDirectory() as root:
@@ -210,7 +292,9 @@ class Plans(unittest.TestCase):
             save(root / "fx/real.json", {"name": "real", "parts": [{"id": "1", "marks": 10, "asks": "add two numbers"}]})
             folders = [self.folder(root, name, ["plan.md"]) for name in ("a", "b", "c", "d", "e", "f")]
 
-            def ask(prompt, *_):
+            def ask(prompt, shape, *_):
+                if shape is story.TOLD:
+                    return {"headline": "h", "differences": []}
                 self.assertIn("add two numbers", prompt)
                 a, b = (prompt.split(f" {letter} =====\n")[1][:40] for letter in "AB")
                 new = [any(f"{name} plan.md" in text for name in "def") for text in (a, b)]
@@ -218,7 +302,7 @@ class Plans(unittest.TestCase):
 
             with mock.patch.object(model, "ask", side_effect=ask), contextlib.redirect_stdout(io.StringIO()):
                 compare.main(["plans", "--fixture", str(root / "fx"), "--saved-old", *map(str, folders[:3]), "--saved-new", *map(str, folders[3:]), "--better-means", "m", "--out", str(root / "out")])
-            self.assertIn("All together: better", (root / "out/report.md").read_text())
+            self.assertTrue((root / "out/report.md").read_text().startswith("# Better: h"))
             with self.assertRaises(SystemExit):
                 compare.main(["plans", "--fixture", str(root / "fx"), "--saved-old", str(folders[0]), "--saved-new", str(folders[3]), "--better-means", "another", "--out", str(root / "out")])
 
