@@ -34,10 +34,17 @@ else:
     json.dump(pulls | {{number: pull | {{"state": "MERGED"}}}}, open(os.environ["PULLS"], "w"))
 '''
 CHECK = '''import os, pathlib, subprocess, sys
-open(os.environ["GATED"], "a").write("ran\\n")
+open(os.environ["GATED"], "a").write(" ".join(sys.argv[1:]) + "\\n")
 subprocess.run(os.environ.get("MEANWHILE", "true"), shell=True, check=True)
 sys.exit(pathlib.Path("docs/broken.md").exists())
 '''
+STAND_INS = {
+    "pmset": "",
+    "npm": "mkdir -p node_modules && echo 1 >node_modules/.package-lock.json",
+    "node": 'if [ "$1" = -v ]; then echo "${NODE_IS:-1}"; else echo smoke >>"$GATED"; fi',
+}
+PART = 'echo "$1" >>"$GATED"\n[ "$1" != "${FAILS:-}" ]\n'
+EVERY = {"python docs", "core", "--pages", "--rust", "--headless", "smoke"}
 
 
 class Gates(unittest.TestCase):
@@ -47,8 +54,9 @@ class Gates(unittest.TestCase):
         self.top = Path(scratch.name).resolve()
         self.origin, self.repo, self.pulls = self.top / "origin.git", self.top / "repo", {}
         (self.top / "bin").mkdir()
-        (self.top / "bin/gh").write_text(GH)
-        (self.top / "bin/gh").chmod(0o755)
+        for name, text in {"gh": GH, **{name: f"#!/bin/sh\n{text}\n" for name, text in STAND_INS.items()}}.items():
+            (self.top / "bin" / name).write_text(text)
+            (self.top / "bin" / name).chmod(0o755)
         (self.top / "gitconfig").write_text("[user]\n\tname = t\n\temail = t@example.com\n")
         kept = {name: value for name, value in os.environ.items() if not name.startswith(("GIT_", "MAGNESIUM_"))}
         self.env = kept | {"PATH": f"{self.top / 'bin'}{os.pathsep}{kept['PATH']}", "GIT_CONFIG_GLOBAL": str(self.top / "gitconfig"), "ORIGIN": str(self.origin),
@@ -57,7 +65,7 @@ class Gates(unittest.TestCase):
         self.git("clone", "-q", str(self.origin), str(self.repo), where=self.top)
         self.git("checkout", "-q", "-b", "rebuild")
         shutil.copytree(SCRIPTS, self.repo / "scripts")
-        self.write({"ci/check.py": CHECK, "app/scripts/prove.sh": "exit ${WINDOW_FAILS:-0}\n", "scripts/working-branch": "rebuild\n", ".gitignore": "/.worktrees\n", "docs/a.md": "a\n"})
+        self.write({"ci/check.py": CHECK, "app/scripts/check.sh": PART, "app/scripts/prove.sh": (SCRIPTS.parent / "app/scripts/prove.sh").read_text(), "scripts/working-branch": "rebuild\n", ".gitignore": "/.worktrees\nnode_modules/\n", "docs/a.md": "a\n"})
         self.git("push", "-q", "origin", "HEAD")
 
     def git(self, *args, where=None):
@@ -87,7 +95,13 @@ class Gates(unittest.TestCase):
 
     def gated(self):
         path = Path(self.env["GATED"])
-        return path.read_text().count("ran") if path.exists() else 0
+        return len(path.read_text().splitlines()) if path.exists() else 0
+
+    def ran(self, name, *args, code=0, **env):
+        before = self.gated()
+        got, said = self.script(name, *args, **env)
+        self.assertEqual(got, code, said)
+        return set(Path(self.env["GATED"]).read_text().splitlines()[before:])
 
     def test_a_stack_lands_as_the_files_that_were_gated(self):
         self.pull("1", "rebuild", {"docs/a.md": "one\n"})
@@ -106,6 +120,7 @@ class Gates(unittest.TestCase):
         self.pull("2", "rebuild", {"docs/broken.md": "x\n"})
         self.assertEqual(self.script("land", "1", "2")[0], 1)
         for moved in ("rebuild", "p1"):
+            self.pull("1", "rebuild", {"docs/a.md": f"{moved}\n"})
             code, said = self.script("land", "1", MEANWHILE=f'git push -q origin "$(git commit-tree origin/{moved}^{{tree}} -p origin/{moved} -m moved):refs/heads/{moved}"')
             self.assertEqual(code, 1)
             self.assertIn("moved since the gate", said)
@@ -129,13 +144,47 @@ class Gates(unittest.TestCase):
             self.assertEqual({line.split(":")[0] for line in said.splitlines()} - {"gate"}, parts, name)
 
     def test_an_install_needs_green_hosted_checks_and_the_real_window(self):
-        for code, env in ((1, {"STUB_HOSTED": "failure  Core (Linux x64)"}), (75, {"STUB_HOSTED": "success  Docs\nin_progress  Core (Linux x64)"}), (75, {"STUB_HOSTED": ""}), (1, {"WINDOW_FAILS": "1"})):
+        for code, env in ((1, {"STUB_HOSTED": "failure  Core (Linux x64)"}), (75, {"STUB_HOSTED": "success  Docs\nin_progress  Core (Linux x64)"}), (75, {"STUB_HOSTED": ""}), (1, {"FAILS": "--window"})):
             got, said = self.script("install-gate", **env)
             self.assertEqual(got, code, said)
         stamp = self.repo / ".git/magnesium-install-gate" / self.git("rev-parse", "HEAD")
         self.assertFalse(stamp.exists())
         self.assertEqual(self.script("install-gate")[0], 0)
         self.assertTrue(stamp.exists())
+
+    def test_only_a_check_that_passed_on_the_same_files_and_tools_is_left_out(self):
+        subprocess.run([self.top / "bin/npm"], cwd=self.repo / "app", check=True)
+        self.write({"docs/a.md": "b\n"})
+        self.assertEqual(self.ran("gate"), {"python docs"})
+        self.assertEqual(self.ran("gate"), set())
+        self.assertEqual(self.ran("gate", "--all"), EVERY - {"python docs"})
+        self.assertEqual(self.ran("gate", "--all"), set())
+        for changed in ({"NODE_IS": "2"}, {"RUSTFLAGS": "-O"}, {"PROPTEST_CASES": "1"}):
+            self.assertEqual(self.ran("gate", "--all", **changed), EVERY, changed)
+        lock = self.repo / "app/node_modules/.package-lock.json"
+        lock.write_text("2\n")
+        self.assertEqual(self.ran("gate", "--all"), EVERY)
+        (self.repo / "docs/new.md").write_text("x\n")
+        self.assertEqual(self.ran("gate", "--all"), EVERY)
+        (self.repo / "docs/new.md").unlink()
+        self.assertEqual(self.ran("gate", "--all"), set())
+        self.assertEqual(self.ran("gate", "--all", "--again"), EVERY)
+        self.assertIn("--rust", self.ran("gate", "--all", "--again", code=1, FAILS="--rust"))
+        self.assertFalse((self.repo / ".git/magnesium-gate" / self.git("rev-parse", "HEAD^{tree}")).exists())
+        self.assertEqual(self.ran("gate", "--all"), {"--rust"})
+        self.write({"docs/a.md": "c\n"})
+        self.assertEqual(self.ran("gate", MEANWHILE="echo x >docs/new.md"), {"python docs"})
+        (self.repo / "docs/new.md").unlink()
+        self.assertEqual(self.ran("gate"), {"python docs"})
+
+    def test_an_install_runs_what_the_gate_did_not_and_always_the_window(self):
+        subprocess.run([self.top / "bin/npm"], cwd=self.repo / "app", check=True)
+        self.write({"docs/a.md": "b\n"})
+        self.ran("gate")
+        self.git("push", "-q", "origin", "HEAD")
+        self.assertEqual(self.ran("install-gate"), EVERY - {"python docs"} | {"--window"})
+        self.assertEqual(self.ran("install-gate"), {"--window"})
+        self.assertEqual(self.ran("install-gate", "--again"), EVERY | {"--window"})
 
 
 if __name__ == "__main__":

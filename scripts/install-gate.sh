@@ -1,23 +1,25 @@
 #!/bin/sh
 set -eu
-USAGE="usage: scripts/install-gate.sh [--no-hosted] [--no-window]
-       says whether the working branch is safe to install: reads the hosted checks, then runs every check and the real window here
+USAGE="usage: scripts/install-gate.sh [--no-hosted] [--no-window] [--again]
+       says whether the working branch is safe to install: reads the hosted checks, then runs every check that has not passed on these files, and the real window, here
        --no-hosted  go on without the hosted checks
        --no-window  stop before the real window, so nothing is proven
+       --again      repeat the checks that already passed here
        exits 75 when hosted checks are not finished, or the Mac slept through a failure: run it again"
 die() { echo "install-gate: $*" >&2; exit 1; }
 HOSTED=1
 WINDOW=1
+PROVE="sh app/scripts/prove.sh --all"
 for given in "$@"; do
   case "$given" in
     --no-hosted) HOSTED="" ;;
     --no-window) WINDOW="" ;;
+    --again) PROVE="$PROVE --again" ;;
     -h|--help) echo "$USAGE"; exit 0 ;;
     *) echo "$USAGE" >&2; exit 64 ;;
   esac
 done
 cd "$(dirname "$0")/.."
-PROVE="sh app/scripts/prove.sh --all"
 FROM=origin/$(cat scripts/working-branch)
 git fetch --quiet origin
 [ -z "$(git status --porcelain)" ] || die "the checkout has changes that are not committed"
