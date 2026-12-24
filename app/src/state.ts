@@ -12,7 +12,7 @@ export type Tab = HomeTab | SessionTab | { key: "settings"; kind: "settings" };
 
 type Overlay = { kind: "commands" } | { kind: "paste"; folder: string };
 
-export type LessonNow = { open: boolean; begun: boolean; asking: boolean; taskOpen: boolean; page: AnswerPage; docs: Docs; covered: boolean };
+export type LessonNow = { open: boolean; begun: boolean; asking: boolean; page: AnswerPage; docs: Docs; covered: boolean };
 
 type State = {
   setup: Setup | null;

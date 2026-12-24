@@ -233,20 +233,7 @@ await check("a citation opens its file beside the lesson, at the page it names",
   await page.keyboard.press("Meta+P");
 });
 
-await check("a plan the tutor writes shows beside the lesson, and on the course page", async () => {
-  await send("Plan the midterm");
-  await said("The plan is ready.");
-  await page.keyboard.press("Meta+P");
-  await said("Lines and slopes");
-  mkdirSync(join(course, "Study/midterm-1/papers"), { recursive: true });
-  writeFileSync(join(course, "Study/midterm-1/papers/Mock A.pdf"), "%PDF-1.4\n");
-  await press(page.locator('[data-drive="crumb"]'));
-  await press(by("your-work"));
-  await said("Slope from two points");
-});
-
 await check("a paper attached as a file reaches the tutor whole", async () => {
-  await press(by("new-session"));
   await press(by("composer"));
   await page.keyboard.press("Meta+U");
   await page.locator(".in-front .attached .file").waitFor();
@@ -303,6 +290,18 @@ await check("a model chosen in the lesson is the one that answers", async () => 
   await page.keyboard.press("Escape");
   await send("RUNS_ON what");
   await said("On claude-haiku-5-5 at");
+});
+
+await check("a plan the tutor writes shows beside the lesson, and on the course page", async () => {
+  await send("Plan the midterm");
+  await said("The plan is ready.");
+  await page.keyboard.press("Meta+P");
+  await said("Lines and slopes");
+  mkdirSync(join(course, "Study/midterm-1/papers"), { recursive: true });
+  writeFileSync(join(course, "Study/midterm-1/papers/Mock A.pdf"), "%PDF-1.4\n");
+  await press(page.locator('[data-drive="crumb"]'));
+  await press(by("your-work"));
+  await said("Slope from two points");
 });
 
 await check("a setting is kept after the app starts again", async () => {

@@ -384,12 +384,11 @@ export function Session({ tab }: { tab: SessionTab }) {
 
   const { open } = session;
   const begun = live !== null;
-  const taskOpen = task !== null;
   const { docs, fills } = beside;
   useEffect(() => {
     const shown = { ...docs, expanded: docs.expanded && fills };
-    tellLesson(tab.key, { open, begun, asking, taskOpen, page, docs: shown, covered: beside.covered });
-  }, [open, begun, asking, taskOpen, page, docs, fills, beside.covered]);
+    tellLesson(tab.key, { open, begun, asking, page, docs: shown, covered: beside.covered });
+  }, [open, begun, asking, page, docs, fills, beside.covered]);
 
   const heard = useRef(false);
   const going = useRef<News | null>(null);

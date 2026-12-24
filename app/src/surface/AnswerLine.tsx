@@ -264,7 +264,7 @@ const DrawnLine = forwardRef<LineBox, Props>(function DrawnLine(props, ref) {
           return true;
         }),
         history(),
-        keymap.of(unless(() => taken.current, [{ key: "Enter", run: insertNewline, shift: insertNewline }, ...KEYS, ...historyKeymap])),
+        keymap.of(unless(() => taken.current, [{ key: "Enter", run: insertNewline, shift: insertNewline }, ...KEYS, ...historyKeymap.filter((each) => each.key !== "Mod-u")])),
         EditorView.lineWrapping,
         drawSelection(),
         walked,

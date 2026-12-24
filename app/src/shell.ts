@@ -240,7 +240,7 @@ const COMMANDS: Record<string, (arg?: string) => unknown> = {
   "stop-reply": () => state.live && handles[state.live]?.command("stop-reply"),
 };
 
-const IN_LESSON = ["attach", "photo", "look-back", "symbols", "model"];
+const IN_LESSON = ["attach", "look-back", "symbols", "model"];
 
 export function run(command: string, arg?: string | null): void {
   const tab = frontTab();

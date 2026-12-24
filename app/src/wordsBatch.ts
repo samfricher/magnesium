@@ -1,7 +1,5 @@
 const HIDDEN_WINDOW_MS = 100;
 
-export type WordsBatch = ReturnType<typeof wordsBatch>;
-
 export function wordsBatch(deliver: (text: string) => void) {
   let held = "";
   let frame = 0;
