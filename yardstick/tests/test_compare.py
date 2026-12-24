@@ -49,12 +49,14 @@ class Situations(unittest.TestCase):
             self.assertIn(one["group"], compare.RUNS)
             self.assertLess((one.get("away") or {"days": 0})["days"], one["days"])
 
-    def test_both_versions_meet_the_same_right_and_wrong_answers(self):
-        drawn = [situation.draw("ordinary-day", 1, turn, 0.55) for turn in range(400)]
-        self.assertEqual(drawn, [situation.draw("ordinary-day", 1, turn, 0.55) for turn in range(400)])
-        self.assertNotEqual(drawn, [situation.draw("ordinary-day", 2, turn, 0.55) for turn in range(400)])
-        self.assertAlmostEqual(drawn.count("right") / 400, 0.45, delta=0.07)
-        self.assertNotIn("right", {situation.draw("still-confused", 1, turn, 1.0) for turn in range(100)})
+    def test_every_lesson_of_a_situation_has_its_share_of_misses(self):
+        known = situation.situations()
+        hands = [situation.dealt(known["ordinary-day"], run) for run in range(1, 60)]
+        self.assertEqual(hands[0], situation.dealt(known["ordinary-day"], 1))
+        self.assertGreater(len({tuple(hand) for hand in hands}), 10)
+        self.assertEqual({hand.count("right") for hand in hands}, {2, 3})
+        self.assertNotIn("right", situation.dealt(known["still-confused"], 1))
+        self.assertTrue(all(situation.dealt(known["well-ahead"], run).count("right") >= 4 for run in range(1, 60)))
 
     def test_the_learner_is_told_the_part_and_the_lesson_but_no_version(self):
         with mock.patch.object(model, "ask", return_value={"answers": True, "words": "two"}) as ask:

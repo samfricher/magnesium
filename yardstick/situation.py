@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import random
 import shutil
 import sqlite3
 import tempfile
@@ -72,9 +73,14 @@ def situations(path: Path = SITUATIONS) -> dict[str, dict]:
     return {one["name"]: one for one in load(path)}
 
 
-def draw(name: str, run: int, turn: int, misses: float) -> str:
-    part = int(hashlib.sha256(f"{name} {run} {turn}".encode()).hexdigest(), 16) % 10_000 / 10_000
-    return "right" if part >= misses else "partly" if part < misses / 3 else "wrong"
+def dealt(one: dict, run: int) -> list[str]:
+    chance = random.Random(f"{one['name']} {run}")
+    answers = one["turns"] - 1
+    missed = int(answers * one["misses"] + chance.random())
+    partly = int(missed / 3 + chance.random())
+    hand = ["partly"] * partly + ["wrong"] * (missed - partly) + ["right"] * (answers - missed)
+    chance.shuffle(hand)
+    return hand
 
 
 def talk_of(rows: list[dict]) -> str:
@@ -100,7 +106,7 @@ def next_up(player: play.Play) -> str:
 def next_words(one: dict, run: int, turn: int, rows: list[dict], name: str) -> dict:
     now = "- The learner has just come back after days away.\n" if rows and rows[-1].get("gap") else ""
     talk = talk_of(rows)[-MOST_TALK:]
-    prompt = LEARNER.format(story=one["story"], act=one["act"], draw=DRAWS[draw(one["name"], run, turn, one["misses"])], now=now, talk=talk,
+    prompt = LEARNER.format(story=one["story"], act=one["act"], draw=DRAWS[dealt(one, run)[turn - 2]], now=now, talk=talk,
                             code=hashlib.sha256(talk.encode()).hexdigest()[:12])
     return model.ask(prompt, SAID, name, "low")
 
