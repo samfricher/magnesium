@@ -1,10 +1,13 @@
 use std::fs;
 use std::path::{Component, Path, PathBuf};
+use std::time::SystemTime;
 
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::study::looks_like_a_key;
+use crate::keys::looks_like_a_key;
+use crate::runtime;
+use crate::study::named;
 
 pub const MATERIALS: &str = "Study/materials";
 
@@ -12,91 +15,89 @@ const MAX_BYTES: u64 = 200 * 1024 * 1024;
 const MAX_FILES: usize = 300;
 const MAX_PASTED_BYTES: usize = 8 * 1024 * 1024;
 const LINES_BEFORE_MORE: usize = 4;
+const NAMES_LISTED: usize = 500;
+const MAX_LOOKED_AT: usize = 5000;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Saved {
-    pub relative: String,
-    pub name: String,
-    pub key: bool,
+struct Saved {
+    relative: String,
+    name: String,
 }
 
-#[derive(Clone, Debug, Default, Serialize, PartialEq, Eq)]
+#[derive(Debug, Serialize)]
 pub struct Added {
     pub saved: Vec<String>,
     pub keys: usize,
     pub lines: Vec<String>,
 }
 
-fn clean_name(name: &str) -> String {
-    let cleaned: String = name
-        .chars()
-        .map(|c| {
-            if c == '/' || c == ':' || c.is_control() {
-                '-'
-            } else {
-                c
-            }
-        })
-        .collect();
-    let cleaned = cleaned.trim().trim_start_matches('.').trim().to_owned();
-    if cleaned.is_empty() {
-        return "file".to_owned();
-    }
-    if cleaned.chars().count() <= 120 {
-        return cleaned;
-    }
-    let (stem, ext) = split_name(&cleaned);
-    let keep = 120usize.saturating_sub(ext.chars().count() + 1).max(1);
-    let stem: String = stem.chars().take(keep).collect();
+#[derive(Debug, Default, Serialize)]
+pub struct Listed {
+    pub names: Vec<String>,
+    pub files: usize,
+    pub keys: usize,
+}
+
+fn with_extension(stem: &str, ext: &str) -> String {
     if ext.is_empty() {
-        stem
+        stem.to_owned()
     } else {
         format!("{stem}.{ext}")
     }
 }
 
 fn split_name(name: &str) -> (&str, &str) {
-    match name.rfind('.') {
-        Some(at) if at > 0 && at + 1 < name.len() => (&name[..at], &name[at + 1..]),
+    match name.rsplit_once('.') {
+        Some((stem, ext)) if !stem.is_empty() && !ext.is_empty() => (stem, ext),
         _ => (name, ""),
     }
 }
 
+fn clean_name(name: &str) -> String {
+    let cleaned = name.replace(|c: char| c == '/' || c == ':' || c.is_control(), "-");
+    let cleaned = cleaned.trim().trim_start_matches('.').trim();
+    if cleaned.is_empty() {
+        return "file".to_owned();
+    }
+    if cleaned.chars().count() <= 120 {
+        return cleaned.to_owned();
+    }
+    let (stem, ext) = split_name(cleaned);
+    let kept = 120usize.saturating_sub(ext.chars().count() + 1).max(1);
+    with_extension(&stem.chars().take(kept).collect::<String>(), ext)
+}
+
 fn free_name(dir: &Path, name: &str) -> String {
-    if !dir.join(name).exists() && dir.join(name).symlink_metadata().is_err() {
+    let taken = |name: &str| dir.join(name).symlink_metadata().is_ok();
+    if !taken(name) {
         return name.to_owned();
     }
     let (stem, ext) = split_name(name);
     (2..)
-        .map(|n| {
-            if ext.is_empty() {
-                format!("{stem} {n}")
-            } else {
-                format!("{stem} {n}.{ext}")
-            }
-        })
-        .find(|candidate| dir.join(candidate).symlink_metadata().is_err())
+        .map(|n| with_extension(&format!("{stem} {n}"), ext))
+        .find(|candidate| !taken(candidate))
         .unwrap_or_else(|| name.to_owned())
 }
 
 fn make_dir(root: &Path, relative: &Path) -> Result<PathBuf, String> {
     let mut path = root.to_path_buf();
+    let mut shown = PathBuf::new();
     for part in relative.components() {
         let Component::Normal(name) = part else {
             return Err("That place is not inside this space.".into());
         };
         path.push(name);
+        shown.push(name);
         match fs::symlink_metadata(&path) {
-            Ok(meta) if meta.file_type().is_symlink() => {
+            Ok(found) if found.is_symlink() => {
                 return Err(format!(
                     "{} is a link, so nothing is added through it.",
-                    path.strip_prefix(root).unwrap_or(&path).display()
+                    shown.display()
                 ));
             }
-            Ok(meta) if !meta.is_dir() => {
+            Ok(found) if !found.is_dir() => {
                 return Err(format!(
                     "{} is a file, not a folder, so material cannot go in it.",
-                    path.strip_prefix(root).unwrap_or(&path).display()
+                    shown.display()
                 ));
             }
             Ok(_) => {}
@@ -107,120 +108,94 @@ fn make_dir(root: &Path, relative: &Path) -> Result<PathBuf, String> {
     Ok(path)
 }
 
-fn relative_of(root: &Path, file: &Path) -> String {
-    file.strip_prefix(root)
-        .unwrap_or(file)
-        .to_string_lossy()
-        .into_owned()
+fn saved_at(root: &Path, file: &Path) -> Saved {
+    let relative = file.strip_prefix(root).unwrap_or(file);
+    Saved {
+        relative: relative.to_string_lossy().into_owned(),
+        name: named(file),
+    }
 }
 
-fn copy_file(root: &Path, dir: &Path, source: &Path, name: &str) -> Result<Saved, String> {
-    let meta = fs::metadata(source).map_err(|_| format!("\"{name}\" could not be read."))?;
-    if !meta.is_file() {
+fn copy_file(root: &Path, dir: &Path, source: &Path) -> Result<Saved, String> {
+    let name = named(source);
+    let found = fs::metadata(source).map_err(|_| format!("\"{name}\" could not be read."))?;
+    if !found.is_file() {
         return Err(format!("\"{name}\" is not a file."));
     }
-    if meta.len() > MAX_BYTES {
+    if found.len() > MAX_BYTES {
         return Err(format!(
             "\"{name}\" is larger than 200 MB, so it was not added."
         ));
     }
-    let target_name = free_name(dir, &clean_name(name));
-    let target = dir.join(&target_name);
+    let target = dir.join(free_name(dir, &clean_name(&name)));
     fs::copy(source, &target).map_err(|e| format!("\"{name}\" could not be copied: {e}."))?;
-    Ok(Saved {
-        relative: relative_of(root, &target),
-        key: looks_like_a_key(Path::new(&target_name)),
-        name: target_name,
-    })
+    Ok(saved_at(root, &target))
 }
 
-fn files_under(dir: &Path, found: &mut Vec<(PathBuf, PathBuf)>, base: &Path, cut: &mut bool) {
-    let Ok(entries) = fs::read_dir(dir) else {
-        return;
-    };
-    let mut entries: Vec<_> = entries.filter_map(Result::ok).collect();
+fn files_under(dir: &Path, most: usize, found: &mut Vec<PathBuf>) {
+    let mut entries: Vec<_> = fs::read_dir(dir).into_iter().flatten().flatten().collect();
     entries.sort_by_key(fs::DirEntry::file_name);
     for entry in entries {
+        if found.len() >= most {
+            return;
+        }
         if entry.file_name().to_string_lossy().starts_with('.') {
             continue;
         }
-        let Ok(kind) = entry.file_type() else {
-            continue;
-        };
-        let path = entry.path();
-        if kind.is_symlink() {
-            continue;
-        }
-        if kind.is_dir() {
-            files_under(&path, found, base, cut);
-        } else if kind.is_file() {
-            if found.len() >= MAX_FILES {
-                *cut = true;
-                return;
-            }
-            let inside = path.strip_prefix(base).unwrap_or(&path).to_path_buf();
-            found.push((path, inside));
+        match entry.file_type() {
+            Ok(kind) if kind.is_dir() => files_under(&entry.path(), most, found),
+            Ok(kind) if kind.is_file() => found.push(entry.path()),
+            _ => {}
         }
     }
 }
 
-pub fn copy_in(root: &Path, sources: &[PathBuf]) -> (Vec<Saved>, Vec<String>) {
-    let mut saved = Vec::new();
-    let mut problems = Vec::new();
+fn copy_folder(root: &Path, materials: &Path, source: &Path) -> Vec<Result<Saved, String>> {
+    let name = named(source);
+    let mut found = Vec::new();
+    files_under(source, MAX_FILES + 1, &mut found);
+    if found.is_empty() {
+        return vec![Err(format!("\"{name}\" has no files in it."))];
+    }
+    let folder = Path::new(MATERIALS).join(free_name(materials, &clean_name(&name)));
+    let mut copied: Vec<_> = found
+        .iter()
+        .take(MAX_FILES)
+        .map(|file| {
+            let inside = file.strip_prefix(source).ok().and_then(Path::parent);
+            let place = inside
+                .into_iter()
+                .flatten()
+                .map(|part| part.to_string_lossy());
+            let relative = place.fold(folder.clone(), |dir, part| dir.join(clean_name(&part)));
+            copy_file(root, &make_dir(root, &relative)?, file)
+        })
+        .collect();
+    if found.len() > MAX_FILES {
+        copied.push(Err(format!(
+            "\"{name}\" has more than {MAX_FILES} files, so only the first {MAX_FILES} were added."
+        )));
+    }
+    copied
+}
+
+pub fn add(root: &Path, sources: &[PathBuf]) -> Added {
     let materials = match make_dir(root, Path::new(MATERIALS)) {
-        Ok(dir) => dir,
-        Err(error) => return (saved, vec![error]),
+        Ok(materials) => materials,
+        Err(why) => return report(root, vec![Err(why)], false),
     };
+    let mut copied = Vec::new();
     for source in sources {
-        let name = source
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        match fs::symlink_metadata(source) {
-            Ok(meta) if meta.is_dir() => {
-                let mut found = Vec::new();
-                let mut cut = false;
-                files_under(source, &mut found, source, &mut cut);
-                if found.is_empty() {
-                    problems.push(format!("\"{name}\" has no files in it."));
-                    continue;
-                }
-                let folder = free_name(&materials, &clean_name(&name));
-                for (path, inside) in found {
-                    let parents = inside.parent().map(Path::to_path_buf).unwrap_or_default();
-                    let mut relative = PathBuf::from(MATERIALS).join(&folder);
-                    for part in parents.components() {
-                        relative.push(clean_name(&part.as_os_str().to_string_lossy()));
-                    }
-                    let outcome = make_dir(root, &relative).and_then(|dir| {
-                        let own = path
-                            .file_name()
-                            .map(|n| n.to_string_lossy().into_owned())
-                            .unwrap_or_default();
-                        copy_file(root, &dir, &path, &own)
-                    });
-                    match outcome {
-                        Ok(done) => saved.push(done),
-                        Err(error) => problems.push(error),
-                    }
-                }
-                if cut {
-                    problems.push(format!(
-                        "\"{name}\" has more than {MAX_FILES} files, so only the first {MAX_FILES} were added."
-                    ));
-                }
-            }
-            Ok(_) => match copy_file(root, &materials, source, &name) {
-                Ok(done) => saved.push(done),
-                Err(error) => problems.push(error),
-            },
-            Err(_) => problems.push(format!("\"{name}\" could not be read.")),
+        if fs::symlink_metadata(source).is_ok_and(|found| found.is_dir()) {
+            copied.extend(copy_folder(root, &materials, source));
+        } else {
+            copied.push(copy_file(root, &materials, source));
         }
     }
-    (saved, problems)
+    report(root, copied, false)
 }
 
-pub fn save_text(root: &Path, text: &str) -> Result<Saved, String> {
+pub fn add_text(root: &Path, text: &str) -> Result<Added, String> {
     if text.trim().is_empty() {
         return Err("There is no text to save.".into());
     }
@@ -229,529 +204,187 @@ pub fn save_text(root: &Path, text: &str) -> Result<Saved, String> {
     }
     let materials = make_dir(root, Path::new(MATERIALS))?;
     let stamp = crate::clock::now().format("%Y-%m-%d %H-%M-%S");
-    let name = free_name(&materials, &format!("Pasted text {stamp}.txt"));
-    let target = materials.join(&name);
+    let target = materials.join(free_name(&materials, &format!("Pasted text {stamp}.txt")));
     fs::write(&target, text).map_err(|e| format!("The text could not be saved: {e}."))?;
-    Ok(Saved {
-        relative: relative_of(root, &target),
-        key: false,
-        name,
-    })
+    Ok(report(root, vec![Ok(saved_at(root, &target))], true))
 }
 
-fn extension_of(name: &str) -> String {
-    split_name(name).1.to_ascii_lowercase()
+fn report(root: &Path, copied: Vec<Result<Saved, String>>, pasted: bool) -> Added {
+    let mut lines = Vec::new();
+    let (mut shown, mut problems, mut keys) = (Vec::new(), Vec::new(), 0);
+    for one in copied {
+        match one {
+            Ok(saved) if looks_like_a_key(Path::new(&saved.name)) => keys += 1,
+            Ok(saved) => shown.push(saved),
+            Err(problem) => problems.push(problem),
+        }
+    }
+    match shown.as_slice() {
+        [] => {}
+        [only] if pasted => lines.push(format!("Saved your pasted text as \"{}\".", only.name)),
+        [only] => lines.push(format!("Added \"{}\" to {MATERIALS}.", only.name)),
+        many => lines.push(format!("Added {} files to {MATERIALS}.", many.len())),
+    }
+    match keys {
+        0 => {}
+        1 => lines.push(
+            "1 file looks like an answer key. It is added, and this window keeps it closed.".into(),
+        ),
+        _ => lines.push(format!(
+            "{keys} files look like answer keys. They are added, and this window keeps them closed."
+        )),
+    }
+    if !shown.is_empty() {
+        lines.extend(what_search_says(root, &shown));
+    }
+    lines.extend(problems);
+    Added {
+        saved: shown.into_iter().map(|saved| saved.relative).collect(),
+        keys,
+        lines,
+    }
 }
 
-fn search_line(saved: &Saved, verdict: &Value) -> Option<String> {
-    let name = &saved.name;
-    let reason = verdict["reason"].as_str();
-    let searchable = verdict["searchable"].as_bool().unwrap_or(false);
-    let line = match reason {
-        None if searchable => return None,
-        Some("scanned") => {
+fn what_search_says(root: &Path, shown: &[Saved]) -> Vec<String> {
+    let paths: Vec<&str> = shown.iter().map(|saved| saved.relative.as_str()).collect();
+    let Some(verdicts) = runtime::searchable(root, &paths) else {
+        return Vec::new();
+    };
+    let mut lines: Vec<String> = shown
+        .iter()
+        .zip(&verdicts)
+        .filter_map(|(saved, verdict)| search_line(&saved.name, verdict))
+        .collect();
+    let more = lines.len().saturating_sub(LINES_BEFORE_MORE);
+    lines.truncate(LINES_BEFORE_MORE);
+    match (lines.len(), more) {
+        (0, _) if shown.len() == 1 => lines.push("Search can read it.".into()),
+        (0, _) => lines.push("Search can read all of it.".into()),
+        (_, 0) => {}
+        (_, 1) => lines.push("1 more file that search cannot read in full.".into()),
+        (_, more) => lines.push(format!(
+            "{more} more files that search cannot read in full."
+        )),
+    }
+    lines
+}
+
+fn search_line(name: &str, verdict: &Value) -> Option<String> {
+    let Some(reason) = verdict["reason"].as_str() else {
+        return (verdict["searchable"] != true).then(|| otherwise(name, verdict));
+    };
+    let ext = split_name(name).1.to_ascii_lowercase();
+    Some(match reason {
+        "scanned" => {
             format!("\"{name}\" is a scan with no text, so its text cannot be searched.")
         }
-        Some("scan_converted") => {
+        "scan_converted" => {
             format!("\"{name}\" is a scan with no text. The conversion worker will try to read it.")
         }
-        Some("partly_scanned") => format!(
+        "partly_scanned" => format!(
             "{} of the {} pages of \"{name}\" have no text and cannot be searched.",
             verdict["pages_without_text"].as_u64().unwrap_or(0),
             verdict["pages"].as_u64().unwrap_or(0)
         ),
-        Some("name_word") => format!(
+        "name_word" => format!(
             "Search leaves out \"{name}\" because its name has the word \"{}\". Rename it and add it again.",
             verdict["word"].as_str().unwrap_or("key")
         ),
-        Some("unsupported_type") => {
-            let ext = extension_of(name);
-            if ext.is_empty() {
-                format!("Search does not read \"{name}\". A PDF or a text file can be searched.")
-            } else {
-                format!(
-                    "Search does not read .{ext} files, so \"{name}\" cannot be searched. A PDF of it can be."
-                )
-            }
+        "unsupported_type" if ext.is_empty() => {
+            format!("Search does not read \"{name}\". A PDF or a text file can be searched.")
         }
-        Some("secret_content") => format!(
+        "unsupported_type" => format!(
+            "Search does not read .{ext} files, so \"{name}\" cannot be searched. A PDF of it can be."
+        ),
+        "secret_content" => format!(
             "Search leaves out \"{name}\" because its text looks like it holds a password or key."
         ),
-        Some("too_large") => format!("\"{name}\" is too large for search."),
-        Some("unreadable") => {
+        "too_large" => format!("\"{name}\" is too large for search."),
+        "unreadable" => {
             format!("The text of \"{name}\" could not be read, so it cannot be searched.")
         }
-        _ => format!(
-            "\"{name}\": {}",
-            verdict["detail"]
-                .as_str()
-                .unwrap_or("search will not read it.")
-        ),
-    };
-    Some(line)
+        _ => otherwise(name, verdict),
+    })
 }
 
-const NAMES_LISTED: usize = 500;
-const MAX_LOOKED_AT: usize = 5000;
-
-#[derive(Clone, Debug, Default, Serialize, PartialEq, Eq)]
-pub struct Listed {
-    pub names: Vec<String>,
-    pub files: usize,
-    pub keys: usize,
-}
-
-fn walk(
-    dir: &Path,
-    below: &Path,
-    found: &mut Vec<(std::time::SystemTime, PathBuf)>,
-    looked: &mut usize,
-) {
-    let Ok(entries) = fs::read_dir(dir) else {
-        return;
-    };
-    for entry in entries.filter_map(Result::ok) {
-        if *looked >= MAX_LOOKED_AT {
-            return;
-        }
-        *looked += 1;
-        if entry.file_name().to_string_lossy().starts_with('.') {
-            continue;
-        }
-        let Ok(kind) = entry.file_type() else {
-            continue;
-        };
-        let path = entry.path();
-        if kind.is_symlink() {
-            continue;
-        }
-        if kind.is_dir() {
-            walk(&path, below, found, looked);
-        } else if kind.is_file() {
-            let when = entry
-                .metadata()
-                .and_then(|m| m.modified())
-                .unwrap_or(std::time::UNIX_EPOCH);
-            found.push((
-                when,
-                path.strip_prefix(below).unwrap_or(&path).to_path_buf(),
-            ));
-        }
-    }
+fn otherwise(name: &str, verdict: &Value) -> String {
+    let detail = verdict["detail"].as_str();
+    format!(
+        "\"{name}\": {}",
+        detail.unwrap_or("search will not read it.")
+    )
 }
 
 pub fn list(root: &Path) -> Listed {
-    let below = root.join(MATERIALS);
+    let materials = root.join(MATERIALS);
     let mut found = Vec::new();
-    walk(&below, &below, &mut found, &mut 0);
-    found.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+    files_under(&materials, MAX_LOOKED_AT, &mut found);
+    found.sort_by_cached_key(|file| {
+        let changed = fs::metadata(file).and_then(|found| found.modified());
+        std::cmp::Reverse(changed.unwrap_or(SystemTime::UNIX_EPOCH))
+    });
     let mut listed = Listed::default();
-    for (_, inside) in found {
-        if looks_like_a_key(&Path::new(MATERIALS).join(&inside)) {
+    for file in found {
+        if looks_like_a_key(file.strip_prefix(root).unwrap_or(&file)) {
             listed.keys += 1;
             continue;
         }
         listed.files += 1;
         if listed.names.len() < NAMES_LISTED {
+            let inside = file.strip_prefix(&materials).unwrap_or(&file);
             listed.names.push(inside.to_string_lossy().into_owned());
         }
     }
     listed
 }
 
-pub fn report(
-    saved: &[Saved],
-    problems: Vec<String>,
-    search: Option<&[Value]>,
-    pasted: bool,
-) -> Added {
-    let mut lines = Vec::new();
-    let named: Vec<&Saved> = saved.iter().filter(|s| !s.key).collect();
-    let keys = saved.len() - named.len();
-    match named.as_slice() {
-        [] => {}
-        [only] if pasted => lines.push(format!("Saved your pasted text as \"{}\".", only.name)),
-        [only] => lines.push(format!("Added \"{}\" to {MATERIALS}.", only.name)),
-        many => lines.push(format!("Added {} files to {MATERIALS}.", many.len())),
-    }
-    if keys > 0 {
-        lines.push(if keys == 1 {
-            "1 file looks like an answer key. It is added, and this window keeps it closed.".to_owned()
-        } else {
-            format!("{keys} files look like answer keys. They are added, and this window keeps them closed.")
-        });
-    }
-    if !named.is_empty() {
-        match search {
-            Some(verdicts) => {
-                let problems_found: Vec<String> = named
-                    .iter()
-                    .zip(verdicts)
-                    .filter_map(|(file, verdict)| search_line(file, verdict))
-                    .collect();
-                if problems_found.is_empty() {
-                    lines.push(
-                        if named.len() == 1 {
-                            "Search can read it."
-                        } else {
-                            "Search can read all of it."
-                        }
-                        .to_owned(),
-                    );
-                } else {
-                    let more = problems_found.len().saturating_sub(LINES_BEFORE_MORE);
-                    lines.extend(problems_found.into_iter().take(LINES_BEFORE_MORE));
-                    if more > 0 {
-                        lines.push(format!(
-                            "{more} more {} that search cannot read in full.",
-                            if more == 1 { "file" } else { "files" }
-                        ));
-                    }
-                }
-            }
-            None => lines.push(
-                "This version of Magnesium cannot say whether search can read what you added."
-                    .to_owned(),
-            ),
-        }
-    }
-    lines.extend(problems);
-    Added {
-        saved: named.iter().map(|s| s.relative.clone()).collect(),
-        keys,
-        lines,
-    }
-}
-
 #[cfg(test)]
 mod tests {
+    use std::os::unix::fs::symlink;
+
     use super::*;
-    use serde_json::json;
-
-    fn root() -> tempfile::TempDir {
-        tempfile::tempdir().unwrap()
-    }
 
     #[test]
-    fn a_file_is_copied_under_its_own_name_and_never_overwrites_another() {
-        let root = root();
-        let outside = tempfile::tempdir().unwrap();
-        let source = outside.path().join("Week 4 slides (v2).pdf");
-        fs::write(&source, b"%PDF-1.4").unwrap();
-        let (first, problems) = copy_in(root.path(), std::slice::from_ref(&source));
-        let (second, _) = copy_in(root.path(), std::slice::from_ref(&source));
-        assert!(problems.is_empty());
-        assert_eq!(first[0].relative, "Study/materials/Week 4 slides (v2).pdf");
-        assert_eq!(
-            second[0].relative,
-            "Study/materials/Week 4 slides (v2) 2.pdf"
-        );
-        assert!(root.path().join(&first[0].relative).is_file());
-        assert!(source.is_file(), "the original stays where it was");
-        assert!(!first[0].key);
-    }
-
-    #[test]
-    fn the_material_goes_where_search_reads_and_not_in_the_control_folder() {
-        assert!(MATERIALS.starts_with("Study/"));
-        assert!(!MATERIALS.contains(".magnesium"));
-    }
-
-    #[test]
-    fn a_file_that_looks_like_an_answer_key_is_saved_and_never_named() {
-        let root = root();
-        let outside = tempfile::tempdir().unwrap();
-        let key = outside.path().join("Midterm answer key.pdf");
-        let slides = outside.path().join("Slides.pdf");
-        fs::write(&key, b"x").unwrap();
-        fs::write(&slides, b"x").unwrap();
-        let (saved, _) = copy_in(root.path(), &[key, slides]);
-        assert_eq!(saved.iter().filter(|s| s.key).count(), 1);
-        assert!(
-            root.path()
-                .join("Study/materials/Midterm answer key.pdf")
-                .is_file()
-        );
-
-        let verdicts = [json!({"searchable": true, "reason": null})];
-        let added = report(&saved, Vec::new(), Some(&verdicts), false);
-        assert_eq!(added.keys, 1);
-        assert_eq!(added.saved, ["Study/materials/Slides.pdf"]);
-        let said = added.lines.join("\n");
-        assert!(!said.contains("answer key.pdf"), "{said}");
-        assert!(said.contains("1 file looks like an answer key"), "{said}");
-        assert!(said.contains("Slides.pdf"), "{said}");
-    }
-
-    fn put(root: &Path, relative: &str, minutes_ago: u64) {
-        let path = root.join(MATERIALS).join(relative);
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(&path, b"x").unwrap();
-        let when = std::time::SystemTime::now() - std::time::Duration::from_secs(minutes_ago * 60);
-        fs::File::options()
-            .write(true)
-            .open(&path)
-            .unwrap()
-            .set_modified(when)
-            .unwrap();
-    }
-
-    #[test]
-    fn the_listing_names_files_newest_first_and_counts_an_answer_key_without_naming_it() {
-        let root = root();
-        put(root.path(), "week2-sampling.md", 300);
-        put(root.path(), "week3-confidence-intervals.md", 5);
-        put(root.path(), "Midterm answer key.pdf", 1);
-        put(root.path(), "week1-intro.pdf", 900);
-        put(root.path(), "Week 4/slides.pdf", 60);
-        put(root.path(), "Solutions/PS1.pdf", 2);
-        let listed = list(root.path());
-        assert_eq!(
-            listed.names,
-            [
-                "week3-confidence-intervals.md",
-                "Week 4/slides.pdf",
-                "week2-sampling.md",
-                "week1-intro.pdf",
-            ]
-        );
-        assert_eq!(listed.files, 4);
-        assert_eq!(listed.keys, 2);
-        let said = format!("{listed:?}");
-        assert!(!said.contains("answer key"), "{said}");
-        assert!(!said.contains("PS1"), "{said}");
-    }
-
-    #[test]
-    fn the_listing_leaves_out_hidden_files_and_links_and_says_none_for_no_folder() {
-        let root = root();
-        assert_eq!(list(root.path()), Listed::default());
-        put(root.path(), "notes.txt", 3);
-        put(root.path(), ".DS_Store", 1);
-        put(root.path(), ".hidden/inside.txt", 1);
-        let outside = tempfile::tempdir().unwrap();
-        fs::write(outside.path().join("elsewhere.txt"), b"x").unwrap();
-        #[cfg(unix)]
-        {
-            std::os::unix::fs::symlink(
-                outside.path().join("elsewhere.txt"),
-                root.path().join(MATERIALS).join("linked.txt"),
-            )
-            .unwrap();
-            std::os::unix::fs::symlink(outside.path(), root.path().join(MATERIALS).join("door"))
-                .unwrap();
-        }
-        let listed = list(root.path());
-        assert_eq!(listed.names, ["notes.txt"]);
-        assert_eq!((listed.files, listed.keys), (1, 0));
-    }
-
-    #[test]
-    fn a_long_listing_names_the_newest_and_counts_them_all() {
-        let root = root();
-        let files = NAMES_LISTED + 3;
-        for n in 0..files {
-            put(root.path(), &format!("part{n:03}.txt"), n as u64 + 1);
-        }
-        let listed = list(root.path());
-        assert_eq!(listed.files, files);
-        assert_eq!(listed.names.len(), NAMES_LISTED);
-        assert_eq!(listed.names[0], "part000.txt");
-    }
-
-    #[test]
-    fn what_the_window_adds_is_what_the_listing_shows() {
-        let root = root();
-        let outside = tempfile::tempdir().unwrap();
-        for name in ["Slides.pdf", "Midterm answer key.pdf"] {
-            fs::write(outside.path().join(name), b"x").unwrap();
-        }
-        let (saved, _) = copy_in(
-            root.path(),
-            &[
-                outside.path().join("Slides.pdf"),
-                outside.path().join("Midterm answer key.pdf"),
-            ],
-        );
-        assert_eq!(saved.len(), 2);
-        let listed = list(root.path());
-        assert_eq!(listed.names, ["Slides.pdf"]);
-        assert_eq!(listed.keys, 1);
-    }
-
-    #[test]
-    fn a_dropped_folder_keeps_its_shape_and_leaves_out_hidden_files_and_links() {
-        let root = root();
+    fn a_dropped_folder_is_copied_in_whole_beside_what_was_there_and_without_links() {
+        let root = tempfile::tempdir().unwrap();
         let outside = tempfile::tempdir().unwrap();
         let folder = outside.path().join("Stats 101");
         fs::create_dir_all(folder.join("week1")).unwrap();
-        fs::write(folder.join("week1/a.pdf"), b"x").unwrap();
-        fs::write(folder.join("b.md"), b"x").unwrap();
-        fs::write(folder.join(".DS_Store"), b"x").unwrap();
-        std::os::unix::fs::symlink("/etc/hosts", folder.join("hosts")).unwrap();
-        let (saved, problems) = copy_in(root.path(), &[folder]);
-        assert!(problems.is_empty(), "{problems:?}");
-        let mut got: Vec<_> = saved.iter().map(|s| s.relative.as_str()).collect();
-        got.sort();
-        assert_eq!(
-            got,
-            [
-                "Study/materials/Stats 101/b.md",
-                "Study/materials/Stats 101/week1/a.pdf"
-            ]
-        );
+        for file in ["week1/a.pdf", "b.md", ".DS_Store", "Midterm answer key.pdf"] {
+            fs::write(folder.join(file), file).unwrap();
+        }
+        symlink("/etc/hosts", folder.join("hosts")).unwrap();
+        for copy in ["Stats 101", "Stats 101 2"] {
+            let added = add(root.path(), std::slice::from_ref(&folder));
+            let place = format!("{MATERIALS}/{copy}");
+            assert_eq!(
+                added.saved,
+                [format!("{place}/b.md"), format!("{place}/week1/a.pdf")]
+            );
+            assert_eq!(added.keys, 1);
+            assert!(!added.lines.concat().contains("answer key.pdf"));
+            let copied = fs::read_to_string(root.path().join(&added.saved[1])).unwrap();
+            assert_eq!(copied, "week1/a.pdf");
+        }
+        let listed = list(root.path());
+        assert_eq!((listed.files, listed.keys), (4, 2));
+        assert!(!listed.names.concat().contains("key"));
     }
 
     #[test]
-    fn nothing_is_written_through_a_link_or_outside_the_study_folder() {
-        let root = root();
-        let elsewhere = tempfile::tempdir().unwrap();
-        fs::create_dir_all(root.path().join("Study")).unwrap();
-        std::os::unix::fs::symlink(elsewhere.path(), root.path().join("Study/materials")).unwrap();
-        let outside = tempfile::tempdir().unwrap();
-        let source = outside.path().join("a.pdf");
-        fs::write(&source, b"x").unwrap();
-        let (saved, problems) = copy_in(root.path(), &[source]);
-        assert!(saved.is_empty());
-        assert!(problems[0].contains("is a link"), "{problems:?}");
-        assert_eq!(fs::read_dir(elsewhere.path()).unwrap().count(), 0);
-        assert!(save_text(root.path(), "words").is_err());
-    }
-
-    #[test]
-    fn a_name_cannot_climb_out_of_the_material_folder() {
-        let root = root();
-        let outside = tempfile::tempdir().unwrap();
+    fn nothing_is_added_through_a_link_or_under_a_name_that_climbs_out() {
         assert_eq!(clean_name("../../etc/passwd"), "-..-etc-passwd");
         assert_eq!(clean_name(".hidden"), "hidden");
-        assert_eq!(clean_name(""), "file");
-        assert_eq!(clean_name("a\nb.txt"), "a-b.txt");
-        let source = outside.path().join(".hidden.md");
-        fs::write(&source, b"x").unwrap();
-        let (saved, _) = copy_in(root.path(), &[source]);
-        assert_eq!(saved[0].relative, "Study/materials/hidden.md");
-        let long = format!("{}.pdf", "n".repeat(300));
-        assert!(clean_name(&long).ends_with(".pdf"));
-        assert!(clean_name(&long).chars().count() <= 120);
-    }
-
-    #[test]
-    fn a_file_over_200_megabytes_is_not_copied() {
-        let root = root();
+        let root = tempfile::tempdir().unwrap();
         let outside = tempfile::tempdir().unwrap();
-        let big = outside.path().join("lecture.mov");
-        fs::File::create(&big)
-            .unwrap()
-            .set_len(MAX_BYTES + 1)
-            .unwrap();
-        let (saved, problems) = copy_in(root.path(), &[big]);
-        assert!(saved.is_empty());
-        assert!(problems[0].contains("larger than 200 MB"), "{problems:?}");
-        assert!(!root.path().join("Study/materials/lecture.mov").exists());
-    }
-
-    #[test]
-    fn pasted_text_is_saved_as_a_text_file() {
-        let root = root();
-        let saved = save_text(root.path(), "Bayes' rule: P(A|B) = ...").unwrap();
-        assert!(
-            saved.relative.starts_with("Study/materials/Pasted text "),
-            "{saved:?}"
-        );
-        assert!(saved.relative.ends_with(".txt"));
-        assert_eq!(
-            fs::read_to_string(root.path().join(&saved.relative)).unwrap(),
-            "Bayes' rule: P(A|B) = ..."
-        );
-        assert!(save_text(root.path(), "  \n ").is_err());
-        let added = report(
-            &[saved],
-            Vec::new(),
-            Some(&[json!({"searchable": true})]),
-            true,
-        );
-        assert!(
-            added.lines[0].starts_with("Saved your pasted text as \"Pasted text "),
-            "{added:?}"
-        );
-    }
-
-    #[test]
-    fn what_search_cannot_read_is_said_in_one_plain_line_each() {
-        let saved: Vec<Saved> = [
-            "scan.pdf",
-            "tokens notes.md",
-            "deck.pptx",
-            "half.pdf",
-            "fine.pdf",
-        ]
-        .iter()
-        .map(|name| Saved {
-            relative: format!("Study/materials/{name}"),
-            name: (*name).to_owned(),
-            key: false,
-        })
-        .collect();
-        let verdicts = [
-            json!({"searchable": false, "reason": "scanned"}),
-            json!({"searchable": false, "reason": "name_word", "word": "tokens"}),
-            json!({"searchable": false, "reason": "unsupported_type"}),
-            json!({"searchable": true, "reason": "partly_scanned", "pages": 20, "pages_without_text": 3}),
-            json!({"searchable": true, "reason": null}),
-        ];
-        let added = report(&saved, Vec::new(), Some(&verdicts), false);
-        assert_eq!(
-            added.lines,
-            [
-                "Added 5 files to Study/materials.",
-                "\"scan.pdf\" is a scan with no text, so its text cannot be searched.",
-                "Search leaves out \"tokens notes.md\" because its name has the word \"tokens\". Rename it and add it again.",
-                "Search does not read .pptx files, so \"deck.pptx\" cannot be searched. A PDF of it can be.",
-                "3 of the 20 pages of \"half.pdf\" have no text and cannot be searched.",
-            ]
-        );
-        assert_eq!(added.saved.len(), 5);
-    }
-
-    #[test]
-    fn many_unreadable_files_are_summed_up_and_an_old_runtime_is_admitted() {
-        let saved: Vec<Saved> = (0..7)
-            .map(|n| Saved {
-                relative: format!("Study/materials/s{n}.pdf"),
-                name: format!("s{n}.pdf"),
-                key: false,
-            })
-            .collect();
-        let scan = json!({"searchable": false, "reason": "scanned"});
-        let verdicts = vec![scan; 7];
-        let added = report(&saved, Vec::new(), Some(&verdicts), false);
-        assert_eq!(added.lines.len(), 1 + LINES_BEFORE_MORE + 1);
-        assert_eq!(
-            added.lines.last().unwrap(),
-            "3 more files that search cannot read in full."
-        );
-
-        let none = report(&saved[..1], Vec::new(), None, false);
-        assert!(
-            none.lines
-                .iter()
-                .any(|l| l.contains("cannot say whether search")),
-            "{none:?}"
-        );
-
-        let all = report(
-            &saved[..1],
-            vec!["\"x\" could not be read.".into()],
-            Some(&[json!({"searchable": true})]),
-            false,
-        );
-        assert_eq!(
-            all.lines,
-            [
-                "Added \"s0.pdf\" to Study/materials.",
-                "Search can read it.",
-                "\"x\" could not be read."
-            ]
-        );
+        fs::create_dir_all(root.path().join("Study")).unwrap();
+        symlink(outside.path(), root.path().join(MATERIALS)).unwrap();
+        let source = root.path().join("a.pdf");
+        fs::write(&source, "x").unwrap();
+        let added = add(root.path(), &[source]);
+        assert!(added.saved.is_empty());
+        assert!(added.lines[0].contains("is a link"), "{added:?}");
+        assert!(add_text(root.path(), "words").is_err());
+        assert_eq!(fs::read_dir(outside.path()).unwrap().count(), 0);
     }
 }

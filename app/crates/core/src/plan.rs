@@ -1,256 +1,145 @@
 use std::path::Path;
-use std::time::UNIX_EPOCH;
 
-use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde::Serialize;
 
-use crate::gaplog::{self, Table};
-use crate::runtime::{self, Step};
-use crate::study;
+use crate::{runtime, study};
 
 const MAX_PLAN_BYTES: u64 = 256 * 1024;
 const MAX_ITEMS: usize = 60;
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct PlanItem {
     pub id: String,
     pub title: String,
-    pub status: String,
-    pub day: Option<String>,
-    pub note: Option<String>,
+    pub status: &'static str,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Plan {
-    pub target: Option<String>,
     pub title: Option<String>,
     pub exam_date: Option<String>,
     pub goal: Option<String>,
-    pub steps: Vec<Step>,
     pub items: Vec<PlanItem>,
     pub text: Option<String>,
-    pub path: Option<String>,
-    pub changed_ms: Option<i64>,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum PlanPart {
-    ExamDate,
-    Items,
-    Goal,
-    Steps,
-    Text,
-}
-
-fn text(value: &Value) -> Option<String> {
-    value
-        .as_str()
-        .map(str::trim)
-        .filter(|t| !t.is_empty())
-        .map(str::to_owned)
-}
-
-pub fn goal_steps(root: &Path) -> Vec<Step> {
-    runtime::lesson(root, None)
-        .flatten()
-        .map(|lesson| lesson.steps.into_iter().take(12).collect())
-        .unwrap_or_default()
 }
 
 pub fn read(folder: &Path) -> Plan {
-    let Ok(digest) = runtime::digest(folder) else {
-        return Plan::default();
-    };
-    if digest["active"].as_bool() != Some(true) {
-        return Plan::default();
-    }
-    let root = study::root_of(&digest, folder);
+    let digest = runtime::digest(folder).unwrap_or_default();
     let mut plan = Plan {
-        goal: text(&digest["record"]["sessions"][0]["goal"]),
-        steps: goal_steps(&root),
+        goal: runtime::text(&digest["record"]["sessions"][0]["goal"]),
         ..Plan::default()
     };
-    let plans = digest["plans"].as_array().cloned().unwrap_or_default();
-    if let Some(chosen) = study::nearest_plan(&plans) {
-        plan.target = text(&chosen["target"]);
-        plan.title = text(&chosen["title"]).or_else(|| plan.target.clone());
-        plan.exam_date = text(&chosen["date"]);
-        plan.path = text(&chosen["path"]);
-    }
-    if let Some(relative) = &plan.path {
-        let file = root.join(relative);
-        let small = std::fs::symlink_metadata(&file)
-            .is_ok_and(|meta| meta.is_file() && meta.len() <= MAX_PLAN_BYTES);
-        if small {
-            if let Ok(markdown) = std::fs::read_to_string(&file) {
-                plan.items = items(&markdown);
-                plan.text = Some(markdown);
-            }
-            plan.changed_ms = std::fs::metadata(&file)
-                .and_then(|meta| meta.modified())
-                .ok()
-                .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
-                .and_then(|since| i64::try_from(since.as_millis()).ok());
-        }
+    if let Some(chosen) = digest["plans"].as_array().and_then(|all| nearest(all)) {
+        let target = runtime::text(&chosen["target"]);
+        plan.text = target
+            .as_deref()
+            .and_then(|target| page(&study::enclosing_root(folder), target));
+        plan.items = plan.text.as_deref().map(items).unwrap_or_default();
+        plan.title = runtime::text(&chosen["title"]).or(target);
+        plan.exam_date = runtime::text(&chosen["date"]);
     }
     plan
 }
 
-fn slug(title: &str) -> String {
-    let mut slug = String::new();
-    for c in title.chars() {
-        if c.is_alphanumeric() {
-            slug.extend(c.to_lowercase());
-        } else if !slug.is_empty() && !slug.ends_with('-') {
-            slug.push('-');
-        }
-    }
-    let slug = slug.trim_end_matches('-').to_owned();
-    if slug.is_empty() {
-        "item".to_owned()
-    } else {
-        slug
-    }
+pub fn nearest(plans: &[serde_json::Value]) -> Option<&serde_json::Value> {
+    plans
+        .iter()
+        .filter(|plan| plan["days_left"].as_i64().is_some_and(|days| days >= 0))
+        .min_by_key(|plan| plan["days_left"].as_i64())
+        .or_else(|| plans.iter().find(|plan| plan["days_left"].is_null()))
+        .or_else(|| plans.last())
 }
 
-fn status_of(cell: &str) -> &'static str {
-    let cell = cell.to_lowercase();
-    if ["done", "✓", "✔", "[x]", "finished", "complete"]
-        .iter()
-        .any(|word| cell.contains(word))
-    {
-        "done"
-    } else if ["doing", "now", "in progress", "current", "started"]
-        .iter()
-        .any(|word| cell.contains(word))
-    {
-        "doing"
-    } else {
-        "todo"
+pub fn page(root: &Path, target: &str) -> Option<String> {
+    let file = root.join("Study").join(target).join("plan.md");
+    let meta = std::fs::symlink_metadata(&file).ok()?;
+    if !meta.is_file() || meta.len() > MAX_PLAN_BYTES {
+        return None;
     }
+    std::fs::read_to_string(file).ok()
 }
 
-pub fn items(markdown: &str) -> Vec<PlanItem> {
-    let table: Table = gaplog::table(gaplog::section(markdown, "Blocks"));
-    let mut seen: Vec<String> = Vec::new();
-    table
-        .rows
-        .iter()
-        .filter_map(|row| {
-            let title = table.cell(row, &["Block"]);
-            if title.is_empty() {
-                return None;
-            }
-            let base = slug(title);
-            let mut id = base.clone();
-            let mut n = 1;
-            while seen.contains(&id) {
-                n += 1;
-                id = format!("{base}-{n}");
-            }
-            seen.push(id.clone());
-            let day = table.cell(row, &["Day", "Date", "When"]);
-            let note = table.cell(row, &["Purpose", "Note", "Notes"]);
-            Some(PlanItem {
-                id,
-                title: title.to_owned(),
-                status: status_of(table.cell(row, &["Status", "Done", "State"])).to_owned(),
-                day: gaplog::first_date(day).map(|date| date.to_string()),
-                note: (!note.is_empty()).then(|| note.to_owned()),
-            })
-        })
-        .take(MAX_ITEMS)
+pub fn length_minutes(page: &str) -> Option<u32> {
+    let facts = table(page, "Facts", ["Item", "Value"]);
+    let [_, length] = facts.iter().find(|[item, _]| item == "Length")?;
+    length.split(' ').next()?.parse().ok()
+}
+
+fn cells(line: &str) -> Vec<String> {
+    line.replace("\\|", "\0")
+        .split('|')
+        .map(|cell| cell.trim().replace('\0', "|"))
         .collect()
 }
 
-pub fn changes(before: &Plan, after: &Plan) -> Vec<PlanPart> {
-    let mut what = Vec::new();
-    if before.exam_date != after.exam_date {
-        what.push(PlanPart::ExamDate);
+fn table<const N: usize>(page: &str, section: &str, columns: [&str; N]) -> Vec<[String; N]> {
+    let part = page
+        .split("\n## ")
+        .find(|part| part.lines().next() == Some(section))
+        .unwrap_or_default();
+    let mut rows = part.lines().filter(|line| line.starts_with('|')).map(cells);
+    let head = rows.next().unwrap_or_default();
+    let places = columns.map(|name| head.iter().position(|cell| cell == name));
+    rows.skip(1)
+        .map(|row| places.map(|at| at.and_then(|at| row.get(at).cloned()).unwrap_or_default()))
+        .collect()
+}
+
+fn slug(title: &str) -> String {
+    title
+        .to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .collect::<Vec<_>>()
+        .join("-")
+}
+
+fn items(page: &str) -> Vec<PlanItem> {
+    let mut items: Vec<PlanItem> = Vec::new();
+    for [title, status] in table(page, "Blocks", ["Block", "Status"]) {
+        if items.len() == MAX_ITEMS {
+            break;
+        }
+        let base = slug(&title);
+        let mut id = base.clone();
+        let mut n = 1;
+        while items.iter().any(|item| item.id == id) {
+            n += 1;
+            id = format!("{base}-{n}");
+        }
+        items.push(PlanItem {
+            id,
+            title,
+            status: if status.starts_with("done") {
+                "done"
+            } else {
+                "todo"
+            },
+        });
     }
-    if before.items != after.items {
-        what.push(PlanPart::Items);
-    }
-    if before.goal != after.goal {
-        what.push(PlanPart::Goal);
-    }
-    if before.steps != after.steps {
-        what.push(PlanPart::Steps);
-    }
-    if before.text != after.text {
-        what.push(PlanPart::Text);
-    }
-    what
+    items
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    const PLAN: &str = "# Midterm 2: study plan\n\n## 1. Facts\n\n| Item | Value |\n|---|---|\n| Target | Midterm 2 |\n| When | 2026-11-22 (Sun) 10:00 |\n\n## 6. Blocks\n\n<!-- Hours, not clock times. -->\n\n| # | Block | Purpose | Status | Day |\n|---|---|---|---|---|\n| 1 | Sampling distributions | the standard error | done | 2026-11-12 |\n| 2 | Confidence intervals | t intervals for a mean | doing | 2026-11-14 |\n| 3 | Hypothesis tests | | | |\n| 4 | <name> | <purpose> | | |\n\n## 7. Sessions\n\n- none planned\n";
-
     #[test]
-    fn the_blocks_table_is_the_plans_list() {
-        let items = items(PLAN);
-        assert_eq!(items.len(), 3, "a placeholder row is no item");
-        assert_eq!(items[0].id, "sampling-distributions");
-        assert_eq!(items[0].status, "done");
-        assert_eq!(items[0].day.as_deref(), Some("2026-11-12"));
-        assert_eq!(items[1].status, "doing");
-        assert_eq!(items[1].note.as_deref(), Some("t intervals for a mean"));
-        assert_eq!(items[2].status, "todo");
-        assert_eq!(items[2].note, None);
-        assert_eq!(items[2].day, None);
-    }
-
-    #[test]
-    fn an_item_keeps_its_id_when_the_plan_moves_it() {
-        let moved = PLAN.replace(
-            "| 2 | Confidence intervals | t intervals for a mean | doing | 2026-11-14 |\n| 3 | Hypothesis tests | | | |",
-            "| 2 | Hypothesis tests | | | |\n| 3 | Confidence intervals | t intervals for a mean | doing | 2026-11-14 |",
-        );
-        let ids = |text: &str| {
-            items(text)
-                .into_iter()
-                .map(|item| item.id)
-                .collect::<Vec<_>>()
-        };
+    fn the_page_the_program_writes_gives_the_blocks_and_the_length() {
+        let page = "# Final: study plan\n\n## Facts\n\n| Item | Value |\n|---|---|\n| Target | Final |\n| Length | 180 minutes |\n\n## Blocks\n\nBlocks group the work.\n\n| # | Block | Opens with | Sections | Tasks | Minutes | Status | Running total |\n|---|---|---|---|---|---|---|---|\n| 1 | P(A \\| B) | worked |  | `d1` Bayes | 40 | done 2026-11-12, 35 min | 0.0 h |\n| 2 | Redo |  |  |  | 30 | to do | 0.5 h |\n| 3 | Redo |  |  |  | 30 | to do | 1.0 h |\n\n## Tasks\n\n- `d1` Bayes\n";
+        assert_eq!(length_minutes(page), Some(180));
+        let items = items(page);
+        let shown: Vec<_> = items
+            .iter()
+            .map(|item| (item.id.as_str(), item.title.as_str(), item.status))
+            .collect();
         assert_eq!(
-            ids(&moved),
-            vec![
-                "sampling-distributions",
-                "hypothesis-tests",
-                "confidence-intervals"
+            shown,
+            [
+                ("p-a-b", "P(A | B)", "done"),
+                ("redo", "Redo", "todo"),
+                ("redo-2", "Redo", "todo")
             ]
         );
-        let before = Plan {
-            items: items(PLAN),
-            text: Some(PLAN.into()),
-            ..Plan::default()
-        };
-        let after = Plan {
-            items: items(&moved),
-            text: Some(moved),
-            ..Plan::default()
-        };
-        assert_eq!(
-            changes(&before, &after),
-            vec![PlanPart::Items, PlanPart::Text]
-        );
-        assert!(changes(&after, &after).is_empty());
-    }
-
-    #[test]
-    fn a_plan_with_no_blocks_lists_nothing() {
-        assert!(
-            items("# A topic\n\n## 1. Facts\n\n| Item | Value |\n|---|---|\n| Target | Topic |\n")
-                .is_empty()
-        );
-        assert_eq!(slug("Paper B (timed)"), "paper-b-timed");
-        assert_eq!(slug("—"), "item");
-        let twice = "## Blocks\n\n| Block |\n|---|\n| Redo |\n| Redo |\n";
-        let ids: Vec<String> = items(twice).into_iter().map(|item| item.id).collect();
-        assert_eq!(ids, vec!["redo", "redo-2"]);
     }
 }

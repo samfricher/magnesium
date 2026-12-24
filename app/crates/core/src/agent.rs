@@ -5,7 +5,6 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use serde::{Deserialize, Serialize};
 
 use crate::models::ModelOption;
-use crate::plan::PlanPart;
 use crate::runtime::Mark;
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -57,9 +56,7 @@ pub enum AgentEvent {
         expected: bool,
         detail: Option<String>,
     },
-    PlanChanged {
-        what: Vec<PlanPart>,
-    },
+    PlanChanged,
     Marked {
         mark: Mark,
         #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -76,11 +73,6 @@ pub enum AgentEvent {
     },
     Closing {
         lines: Vec<String>,
-    },
-    StepBegun {
-        n: usize,
-        of: usize,
-        name: String,
     },
     SittingEnded,
     Settled,

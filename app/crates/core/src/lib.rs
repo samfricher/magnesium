@@ -1,5 +1,4 @@
 mod account;
-pub mod activity;
 pub mod agent;
 mod asks;
 pub mod claude;
@@ -7,9 +6,9 @@ pub mod clock;
 pub mod commands;
 pub mod files;
 pub mod find;
-pub mod gaplog;
 mod helpers;
 pub mod install;
+pub mod keys;
 pub mod manager;
 pub mod material;
 pub mod models;

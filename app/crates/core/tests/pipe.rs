@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 
 use mg_core::agent::{AgentEvent, Answer, Decision, NoticeKind, Signals, Sureness};
 use mg_core::claude::ClaudeCode;
+use mg_core::workspace::{lessons, workspaces};
 use mg_core::{Manager, Store};
 use serde_json::Value;
 
@@ -329,8 +330,6 @@ fn a_closed_lesson_is_resumed_with_its_earlier_turns() {
     };
 
     let (manager, mut events) = bench.manager();
-    let home = manager.home().unwrap();
-    assert!(home.can_resume);
     let opened = manager.open_session(true).unwrap();
     assert!(opened.resumed);
     assert_eq!(opened.turns.len(), 2);
@@ -743,8 +742,8 @@ impl Lesson {
 
     fn learner(&self) -> Vec<String> {
         self.manager
-            .lesson_turns(Some(&self.folder), &self.id)
-            .unwrap()
+            .store()
+            .turns(&self.folder, &self.id)
             .into_iter()
             .map(|turn| turn.learner)
             .collect()
@@ -815,17 +814,14 @@ fn after_an_hour_of_quiet_the_same_lesson_goes_on_in_a_clean_conversation() {
         Some("auto")
     );
 
-    let listed = lesson.manager.lessons(Some(&lesson.folder)).unwrap();
+    let listed = lessons(lesson.manager.store(), &lesson.folder);
     assert_eq!(listed.len(), 1, "{listed:#?}");
     assert_eq!(listed[0].session, id);
     assert_eq!(listed[0].title.as_deref(), Some("Sampling distributions"));
     assert_eq!(listed[0].turns, 4);
     assert!(listed[0].current);
     assert_eq!(lesson.learner(), ["first", "HISTORY", "HISTORY", "HISTORY"]);
-    let page = lesson
-        .manager
-        .lesson_page(Some(&lesson.folder), &id, None, 3)
-        .unwrap();
+    let page = lesson.manager.store().page(&lesson.folder, &id, None, 3);
     assert_eq!((page.total, page.turns.len()), (4, 3));
 
     let on = lesson
@@ -837,9 +833,8 @@ fn after_an_hour_of_quiet_the_same_lesson_goes_on_in_a_clean_conversation() {
     assert_eq!((on.model.as_str(), on.live), ("claude-haiku-5-5", true));
     lesson
         .manager
-        .rename_session(Some(&lesson.folder), &id, "The sampling distribution")
-        .unwrap();
-    let listed = lesson.manager.lessons(Some(&lesson.folder)).unwrap();
+        .rename_session(&lesson.folder, &id, "The sampling distribution");
+    let listed = lessons(lesson.manager.store(), &lesson.folder);
     assert_eq!(
         listed[0].title.as_deref(),
         Some("The sampling distribution")
@@ -946,7 +941,7 @@ fn a_long_lesson_kept_by_an_older_window_is_listed_whole_and_goes_on_clean() {
     fs::write(store.transcript_file(&folder), saved).unwrap();
 
     let (manager, mut events) = bench.manager();
-    let listed = manager.lessons(Some(&folder)).unwrap();
+    let listed = lessons(manager.store(), &folder);
     assert_eq!((listed.len(), listed[0].turns), (1, 3));
     let opened = manager
         .open_session_at(Some(&folder), true, Some(id), None)
@@ -960,7 +955,7 @@ fn a_long_lesson_kept_by_an_older_window_is_listed_whole_and_goes_on_clean() {
     assert_eq!(resumed(&starts[0]), None);
     assert_eq!(starts[0]["lesson"], id);
     assert_eq!(flag(&starts[0], "--effort").as_deref(), Some("medium"));
-    let listed = manager.lessons(Some(&folder)).unwrap();
+    let listed = lessons(manager.store(), &folder);
     assert_eq!((listed.len(), listed[0].turns), (1, 4));
     assert_eq!(listed[0].title.as_deref(), Some("The whole course"));
 }
@@ -1109,13 +1104,13 @@ fn an_earlier_session_is_listed_by_its_name_and_continues_when_chosen() {
     assert!(ended_well(&events.turn_end()));
     assert_ne!(first, second);
 
-    let listed = manager.lessons(Some(&folder)).unwrap();
+    let listed = lessons(manager.store(), &folder);
     assert_eq!(listed.len(), 2);
     assert_eq!(listed[0].session, second);
     assert_eq!(listed[0].title.as_deref(), Some("Confidence intervals"));
     assert!(listed[0].current);
     assert_eq!(listed[1].title.as_deref(), Some("Sampling distributions"));
-    let saved = manager.lesson_turns(Some(&folder), &first).unwrap();
+    let saved = manager.store().turns(&folder, &first);
     assert_eq!(saved.len(), 1);
     assert_eq!(saved[0].learner, "first");
 
@@ -1123,7 +1118,7 @@ fn an_earlier_session_is_listed_by_its_name_and_continues_when_chosen() {
     fs::create_dir_all(&other).unwrap();
     manager.visit_folder(&other).unwrap();
     assert_eq!(manager.folder().as_deref(), Some(folder.as_path()));
-    assert!(manager.lessons(Some(&other)).unwrap().is_empty());
+    assert!(lessons(manager.store(), &other).is_empty());
     events.seen.clear();
     manager.send("still here").unwrap();
     assert!(ended_well(&events.turn_end()));
@@ -1138,8 +1133,8 @@ fn an_earlier_session_is_listed_by_its_name_and_continues_when_chosen() {
     assert!(ended_well(&events.turn_end()));
     assert_eq!(events.take_text(), format!("This is turn 2 of {first}."));
     assert_eq!(manager.store().folder(&folder).session_id, Some(first));
-    let workspaces = manager.workspaces();
-    assert_eq!(workspaces[0].folder, folder.to_string_lossy());
+    let spaces = workspaces(manager.store());
+    assert_eq!(spaces[0].folder, folder.to_string_lossy());
 }
 
 #[test]
@@ -1718,9 +1713,6 @@ fn a_message_the_clean_conversation_dies_on_reaches_the_one_it_had_saying_where_
             && told.contains("Confidence: unsure"),
         "{told}"
     );
-    let kept = lesson
-        .manager
-        .lesson_turns(Some(&lesson.folder), &lesson.id)
-        .unwrap();
+    let kept = lesson.manager.store().turns(&lesson.folder, &lesson.id);
     assert_eq!(kept.last().unwrap().signals, Some(chosen));
 }
