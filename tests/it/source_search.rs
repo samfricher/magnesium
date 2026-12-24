@@ -1,10 +1,12 @@
 use std::fs;
 use std::sync::Barrier;
+use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
 use crate::support::sources::{
-    Course, eventually, open_index, paths, pdf, source_test_guard, write_source,
+    Course, eventually, open_index, paths, pdf, pdf_that_takes_minutes, source_test_guard,
+    write_source,
 };
 use crate::support::{CONTROL_DIR, TestEnvironment, mcp::McpClient, v2};
 
@@ -240,7 +242,15 @@ fn an_edited_renamed_ignored_or_deleted_file_is_never_answered_from_its_old_text
     let mut found = course.found("otter");
     found.sort();
     assert_eq!(found, ["case.md", "moved.md"]);
-    assert_eq!(course.found("beaver"), ["edited.md"]);
+    course.write("edited.md", "a last badger\n");
+    let found = course.search(json!({"query": "badger"}));
+    assert_eq!(paths(&found), ["edited.md"]);
+    assert_eq!(found["coverage"], "indexing_on_demand", "{found}");
+    let found = course.search(json!({"query": "beaver"}));
+    assert_eq!(
+        (paths(&found).len(), &found["coverage"]),
+        (0, &json!("complete"))
+    );
     let deleted = course.inspect("deleted.md");
     assert_eq!(deleted["coverage"]["status"], "deleted", "{deleted}");
     assert!(deleted.get("excerpt").is_none() && deleted.get("original").is_none());
@@ -292,7 +302,7 @@ fn the_passage_that_answers_the_question_comes_first() {
             "# Sediment load\n\nSediment load is what a stream carries.\n".to_owned(),
         ),
         (
-            "Lectures/load.md",
+            "Topics/load.md",
             "# Sediment load\n\nSediment load is what a stream carries.\n".to_owned(),
         ),
         (
@@ -326,7 +336,7 @@ fn the_passage_that_answers_the_question_comes_first() {
         ("Lectures/rivers.md", "Lectures/rivers.md"),
         ("\"cuts a V\"", "Lectures/rivers.md"),
         ("glaciers", "Lectures/ice.md"),
-        ("sediment load", "Lectures/load.md"),
+        ("sediment load", "Topics/load.md"),
         ("insert_sorted", "code/tree.py"),
         ("insert sorted", "code/tree.py"),
         ("<$>", "code/ops.hs"),
@@ -415,6 +425,30 @@ fn one_broken_pdf_never_keeps_the_rest_from_being_read() {
         .unwrap();
     assert_eq!(failed["count"], 3, "{found}");
     assert_eq!(failed["examples"][0], "a broken.pdf", "{found}");
+    course.close();
+}
+
+#[test]
+fn a_pdf_that_takes_too_long_is_given_up_and_the_rest_is_read() {
+    let _one = source_test_guard();
+    let mut course = Course::new(&[
+        ("a slow.pdf", &pdf_that_takes_minutes()),
+        ("notes.md", b"walrus\n"),
+    ]);
+    let asked = Instant::now();
+    course.search(json!({"query": "walrus"}));
+    assert!(asked.elapsed() < Duration::from_secs(2));
+    course.read_everything();
+    assert_eq!(course.found("walrus"), ["notes.md"]);
+    let why: String = course
+        .index()
+        .query_row(
+            "SELECT last_error FROM source_manifest WHERE index_status = 'failed'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(why, "PDF extraction exceeded the 5-second deadline");
     course.close();
 }
 

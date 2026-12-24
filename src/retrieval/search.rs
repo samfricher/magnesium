@@ -156,14 +156,14 @@ fn prepare(policy: &Policy, path: &Path, wanted: &[PathBuf]) -> Result<Prepared,
     let mut prepared = Prepared::default();
     let done = Index::open(path, &within).and_then(|index| {
         prepared.walked = refresh_folder(policy, &index, &walking)?;
-        read_pending(policy, &index, wanted, &within, |read| {
-            prepared.read = read;
-            read < ALWAYS_READ || read < MOST_READ && started.elapsed() < LAST_START
-        })
+        let may_start =
+            |read| read < ALWAYS_READ || read < MOST_READ && started.elapsed() < LAST_START;
+        (prepared.read, _) = read_pending(policy, &index, wanted, &within, may_start)?;
+        Ok(())
     });
     prepared.deferred = match done {
-        Ok(_) if prepared.walked => None,
-        Ok(_) | Err(SourceError::Cancelled) => Some("deferred_budget"),
+        Ok(()) if prepared.walked => None,
+        Ok(()) | Err(SourceError::Cancelled) => Some("deferred_budget"),
         Err(SourceError::Index(error))
             if error.sqlite_error_code() == Some(ErrorCode::DatabaseBusy) =>
         {
@@ -689,4 +689,46 @@ fn descendant_pattern(prefix: &str) -> String {
         .replace('_', "\\_");
     let separator = std::path::MAIN_SEPARATOR_STR.replace('\\', "\\\\");
     format!("{escaped}{separator}%")
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use super::*;
+
+    #[test]
+    fn a_file_that_changed_after_the_last_look_at_the_folder_is_not_answered_from() {
+        let root = std::env::temp_dir().join(crate::ids::new_id("search-test").unwrap());
+        fs::create_dir_all(root.join(".magnesium/index")).unwrap();
+        for name in ["changed.md", "deleted.md", "ignored.md", "kept.md"] {
+            fs::write(root.join(name), "an otter\n").unwrap();
+        }
+        let none = OperationCancellation::none();
+        let policy = Policy::read(&root).unwrap();
+        let index = Index::open(&source_index_path(&policy.root), &none).unwrap();
+        refresh_folder(&policy, &index, &none).unwrap();
+        read_pending(&policy, &index, &[], &none, |_| true).unwrap();
+        let request = SourceSearchRequest {
+            query: "otter".to_owned(),
+            path_prefix: None,
+            limit: 10,
+        };
+        let plan = check_request(&request).unwrap();
+        let found = |policy: &Policy| {
+            let (hits, all_current) = answer(policy, &index, &request, &plan).unwrap();
+            let paths = hits.into_iter().map(|hit| hit.path).collect::<Vec<_>>();
+            (
+                paths.len(),
+                paths.contains(&"kept.md".to_owned()),
+                all_current,
+            )
+        };
+        assert_eq!(found(&policy), (4, true, true));
+        fs::write(root.join("changed.md"), "a beaver\n").unwrap();
+        fs::remove_file(root.join("deleted.md")).unwrap();
+        fs::write(root.join(".magnesium/magnesiumignore"), "ignored.md\n").unwrap();
+        assert_eq!(found(&Policy::read(&root).unwrap()), (1, true, false));
+        fs::remove_dir_all(root).unwrap();
+    }
 }

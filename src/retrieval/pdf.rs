@@ -85,7 +85,7 @@ pub(super) fn extract(
     cancellation: &OperationCancellation,
 ) -> Result<Vec<Page>, SourceError> {
     let failed =
-        |detail: &str| SourceError::Invalid(format!("the private PDF extractor failed: {detail}"));
+        |detail: &str| SourceError::Invalid(format!("private PDF extractor failed: {detail}"));
     let executable = std::env::current_exe().map_err(|error| failed(&error.to_string()))?;
     let mut command = Command::new(executable);
     command

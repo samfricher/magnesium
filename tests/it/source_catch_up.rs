@@ -2,9 +2,7 @@ use serde_json::{Value, json};
 
 use crate::support::TestEnvironment;
 use crate::support::mcp::McpClient;
-use crate::support::sources::{
-    Course, eventually, open_index, pdf_with, source_test_guard, write_source,
-};
+use crate::support::sources::{Course, eventually, open_index, source_test_guard, write_source};
 
 const LESSONS: usize = 200;
 const IN_BACKGROUND: &[(&str, &str)] = &[("MAGNESIUM_NO_BACKGROUND_INDEX", "0")];
@@ -110,16 +108,10 @@ fn closing_the_server_stops_the_pdf_it_is_reading() {
     use std::process::{Command, Stdio};
     use std::time::{Duration, Instant};
 
-    use crate::support::sources::PdfLine;
+    use crate::support::sources::pdf_that_takes_minutes;
 
     let _one = source_test_guard();
-    let page = || {
-        let text = "recursion base case induction proof lemma";
-        let line = |y| PdfLine { size: 10, y, text };
-        (0..45).map(|at| line(760 - 12 * at)).collect::<Vec<_>>()
-    };
-    let textbook = pdf_with(&(0..2_000).map(|_| page()).collect::<Vec<_>>(), &[]);
-    let mut course = Course::new(&[("textbook.pdf", &textbook)]);
+    let mut course = Course::new(&[("textbook.pdf", &pdf_that_takes_minutes())]);
     course.search(json!({"query": "textbook"}));
     let McpClient {
         mut child,

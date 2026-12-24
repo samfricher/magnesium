@@ -267,11 +267,13 @@ pub(super) fn refresh_file(
     relative: &Path,
 ) -> Result<(), SourceError> {
     let mut look = Look::new(policy, index, Some(&native_path_key(relative)))?;
+    look.known
+        .retain(|_, known| known.reason.as_deref() != Some("unreadable"));
     let path = policy.root.join(relative);
     match fs::symlink_metadata(&path).map_err(|error| SourceError::io("inspect", &path, error)) {
         Ok(metadata) if metadata.is_dir() => {
             return Err(SourceError::Invalid(format!(
-                "source path {} must identify one source file",
+                "allowlisted source path {} must identify one source file",
                 relative.display()
             )));
         }
@@ -301,12 +303,12 @@ pub(super) fn read_pending(
     index: &Index,
     wanted: &[PathBuf],
     cancellation: &OperationCancellation,
-    mut go_on: impl FnMut(usize) -> bool,
+    may_start: impl Fn(usize) -> bool,
 ) -> Result<(usize, bool), SourceError> {
     let mut read = 0;
     let mut settled = true;
     for relative in pending(index, wanted)? {
-        if !go_on(read) {
+        if !may_start(read) {
             return Ok((read, false));
         }
         cancellation.check()?;

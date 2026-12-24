@@ -187,6 +187,28 @@ pub fn pdf(pages: &[&str]) -> Vec<u8> {
     pdf_with(&pages, &[])
 }
 
+pub fn pdf_that_takes_minutes() -> Vec<u8> {
+    let text = "recursion base case induction proof lemma";
+    let line = |at: i64| PdfLine {
+        size: 10,
+        y: 760 - at % 720,
+        text,
+    };
+    let page = (0..5_000).map(line).collect::<Vec<_>>();
+    let mut document = Document::load_mem(&pdf_with(&[page], &[])).unwrap();
+    let page = document.get_dictionary(document.get_pages()[&1]).unwrap();
+    let (page, tree) = (page.clone(), page.get(b"Parent").unwrap().as_reference());
+    let kids = (0..2_000)
+        .map(|_| Object::Reference(document.add_object(page.clone())))
+        .collect::<Vec<_>>();
+    let tree = document.get_dictionary_mut(tree.unwrap()).unwrap();
+    tree.set("Count", kids.len() as i64);
+    tree.set("Kids", kids);
+    let mut bytes = Vec::new();
+    document.save_to(&mut bytes).unwrap();
+    bytes
+}
+
 pub fn pdf_with(pages: &[Vec<PdfLine<'_>>], bookmarks: &[(&str, usize)]) -> Vec<u8> {
     let mut document = Document::with_version("1.5");
     let tree = document.new_object_id();
