@@ -170,54 +170,36 @@ fn the_plugin_is_this_binarys_own_and_is_enabled_for_this_folder_only() {
 #[test]
 fn what_the_learner_chose_in_claude_code_stays() {
     let on = json!({"magnesium@magnesium": true});
-    let ask = json!(["mcp__plugin_magnesium_magnesium__record"]);
-    let deny = json!(["mcp__plugin_magnesium_magnesium__*", "Read(//etc/**)"]);
-    for (before, status, after) in [
-        (json!({"enabledPlugins": on}), "enabled", None),
-        (
-            json!({"permissions": {"ask": ask, "deny": deny}}),
-            "enabled",
-            Some(json!({"ask": ask, "deny": deny})),
-        ),
-        (
-            json!({"permissions": "allow everything"}),
-            "enabled",
-            Some(json!("allow everything")),
-        ),
+    let ask =
+        json!({"ask": ["mcp__plugin_magnesium_magnesium__record"], "deny": ["Read(//etc/**)"]});
+    for (before, permissions, has_a_list) in [
+        (json!({"enabledPlugins": on}), json!({}), true),
+        (json!({"permissions": ask}), ask.clone(), true),
+        (json!({"permissions": "all"}), json!("all"), false),
         (
             json!({"permissions": {"allow": "Read"}}),
-            "enabled",
-            Some(json!({"allow": "Read"})),
-        ),
-        (
-            json!({"enabledPlugins": {"magnesium@magnesium": false}}),
-            "disabled",
-            None,
+            json!({"allow": "Read"}),
+            false,
         ),
     ] {
         let e = new_folder();
-        let local = folder_settings(&e);
-        write(&local, &before.to_string());
+        write(&folder_settings(&e), &before.to_string());
         let report = init(&e);
-        assert_eq!(report["claude"]["status"], status, "{report}");
-        if status == "disabled" {
-            assert_eq!(read_json(&local), before);
-            continue;
+        assert_eq!(report["claude"]["status"], "enabled", "{report}");
+        let mut wanted = json!({"permissions": permissions, "enabledPlugins": on});
+        if has_a_list {
+            wanted["permissions"]["allow"] = rules(&report);
         }
-        let mut permissions = after.unwrap_or(json!({}));
-        let another_shape = permissions.is_string() || permissions.get("allow").is_some();
-        if !another_shape {
-            permissions["allow"] = rules(&report);
-        }
-        assert_eq!(
-            read_json(&local),
-            json!({"permissions": permissions, "enabledPlugins": on})
-        );
-        let warned = report["warnings"]
-            .to_string()
-            .contains("Magnesium added no permission rules");
-        assert_eq!(warned, another_shape, "{report}");
+        assert_eq!(read_json(&folder_settings(&e)), wanted);
+        let warnings = report["warnings"].to_string();
+        assert_eq!(warnings.contains("added no permission rules"), !has_a_list);
     }
+
+    let e = new_folder();
+    let off = json!({"enabledPlugins": {"magnesium@magnesium": false}});
+    write(&folder_settings(&e), &off.to_string());
+    assert_eq!(init(&e)["claude"]["status"], "disabled");
+    assert_eq!(read_json(&folder_settings(&e)), off);
 
     let e = new_folder();
     let user = user_settings(&init(&e));

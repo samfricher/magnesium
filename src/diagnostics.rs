@@ -42,12 +42,5 @@ fn info_here() -> Result<Value, String> {
 }
 
 pub(crate) fn print_info(on_one_line: bool) -> ExitCode {
-    let found = info_here();
-    match found {
-        Ok(value) if on_one_line => {
-            println!("{value}");
-            ExitCode::SUCCESS
-        }
-        found => crate::cli::show(found, true, |_| String::new()),
-    }
+    crate::cli::show(info_here(), !on_one_line, |value| format!("{value}\n"))
 }

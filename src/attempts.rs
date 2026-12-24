@@ -11,75 +11,55 @@ pub(crate) fn local_time(ms: i64) -> String {
         .unwrap_or_default()
 }
 
-fn number(value: &Value) -> String {
-    value.as_f64().map(|n| n.to_string()).unwrap_or_default()
-}
-
-fn render(attempts: &[Value]) -> String {
-    if attempts.is_empty() {
-        return "No answers recorded yet.\n".into();
+fn render(attempt: &Value) -> String {
+    let text = |field: &str| attempt[field].as_str().unwrap_or_default();
+    let number = |field: &str| attempt[field].as_f64().unwrap_or_default();
+    let has = |field: &str| attempt[field] == true;
+    let question = match (text("paper"), text("paper_question")) {
+        ("", _) => text("question").to_owned(),
+        (paper, "") => format!("{paper}: {}", text("question")),
+        (paper, number) => format!("{paper} Q{number}: {}", text("question")),
+    };
+    let mut facts = Vec::new();
+    if has("struck") {
+        facts.push("struck out, not an answer".to_owned());
     }
-    let mut text = String::new();
-    for a in attempts {
-        let mark = match a["marks"].is_null() {
-            true => a["mark"].as_str().unwrap_or("").to_owned(),
-            false => format!(
-                "{} {}/{}",
-                a["mark"].as_str().unwrap_or(""),
-                number(&a["marks"]),
-                number(&a["out_of"])
-            ),
-        };
-        let question = match (a["paper"].as_str(), a["paper_question"].as_str()) {
-            (Some(paper), Some(number)) if !number.is_empty() => format!(
-                "{paper} Q{number}: {}",
-                a["question"].as_str().unwrap_or("")
-            ),
-            (Some(paper), _) => format!("{paper}: {}", a["question"].as_str().unwrap_or("")),
-            (None, _) => a["question"].as_str().unwrap_or("").to_owned(),
-        };
-        let mut facts = vec![
-            mark,
-            format!("help {}", a["help"].as_str().unwrap_or("")),
-            format!("confidence {}", a["confidence"].as_str().unwrap_or("none")),
-            if a["cold"] == true {
-                "cold"
-            } else {
-                "not cold"
-            }
-            .to_owned(),
-        ];
-        if a["struck"] == true {
-            facts.insert(0, "struck out, not an answer".to_owned());
-        }
-        if let Some(seconds) = a["seconds"].as_i64() {
-            facts.push(format!("{seconds} s"));
-        }
-        if let Some(outcome) = a["outcome"].as_str() {
-            facts.push(match (a["pass"].as_u64(), a["error"].as_str()) {
-                (Some(day), _) => match a["next_day"].as_str() {
-                    Some(next) => format!("{outcome}, pass day {day}, next check {next}"),
-                    None => format!("{outcome}, pass day {day}"),
-                },
-                (None, Some(error)) => format!("{outcome}, a {error}"),
-                (None, None) => outcome.to_owned(),
-            });
-        }
-        if let Some(kind) = a["kind"].as_str() {
-            facts.push(match a["no_start"] == true {
-                true => format!("kind {kind}, no starting move"),
-                false => format!("kind {kind}"),
-            });
-        }
-        text.push_str(&format!(
-            "{}  {}\n    {}. Tests: {}\n",
-            a["answered_at"].as_str().unwrap_or(""),
-            question.split_whitespace().collect::<Vec<_>>().join(" "),
-            facts.join(", "),
-            a["label"].as_str().unwrap_or("")
-        ));
+    facts.push(match attempt["marks"].is_null() {
+        true => text("mark").to_owned(),
+        false => format!("{} {}/{}", text("mark"), number("marks"), number("out_of")),
+    });
+    facts.push(format!("help {}", text("help")));
+    let confidence = attempt["confidence"].as_str().unwrap_or("none");
+    facts.push(format!("confidence {confidence}"));
+    facts.push(if has("cold") { "cold" } else { "not cold" }.to_owned());
+    if let Some(seconds) = attempt["seconds"].as_i64() {
+        facts.push(format!("{seconds} s"));
     }
-    text
+    if let Some(outcome) = attempt["outcome"].as_str() {
+        facts.push(
+            match (attempt["pass"].as_u64(), text("next_day"), text("error")) {
+                (Some(day), "", _) => format!("{outcome}, pass day {day}"),
+                (Some(day), next, _) => format!("{outcome}, pass day {day}, next check {next}"),
+                (None, _, "") => outcome.to_owned(),
+                (None, _, error) => format!("{outcome}, a {error}"),
+            },
+        );
+    }
+    if let Some(kind) = attempt["kind"].as_str() {
+        let stuck = if has("no_start") {
+            ", no starting move"
+        } else {
+            ""
+        };
+        facts.push(format!("kind {kind}{stuck}"));
+    }
+    format!(
+        "{}  {}\n    {}. Tests: {}\n",
+        text("answered_at"),
+        question.split_whitespace().collect::<Vec<_>>().join(" "),
+        facts.join(", "),
+        text("label")
+    )
 }
 
 fn attempts_here() -> Result<Value, String> {
@@ -93,6 +73,9 @@ fn attempts_here() -> Result<Value, String> {
 
 pub(crate) fn print_attempts(as_json: bool) -> ExitCode {
     crate::cli::show(attempts_here(), as_json, |value| {
-        render(value["attempts"].as_array().map_or(&[], Vec::as_slice))
+        match value["attempts"].as_array().map(Vec::as_slice) {
+            None | Some([]) => "No answers recorded yet.\n".to_owned(),
+            Some(attempts) => attempts.iter().map(render).collect(),
+        }
     })
 }

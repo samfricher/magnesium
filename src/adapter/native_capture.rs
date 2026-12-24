@@ -1,5 +1,3 @@
-use std::borrow::Cow;
-
 use super::host;
 use crate::message::{
     HostContext, MESSAGE, MessageIntent, Metadata, NewMessage, Speaker, TEXT_BYTES, WindowDispute,
@@ -29,7 +27,7 @@ pub(crate) fn learner_message(host: &HostContext, key: String, text: &str) -> Ne
         key,
         speaker: Speaker::Learner,
         kind: MESSAGE.into(),
-        text: learner_text(host, text).into_owned(),
+        text: learner_text(host, text),
         metadata: Metadata {
             intent: block.as_ref().and_then(|block| block.intent),
             said: block.map(|block| block.said),
@@ -83,16 +81,15 @@ pub(crate) fn verify(
     Ok(message)
 }
 
-pub(crate) fn learner_text<'a>(host: &HostContext, text: &'a str) -> Cow<'a, str> {
+pub(crate) fn learner_text(host: &HostContext, text: &str) -> String {
     if host.host_kind != "claude" {
-        return Cow::Borrowed(text);
+        return text.to_owned();
     }
     let words = window_block(text).map_or(text, |block| block.words);
-    let words = without_paste_tags(words);
-    Cow::Owned(without_magnesium_command(&words).to_owned())
+    without_magnesium_command(&without_paste_tags(words)).to_owned()
 }
 
-pub(crate) const WINDOW_SAYS: &str = "(Study window)";
+const WINDOW_SAYS: &str = "(Study window)";
 
 struct WindowBlock<'a> {
     words: &'a str,

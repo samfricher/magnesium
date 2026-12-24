@@ -1,13 +1,9 @@
 use std::fs;
-use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::Command;
 
 use crate::support::{TestEnvironment, repo_root};
 
-const TEMPLATES: &str = "claude-plugin/skills/papers/templates";
-
-const NOTATION: &str =
-    "\\newcommand{\\lang}[1]{\\textsc{#1}}\n\\newcommand{\\enc}[1]{\\langle #1\\rangle}\n";
+const NOTATION: &str = r"\newcommand{\lang}[1]{\textsc{#1}}\newcommand{\enc}[1]{\langle #1\rangle}";
 
 const CUT: &str = r"\paperheader{Cut}{Medium}{50}{20}{none}
 
@@ -62,67 +58,36 @@ Recall $\lang{VERTEX-COVER}=\{\enc{G,k}:$ $G$ has a vertex cover of size at most
 That is all.
 ";
 
-fn tectonic_on_path() -> bool {
-    Command::new("tectonic")
-        .arg("--version")
-        .output()
-        .is_ok_and(|output| output.status.success())
-}
-
-fn papers_src(environment: &TestEnvironment) -> PathBuf {
-    let src = environment.workspace.join("Study/cs-final/papers/src");
-    fs::create_dir_all(&src).unwrap();
-    let templates = repo_root().join(TEMPLATES);
-    fs::copy(templates.join("build.sh"), src.join("build.sh")).unwrap();
-    let preamble = fs::read_to_string(templates.join("preamble.tex")).unwrap();
-    let marker = "% course's slides and textbook.\n";
-    assert!(
-        preamble.contains(marker),
-        "the preamble template lost its notation comment"
-    );
-    fs::write(
-        src.join("preamble.tex"),
-        preamble.replacen(marker, &format!("{marker}{NOTATION}"), 1),
-    )
-    .unwrap();
-    src
-}
-
-fn build(src: &Path) -> Output {
-    Command::new("bash")
-        .arg(src.join("build.sh"))
-        .output()
-        .expect("bash runs the build")
-}
-
 #[test]
 fn the_paper_build_withholds_a_paper_with_a_line_off_the_page_and_says_where_each_line_ends() {
-    if !tectonic_on_path() {
+    let found = Command::new("tectonic").arg("--version").output();
+    if !found.is_ok_and(|output| output.status.success()) {
         eprintln!("skipped: tectonic is not on PATH");
         return;
     }
-    let environment = TestEnvironment::from_fixture("basic").unwrap();
-    let src = papers_src(&environment);
-    fs::write(src.join("Cut-body.tex"), CUT).unwrap();
-    fs::write(src.join("Fits-body.tex"), FITS).unwrap();
-    fs::write(src.join("Mini-body.tex"), MINI).unwrap();
+    let e = TestEnvironment::from_fixture("basic").unwrap();
+    let papers = e.workspace.join("Study/cs-final/papers");
+    let src = papers.join("src");
+    fs::create_dir_all(&src).unwrap();
+    for file in ["build.sh", "preamble.tex"] {
+        let template = repo_root().join("claude-plugin/skills/papers/templates");
+        fs::copy(template.join(file), src.join(file)).unwrap();
+    }
+    for (name, body) in [("Cut", CUT), ("Fits", FITS), ("Mini", MINI)] {
+        let body = format!("{NOTATION}{body}");
+        fs::write(src.join(format!("{name}-body.tex")), body).unwrap();
+    }
 
-    let output = build(&src);
+    let output = Command::new("bash").arg(src.join("build.sh")).output();
+    let output = output.unwrap();
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
     let report = format!("stdout:\n{stdout}\nstderr:\n{stderr}");
     assert_eq!(output.status.code(), Some(1), "{report}");
-
-    let papers = src.parent().unwrap();
-    for (pdf, written) in [
-        ("Cut.pdf", false),
-        ("Cut-KEY.pdf", false),
-        ("Fits.pdf", true),
-        ("Fits-KEY.pdf", true),
-        ("Mini.pdf", true),
-        ("Mini-KEY.pdf", true),
-    ] {
-        assert_eq!(papers.join(pdf).exists(), written, "{pdf}\n{report}");
+    for (name, written) in [("Cut", false), ("Fits", true), ("Mini", true)] {
+        for pdf in [format!("{name}.pdf"), format!("{name}-KEY.pdf")] {
+            assert_eq!(papers.join(&pdf).exists(), written, "{pdf}\n{report}");
+        }
     }
 
     for named in [

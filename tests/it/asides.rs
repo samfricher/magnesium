@@ -47,7 +47,15 @@ fn help_in_a_question_box_a_reply_cut_short_or_a_second_ending_is_all_kept_once(
     v2::tool(&e, "claude", THREAD, "turn", json!({"message": "talk"}));
     let boxed = json!({"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "AskUserQuestion",
         "input": {"questions": [{"question": "Who is short?", "options": [{"label": "Buyers", "description": "the price is too low"}]}]}}]}});
-    let mut said = vec![user("p1"), boxed, words("Good.")];
+    let mut helper = words("A helper's notes.");
+    helper["isSidechain"] = json!(true);
+    let mut said = vec![
+        user("p1"),
+        boxed,
+        helper,
+        json!("not an entry"),
+        words("Good."),
+    ];
     stopped("p1", "Good.", &said);
     let mut kept = vec!["[A question box]\nWho is short?\n- Buyers: the price is too low"];
     assert_eq!(asides(&e), kept);
@@ -68,7 +76,9 @@ fn help_in_a_question_box_a_reply_cut_short_or_a_second_ending_is_all_kept_once(
     ] {
         said.push(words(cut));
         sent(next, text, &said);
-        said.push(user(next));
+        let mut photo = user(next);
+        photo["message"]["content"] = json!("A".repeat(2 * 1024 * 1024));
+        said.push(photo);
         kept.push(cut);
         assert_eq!(asides(&e)[before.len()..], kept);
     }

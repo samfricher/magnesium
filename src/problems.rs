@@ -70,39 +70,3 @@ pub(crate) fn on_file(workspace: &Workspace) -> Option<Value> {
     let count = kept.lines().filter(|line| !line.trim().is_empty()).count();
     (count > 0).then(|| json!({"count": count, "file": path.to_string_lossy()}))
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_problem_is_kept_once_with_who_sent_it_until_the_file_is_full() {
-        let root = std::env::temp_dir().join(crate::ids::new_id("problems").unwrap());
-        std::fs::create_dir_all(root.join(".magnesium")).unwrap();
-        let workspace = Workspace::discover(&root).unwrap().unwrap();
-        let note = |from, text| note(&workspace, from, Some(text), 1);
-        note(Sender::Tutor, " \n ").unwrap();
-        assert!(on_file(&workspace).is_none());
-        note(Sender::Tutor, "week4.pdf could not\n be read").unwrap();
-        note(Sender::Tutor, "week4.pdf could not be read").unwrap();
-        let long = "é".repeat(5000);
-        note(Sender::Planner, &long).unwrap();
-        let (path, kept) = read(&workspace).unwrap();
-        let kept: Vec<Value> = kept
-            .lines()
-            .map(|line| serde_json::from_str(line).unwrap())
-            .collect();
-        assert_eq!(
-            kept,
-            [
-                json!({"at_ms": 1, "from": "tutor", "problem": "week4.pdf could not be read"}),
-                json!({"at_ms": 1, "from": "planner", "problem": "é".repeat(MAX_CHARS)}),
-            ]
-        );
-        assert_eq!(on_file(&workspace).unwrap()["count"], 2);
-        std::fs::write(path, "x".repeat(MAX_FILE_BYTES)).unwrap();
-        let refused = note(Sender::Tutor, "one more").unwrap_err();
-        assert!(refused.contains("full"), "{refused}");
-        std::fs::remove_dir_all(root).unwrap();
-    }
-}

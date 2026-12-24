@@ -11,7 +11,6 @@ use rmcp::model::{
 use rmcp::service::RequestContext;
 use rmcp::{RoleServer, ServerHandler, ServiceExt};
 use serde_json::{Value, json};
-use tokio::sync::Semaphore;
 
 use super::catalog::{TOOLS, get_tool, structured};
 use crate::adapter::{self, Refusal};
@@ -20,6 +19,7 @@ use crate::retrieval;
 use crate::workspace::Workspace;
 
 const CALLS_AT_ONCE: usize = 8;
+const READING_AND_WRITING: usize = 2;
 
 fn failed(text: impl Into<String>) -> CallToolResponse {
     CallToolResult::error(vec![ContentBlock::text(text)]).into()
@@ -39,9 +39,7 @@ impl Drop for RaiseOnDrop {
     }
 }
 
-struct MagnesiumServer {
-    calls: Semaphore,
-}
+struct MagnesiumServer;
 
 impl ServerHandler for MagnesiumServer {
     fn get_info(&self) -> ServerInfo {
@@ -58,13 +56,6 @@ impl ServerHandler for MagnesiumServer {
         request: CallToolRequestParams,
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, ErrorData> {
-        let _place = tokio::select! {
-            biased;
-            () = context.ct.cancelled() => {
-                return Ok(failed("Magnesium could not invoke tool: request_cancelled: queued work did not start"));
-            }
-            place = self.calls.acquire() => place,
-        };
         let cancelled = Arc::new(AtomicBool::new(false));
         let _raise = RaiseOnDrop(Arc::clone(&cancelled));
         let cancellation = OperationCancellation::with_flag(Arc::clone(&cancelled));
@@ -172,6 +163,7 @@ pub(crate) fn run() -> ExitCode {
     }
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_time()
+        .max_blocking_threads(CALLS_AT_ONCE + READING_AND_WRITING)
         .build()
         .expect("the tool server's runtime starts");
     let served = runtime.block_on(serve());
@@ -184,10 +176,7 @@ pub(crate) fn run() -> ExitCode {
 }
 
 async fn serve() -> Result<(), String> {
-    let server = MagnesiumServer {
-        calls: Semaphore::new(CALLS_AT_ONCE),
-    };
-    server
+    MagnesiumServer
         .serve((tokio::io::stdin(), tokio::io::stdout()))
         .await
         .map_err(|error| error.to_string())?

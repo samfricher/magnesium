@@ -1,4 +1,4 @@
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{BufRead, BufReader, Write};
 use std::process::{Child, ChildStdin, ChildStdout, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -97,18 +97,12 @@ impl McpClient {
             client.initialize();
             let listed = client.request(2, "tools/list", json!({}));
             client.close_cleanly();
-            let schemas: serde_json::Map<String, Value> = listed["result"]["tools"]
-                .as_array()
-                .expect("listed tools")
+            let tools = listed["result"]["tools"].as_array().unwrap();
+            tools
                 .iter()
-                .filter_map(|tool| {
-                    Some((
-                        tool["name"].as_str()?.to_owned(),
-                        tool.get("outputSchema")?.clone(),
-                    ))
-                })
-                .collect();
-            Value::Object(schemas)
+                .filter(|tool| tool.get("outputSchema").is_some())
+                .map(|tool| (tool["name"].as_str().unwrap(), tool["outputSchema"].clone()))
+                .collect()
         })
     }
 
@@ -127,66 +121,37 @@ impl McpClient {
         drop(self.stdin);
         drop(self.stdout);
         let deadline = Instant::now() + Duration::from_secs(3);
-        loop {
-            if let Some(status) = self.child.try_wait().expect("poll MCP process") {
-                let mut stderr = String::new();
-                self.child
-                    .stderr
-                    .take()
-                    .expect("MCP stderr")
-                    .read_to_string(&mut stderr)
-                    .expect("read MCP stderr");
-                assert!(
-                    status.success(),
-                    "MCP process exited with {status}; stderr: {stderr}"
-                );
-                assert!(stderr.is_empty(), "unexpected MCP stderr: {stderr}");
-                return;
-            }
+        while self.child.try_wait().expect("poll MCP process").is_none() {
             if Instant::now() >= deadline {
                 self.child.kill().expect("kill stalled MCP process");
                 panic!("MCP process did not stop after stdin closed");
             }
             thread::sleep(Duration::from_millis(10));
         }
+        let output = self.child.wait_with_output().expect("MCP process output");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{}: {stderr}", output.status);
+        assert!(stderr.is_empty(), "unexpected MCP stderr: {stderr}");
     }
 }
 
 pub fn fits_output_schema(schema: &Value, value: &Value) -> Result<(), String> {
-    let kind = |value: &Value| match value {
-        Value::Null => "null",
-        Value::Bool(_) => "boolean",
-        Value::Number(number) if number.is_f64() => "number",
-        Value::Number(_) => "integer",
-        Value::String(_) => "string",
-        Value::Array(_) => "array",
-        Value::Object(_) => "object",
-    };
-    let allows = |schema: &Value, value: &Value| match &schema["type"] {
-        Value::String(one) => one == kind(value),
-        Value::Array(several) => several.iter().any(|one| one == kind(value)),
-        _ => true,
-    };
-    if !allows(schema, value) {
-        return Err(format!("the result is a {}", kind(value)));
-    }
-    let Some(fields) = value.as_object() else {
-        return Ok(());
-    };
-    for (key, value) in fields {
-        match schema["properties"].get(key) {
-            Some(declared) if allows(declared, value) => {}
-            Some(declared) => {
-                return Err(format!(
-                    "{key} is a {}, declared {}",
-                    kind(value),
-                    declared["type"]
-                ));
-            }
-            None if schema["additionalProperties"] == false => {
-                return Err(format!("{key} is not declared in the output schema"));
-            }
-            None => {}
+    for (field, value) in value.as_object().ok_or("the result is not an object")? {
+        let kind = match value {
+            Value::Null => "null",
+            Value::Bool(_) => "boolean",
+            Value::Number(number) if number.is_f64() => "number",
+            Value::Number(_) => "integer",
+            Value::String(_) => "string",
+            Value::Array(_) => "array",
+            Value::Object(_) => "object",
+        };
+        let declared = &schema["properties"][field]["type"];
+        let several = declared
+            .as_array()
+            .is_some_and(|all| all.contains(&json!(kind)));
+        if declared != kind && !several {
+            return Err(format!("{field} is a {kind}, declared {declared}"));
         }
     }
     Ok(())

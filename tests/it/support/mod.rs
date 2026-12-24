@@ -31,26 +31,25 @@ pub struct TestEnvironment {
 
 impl TestEnvironment {
     pub fn from_fixture(name: impl AsRef<Path>) -> io::Result<Self> {
-        let root = unique_test_root()?;
-        let workspace = root.join("workspace");
-        let global_data = root.join("global-data");
-        let fake_home = root.join("home");
-        let temp = root.join("tmp");
-
-        for directory in [&global_data, &fake_home, &temp] {
-            fs::create_dir(directory)?;
-        }
-
-        let fixture = repo_root().join("tests/fixtures/workspaces").join(name);
-        copy_tree(&fixture, &workspace)?;
-
-        Ok(Self {
+        let number = NEXT_TEST_ROOT.fetch_add(1, Ordering::Relaxed);
+        let root = env::temp_dir()
+            .join("magnesium-tests")
+            .join(format!("{}-{number}", process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let folder = |name: &str| fs::create_dir_all(root.join(name)).map(|()| root.join(name));
+        let environment = Self {
+            workspace: folder("workspace")?,
+            global_data: folder("global-data")?,
+            fake_home: folder("home")?,
+            temp: folder("tmp")?,
             root,
-            workspace,
-            global_data,
-            fake_home,
-            temp,
-        })
+        };
+        let fixture = repo_root().join("tests/fixtures/workspaces").join(name);
+        for entry in fs::read_dir(fixture)? {
+            let entry = entry?;
+            fs::copy(entry.path(), environment.workspace.join(entry.file_name()))?;
+        }
+        Ok(environment)
     }
 
     pub fn command(&self) -> Command {
@@ -139,21 +138,6 @@ impl Drop for TestEnvironment {
     }
 }
 
-fn unique_test_root() -> io::Result<PathBuf> {
-    let parent = env::temp_dir().join("magnesium-tests");
-    fs::create_dir_all(&parent)?;
-
-    loop {
-        let sequence = NEXT_TEST_ROOT.fetch_add(1, Ordering::Relaxed);
-        let candidate = parent.join(format!("{}-{sequence}", process::id()));
-        match fs::create_dir(&candidate) {
-            Ok(()) => return Ok(candidate),
-            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
-            Err(error) => return Err(error),
-        }
-    }
-}
-
 pub fn repo_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
 }
@@ -164,20 +148,6 @@ pub fn test_binary() -> PathBuf {
         Some(configured) => repo_root().join(configured),
         None => PathBuf::from(env!("CARGO_BIN_EXE_magnesium")),
     }
-}
-
-pub fn copy_tree(source: &Path, destination: &Path) -> io::Result<()> {
-    fs::create_dir(destination)?;
-    for entry in fs::read_dir(source)? {
-        let entry = entry?;
-        let target = destination.join(entry.file_name());
-        if entry.file_type()?.is_dir() {
-            copy_tree(&entry.path(), &target)?;
-        } else {
-            fs::copy(entry.path(), target)?;
-        }
-    }
-    Ok(())
 }
 
 pub fn plugin_command(from: &str, at: &str) -> Vec<String> {
