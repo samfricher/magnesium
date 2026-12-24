@@ -201,7 +201,7 @@ export function keepPanelWidth(width: number): void {
   writeJson(PANEL, { width });
 }
 
-function readJson<T>(key: string): T | null {
+export function readJson<T>(key: string): T | null {
   try {
     const raw = window.localStorage.getItem(key);
     return raw ? (JSON.parse(raw) as T) : null;
@@ -210,7 +210,7 @@ function readJson<T>(key: string): T | null {
   }
 }
 
-function writeJson(key: string, value: unknown): void {
+export function writeJson(key: string, value: unknown): void {
   try {
     window.localStorage.setItem(key, JSON.stringify(value));
   } catch {

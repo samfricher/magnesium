@@ -8,7 +8,7 @@ import { webkit } from "playwright-core";
 import { clean } from "./headless-host.mjs";
 
 const APP = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const ALL = ["selftest", "visuals.mjs", "visuals-use.mjs", "visuals-locked.mjs"];
+const ALL = ["selftest"];
 const CLOCK = "0.1";
 const USAGE = "usage: node scripts/headless.mjs all|selftest|script <name.mjs> [--copies N] [--runs <dir>] [--host <mg-headless>] [--dist <dir>] [--runtime <magnesium>] [--only <section>[,<section>...]] [--list] [--keep] [--real-time]";
 

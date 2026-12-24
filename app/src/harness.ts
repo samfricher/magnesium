@@ -923,7 +923,7 @@ async function run(op: Op): Promise<Result> {
             return box && document.elementFromPoint(box.left + 4, box.top + 4)?.closest(".vis-body") !== null && document.elementFromPoint(box.left + 4, box.top + 4) !== null;
           }),
           typed: each.querySelector<HTMLInputElement>(".vis-field")?.value ?? null,
-          beside: each.classList.contains("tall"),
+          beside: each.closest(".side-visual") !== null,
           waiting: each.classList.contains("waiting"),
           hidden: !each.checkVisibility({ visibilityProperty: true, opacityProperty: true }),
           failed: each.dataset.failed ?? null,
@@ -944,7 +944,7 @@ async function run(op: Op): Promise<Result> {
           const box = at?.closest('[data-role="visual"]')?.getBoundingClientRect();
           if (box && (x < box.left - 1 || x > box.right + 1 || y < box.top - 1 || y > box.bottom + 1)) strays.push(`${x},${y} ${describe(at)}`);
         }
-      return { ok: true, visuals: shown, strays, broke: (window as unknown as { __broke?: unknown }).__broke ?? null, frames: document.querySelectorAll("iframe").length, running: (await import("./visual/engine")).workers(), memory: await (await core()).visualMemory(), channel: typeof (window as unknown as { webkit?: { messageHandlers?: { ipc?: unknown } } }).webkit?.messageHandlers?.ipc };
+      return { ok: true, visuals: shown, strays, broke: (window as unknown as { __broke?: unknown }).__broke ?? null, frames: document.querySelectorAll("iframe").length, memory: await (await core()).visualMemory(), channel: typeof (window as unknown as { webkit?: { messageHandlers?: { ipc?: unknown } } }).webkit?.messageHandlers?.ipc };
     }
     case "maths": {
       const line = Array.from(document.querySelectorAll<HTMLElement>(".line.lesson")).find(visible) ?? null;

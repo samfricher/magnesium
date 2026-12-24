@@ -9,7 +9,7 @@ import { holdBack, renderInline, renderMarkdown, setSourcesApart } from "../rend
 import { drawTaskRule } from "../taskRule";
 import { docTitle } from "../docs";
 import { isLocalHref, sourceRef, type SourceRef } from "../sources";
-import { titleIn } from "../visual/title";
+import { titleIn } from "../visual/store";
 
 const Visual = lazy(() => import("../visual/Visual"));
 
