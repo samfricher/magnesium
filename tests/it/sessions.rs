@@ -227,6 +227,8 @@ fn a_ticket_opens_the_lesson_only_in_the_conversation_it_was_given_to() {
     other.close_cleanly();
 
     let mut own = client(&e, "monday", "on");
+    let altered = json!({"message": "talk", "ticket": ticket, "learner_text": "Teach me b."});
+    assert!(refusal(&mut own, "turn", altered).contains("invalid_native_capture"));
     let first = own.call_value(2, "turn", opening.clone());
     assert_eq!(own.call_value(3, "turn", opening)["turn"], first["turn"]);
     let spoof = json!({"message": "talk", "learner_text": "x", "threadId": "tuesday", "origin": "host_observed", "speaker": "source"});

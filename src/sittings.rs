@@ -20,7 +20,6 @@ pub(crate) struct Sitting {
     pub(crate) started_ms: i64,
     pub(crate) ended_ms: Option<i64>,
     pub(crate) ended_by: Option<String>,
-    pub(crate) shown_ms: Option<i64>,
 }
 
 fn error(error: impl std::fmt::Display) -> String {
@@ -78,18 +77,15 @@ pub(crate) fn latest(workspace: &Workspace) -> Result<Option<Sitting>, String> {
     }
     let found = open(workspace)?
         .row(
-            &format!("SELECT started_ms, ended_ms, ended_by, shown_ms FROM sitting WHERE {LATEST}"),
+            &format!("SELECT started_ms, ended_ms, ended_by FROM sitting WHERE {LATEST}"),
             [],
         )
         .map_err(error)?;
-    Ok(
-        found.map(|(started_ms, ended_ms, ended_by, shown_ms)| Sitting {
-            started_ms,
-            ended_ms,
-            ended_by,
-            shown_ms,
-        }),
-    )
+    Ok(found.map(|(started_ms, ended_ms, ended_by)| Sitting {
+        started_ms,
+        ended_ms,
+        ended_by,
+    }))
 }
 
 pub(crate) fn claim_end_shown(workspace: &Workspace, now_ms: i64) -> Result<bool, String> {

@@ -60,6 +60,7 @@ fn a_sitting_the_learner_ends_shows_its_two_lines_once_under_the_reply() {
             .join("\n"),
         "{shown}"
     );
+    assert_eq!(stop(&e, "p4", "Good place to stop."), json!({}));
     lessons::prompt(&e, "p5", "one more thing");
     assert_eq!(stop(&e, "p5", "Go on."), json!({}));
     assert!(closing_json(&e)["sitting"]["ended_ms"].is_null());

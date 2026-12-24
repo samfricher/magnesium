@@ -150,10 +150,8 @@ pub(crate) fn stop_hook_lines(workspace: &Workspace, by: &str) -> Option<String>
         return None;
     }
     let sitting = crate::sittings::latest(workspace).ok()??;
-    let ended_ms = sitting.ended_ms?;
-    if sitting.ended_by.is_some_and(|ender| ender != by)
-        || sitting.shown_ms.is_some_and(|shown| shown >= ended_ms)
-    {
+    sitting.ended_ms?;
+    if sitting.ended_by.is_some_and(|ender| ender != by) {
         return None;
     }
     let now_ms = crate::study_day::now_ms();
