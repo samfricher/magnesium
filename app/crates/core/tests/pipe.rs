@@ -13,6 +13,10 @@ use mg_core::{Manager, Store, runtime};
 use serde_json::Value;
 
 const RUNTIME: &str = r#"#!/bin/sh
+case "$1" in
+--version) echo "magnesium $(cat "$0-version" 2>/dev/null || echo 1)" && exit ;;
+init) pwd >> "$0-prepared" && exit ;;
+esac
 [ "$2" = mcp-server ] || exit 2
 echo '{"id":2,"result":{"content":[{"text":"{\"text\":\"Teach by asking.\"}"}]}}'
 "#;
@@ -219,6 +223,22 @@ fn a_tutor_without_its_plugin_or_its_record_is_said() {
     bench.until("the notice", |e| {
         matches!(e, AgentEvent::Notice { kind: NoticeKind::RecordUnopened, text } if text.ends_with("It ran on Opus 5.5 at Claude Code’s usual effort."))
     });
+}
+
+#[test]
+fn a_study_folder_gets_the_new_tools_before_its_first_lesson_after_an_update() {
+    let bench = Bench::new("", HOUR);
+    fs::create_dir_all(bench.folder.join(".magnesium")).unwrap();
+    let program = std::env::var(runtime::PROGRAM_ENV).unwrap();
+    let prepared = || fs::read_to_string(format!("{program}-prepared")).unwrap_or_default();
+    let here = format!("{}\n", bench.folder.display());
+
+    bench.manager.open_session(false).unwrap();
+    bench.manager.open_session(false).unwrap();
+    assert_eq!(prepared(), here);
+    fs::write(format!("{program}-version"), "2").unwrap();
+    bench.manager.open_session(true).unwrap();
+    assert_eq!(prepared(), here.repeat(2));
 }
 
 #[test]
