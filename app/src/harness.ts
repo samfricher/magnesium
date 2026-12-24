@@ -923,7 +923,7 @@ async function run(op: Op): Promise<Result> {
             return box && document.elementFromPoint(box.left + 4, box.top + 4)?.closest(".vis-body") !== null && document.elementFromPoint(box.left + 4, box.top + 4) !== null;
           }),
           typed: each.querySelector<HTMLInputElement>(".vis-field")?.value ?? null,
-          beside: each.classList.contains("tall"),
+          beside: each.closest(".side-visual") !== null,
           waiting: each.classList.contains("waiting"),
           hidden: !each.checkVisibility({ visibilityProperty: true, opacityProperty: true }),
           failed: each.dataset.failed ?? null,

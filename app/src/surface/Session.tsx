@@ -14,8 +14,7 @@ import { sentHomeDraft } from "../homeDraft";
 import { becameTurn, giveToLine, hold, turnKey, withHeld, type Held, type HomeAnswer } from "../heldAnswer";
 import { setupReady } from "../setup";
 import type { SourceRef } from "../sources";
-import { isVisual, sourceAt, visualNews } from "../visual/known";
-import { pictureGoing } from "../visual/going";
+import { pictureAt, visualNews, type News } from "../visual/store";
 import type { AgentEvent, Answer, Core, Decision, Home, LessonPage, Mark, Plan, Setup, Signals, Struck, Turn as SavedTurn } from "../types";
 import { displayName, firstWords, goalName, markWords, namedByItsWords, passDaySpoken, passWords, planDiff, withoutPaths, type PlanDiff } from "../words";
 import { startsOn } from "../next";
@@ -26,7 +25,7 @@ import { tabId } from "../pages/Tabs";
 import { PlanPanel } from "./PlanPanel";
 import { SidePanel } from "./SidePanel";
 import type { Cited, DocHandle } from "./DocView";
-import { docsOf, keepDocs, moveDocs, onLooked, sessionDocsKey, tellLooked, withClosed, withOpened, type Docs } from "../docs";
+import { docsOf, isVisual, keepDocs, moveDocs, onLooked, sessionDocsKey, tellLooked, withClosed, withOpened, type Docs } from "../docs";
 import { Line, Rich } from "./Rich";
 import type { LineRow } from "./LineMenu";
 import { useModelPicker } from "./ModelPicker";
@@ -261,7 +260,7 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
   const comingBack = useRef<Sent | null>(null);
   const [, setReturns] = useState(0);
   const [deciding, setDeciding] = useState(false);
-  const [going] = useState(pictureGoing);
+  const going = useRef<News | null>(null);
   const modelAt = useMemo(() => ({ folder, session: props.tab.session, live: props.live }), [folder, props.tab.session, props.live]);
   const picker = useModelPicker({ api, at: modelAt, onClose: () => front()?.focus() });
   const spot = useRef(readingSpot(() => surface.current, () => nowRef.current)).current;
@@ -524,7 +523,8 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
     const { props } = now.current;
     if (sent && unheard) void reachedNoTutor(sent);
     else if (sent && event.type === "turn_ended") settleSent(sent);
-    if (event.type === "turn_ended" || event.type === "exited") going.ended(event.type === "turn_ended" && !unheard);
+    if (event.type === "turn_ended" && !unheard) going.current?.told();
+    if (event.type === "turn_ended" || event.type === "exited") going.current = null;
     if (event.type === "ready") {
       if (event.plugin_missing) void api.interrupt().catch(() => {});
       if (event.session_id && event.session_id !== props.tab.session) props.onSession(props.tab.key, event.session_id);
@@ -679,14 +679,14 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
       dispatch({ type: "sent", shown: text, now: sent?.ms ?? Date.now(), ...(said ? { said } : {}), ...(question ? { question } : {}), ...(signals ? { signals } : {}), ...(held ? { held: held.key } : {}) });
       shown = true;
       act();
-      going.with(picture);
+      going.current = picture;
       await api.send(text, signals);
       if (fromHome) {
         sentHomeDraft(folder, fromHome.question, fromHome.words);
         if (fromHome === withdrawn.current) withdrawn.current = null;
       }
     } catch (problem) {
-      going.with(null);
+      going.current = null;
       if (shown) dispatch({ type: "failed", error: String(problem) });
       else note(String(problem));
       dispatch({ type: "released" });
@@ -1720,7 +1720,7 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
   const memoryOn = fromMemory(task, memoryKept);
   const memory = task === null ? null : { on: memoryOn, practice: task.check === true && !memoryOn, turn: (on: boolean) => keepMemory(turnMemory(task, memoryNow.current, on)) };
   const linksBeside = linksOpenBeside(session, memoryOn);
-  const docBeside = phase === "lesson" && docs.shown !== null && !isPaper(docs.shown) && !(isVisual(docs.shown) && (turns[openAt]?.tutor ?? "").includes(sourceAt(docs.shown) ?? docs.shown));
+  const docBeside = phase === "lesson" && docs.shown !== null && !isPaper(docs.shown) && !(isVisual(docs.shown) && (turns[openAt]?.tutor ?? "").includes(pictureAt(docs.shown)?.source ?? docs.shown));
   const checkHoldsDoc = memoryOn && docBeside;
   const looking = docBeside && !memoryOn && props.panel && props.active && task?.known === true;
   useEffect(() => {
