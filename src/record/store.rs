@@ -84,33 +84,6 @@ pub(crate) fn path(workspace: &Workspace) -> PathBuf {
     workspace.control().join(STORE_FILE)
 }
 
-fn unlinked(workspace: &Workspace, path: &Path) -> Done {
-    crate::workspace::reject_symlink_components(path, workspace.control()).map_err(fail)?;
-    let linked = |suffix: &&str| {
-        let beside = PathBuf::from(format!("{}{suffix}", path.display()));
-        std::fs::symlink_metadata(beside).is_ok_and(|found| found.file_type().is_symlink())
-    };
-    match ["", "-wal", "-shm", "-journal"].into_iter().find(linked) {
-        Some(_) => Err(fail("a symlinked record store is not allowed").into()),
-        None => Ok(()),
-    }
-}
-
-fn create_private(path: &Path) -> Result<(), String> {
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    match options.open(path) {
-        Ok(_) => Ok(()),
-        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
-        Err(e) => Err(fail(e)),
-    }
-}
-
 thread_local! {
     static KEPT_OPEN: RefCell<Option<Vec<Record>>> = const { RefCell::new(None) };
     #[cfg(test)]
@@ -192,8 +165,7 @@ pub(crate) fn open(workspace: &Workspace) -> Done<Record> {
     if let Some(record) = Record::kept_open(&path) {
         return Ok(record);
     }
-    unlinked(workspace, &path)?;
-    create_private(&path)?;
+    crate::workspace::private_database(&path, workspace.control()).map_err(fail)?;
     let conn = prepare(connect(&path, OpenFlags::SQLITE_OPEN_READ_WRITE)?)?;
     if workspace.configured() {
         let id = workspace.id().map_err(fail)?;

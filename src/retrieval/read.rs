@@ -19,7 +19,7 @@ use super::{SourceError, pdf};
 use crate::adapter::sha256_hex;
 use crate::request::OperationCancellation;
 use crate::sql::Sql;
-use crate::workspace::native_path_key;
+use crate::workspace::{hex, native_path_key};
 
 const WINDOW: usize = 64 * 1024;
 const WINDOW_TAIL: usize = 128;
@@ -147,10 +147,6 @@ pub(crate) fn read_unchanged(
         }
     })?;
     Ok((hex(&hasher.finalize()) == sha256).then_some(text))
-}
-
-fn hex(digest: &[u8]) -> String {
-    digest.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 struct Row {

@@ -234,6 +234,19 @@ pub(crate) fn write_user_owned_atomic(path: &Path, bytes: &[u8]) -> io::Result<(
     })
 }
 
+pub(crate) fn private_database(path: &Path, boundary: &Path) -> io::Result<bool> {
+    for suffix in ["", "-wal", "-shm", "-journal"] {
+        let mut file = path.as_os_str().to_owned();
+        file.push(suffix);
+        reject_symlink_components(Path::new(&file), boundary)?;
+    }
+    let there = path.try_exists()?;
+    if !there {
+        open_private_lock(path)?;
+    }
+    Ok(there)
+}
+
 pub(crate) fn open_private_lock(path: &Path) -> io::Result<fs::File> {
     create_private_dir_all(parent_of(path)?)?;
     let mut options = OpenOptions::new();

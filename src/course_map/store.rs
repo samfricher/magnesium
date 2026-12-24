@@ -8,7 +8,7 @@ use serde::{Serialize, de::DeserializeOwned};
 
 use super::map::Map;
 use crate::sql::{Columns, Sql};
-use crate::workspace::{Workspace, open_private_lock, reject_symlink_components};
+use crate::workspace::{Workspace, private_database};
 
 pub(crate) fn fail(error: impl std::fmt::Display) -> String {
     format!("course map: {error}")
@@ -122,12 +122,8 @@ macro_rules! table {
 }
 pub(crate) use table;
 
-fn path(workspace: &Workspace) -> Result<PathBuf, String> {
-    for file in ["", "-wal", "-shm", "-journal"] {
-        let path = workspace.control().join(format!("map.sqlite{file}"));
-        reject_symlink_components(&path, workspace.control()).map_err(fail)?;
-    }
-    Ok(workspace.control().join("map.sqlite"))
+fn path(workspace: &Workspace) -> PathBuf {
+    workspace.control().join("map.sqlite")
 }
 
 fn connect(path: &Path) -> rusqlite::Result<Connection> {
@@ -144,11 +140,8 @@ pub(crate) fn begin(conn: &mut Connection) -> Result<Transaction<'_>, String> {
 }
 
 pub(crate) fn open(workspace: &Workspace) -> Result<Connection, String> {
-    let path = path(workspace)?;
-    let there = path.try_exists().map_err(fail)?;
-    if !there {
-        open_private_lock(&path).map_err(fail)?;
-    }
+    let path = path(workspace);
+    let there = private_database(&path, workspace.control()).map_err(fail)?;
     let mut conn = connect(&path).map_err(fail)?;
     if !there {
         let tx = begin(&mut conn)?;
@@ -162,9 +155,8 @@ pub(crate) fn open(workspace: &Workspace) -> Result<Connection, String> {
 }
 
 pub(crate) fn existing(workspace: &Workspace) -> Result<Option<Connection>, String> {
-    let path = path(workspace)?;
-    let there = path.try_exists().map_err(fail)?;
-    there.then(|| connect(&path)).transpose().map_err(fail)
+    let there = path(workspace).try_exists().map_err(fail)?;
+    there.then(|| open(workspace)).transpose()
 }
 
 pub(crate) fn check(workspace: &Workspace) -> Result<(), String> {
