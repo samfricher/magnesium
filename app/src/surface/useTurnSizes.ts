@@ -28,14 +28,15 @@ export function useTurnSizes(view: RefObject<HTMLElement>, section: RefObject<HT
   useLayoutEffect(() => {
     if (!section.current || !view.current) return;
     const turns = turnsIn(section.current);
-    const room = view.current.clientHeight * 1.5;
     const was = firstMs.current;
     const unfolded = wasFolded.current && !folded;
     firstMs.current = turns[0]?.dataset.ms ?? null;
     wasFolded.current = folded;
-    const grewAbove = was !== null && was !== firstMs.current && inLesson && active && !folded && view.current.scrollTop <= room;
-    if (grewAbove) sizeBefore(turns, turns.findIndex((turn) => turn.dataset.ms === was), room);
+    const grewAbove = was !== null && was !== firstMs.current && inLesson && active && !folded;
+    if (!grewAbove && !unfolded) return;
+    const room = view.current.clientHeight * 1.5;
     if (unfolded) sizeBefore(turns, turns.length, room);
+    else if (view.current.scrollTop <= room) sizeBefore(turns, turns.findIndex((turn) => turn.dataset.ms === was), room);
   });
 
   const wake = useRef(() => {});
