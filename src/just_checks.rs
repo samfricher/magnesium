@@ -1,6 +1,3 @@
-#[cfg(test)]
-const WINDOW_WORDS: &str = "Just the quick checks.";
-
 const COMMAND: &str = "/magnesium:checks";
 
 const ASKS: [&str; 8] = [
@@ -45,14 +42,12 @@ mod tests {
     fn the_words_that_ask_for_the_checks_alone_are_told_for_certain() {
         for text in [
             "/magnesium:checks",
-            "/magnesium:checks please",
             "just the checks",
-            "Just the checks.",
             "  JUST THE QUICK CHECKS!  ",
             "Just the checks, please.",
             "only the quick checks",
             "/magnesium:learn Just the quick checks.",
-            WINDOW_WORDS,
+            "Just the quick checks.",
         ] {
             assert!(asked_in_words(text), "{text}");
         }

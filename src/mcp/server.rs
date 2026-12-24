@@ -1,234 +1,45 @@
-use std::io;
+use std::path::Path;
 use std::process::ExitCode;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, OnceLock};
 
 use rmcp::model::{
-    CallToolRequestParams, CallToolResponse, ErrorData, Implementation, ListToolsResult,
-    PaginatedRequestParams, ServerCapabilities, ServerInfo, Tool,
+    CacheScope, CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, ErrorData,
+    Implementation, ListToolsResult, PaginatedRequestParams, ProtocolVersion, ServerCapabilities,
+    ServerInfo, Tool,
 };
-use rmcp::service::{RequestContext, RxJsonRpcMessage, TxJsonRpcMessage};
+use rmcp::service::RequestContext;
 use rmcp::{RoleServer, ServerHandler, ServiceExt};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::sync::Mutex;
+use serde_json::{Value, json};
 
-use super::catalog::{get_tool, tool_definitions};
-use super::{
-    check_routing, compatibility_error, routing_error, tool_error, tool_off, tool_success,
-};
-use crate::adapter::{self, InvocationIdentity};
+use super::catalog::{TOOLS, get_tool, structured};
+use crate::adapter::{self, Refusal};
 use crate::request::{OperationCancellation, enter_request_cancellation};
+use crate::retrieval;
+use crate::workspace::Workspace;
 
-const MAX_FRAME_BYTES: usize = 4 * 1024 * 1024;
-const _: () = assert!(MAX_FRAME_BYTES > 4 * crate::message::TEXT_BYTES);
-const READ_CHUNK_BYTES: usize = 8 * 1024;
+const CALLS_AT_ONCE: usize = 8;
+const READING_AND_WRITING: usize = 2;
 
-const BLOCKING_WORKER_PERMITS: usize = 8;
-
-fn blocking_worker_semaphore() -> &'static tokio::sync::Semaphore {
-    static SEMAPHORE: OnceLock<tokio::sync::Semaphore> = OnceLock::new();
-    SEMAPHORE.get_or_init(|| tokio::sync::Semaphore::new(BLOCKING_WORKER_PERMITS))
+fn failed(text: impl Into<String>) -> CallToolResponse {
+    CallToolResult::error(vec![ContentBlock::text(text)]).into()
 }
 
-#[cfg(test)]
-pub(crate) fn blocking_worker_available_permits() -> usize {
-    blocking_worker_semaphore().available_permits()
+fn succeeded(name: &str, value: &Value) -> CallToolResponse {
+    let mut result = CallToolResult::success(vec![ContentBlock::text(value.to_string())]);
+    result.structured_content = structured(name, value);
+    result.into()
 }
 
-fn bridge_cancellation<F>(cancelled: F) -> (Arc<AtomicBool>, tokio::task::JoinHandle<()>)
-where
-    F: std::future::Future<Output = ()> + Send + 'static,
-{
-    let flag = Arc::new(AtomicBool::new(false));
-    let watcher_flag = Arc::clone(&flag);
-    let watcher = tokio::spawn(async move {
-        cancelled.await;
-        watcher_flag.store(true, Ordering::Relaxed);
-    });
-    (flag, watcher)
-}
+struct RaiseOnDrop(Arc<AtomicBool>);
 
-struct CancelOnDrop {
-    flag: Arc<AtomicBool>,
-    watcher: tokio::task::JoinHandle<()>,
-}
-
-impl Drop for CancelOnDrop {
+impl Drop for RaiseOnDrop {
     fn drop(&mut self) {
-        self.flag.store(true, Ordering::Relaxed);
-        self.watcher.abort();
+        self.0.store(true, Ordering::Relaxed);
     }
 }
 
-struct WorkerRequest {
-    bound_root: Option<std::path::PathBuf>,
-    name: String,
-    arguments: Option<rmcp::model::JsonObject>,
-    #[cfg(test)]
-    hooks: Option<Arc<TestRequestHooks>>,
-}
-
-async fn dispatch_on_blocking_worker<F>(
-    work: WorkerRequest,
-    cancellation: OperationCancellation,
-    cancelled: F,
-) -> CallToolResponse
-where
-    F: std::future::Future<Output = ()> + Send,
-{
-    let semaphore = blocking_worker_semaphore();
-    let permit = tokio::select! {
-        biased;
-        () = cancelled => return tool_error("invoke tool", "request_cancelled: queued work did not start"),
-        permit = semaphore.acquire() => match permit {
-            Ok(permit) => permit,
-            Err(_) => return tool_error("schedule blocking tool call", "blocking worker shut down"),
-        }
-    };
-    match tokio::task::spawn_blocking(move || {
-        let _permit = permit;
-        let _scope = enter_request_cancellation(&cancellation);
-        if cancellation.is_cancelled() {
-            return tool_error("invoke tool", "request_cancelled: work did not start");
-        }
-        #[cfg(test)]
-        crate::request::test_checkpoint("worker_start");
-        #[cfg(test)]
-        if let Some(hooks) = &work.hooks {
-            (hooks.checkpoint)(&work.name, "routing");
-        }
-        let cwd = {
-            #[cfg(test)]
-            if let Some(hooks) = &work.hooks {
-                Ok(hooks.cwd.clone())
-            } else {
-                std::env::current_dir()
-            }
-            #[cfg(not(test))]
-            std::env::current_dir()
-        };
-        let cwd = match cwd {
-            Ok(cwd) => cwd,
-            Err(error) => return tool_error("determine current directory", &error.to_string()),
-        };
-        if let Err(error) = check_binding(work.bound_root.as_deref(), &cwd) {
-            return routing_error(error);
-        }
-        if !is_read_only_instruction_call(&work.name, work.arguments.as_ref())
-            && let Err(error) = check_routing(&cwd)
-        {
-            return routing_error(error);
-        }
-        if cancellation.is_cancelled() {
-            return tool_error(
-                "invoke tool",
-                "request_cancelled: routing completed without starting domain work",
-            );
-        }
-        #[cfg(test)]
-        if let Some(hooks) = &work.hooks {
-            (hooks.checkpoint)(&work.name, "dispatch");
-        }
-        let host = {
-            #[cfg(test)]
-            {
-                work.hooks.as_ref().and_then(|hooks| hooks.host.clone())
-            }
-            #[cfg(not(test))]
-            {
-                None
-            }
-        };
-        match crate::adapter::session_gate(&cwd, host.as_ref()) {
-            Err(error) => return tool_error(&format!("invoke {}", work.name), &error),
-            Ok(Some(false)) => return tool_off(),
-            Ok(Some(true)) => rescan_once(&cwd),
-            Ok(None) => {}
-        }
-        let result = match dispatch_tool_call(&cwd, &work.name, work.arguments, host) {
-            Ok(value) => tool_success(&work.name, value),
-            Err((action, error)) => tool_error(&action, &error),
-        };
-        if work.name == "search_sources"
-            && let Ok(Some(workspace)) = crate::workspace::Workspace::discover(&cwd)
-        {
-            crate::retrieval::catch_up::schedule(workspace.root(), false);
-        }
-        #[cfg(test)]
-        if let Some(hooks) = &work.hooks {
-            (hooks.checkpoint)(&work.name, "worker_finished");
-        }
-        result
-    })
-    .await
-    {
-        Ok(result) => result,
-        Err(_) => tool_error(
-            "join blocking tool call",
-            "blocking tool worker was cancelled",
-        ),
-    }
-}
-
-#[cfg(test)]
-type RequestCheckpoint = Arc<dyn Fn(&str, &'static str) + Send + Sync>;
-
-#[cfg(test)]
-struct TestRequestHooks {
-    cwd: std::path::PathBuf,
-    host: Option<crate::message::HostContext>,
-    checkpoint: RequestCheckpoint,
-}
-
-fn pin_binding(root: Option<std::path::PathBuf>) -> Option<std::path::PathBuf> {
-    root.and_then(|root| std::fs::canonicalize(&root).ok().or(Some(root)))
-}
-
-fn check_binding(
-    bound: Option<&std::path::Path>,
-    cwd: &std::path::Path,
-) -> Result<(), super::RoutingFailure> {
-    let Some(bound) = bound else {
-        return Ok(());
-    };
-    let workspace =
-        crate::workspace::Workspace::discover(cwd).map_err(super::RoutingFailure::from)?;
-    if workspace
-        .is_some_and(|workspace| crate::adapter::host::binding_matches(bound, workspace.root()))
-    {
-        Ok(())
-    } else {
-        Err(super::RoutingFailure::from(std::io::Error::other(
-            "workspace binding mismatch",
-        )))
-    }
-}
-
-fn is_read_only_instruction_call(name: &str, arguments: Option<&rmcp::model::JsonObject>) -> bool {
-    name == "context"
-        && arguments
-            .and_then(|arguments| arguments.get("action"))
-            .and_then(serde_json::Value::as_str)
-            == Some("instructions")
-}
-
-pub(crate) struct MagnesiumServer {
-    identity: InvocationIdentity,
-    bound_root: Option<std::path::PathBuf>,
-    #[cfg(test)]
-    hooks: Option<Arc<TestRequestHooks>>,
-}
-
-impl MagnesiumServer {
-    fn bound(identity: InvocationIdentity) -> Self {
-        Self {
-            identity,
-            bound_root: pin_binding(crate::adapter::host::explicit_root()),
-            #[cfg(test)]
-            hooks: None,
-        }
-    }
-}
+struct MagnesiumServer;
 
 impl ServerHandler for MagnesiumServer {
     fn get_info(&self) -> ServerInfo {
@@ -245,37 +56,28 @@ impl ServerHandler for MagnesiumServer {
         request: CallToolRequestParams,
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, ErrorData> {
-        if let Err(error) = adapter::validate(&self.identity) {
-            return Ok(compatibility_error(&self.identity, error));
-        }
-        let request_ct = context.ct.clone();
-        let (cancellation_flag, watcher) =
-            bridge_cancellation(async move { request_ct.cancelled().await });
-        let _cancel_on_drop = CancelOnDrop {
-            flag: Arc::clone(&cancellation_flag),
-            watcher,
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let _raise = RaiseOnDrop(Arc::clone(&cancelled));
+        let cancellation = OperationCancellation::with_flag(Arc::clone(&cancelled));
+        let mut answer = tokio::task::spawn_blocking(move || {
+            answer(
+                &request.name,
+                Value::Object(request.arguments.unwrap_or_default()),
+                &cancellation,
+            )
+        });
+        let answered = tokio::select! {
+            answered = &mut answer => answered,
+            () = context.ct.cancelled() => {
+                cancelled.store(true, Ordering::Relaxed);
+                answer.await
+            }
         };
-        let cancellation = OperationCancellation::with_flag(cancellation_flag);
-        #[cfg(test)]
-        let cancellation = if let Some(hooks) = &self.hooks {
-            let hook = hooks.checkpoint.clone();
-            let name = request.name.clone().into_owned();
-            cancellation.with_test_hook(Arc::new(move |phase| hook(&name, phase)))
-        } else {
-            cancellation
-        };
-        Ok(dispatch_on_blocking_worker(
-            WorkerRequest {
-                bound_root: self.bound_root.clone(),
-                name: request.name.into_owned(),
-                arguments: request.arguments,
-                #[cfg(test)]
-                hooks: self.hooks.clone(),
-            },
-            cancellation,
-            context.ct.cancelled(),
-        )
-        .await)
+        Ok(answered.unwrap_or_else(|_| {
+            failed(
+                "Magnesium could not join blocking tool call: blocking tool worker was cancelled",
+            )
+        }))
     }
 
     async fn list_tools(
@@ -283,16 +85,14 @@ impl ServerHandler for MagnesiumServer {
         _request: Option<PaginatedRequestParams>,
         context: RequestContext<RoleServer>,
     ) -> Result<ListToolsResult, ErrorData> {
-        let result = ListToolsResult::with_all_items(tool_definitions());
-        if context
-            .protocol_version()
-            .is_some_and(|version| version >= rmcp::model::ProtocolVersion::V_2026_07_28)
-        {
-            return Ok(result
-                .with_ttl_ms(0)
-                .with_cache_scope(rmcp::model::CacheScope::Private));
-        }
-        Ok(result)
+        let tools =
+            ListToolsResult::with_all_items(TOOLS.into_iter().filter_map(get_tool).collect());
+        Ok(match context.protocol_version() {
+            Some(version) if version >= ProtocolVersion::V_2026_07_28 => {
+                tools.with_ttl_ms(0).with_cache_scope(CacheScope::Private)
+            }
+            _ => tools,
+        })
     }
 
     fn get_tool(&self, name: &str) -> Option<Tool> {
@@ -300,212 +100,88 @@ impl ServerHandler for MagnesiumServer {
     }
 }
 
-fn rescan_once(cwd: &std::path::Path) {
-    static DONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-    if crate::retrieval::background_indexing_on()
-        && !DONE.swap(true, Ordering::Relaxed)
-        && let Ok(Some(workspace)) = crate::workspace::Workspace::discover(cwd)
-    {
-        crate::retrieval::catch_up::start(workspace.root());
-    }
-}
-
-fn dispatch_tool_call(
-    cwd: &std::path::Path,
-    name: &str,
-    arguments: Option<rmcp::model::JsonObject>,
-    host: Option<crate::message::HostContext>,
-) -> Result<serde_json::Value, (String, String)> {
-    crate::adapter::dispatch_with_host(
-        cwd,
-        name,
-        serde_json::Value::Object(arguments.unwrap_or_default()),
-        host,
-    )
-    .map_err(|error| (format!("invoke {name}"), error))
-}
-
-pub(crate) fn run(
-    plugin_version: Option<String>,
-    protocol_version: Option<String>,
-    host_kind: Option<String>,
-) -> ExitCode {
-    if let Some(kind) = host_kind {
-        match crate::adapter::host::HostKind::parse(&kind) {
-            Ok(kind) => crate::adapter::host::set_launch_host(kind),
-            Err(error) => {
-                eprintln!("Magnesium MCP server: --host-kind {kind}: {error}");
-                return ExitCode::from(2);
-            }
-        }
-    }
-    let runtime = match tokio::runtime::Builder::new_current_thread()
-        .enable_time()
-        .build()
-    {
-        Ok(runtime) => runtime,
+fn answer(name: &str, arguments: Value, cancellation: &OperationCancellation) -> CallToolResponse {
+    let _scope = enter_request_cancellation(cancellation);
+    let cwd = match std::env::current_dir() {
+        Ok(cwd) => cwd,
         Err(error) => {
-            eprintln!("Magnesium MCP runtime initialization failed: {error}");
-            return ExitCode::from(1);
+            return failed(format!(
+                "Magnesium could not determine current directory: {error}"
+            ));
         }
     };
-    let server = MagnesiumServer::bound(InvocationIdentity {
-        plugin_version,
-        protocol_version,
-    });
-    if let Some(root) = server
-        .bound_root
-        .clone()
-        .or_else(|| std::env::current_dir().ok())
-        && crate::adapter::session_gate(&root, None) == Ok(Some(true))
+    if name != "context" && adapter::helpers::resolve_workspace(&cwd).is_err() {
+        let unusable = json!({
+            "active": false,
+            "outcome": "inactive",
+            "reason": "workspace_route_invalid",
+            "retryable": false,
+            "message": "The study folder's record could not be opened",
+            "recovery": "Inspect the initialized workspace and its record",
+        });
+        return failed(unusable.to_string());
+    }
+    if cancellation.is_cancelled() {
+        return failed("Magnesium could not invoke tool: request_cancelled: work did not start");
+    }
+    match invoke(&cwd, name, arguments) {
+        Ok(value) => succeeded(name, &value),
+        Err(Refusal::Off) => failed(adapter::OFF),
+        Err(Refusal::Failed(error)) => {
+            failed(format!("Magnesium could not invoke {name}: {error}"))
+        }
+    }
+}
+
+fn invoke(cwd: &Path, name: &str, arguments: Value) -> Result<Value, Refusal> {
+    let workspace = Workspace::discover(cwd).ok().flatten();
+    let host = adapter::gate(workspace.as_ref(), name)?;
+    if let Some(workspace) = &workspace {
+        rescan_once(workspace);
+    }
+    let value = adapter::dispatch(cwd, name, arguments, &host)?;
+    if let Some(workspace) = workspace
+        && name == "search_sources"
     {
-        rescan_once(&root);
+        retrieval::catch_up::schedule(workspace.root(), false);
     }
-    let result = runtime.block_on(async {
-        let service = server
-            .serve(BoundedStdio::new())
-            .await
-            .map_err(|error| error.to_string())?;
-        service.waiting().await.map_err(|error| error.to_string())
-    });
-    crate::retrieval::catch_up::shutdown();
-    match result {
-        Ok(_) => ExitCode::SUCCESS,
-        Err(error) => {
-            eprintln!("Magnesium MCP server failed: {error}");
-            ExitCode::from(1)
-        }
+    Ok(value)
+}
+
+fn rescan_once(workspace: &Workspace) {
+    static DONE: AtomicBool = AtomicBool::new(false);
+    if retrieval::background_indexing_on() && !DONE.swap(true, Ordering::Relaxed) {
+        retrieval::catch_up::start(workspace.root());
     }
 }
 
-struct BoundedStdio<R = tokio::io::Stdin, W = tokio::io::Stdout> {
-    input: R,
-    output: Arc<Mutex<W>>,
-    buffered: Vec<u8>,
-    discarding_oversized_frame: bool,
+pub(crate) fn run() -> ExitCode {
+    if let Ok(Some(workspace)) = Workspace::here()
+        && adapter::gate(Some(&workspace), "context").is_ok()
+    {
+        rescan_once(&workspace);
+    }
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .max_blocking_threads(CALLS_AT_ONCE + READING_AND_WRITING)
+        .build()
+        .expect("the tool server's runtime starts");
+    let served = runtime.block_on(serve());
+    retrieval::catch_up::shutdown();
+    if let Err(error) = served {
+        eprintln!("Magnesium MCP server failed: {error}");
+        return ExitCode::FAILURE;
+    }
+    ExitCode::SUCCESS
 }
 
-enum Frame {
-    Whole(Vec<u8>),
-    Oversized,
+async fn serve() -> Result<(), String> {
+    MagnesiumServer
+        .serve((tokio::io::stdin(), tokio::io::stdout()))
+        .await
+        .map_err(|error| error.to_string())?
+        .waiting()
+        .await
+        .map_err(|error| error.to_string())?;
+    Ok(())
 }
-
-impl BoundedStdio {
-    fn new() -> Self {
-        Self::with(tokio::io::stdin(), tokio::io::stdout())
-    }
-}
-
-impl<R, W> BoundedStdio<R, W>
-where
-    R: tokio::io::AsyncRead + Unpin + Send + 'static,
-    W: tokio::io::AsyncWrite + Unpin + Send + 'static,
-{
-    fn with(input: R, output: W) -> Self {
-        Self {
-            input,
-            output: Arc::new(Mutex::new(output)),
-            buffered: Vec::with_capacity(READ_CHUNK_BYTES),
-            discarding_oversized_frame: false,
-        }
-    }
-
-    async fn receive_frame(&mut self) -> Option<Frame> {
-        loop {
-            if let Some(newline) = self.buffered.iter().position(|byte| *byte == b'\n') {
-                let mut frame: Vec<u8> = self.buffered.drain(..=newline).collect();
-                let oversized = self.discarding_oversized_frame || frame.len() > MAX_FRAME_BYTES;
-                self.discarding_oversized_frame = false;
-                if oversized {
-                    return Some(Frame::Oversized);
-                }
-                frame.pop();
-                if frame.last() == Some(&b'\r') {
-                    frame.pop();
-                }
-                if !frame.is_empty() {
-                    return Some(Frame::Whole(frame));
-                }
-                continue;
-            }
-
-            if self.buffered.len() > MAX_FRAME_BYTES {
-                self.buffered.clear();
-                self.discarding_oversized_frame = true;
-            }
-
-            let mut chunk = [0_u8; READ_CHUNK_BYTES];
-            match self.input.read(&mut chunk).await {
-                Ok(0) => return None,
-                Ok(length) => self.buffered.extend_from_slice(&chunk[..length]),
-                Err(_) => return None,
-            }
-        }
-    }
-}
-
-impl<R, W> rmcp::transport::Transport<RoleServer> for BoundedStdio<R, W>
-where
-    R: tokio::io::AsyncRead + Unpin + Send + 'static,
-    W: tokio::io::AsyncWrite + Unpin + Send + 'static,
-{
-    type Error = io::Error;
-
-    fn send(
-        &mut self,
-        item: TxJsonRpcMessage<RoleServer>,
-    ) -> impl std::future::Future<Output = Result<(), Self::Error>> + Send + 'static {
-        let output = Arc::clone(&self.output);
-        async move {
-            let bytes = serde_json::to_vec(&item).map_err(io::Error::other)?;
-            let mut output = output.lock().await;
-            output.write_all(&bytes).await?;
-            output.write_all(b"\n").await?;
-            output.flush().await
-        }
-    }
-
-    async fn receive(&mut self) -> Option<RxJsonRpcMessage<RoleServer>> {
-        loop {
-            let (error, id) = match self.receive_frame().await? {
-                Frame::Whole(frame) => match serde_json::from_slice(&frame) {
-                    Ok(message) => return Some(message),
-                    Err(error) if error.is_syntax() || error.is_eof() => continue,
-                    Err(_) => {
-                        let Ok(value) = serde_json::from_slice::<serde_json::Value>(&frame) else {
-                            continue;
-                        };
-                        let Some(id) = value.get("id") else {
-                            continue;
-                        };
-                        (
-                            ErrorData::invalid_request("Invalid request", None),
-                            serde_json::from_value(id.clone()).ok(),
-                        )
-                    }
-                },
-                Frame::Oversized => (
-                    ErrorData::invalid_request(
-                        format!("Invalid request: a message over {MAX_FRAME_BYTES} bytes"),
-                        None,
-                    ),
-                    None,
-                ),
-            };
-            let reply = TxJsonRpcMessage::<RoleServer>::error(error, id);
-            if rmcp::transport::Transport::send(self, reply).await.is_err() {
-                return None;
-            }
-        }
-    }
-
-    async fn close(&mut self) -> Result<(), Self::Error> {
-        self.output.lock().await.flush().await
-    }
-}
-
-#[cfg(test)]
-mod runtime_bounds_tests;
-
-#[cfg(test)]
-mod request_lifetime_tests;

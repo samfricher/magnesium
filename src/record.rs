@@ -511,7 +511,7 @@ fn can_pass(conn: &Connection, task_no: i64, own_ids: bool, now_ms: i64) -> bool
     })
 }
 
-pub(crate) use store::{OpenedOnce, path};
+pub(crate) use store::OpenedOnce;
 
 pub(crate) const SCHEMA: &str = "magnesium-record/1";
 

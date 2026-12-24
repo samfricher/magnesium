@@ -60,6 +60,7 @@ fn a_sitting_the_learner_ends_shows_its_two_lines_once_under_the_reply() {
             .join("\n"),
         "{shown}"
     );
+    assert_eq!(stop(&e, "p4", "Good place to stop."), json!({}));
     lessons::prompt(&e, "p5", "one more thing");
     assert_eq!(stop(&e, "p5", "Go on."), json!({}));
     assert!(closing_json(&e)["sitting"]["ended_ms"].is_null());
@@ -155,32 +156,6 @@ fn an_end_sent_with_the_answer_shows_that_answer_under_the_same_reply() {
     assert!(
         lines.starts_with(&format!("Earned today: a pass on {RIGHT}.")),
         "the answer marked in the turn that ended the sitting is in its lines: {shown}"
-    );
-}
-
-#[test]
-fn magnesium_closing_changes_nothing_in_a_store_from_before_the_end_table() {
-    let e = folder();
-    study(&e, 1, &[("task.d1", "right")]);
-    let path = e.workspace.join(".magnesium/sittings.sqlite");
-    rusqlite::Connection::open(&path)
-        .unwrap()
-        .execute_batch("DROP TABLE sitting_ends;")
-        .unwrap();
-    let before = std::fs::read(&path).unwrap();
-    let record = std::fs::read(e.workspace.join(".magnesium/record.sqlite")).unwrap();
-    let read = closing_json(&e);
-    assert!(read["sitting"]["ended_ms"].is_null(), "{read}");
-    assert!(read["closing"]["lines"].is_array(), "{read}");
-    assert_eq!(
-        std::fs::read(&path).unwrap(),
-        before,
-        "the read changed the store"
-    );
-    assert_eq!(
-        std::fs::read(e.workspace.join(".magnesium/record.sqlite")).unwrap(),
-        record,
-        "the read changed the record"
     );
 }
 

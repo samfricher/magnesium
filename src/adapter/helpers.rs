@@ -1,9 +1,12 @@
-use crate::workspace::{ResolvedWorkspace, WorkspaceResolution, resolve_initialized};
+use crate::workspace::{ResolvedWorkspace, Workspace};
 use std::path::Path;
+
 pub(crate) fn resolve_workspace(cwd: &Path) -> Result<Option<ResolvedWorkspace>, String> {
-    let resolution = resolve_initialized(cwd).map_err(|e| e.to_string())?;
-    Ok(match resolution {
-        WorkspaceResolution::Active(workspace) => Some(workspace),
-        WorkspaceResolution::Inactive => None,
-    })
+    let Some(workspace) = Workspace::discover(cwd).map_err(|e| e.to_string())? else {
+        return Ok(None);
+    };
+    crate::record::check_owner(&workspace)?;
+    ResolvedWorkspace::new(workspace)
+        .map(Some)
+        .map_err(|e| e.to_string())
 }

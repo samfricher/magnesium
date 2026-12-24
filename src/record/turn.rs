@@ -2803,12 +2803,8 @@ fn commit_turn(
                 .push(format!("{item} was not cut from the plan: {error}"));
         }
     }
-    let mut closing = false;
-    if request.end_sitting {
-        closing =
-            crate::closing::end_sitting(workspace, Some(host.host_thread_id.as_str()), now_ms)
-                .is_ok_and(|(_, shown)| shown.is_some());
-    }
+    let closing =
+        request.end_sitting && crate::closing::end_sitting(workspace, &host.host_thread_id, now_ms);
     let mut out = facts::result(&conn, view.as_ref(), &committed, &request, now_ms);
     super::check::finish(&conn, &committed, &request, prepared, &mut out, now_ms);
     let told = carried_on.as_ref().is_some_and(|conversation| {

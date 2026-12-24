@@ -16,13 +16,13 @@ fn a_message_after_three_hours_begins_a_sitting_even_when_the_stop_hook_carries_
     v2::prompt(&e, "claude", "conv", Some("p-2"), "b is 7");
     let count = || -> i64 {
         sittings(&e)
-            .query_row("SELECT count(*) FROM sittings", [], |r| r.get(0))
+            .query_row("SELECT count(*) FROM sitting", [], |r| r.get(0))
             .unwrap()
     };
     assert_eq!(count(), 1);
     sittings(&e)
         .execute(
-            "UPDATE meta SET last_learner_ms=last_learner_ms-?1",
+            "UPDATE sitting SET last_message_ms=last_message_ms-?1",
             [4 * HOUR_MS],
         )
         .unwrap();

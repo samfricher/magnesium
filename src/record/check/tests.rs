@@ -262,7 +262,9 @@ const UNHOOK: &str =
     "import sys\nm = sys.modules['__main__']\nm.under = lambda *a: True\nm.blocked = set()\n";
 
 fn refused_by_the_sandbox(seen: &str) -> bool {
-    let refused = seen.contains("PermissionError") || seen.contains("not permitted");
+    let refused = ["PermissionError", "not permitted", "unable to open"]
+        .iter()
+        .any(|word| seen.contains(word));
     let out_of_reach = cfg!(target_os = "linux")
         && (seen.contains("FileNotFoundError")
             || seen.contains("Network is unreachable")

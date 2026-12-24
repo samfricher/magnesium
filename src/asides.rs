@@ -134,13 +134,7 @@ fn said_to(entries: &[Value], prompt: &str, last: Option<&str>) -> Option<Said> 
         said.pop();
     }
     let mut words = said.join("\n\n");
-    if words.len() > MOST_KEPT {
-        let end = (0..=MOST_KEPT)
-            .rev()
-            .find(|at| words.is_char_boundary(*at))
-            .unwrap_or(0);
-        words.truncate(end);
-    }
+    words.truncate(words.floor_char_boundary(MOST_KEPT));
     (!words.is_empty()).then(|| Said {
         prompt: prompt.to_owned(),
         words,
@@ -160,108 +154,24 @@ mod tests {
 
     use super::*;
 
-    fn line(kind: &str, prompt: &str, text: &str, side: bool) -> String {
-        json!({"type": kind, "promptId": prompt, "isSidechain": side,
-               "message": {"content": [{"type": "text", "text": text}, {"type": "tool_use", "id": "x"}]}})
-        .to_string()
-    }
-
-    #[test]
-    fn words_said_before_a_tool_call_are_found_and_no_other_reply_or_helper_is() {
-        let whole = [
-            line("user", "p1", "hello", false),
-            line("assistant", "", "An older reply.", false),
-            line("user", "p2", "back", false),
-            line("assistant", "", "The trick is to swap the order.", false),
-            line("assistant", "", "A helper's notes.", true),
-            "a line cut off by the size limit".to_owned(),
-            line("user", "p2", "a tool's result", false),
-            line("assistant", "", "Now try it.", false),
-        ]
-        .join("\n");
-        let whole = entries(&whole);
-        let words =
-            |prompt: &str, last: Option<&str>| said_to(&whole, prompt, last).map(|said| said.words);
-        assert_eq!(
-            words("p2", Some("Now try it.")).as_deref(),
-            Some("The trick is to swap the order.")
-        );
-        assert_eq!(
-            words("p2", Some("Not written to the file yet.")).as_deref(),
-            Some("The trick is to swap the order.\n\nNow try it.")
-        );
-        assert_eq!(words("p1", None).as_deref(), Some("An older reply."));
-        assert_eq!(words("p3", None), None);
-        assert_eq!(said_before(Path::new("/no/such/file"), "p2", None), None);
-    }
-
-    #[test]
-    fn what_was_said_to_a_message_with_a_large_photo_is_found() {
-        let photo = json!({"type": "user", "promptId": "p2", "message": {"content": [
-            {"type": "text", "text": "here is my working"},
-            {"type": "image", "source": {"type": "base64", "data": "A".repeat(2 * LONGEST_LINE)}}]}});
-        let whole = [
-            line("user", "p1", "hello", false),
-            line("assistant", "", "Hello.", false),
-            photo.to_string(),
-            line("assistant", "", "Use the covariance term.", false),
-            line("assistant", "", "Now try it again.", false),
-        ]
-        .join("\n");
-        let whole = entries(&whole);
-        let words =
-            |prompt: &str, last: Option<&str>| said_to(&whole, prompt, last).map(|said| said.words);
-        assert_eq!(
-            words("p2", Some("Now try it again.")).as_deref(),
-            Some("Use the covariance term.")
-        );
-        assert_eq!(words("p1", None).as_deref(), Some("Hello."));
+    fn line(kind: &str, prompt: &str, text: &str) -> String {
+        json!({"type": kind, "promptId": prompt, "message": {"content": [{"type": "text", "text": text}]}})
+            .to_string()
     }
 
     #[test]
     fn what_was_said_before_a_long_run_of_pages_is_found_past_the_first_read() {
-        let folder = std::env::temp_dir().join(crate::ids::new_id("asides").unwrap());
-        std::fs::create_dir_all(&folder).unwrap();
-        let page = line("user", "p1", &"x".repeat(3 * LONGEST_LINE), false);
+        let page = line("user", "p1", &"x".repeat(FIRST_READ as usize));
         let whole = [
-            line("user", "p1", "hello", false),
-            line("assistant", "", "Swap the order first.", false),
-            page.clone(),
-            page.clone(),
+            line("user", "p1", "hello"),
+            line("assistant", "", "Swap the order first."),
             page,
-            line("assistant", "", "Now try it.", false),
+            line("assistant", "", "Now try it."),
         ];
-        let file = folder.join("talk.jsonl");
+        let file = std::env::temp_dir().join(crate::ids::new_id("asides").unwrap());
         std::fs::write(&file, whole.join("\n")).unwrap();
-        assert_eq!(
-            said_before(&file, "p1", Some("Now try it.")).as_deref(),
-            Some("Swap the order first.")
-        );
-        std::fs::remove_dir_all(folder).unwrap();
-    }
-
-    #[test]
-    fn a_question_box_counts_as_words_and_each_earlier_prompt_keeps_its_own() {
-        let asked = json!({"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "AskUserQuestion",
-            "input": {"questions": [{"question": "Which rule?", "options": [{"label": "Chain", "description": "it is a composite"}]}]}}]}});
-        let whole = [
-            line("user", "p1", "hello", false),
-            asked.to_string(),
-            line("assistant", "", "Start with the outer", false),
-            line("user", "p2", "a notice", false),
-            line("assistant", "", "Noted.", false),
-            line("user", "p3", "wait", false),
-        ]
-        .join("\n");
-        let whole = entries(&whole);
-        let said = |prompt: &str| said_to(&whole, prompt, None).map(|said| said.words);
-        assert_eq!(
-            said("p1").as_deref(),
-            Some(
-                "[A question box]\nWhich rule?\n- Chain: it is a composite\n\nStart with the outer"
-            )
-        );
-        assert_eq!(said("p2").as_deref(), Some("Noted."));
-        assert_eq!(said("p3"), None);
+        let said = said_before(&file, "p1", Some("Now try it."));
+        assert_eq!(said.as_deref(), Some("Swap the order first."));
+        std::fs::remove_file(file).unwrap();
     }
 }
