@@ -17,7 +17,7 @@ const LESSON = [
   },
 ];
 const work = mkdtempSync(join(tmpdir(), "mg-window-"));
-const { env } = scratchCourse(work, program, LESSON);
+const { course, env } = scratchCourse(work, program, LESSON);
 const drive = join(work, "drive");
 for (const side of ["in", "out"]) mkdirSync(join(drive, side), { recursive: true });
 const name = `magnesium-check-${process.pid}`;
@@ -55,8 +55,8 @@ const send = async (words) => {
   await run(`(document.querySelector('.in-front [data-drive="composer"]').focus(), document.execCommand("insertText", false, ${JSON.stringify(words)}))`);
   await run(`document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })) || true`);
 };
-function open() {
-  child = spawn(copy, [], { env: { ...env, CFFIXED_USER_HOME: env.HOME, MAGNESIUM_APP_DRIVE: drive } });
+function open(...folder) {
+  child = spawn(copy, folder, { env: { ...env, CFFIXED_USER_HOME: env.HOME, MAGNESIUM_APP_DRIVE: drive } });
   child.stdout.pipe(log, { end: false });
   child.stderr.pipe(log, { end: false });
   exited = new Promise((done) => child.on("exit", () => done(true)));
@@ -73,7 +73,7 @@ const tidy = () => {
 };
 
 try {
-  open();
+  open(course);
   await shows("New session");
   await until("the window is on the screen", () => run('document.visibilityState === "visible"'));
   await click("new-session");
@@ -91,7 +91,6 @@ try {
   console.log("  the menu bar works the page, and follows it");
 
   await quit();
-  delete env.MAGNESIUM_APP_FOLDER;
   open();
   await shows("What is the slope from");
   await send("HISTORY");

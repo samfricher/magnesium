@@ -35,7 +35,7 @@ export function scratchCourse(work, program, script = []) {
   for (const dir of [course, state]) mkdirSync(dir);
   writeFileSync(join(course, "notes.md"), "# Notes\n\nThe slope of a line is its rise over its run.\n");
   writeFileSync(magnesium, `#!/bin/sh\nHOME='${env.HOME}' exec '${program}' "$@"\n`, { mode: 0o755 });
-  writeFileSync(tutor, `#!/bin/sh\nexec python3 '${fileURLToPath(new URL("../crates/core/tests/stand_in_agent.py", import.meta.url))}' "$@"\n`, { mode: 0o755 });
+  writeFileSync(tutor, `#!/bin/sh\nPATH='${join(realpathSync(work), "bin")}':"$PATH" exec python3 '${fileURLToPath(new URL("../crates/core/tests/stand_in_agent.py", import.meta.url))}' "$@"\n`, { mode: 0o755 });
   writeFileSync(join(work, "script.json"), JSON.stringify(script));
   execFileSync(magnesium, ["init"], { cwd: course, env, stdio: ["ignore", "ignore", "inherit"] });
   return {
