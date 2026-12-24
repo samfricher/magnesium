@@ -3,7 +3,6 @@ import "./resolve-ts.mjs";
 
 const { shortWords, tally } = await import("../src/courseMap.ts");
 const { noticedKey, wishGroups } = await import("../src/noticed.ts");
-const { checksAlone } = await import("../src/next.ts");
 
 const gap = { line: 4, saw: "gap", words: "why divide by two?", day: "2026-11-12", event: "e1" };
 const form = { turn: 9, item: "pairs", saw: "explained", words: "two coins", day: "2026-11-12" };
@@ -20,6 +19,5 @@ const wish = (id, every_course, at_ms) => ({ id, words: id, every_course, at_ms 
 const groups = wishGroups([wish("e1", true, 1), wish("s1", false, 2)], [wish("s1", false, 2), wish("e2", true, 5)]);
 assert.deepEqual(groups.map(({ every, rows }) => [every, rows.map((row) => [row.id, row.gone])]), [[true, [["e2", true], ["e1", false]]], [false, [["s1", false]]]]);
 
-assert.equal(checksAlone({ checks_alone: 3 }), 3);
 
 console.log("the record on the page: ok");

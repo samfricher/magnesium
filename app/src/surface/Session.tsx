@@ -5,14 +5,14 @@ import { api } from "../bridge";
 import { fitPanelWidth } from "../docs";
 import { keptAmong, markedSince, marksSoFar, NO_DRAFT, type Draft, type Sent } from "../draft";
 import { answerLabel } from "../formats";
-import { busy as isReplying, CHECKS_WORDS, disputeWords, emptySession, joinDiffs, opening, openingWords, pickedWords, reduce, STUCK, unanswered, withMark, type LessonTurn, type Live, type Said, type SessionState } from "../lesson";
+import { busy as isReplying, disputeWords, emptySession, joinDiffs, opening, openingWords, pickedWords, reduce, STUCK, unanswered, withMark, type LessonTurn, type Live, type Said, type SessionState } from "../lesson";
 import { openTaskOf, taskText, type OpenTask } from "../openTask";
 import { actionOf, keepChange, keepPlace, keyFor, movePlace, placeKey, placeOf } from "../prefs";
 import { AT_FOOT, fromFootOf, readingSpot } from "../reading";
 import { coverage, hasTask, liftMath, poses } from "../render";
 import { onCopyMaths, quotable, selectedWords, selecting } from "../selection";
 import { setupReady } from "../setup";
-import { claim, handles, onBusy, onSession, onShowPanel, onStarted, onTitle, setupWait, signIn, tellLesson } from "../shell";
+import { claim, handles, onBusy, onSession, onShowPanel, onTitle, setupWait, signIn, tellLesson } from "../shell";
 import { onPanelWidth } from "../space";
 import { useLatest, useMoved, useStable } from "../stable";
 import { useShell } from "../state";
@@ -38,9 +38,8 @@ import { useBoxes } from "./useBoxes";
 import { useKeptTurns } from "./useKeptTurns";
 import { useTurnSizes } from "./useTurnSizes";
 
-export type Pending = { kind: "start" } | { kind: "checks" };
 
-export type SessionTab = { key: string; kind: "session"; folder: string; session: string | null; title: string; pending?: Pending };
+export type SessionTab = { key: string; kind: "session"; folder: string; session: string | null; title: string };
 
 export type AnswerPage = "folded" | "open" | null;
 
@@ -53,7 +52,7 @@ export type SessionHandle = {
   release: () => void;
 };
 
-type Beginning = { resume: boolean; shown: string; said?: Said; title: string; sent?: Sent; send?: () => Promise<void> };
+type Beginning = { resume: boolean; shown: string; said?: Said; title: string; sent?: Sent };
 type Saying = { said?: Said; question?: string; signals?: Signals; sent?: Sent };
 
 const CARD_SEEN = 64;
@@ -523,7 +522,7 @@ export function Session({ tab }: { tab: SessionTab }) {
     }
   });
 
-  const begin = async ({ resume, shown, said, title: name, sent, send = () => api.sendNewLesson(shown) }: Beginning): Promise<boolean> => {
+  const begin = async ({ resume, shown, said, title: name, sent }: Beginning): Promise<boolean> => {
     const titleWas = tab.title;
     if (!setupReady(setup ?? (await setupWait.catch(() => null)))) {
       setError("This Mac is not set up for lessons yet. Home says what it needs.");
@@ -543,7 +542,7 @@ export function Session({ tab }: { tab: SessionTab }) {
       dispatch({ type: resume ? "reopened" : "opened" });
       heard.current = false;
       dispatch({ type: "sent", turn: { ms: sent?.ms ?? Date.now(), learner: shown, said } });
-      await send();
+      await api.sendNewLesson(shown);
       return true;
     } catch (problem) {
       if (phase !== "rest" || resume) {
@@ -580,7 +579,6 @@ export function Session({ tab }: { tab: SessionTab }) {
     return begin({ resume, shown: openingWords({ stoppedAt, studiedBefore: resume, title: name }, skipChecks), said: "opening", title: name });
   };
 
-  const checks = async () => home !== null && begin({ resume: false, shown: CHECKS_WORDS, said: "opening", title: "Quick checks" });
 
   const startAgain = async (text: string, atUsualEffort: boolean) => {
     dispatch({ type: "dismiss", text });
@@ -649,14 +647,6 @@ export function Session({ tab }: { tab: SessionTab }) {
   const dispute = useStable((mark: Mark) => {
     if (!replying) void say(disputeWords(mark), { signals: { dispute: mark.id } });
   });
-  useEffect(() => {
-    const { pending } = tab;
-    if (!pending || phase === "loading") return;
-    onStarted(tab.key);
-    if (pending.kind === "start") void start();
-    else void checks();
-  }, [phase, tab.pending]);
-
   const close = async () => {
     if (!hasTutor || !session.open) return;
     await api.stop(task ? firstWords(askInShort(task.text)) : null).catch((problem) => setError(String(problem)));

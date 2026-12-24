@@ -51,7 +51,6 @@ export const api = {
     invoke<void>("open_session", { resume, ...where }),
   send: (text: string, signals?: T.Signals) => invoke<void>("send", { text, signals }),
   sendNewLesson: (goal: string) => invoke<void>("send_new_lesson", { goal }),
-  sendShown: (shown: string, sent: string) => invoke<void>("send_shown", { shown, sent }),
   interrupt: () => invoke<void>("interrupt"),
   decide: (id: string, decision: T.Decision) => invoke<void>("decide", { id, decision }),
   answer: (id: string, answers: T.Answer[]) => invoke<void>("answer", { id, answers }),

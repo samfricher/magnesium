@@ -13,7 +13,6 @@ const TURN_GUIDANCE_AT_START: &str = "Magnesium. A lesson is active: call turn o
 const LESSON_RELOAD: &str = " If the lesson's guidance, which the first turn result of this conversation returned, is no longer in the conversation, as after a compaction, load it with context(action:\"instructions\", host:\"claude\", stage:\"lesson\") before you reply.";
 const NO_LESSON_AT_START: &str = "Magnesium. Magnesium is on in this session and no lesson is open here, so nothing typed is kept yet: when the learner wants to study, your first turn call opens the lesson. For practice papers for an exam, the learner types /magnesium:papers.";
 const NEW_LEARNER: &str = " No lesson is recorded in this study folder, and no study folder on this machine has greeted the learner yet, so they are probably new to Magnesium: when it fits, tell them \"New here? Type /magnesium:help.\"";
-const JUST_CHECKS_BY_TURN: &str = " The learner asks for just the checks that are due: send just_checks with this turn and pose only what its checks list.";
 const STANDING: &str = "\n\nWhere this lesson stands, from the record:";
 const REST_OF_STANDING: &str = "\n(The rest comes with your first turn.)";
 const NO_TICKET: &str = "Magnesium. No lesson is open here, so this message was not kept. If it is about studying, call turn before you reply, with learner_text set to the learner's exact words: that opens the lesson.";
@@ -115,15 +114,14 @@ pub(super) fn prompt(
 ) -> Result<String, String> {
     let host = conversation.context();
     let now_ms = crate::study_day::now_ms();
-    let checks_only = crate::just_checks::asked_in_words(text);
-    let mut notice = prompt_notice(workspace, &host, turn, text, checks_only, now_ms)?;
+    let mut notice = prompt_notice(workspace, &host, turn, text, now_ms)?;
     let goes_on = host::still_to_be(workspace, conversation, Carried::Handed)?;
     let room = CLAUDE_CODE_TAKES.saturating_sub(notice.encode_utf16().count() + 2);
     let carried = goes_on
         .then(|| crate::record::carried(workspace, &host, now_ms, room))
         .flatten();
     let facts = if facts_before_reply() {
-        crate::record::opening_facts(workspace, &host, now_ms, checks_only, carried)
+        crate::record::opening_facts(workspace, &host, now_ms, carried)
     } else {
         carried.map(|carried| format!("\n{carried}"))
     };
@@ -142,7 +140,6 @@ fn prompt_notice(
     context: &HostContext,
     turn: &str,
     text: &str,
-    checks_only: bool,
     now_ms: i64,
 ) -> Result<String, String> {
     let message = learner_message(context, native_capture::event_key(turn), text);
@@ -162,16 +159,7 @@ fn prompt_notice(
     }
     host::unmark(workspace, &context.host_thread_id, host::TICKET)?;
     crate::record::keep_prompt(workspace, context, &message, now_ms)?;
-    let mut clauses = Vec::new();
-    if checks_only {
-        clauses.push(("just the checks", JUST_CHECKS_BY_TURN.to_owned()));
-    }
-    clauses.extend(crate::record::turn_facts(
-        workspace,
-        context,
-        now_ms,
-        checks_only,
-    ));
+    let mut clauses = crate::record::turn_facts(workspace, context, now_ms);
     clauses.extend(map.map(|clause| ("the course map's counts", clause)));
     Ok(turn_notice(&clauses))
 }

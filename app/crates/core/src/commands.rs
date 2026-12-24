@@ -139,7 +139,6 @@ pub static SHARED: &[(&str, Handler)] = commands![manager;
     )?);
     send(text: String, signals: Option<Signals>) => json(manager.send_beside(&text, signals)?);
     send_new_lesson(goal: String) => json(manager.send_new_lesson(&goal)?);
-    send_shown(shown: String, sent: String) => json(manager.send_shown(&shown, &sent)?);
     interrupt() => json(manager.interrupt()?);
     decide(id: String, decision: Decision) => json(manager.decide(&id, decision)?);
     answer(id: String, answers: Vec<Answer>) => json(manager.answer(&id, &answers)?);

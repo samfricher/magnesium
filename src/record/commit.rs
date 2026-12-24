@@ -715,14 +715,7 @@ fn adds_to_message(request: &TurnRequest) -> bool {
     let any = |names: &[&str]| names.iter().any(|name| sent.contains(*name));
     any(&[
         "reply", "answers", "opening", "noticed", "standing", "correct",
-    ]) && !any(&[
-        "ticket",
-        "answers_only",
-        "leave",
-        "dispute",
-        "end_sitting",
-        "just_checks",
-    ])
+    ]) && !any(&["ticket", "answers_only", "leave", "dispute", "end_sitting"])
 }
 
 fn planning(conn: Option<&Connection>, request: &TurnRequest) -> Option<Value> {

@@ -11,7 +11,6 @@ mod diagnostics;
 mod digest;
 mod hooks;
 mod ids;
-mod just_checks;
 mod lesson;
 mod locks;
 mod mcp;

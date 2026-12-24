@@ -235,19 +235,15 @@ export function openingWords(last: { stoppedAt: string | null; studiedBefore: bo
   return `Let's work on ${last.title}.`;
 }
 
-export const CHECKS_WORDS = "Just the quick checks.";
-
-const OPENING = /^(?:I'm back\. Let's continue\.(?: I stopped at: ([\s\S]+))?|No checks right now\. Let's continue where I stopped\.|Just the quick checks\.|Let's work on ([\s\S]+)\.)$/;
+const OPENING = /^(?:I'm back\. Let's continue\.(?: I stopped at: ([\s\S]+))?|No checks right now\. Let's continue where I stopped\.|Let's work on ([\s\S]+)\.)$/;
 
 export function opening(text: string): { stoppedAt: string | null; topic: string | null } | null {
   const found = OPENING.exec(text.trim());
   return found ? { stoppedAt: found[1]?.trim() || null, topic: found[2]?.trim() || null } : null;
 }
 
-const HANDED_IN = /^Mark my /;
-
 export function saidByTheWindow(text: string): boolean {
-  return opening(text) !== null || HANDED_IN.test(text.trim());
+  return opening(text) !== null;
 }
 
 export const STUCK = { hint: "Can I have a hint?", unknown: "I don't know", lost: "I'm lost" } as const;

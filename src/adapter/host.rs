@@ -7,7 +7,7 @@ const MAX_NATIVE_ID_BYTES: usize = 512;
 const HOST_SESSION_ENV: &str = "CLAUDE_CODE_SESSION_ID";
 const LESSON_ENV: &str = "MAGNESIUM_LESSON";
 const SESSION_ON_ENV: &str = "MAGNESIUM_SESSION";
-const TURN_ON_COMMANDS: [&str; 3] = ["/magnesium:learn", "/magnesium:papers", "/magnesium:checks"];
+const TURN_ON_COMMANDS: [&str; 2] = ["/magnesium:learn", "/magnesium:papers"];
 const TOLD_FOR_MS: i64 = 60 * 60 * 1000;
 
 #[derive(Clone, Debug)]

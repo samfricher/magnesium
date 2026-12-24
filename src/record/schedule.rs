@@ -194,7 +194,6 @@ pub(crate) struct Schedule<'a> {
     askable: Option<Askable>,
     pub(crate) untried: Vec<Untried>,
     pub(crate) queue: Vec<Entry>,
-    pub(crate) checks_queue: Vec<Entry>,
     until_the_test: Vec<Entry>,
     pub(crate) repeats: Vec<String>,
     other_tests: Vec<(&'a RecordTarget, NaiveDate)>,
@@ -449,7 +448,6 @@ impl<'a> Schedule<'a> {
             askable: None,
             untried: Vec::new(),
             queue: Vec::new(),
-            checks_queue: Vec::new(),
             until_the_test: Vec::new(),
             repeats: Vec::new(),
             other_tests: others
@@ -740,12 +738,6 @@ impl<'a> Schedule<'a> {
             plan.never_passed() && !plan.due_on(*today) && !self.rides_with_its_idea(plan)
         }));
         soon.sort_by(|a, b| order(a, b));
-        let mut checks = line(&back, &[]);
-        for check in &mut checks {
-            check.form = self
-                .untried_form_of(&check.item)
-                .map(|one| one.item.clone());
-        }
         let repeats = repeats
             .into_iter()
             .map(|plan| plan.item.to_owned())
@@ -753,16 +745,7 @@ impl<'a> Schedule<'a> {
         let (until_the_test, queue) = (wanted(&soon), wanted(&asked_again));
         self.repeats = repeats;
         self.queue = queue;
-        self.checks_queue = checks;
         self.until_the_test = until_the_test;
-    }
-
-    pub(super) fn line(&self, checks_only: bool) -> &[Entry] {
-        if checks_only {
-            &self.checks_queue
-        } else {
-            &self.queue
-        }
     }
 
     fn minutes(&self) -> i64 {
@@ -778,9 +761,9 @@ impl<'a> Schedule<'a> {
         ((hours * 60.0) / days as f64).round() as i64
     }
 
-    pub(crate) fn sitting(&self, checks_only: bool) -> Sitting {
+    pub(crate) fn sitting(&self) -> Sitting {
         let minutes = self.minutes();
-        let line = self.line(checks_only);
+        let line = &self.queue;
         let mut spent = 0.0;
         let fit = line
             .iter()
@@ -790,7 +773,7 @@ impl<'a> Schedule<'a> {
             })
             .count()
             .max(AT_LEAST.min(line.len()));
-        let (entries, after) = line.split_at(if checks_only { fit } else { fit.min(AT_MOST) });
+        let (entries, after) = line.split_at(fit.min(AT_MOST));
         let checks_in = |entries: &[Entry]| -> Vec<String> {
             let checks = entries.iter().filter(|entry| entry.is_check());
             checks.map(|entry| entry.item.clone()).collect()
@@ -810,11 +793,7 @@ impl<'a> Schedule<'a> {
                 .collect(),
             carried: line.iter().map(|entry| entry.carries.len()).sum(),
             later: checks_in(after),
-            repeats: if checks_only {
-                Vec::new()
-            } else {
-                self.repeats.clone()
-            },
+            repeats: self.repeats.clone(),
             entries: entries.to_vec(),
         }
     }

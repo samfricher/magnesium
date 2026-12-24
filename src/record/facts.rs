@@ -273,14 +273,9 @@ fn opening_lines(book: &Book) -> Vec<String> {
 
 fn unwritten_checks(schedule: &Schedule) -> Option<String> {
     let book = schedule.book;
-    let just_checks = book.conn.value(
-        "SELECT EXISTS(SELECT 1 FROM turns WHERE at_ms >= ?1
-                        AND json_extract(record_json, '$.just_checks') = 1)",
-        [book.since],
-    );
     let written = written_openings(book);
     let covered = |item: &String| written.iter().any(|task| task.items.contains(item));
-    let mut bare = schedule.sitting(just_checks.unwrap_or(false)).checks;
+    let mut bare = schedule.sitting().checks;
     bare.retain(|item| !covered(item));
     let whose = if bare.len() == 1 {
         "its own"
@@ -312,11 +307,7 @@ pub(crate) fn with_standing(conn: Option<&Connection>, brief: &str) -> String {
     }
 }
 
-pub(crate) fn turn_facts(
-    schedule: &Schedule,
-    thread: &str,
-    checks_only: bool,
-) -> Vec<(&'static str, String)> {
+pub(crate) fn turn_facts(schedule: &Schedule, thread: &str) -> Vec<(&'static str, String)> {
     let book = schedule.book;
     let task = book.open_task(thread);
     let mut open: Vec<&str> = Vec::new();
@@ -328,7 +319,7 @@ pub(crate) fn turn_facts(
                 .map(String::as_str),
         );
     }
-    let next = schedule.next_fact(checks_only, &open);
+    let next = schedule.next_fact(&open);
     let mut facts = Vec::new();
     facts.extend(next.map(|fact| ("what is next in line", fact)));
     if let Some(task) = task {
@@ -368,11 +359,7 @@ fn worked_on<'a>(book: &'a Book) -> Vec<&'a str> {
     items
 }
 
-pub(crate) fn state_lines(
-    schedule: &Schedule,
-    thread: &str,
-    checks_only: Option<bool>,
-) -> Vec<String> {
+pub(crate) fn state_lines(schedule: &Schedule, thread: &str) -> Vec<String> {
     let book = schedule.book;
     let (requests, older_requests) = standing::opening(book.conn);
     let mut lines: Vec<String> = requests.into_iter().chain(target_line(schedule)).collect();
@@ -395,9 +382,7 @@ pub(crate) fn state_lines(
             .into_iter()
             .map(|item| format!("- {item}: {}", known(book, item))),
     );
-    if let Some(checks_only) = checks_only {
-        lines.extend(schedule.sitting_lines(checks_only));
-    }
+    lines.extend(schedule.sitting_lines());
     lines.extend(latest_misses(book));
     let choices = latest_choices(book);
     let answered_since = |chosen: &Chosen| {
@@ -691,21 +676,15 @@ pub(crate) fn result(schedule: &Schedule, committed: &Committed, request: &TurnR
     say("written", written_for(book, committed, request));
     say("standing", some(committed.standing.clone()));
     say("warnings", some(committed.warnings.clone()));
-    let just_checks = request.just_checks;
-    say(
-        "checks",
-        just_checks.then(|| json!(schedule.sitting_lines(true))),
-    );
     let in_sitting = book
         .turns
         .iter()
         .filter(|turn| turn.at >= book.since)
         .count();
     if !committed.amended && (committed.first || in_sitting <= 1) {
-        let checks_only = (!just_checks).then_some(false);
         say(
             "state",
-            Some(json!(state_lines(schedule, &committed.thread, checks_only))),
+            Some(json!(state_lines(schedule, &committed.thread))),
         );
     }
     Value::Object(out)

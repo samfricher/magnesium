@@ -22,9 +22,9 @@ Inspect only what digest omits: classify folder (Empty / Course / Code); check s
 
 Pick 2–4 actions (most urgent first), each ending with an exact command in backticks:
 1. Plan `unreadable` entries: name first `file`, `line`, `reason`, count, prefix plan counts `"at least"`, offer `/magnesium:papers fix my plan files`.
-2. Active/undated plan with `checks_due > 0` (smallest `days_left` first): name `first_check.title` and `first_check.more_due`, offer `/magnesium:checks`.
+2. Active/undated plan with `checks_due > 0` (smallest `days_left` first): name `first_check.title` and `first_check.more_due`, offer `/magnesium:learn Ask me what is due`.
 3. Saved non-plan session in `record.sessions[0]`: offer `/magnesium:learn Continue my last lesson`.
-4. `record.checks.due > 0` and no plan has a check due: name `record.checks.first.title`, offer `/magnesium:checks`.
+4. `record.checks.due > 0` and no plan has a check due: name `record.checks.first.title`, offer `/magnesium:learn Ask me what is due`.
 5. Plan next block: offer `/magnesium:papers <next block>`.
 6. Dated assessment without plan: offer `/magnesium:papers I have <assessment> on <date>`.
 7. Course files: offer `/magnesium:learn Teach me <topic> from the slides`.
@@ -70,9 +70,9 @@ Next: <action 1 with its command>.
 
 ## What you can do now
 
-1. **Answer the check on reading Vmax.** 2 more checks are due. Type `/magnesium:checks`.
+1. **Answer the check on reading Vmax.** 2 more checks are due. Type `/magnesium:learn Ask me what is due`.
 2. **Sit Paper1-Easy next.** Time yourself, then type `/magnesium:papers mark my Paper1-Easy` with photos of your work.
 3. **Fit today to your time.** Type `/magnesium:papers re-time today` with your free hours.
 
-Next: answer the check on reading Vmax. Type `/magnesium:checks`.
+Next: answer the check on reading Vmax. Type `/magnesium:learn Ask me what is due`.
 ```

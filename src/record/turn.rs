@@ -173,9 +173,6 @@ pub(crate) struct TurnRequest {
     #[schemars(description = "true when learner ends this sitting.")]
     pub(crate) end_sitting: bool,
     #[serde(default)]
-    #[schemars(description = "true when learner asks for due checks only.")]
-    pub(crate) just_checks: bool,
-    #[serde(default)]
     #[schemars(
         description = "Sitting turn 1: pre-commit task and key for each due check before posing."
     )]

@@ -116,8 +116,6 @@ class Study:
         ends = world.at + timedelta(minutes=minutes)
         world.says("/magnesium:learn let's go")
         opening = {"message": "talk", "target": world.target}
-        if scenario.only_checks:
-            opening["just_checks"] = True
         if scenario.answers_only:
             opening["answers_only"] = True
         world.turn(opening)

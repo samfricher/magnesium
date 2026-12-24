@@ -1,10 +1,9 @@
 import { api } from "./bridge";
 import { putOnLine } from "./lineWords";
-import { checksAlone } from "./next";
 import { applyPrefs, panelWidthKept, placeKey, savePrefs, type Prefs } from "./prefs";
-import { keepKnown, widenPanel } from "./space";
+import { widenPanel } from "./space";
 import { attempt, change, note, state, type HomeTab, type LessonNow, type Tab } from "./state";
-import type { Pending, SessionHandle, SessionTab } from "./surface/Session";
+import type { SessionHandle, SessionTab } from "./surface/Session";
 import type { Account, Added, AgentEvent, MenuChoice, Payment, Permissions, Setup, Workspace } from "./types";
 import { displayName } from "./words";
 
@@ -120,17 +119,16 @@ function folderInFront(): string | undefined {
   return (tab.kind !== "settings" && tab.folder) || state.spaces[0]?.folder;
 }
 
-export function newSession(folder = folderInFront(), pending?: Pending): void {
+export function newSession(folder = folderInFront()): void {
   if (!folder) {
     goWorkspace(null);
     return note("Open a space first.");
   }
-  const waiting = state.tabs.find((tab) => isSession(tab) && tab.folder === folder && !tab.session && !tab.pending && !state.lessons[tab.key]?.begun);
+  const waiting = state.tabs.find((tab) => isSession(tab) && tab.folder === folder && !tab.session && !state.lessons[tab.key]?.begun);
   if (waiting) {
-    activate(waiting.key);
-    return editTab(waiting.key, { pending });
+    return activate(waiting.key);
   }
-  addSession(folder, { pending });
+  addSession(folder);
   void loadSpaces();
 }
 
@@ -219,14 +217,6 @@ export const addMaterial = (adding: () => Promise<Added>) =>
     change({ readAgain: state.readAgain + 1 });
   });
 
-async function justChecks(folder = folderInFront()): Promise<void> {
-  if (!folder) return note("Open a space first.");
-  const home = await api.home(folder).catch(() => null);
-  if (home) keepKnown(folder, { home });
-  if (checksAlone(home) === 0) return note(`No quick check is due in ${folderName(folder)} now.`);
-  newSession(folder, { kind: "checks" });
-}
-
 const resize = (size: number) => prefer({ size: Math.max(12, Math.min(28, size)) });
 
 const COMMANDS: Record<string, (arg?: string) => unknown> = {
@@ -235,7 +225,6 @@ const COMMANDS: Record<string, (arg?: string) => unknown> = {
   go: (space) => space && goWorkspace(space),
   "open-workspace": pickFolder,
   "new-session": newSession,
-  "just-checks": justChecks,
   "close-session": () => closeTab(state.active),
   settings: openSettings,
   about: () => openSettings("about"),
@@ -314,7 +303,6 @@ export function onSession(key: string, session: string): void {
 }
 
 export const onTitle = (key: string, title: string) => editTab(key, { title });
-export const onStarted = (key: string) => editTab(key, { pending: undefined });
 
 export function onShowPanel(): void {
   change({ panel: true });
@@ -355,7 +343,7 @@ let savedAs = "";
 let leaving = false;
 
 export function saveOpen(): void {
-  const tabs = state.tabs.map((tab) => (isSession(tab) ? { ...tab, pending: undefined } : tab));
+  const { tabs } = state;
   const open = { tabs, active: tabs.findIndex((tab) => tab.key === state.active), panel: state.panel };
   const as = JSON.stringify(open);
   if (leaving || as === savedAs) return;

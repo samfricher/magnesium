@@ -126,11 +126,6 @@ fn a_study_command_the_learner_types_turns_that_session_on_and_no_other() {
     assert_eq!(typed("another", "p4", "and the variance?"), "");
     assert_eq!(v2::count(&e, "messages"), 3);
     assert!(typed("papers", "p5", "/magnesium:papers for Monday").contains(ON));
-    let checks = typed("checks", "p6", "/magnesium:checks");
-    assert!(
-        checks.contains("The learner asks for just the checks that are due: send just_checks"),
-        "{checks}"
-    );
 }
 
 #[cfg(unix)]

@@ -1132,10 +1132,6 @@ impl Manager {
         self.send_as(text, &signals.after(text), Some(signals))
     }
 
-    pub fn send_shown(&self, shown: &str, sent: &str) -> AgentResult<()> {
-        self.send_as(shown, sent, None)
-    }
-
     pub fn send_new_lesson(&self, goal: &str) -> AgentResult<()> {
         let goal = goal.trim();
         if goal.is_empty() {

@@ -199,7 +199,7 @@ pub(crate) fn carrying(
     now_ms: i64,
 ) -> Vec<(String, Vec<String>)> {
     let found = read(workspace, now_ms, |book| {
-        let entries = Schedule::of(book, Some(target)).sitting(false).entries;
+        let entries = Schedule::of(book, Some(target)).sitting().entries;
         let tasks = entries
             .into_iter()
             .filter(|entry| !entry.carries.is_empty());
@@ -227,13 +227,11 @@ pub(crate) struct Standing {
     pub(crate) lines: Vec<String>,
 }
 
-fn opening_lines(workspace: &Workspace, book: &Book, thread: &str, checks_only: bool) -> Standing {
+fn opening_lines(workspace: &Workspace, book: &Book, thread: &str) -> Standing {
     let target = current_target(book, Some(thread));
     let schedule = Schedule::of(book, target.as_deref());
-    let mut lines = facts::state_lines(&schedule, thread, Some(checks_only));
-    if !checks_only {
-        lines.extend(adapt::sitting_lines(workspace, &schedule));
-    }
+    let mut lines = facts::state_lines(&schedule, thread);
+    lines.extend(adapt::sitting_lines(workspace, &schedule));
     Standing { target, lines }
 }
 
@@ -242,7 +240,7 @@ pub(crate) fn state_text(workspace: &Workspace, host: &HostContext, now_ms: i64)
         let thread = thread_key(host);
         let mut lines = match book.turns.is_empty() {
             true => Vec::new(),
-            false => opening_lines(workspace, book, &thread, false).lines,
+            false => opening_lines(workspace, book, &thread).lines,
         };
         if !lines.is_empty() {
             lines.splice(1..1, open_task_words(book, &thread));
@@ -254,7 +252,7 @@ pub(crate) fn state_text(workspace: &Workspace, host: &HostContext, now_ms: i64)
 }
 
 pub(crate) fn standing(workspace: &Workspace, host: &HostContext, now_ms: i64) -> Option<Standing> {
-    let lines = |book: &Book| opening_lines(workspace, book, &thread_key(host), false);
+    let lines = |book: &Book| opening_lines(workspace, book, &thread_key(host));
     let found = read(workspace, now_ms, lines).ok()??;
     (!found.lines.is_empty()).then_some(found)
 }
@@ -274,7 +272,6 @@ pub(crate) fn opening_facts(
     workspace: &Workspace,
     host: &HostContext,
     now_ms: i64,
-    checks_only: bool,
     carried: Option<String>,
 ) -> Option<String> {
     let conn = store::open(workspace).ok()?;
@@ -284,7 +281,7 @@ pub(crate) fn opening_facts(
         if carried.is_none() && on_thread && book.since < now_ms {
             return Vec::new();
         }
-        let mut lines = opening_lines(workspace, book, &thread, checks_only).lines;
+        let mut lines = opening_lines(workspace, book, &thread).lines;
         match carried {
             Some(carried) => lines.push(format!("\n{carried}")),
             None => lines.extend(open_task_words(book, &thread)),
@@ -435,12 +432,11 @@ pub(crate) fn turn_facts(
     workspace: &Workspace,
     host: &HostContext,
     now_ms: i64,
-    checks_only: bool,
 ) -> Vec<(&'static str, String)> {
     let found = read(workspace, now_ms, |book| {
         let thread = thread_key(host);
         let target = current_target(book, Some(&thread));
-        facts::turn_facts(&Schedule::of(book, target.as_deref()), &thread, checks_only)
+        facts::turn_facts(&Schedule::of(book, target.as_deref()), &thread)
     });
     let kept = found.ok().flatten();
     kept.unwrap_or_else(|| facts::requests_fact(None, &[]).into_iter().collect())

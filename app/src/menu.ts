@@ -1,6 +1,5 @@
 import { api } from "./bridge";
 import { docCommandsOff, type Docs } from "./docs";
-import { checksAlone } from "./next";
 import { actionOf, type KeyAction } from "./prefs";
 import { frontTab, goWorkspace, handles, mostRecent, press, saveOpen, spacePanel, tabTitle } from "./shell";
 import { docsBeside, knownOf } from "./space";
@@ -19,7 +18,6 @@ function commandsOff(): string[] {
   const inSession = tab.kind === "session";
   const folder = tab.kind === "settings" ? null : tab.folder;
   const lesson = state.lessons[tab.key];
-  const about = folder ?? mostRecent(state.spaces)?.folder;
   const off: Partial<Record<KeyAction, boolean>> = {
     attach: !inSession,
     symbols: !inSession,
@@ -31,7 +29,6 @@ function commandsOff(): string[] {
     "look-back": !lesson?.page,
     "open-document": folder === null,
     "stop-reply": state.busy === null,
-    "just-checks": !about || (knownOf(about).home && checksAlone(knownOf(about).home!) === 0) || false,
   };
   return [...Object.keys(off).filter((command) => off[command as KeyAction]), ...docCommandsOff(docsInFront(), { session: inSession, panel: state.panel, covered: lesson?.covered ?? false })];
 }

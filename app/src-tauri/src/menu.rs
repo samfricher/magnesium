@@ -131,7 +131,6 @@ fn wanted(spec: &Spec) -> Menus {
             vec![
                 command("new-tab", "New Tab", "cmd+t"),
                 command("new-session", "New Session", "cmd+n"),
-                command("just-checks", "Just the Quick Checks", "cmd+shift+n"),
                 command("open-workspace", "Open a Folder…", "cmd+o"),
                 Line,
                 command("close-session", "Close Session", "cmd+w"),

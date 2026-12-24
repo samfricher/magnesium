@@ -33,7 +33,6 @@ const PLUGIN_FILES: [(&str, &str); 16] = plugin_files![
     "skills/papers/templates/preamble.tex",
     "skills/papers/templates/build.sh",
     "skills/papers/templates/paper.md",
-    "skills/checks/SKILL.md",
     "skills/help/SKILL.md",
     "agents/planner.md",
     "agents/lookup.md",
@@ -486,8 +485,6 @@ fn print_report(report: &Value) {
             text(&claude["reason"])
         ),
     }
-    println!(
-        "sessions: off until you type /magnesium:learn, /magnesium:papers or /magnesium:checks"
-    );
+    println!("sessions: off until you type /magnesium:learn or /magnesium:papers");
     println!("learner state: {}", text(&report["learner_state"]));
 }

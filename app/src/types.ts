@@ -8,7 +8,6 @@ export type Home = {
   message: string | null;
   last: { goal: string; stopped_at: string | null } | null;
   checks_due: number | null;
-  checks_alone: number | null;
   next_up: { name: string; day: string | null; block: string | null } | null;
   papers: Paper[];
 };

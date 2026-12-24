@@ -258,7 +258,7 @@ pub(crate) fn after_turn(
             "The plan was written since your last turn. Follow it from the next task you set; an open task is finished first."
                 .to_owned(),
         ];
-        let next = schedule.next_fact(false, &[]);
+        let next = schedule.next_fact(&[]);
         said.extend(next.map(|next| next.trim().to_owned()));
         said.extend(lines_for(&facts));
         out["plan_written"] = json!(said.join(" "));

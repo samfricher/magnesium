@@ -114,7 +114,6 @@ pub fn marks(folder: &Path) -> Option<Vec<Mark>> {
 #[derive(Debug, Default, PartialEq, Serialize)]
 pub struct Checks {
     pub checks_due: usize,
-    pub checks_alone: Option<usize>,
     pub next_up: Option<NextUp>,
 }
 
@@ -139,13 +138,11 @@ fn next_up(first: &Value) -> Option<NextUp> {
 fn checks_in(schedule: &Value) -> Checks {
     let today = schedule["today"].as_str();
     let items = schedule["items"].as_array().into_iter().flatten();
-    let alone = schedule["sitting"]["checks"].as_array();
     Checks {
         checks_due: items
             .filter(|item| item["on_list"] == true)
             .filter(|item| item["due"].is_string() && item["due"].as_str() <= today)
             .count(),
-        checks_alone: Some(alone.map_or(0, Vec::len)),
         next_up: next_up(&schedule["sitting"]["queue"][0]),
     }
 }
@@ -293,7 +290,7 @@ mod tests {
     fn the_schedule_says_what_is_due_and_what_comes_first() {
         let mut schedule = json!({
             "today": "2026-12-06",
-            "sitting": {"checks": ["b", "a"], "queue": [
+            "sitting": {"queue": [
                 {"item": "b", "title": "drill two", "last_day": "2026-12-03", "paper": [],
                     "block": {"n": 2, "title": "Certificates"}}]},
             "items": [
@@ -305,14 +302,14 @@ mod tests {
         let said = |schedule: &Value| {
             let checks = checks_in(schedule);
             let next = checks.next_up.map(|next| (next.name, next.day));
-            (checks.checks_due, checks.checks_alone, next)
+            (checks.checks_due, next)
         };
         let day = Some("2026-12-03".to_owned());
         let first = Some(("drill two".to_owned(), day));
-        assert_eq!(said(&schedule), (2, Some(2), first));
+        assert_eq!(said(&schedule), (2, first));
         schedule["sitting"]["queue"][0]["paper"] = json!(["f25.q1", "f25.q2"]);
         let first = Some(("Certificates".to_owned(), None));
-        assert_eq!(said(&schedule), (2, Some(2), first));
-        assert_eq!(said(&json!({"record": "none"})), (0, Some(0), None));
+        assert_eq!(said(&schedule), (2, first));
+        assert_eq!(said(&json!({"record": "none"})), (0, None));
     }
 }

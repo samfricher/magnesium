@@ -50,7 +50,6 @@ fn rules(report: &Value) -> Value {
         format!("Read(/{folder}/**)"),
         "Skill(magnesium:learn)",
         "Skill(magnesium:papers)",
-        "Skill(magnesium:checks)",
         "Skill(magnesium:help)",
         "Bash(magnesium digest)",
     ])
@@ -72,7 +71,7 @@ fn init_makes_an_empty_study_folder_once_and_leaves_the_learners_files_alone() {
     assert!(output.status.success(), "{output:?}");
     let said = String::from_utf8(output.stdout).unwrap();
     for line in [
-        "sessions: off until you type /magnesium:learn, /magnesium:papers or /magnesium:checks",
+        "sessions: off until you type /magnesium:learn or /magnesium:papers",
         "learner state: empty",
         "Claude Code plugin: allowed Magnesium's tools, plugin files and skills in .claude/settings.local.json\n",
     ] {

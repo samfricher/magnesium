@@ -118,7 +118,6 @@ const HOME = {
   message: null,
   last: { goal: "Reading $V_{max}$ and $K_m$ from a Lineweaver–Burk plot", stopped_at: "step 3, what the y-intercept gives" },
   checks_due: 0,
-  checks_alone: 0,
   next_up: null,
   papers: [paper("Paper B", false), paper("Paper A", true)],
 };

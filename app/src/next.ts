@@ -5,8 +5,6 @@ export function namedSessions(sessions: LessonInfo[], goal: string | null): { in
   return sessions.map((info) => ({ info, title: sessionName(info, info.current ? goal : null) }));
 }
 
-export const checksAlone = (home: Pick<Home, "checks_alone"> | null): number => home?.checks_alone ?? 0;
-
 export function startsOn(
   home: Pick<Home, "next_up" | "checks_due"> | null,
   item: Pick<PlanItem, "title"> | null,

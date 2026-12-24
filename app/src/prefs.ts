@@ -5,7 +5,6 @@ export const KEYS = [
   ["home", "Home", "cmd+1"],
   ["new-tab", "New tab", "cmd+t"],
   ["new-session", "New session", "cmd+n"],
-  ["just-checks", "Just the quick checks", "cmd+shift+n"],
   ["open-workspace", "Open a folder", "cmd+o"],
   ["close-session", "Close session", "cmd+w"],
   ["attach", "Attach a photo or PDF", "cmd+u"],

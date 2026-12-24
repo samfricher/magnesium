@@ -216,7 +216,7 @@ impl Schedule<'_> {
         words.join(", ")
     }
 
-    fn line_words(&self, sitting: &Sitting, checks_only: bool) -> String {
+    fn line_words(&self, sitting: &Sitting) -> String {
         let written = written_openings(self.book);
         let task_for = |item: &String| {
             let task = written.iter().find(|task| task.items.contains(item))?;
@@ -232,16 +232,11 @@ impl Schedule<'_> {
                 1 => String::new(),
                 _ => format!("({}) ", at + 1),
             };
-            match checks_only {
-                true => format!("{number}{words}"),
-                false => format!("{number}{}: {words}", entry.why.as_str()),
-            }
+            format!("{number}{}: {words}", entry.why.as_str())
         };
         let words: Vec<String> = sitting.entries.iter().enumerate().map(one).collect();
         let words = words.join("; ");
-        let mut text = if checks_only {
-            format!("Ask these, in this order: {words}.")
-        } else if self.untried.is_empty() {
+        let mut text = if self.untried.is_empty() {
             format!("Set these next, in this order: {words}.")
         } else {
             let first = if self.queue.iter().any(|entry| !entry.likely.is_empty()) {
@@ -253,7 +248,7 @@ impl Schedule<'_> {
                 "Set these next, in this order, which gives {first} a first pass before any gets a second and then goes by the marks at stake on the test: {words}."
             )
         };
-        let has = |why: Why| !checks_only && sitting.entries.iter().any(|entry| entry.why == why);
+        let has = |why: Why| sitting.entries.iter().any(|entry| entry.why == why);
         let mut say = |when: bool, words: &str| {
             if when {
                 text.push_str(words);
@@ -270,11 +265,7 @@ impl Schedule<'_> {
         let any = !sitting.checks.is_empty();
         say(
             any,
-            if checks_only {
-                " Ask each whole, with no method named, and in a structure the learner has not met (posed new_setting) unless the entry says how."
-            } else {
-                " Ask each again or due whole, with no method named, and in a structure the learner has not met (posed new_setting) unless the entry says how."
-            },
+            " Ask each again or due whole, with no method named, and in a structure the learner has not met (posed new_setting) unless the entry says how.",
         );
         let is_form = |item: &String| idea_of(self.book.view, item).is_some();
         let in_a_form = |entry: &Entry| entry.form.is_some() || entry.tries.iter().any(is_form);
@@ -304,15 +295,9 @@ impl Schedule<'_> {
         text
     }
 
-    pub(crate) fn sitting_lines(&self, checks_only: bool) -> Vec<String> {
-        const ASK_NOTHING: &str = "Say so in a line, set no task and ask no question.";
+    pub(crate) fn sitting_lines(&self) -> Vec<String> {
         let on_list = self.on_list().count();
-        if on_list == 0 && checks_only {
-            return vec![format!(
-                "Just the checks: nothing is on the ask-again list yet. {ASK_NOTHING}"
-            )];
-        }
-        let sitting = self.sitting(checks_only);
+        let sitting = self.sitting();
         let Sitting {
             checks,
             carried,
@@ -321,34 +306,16 @@ impl Schedule<'_> {
             ..
         } = &sitting;
         let due = checks.len() + carried + later.len() + repeats.len();
-        if checks_only && due == 0 {
-            let next = self
-                .on_list()
-                .map(|plan| plan.due)
-                .min()
-                .unwrap_or(self.book.today);
-            let then = self.on_list().filter(|plan| plan.due == next);
-            let names: Vec<String> = then.map(|plan| self.title(plan.item)).collect();
-            return vec![format!(
-                "Just the checks: none is due now. The next are due {}: {}. {ASK_NOTHING}",
-                self.short_day(next),
-                names.join(", ")
-            )];
-        }
         let name = |item: &str| self.title(item);
         let mut lines = Vec::new();
-        if checks_only {
-            lines.push(format!(
-                "Just the checks: {due} due of {on_list} on the ask-again list. Teach nothing new and set no other task; after the last is answered or declined, send end_sitting."
-            ));
-        } else if on_list > 0 {
+        if on_list > 0 {
             lines.push(format!(
                 "Ask-again list: {}, {due} due.",
                 counted(on_list, "item")
             ));
         }
         if !sitting.entries.is_empty() {
-            lines.push(self.line_words(&sitting, checks_only));
+            lines.push(self.line_words(&sitting));
         }
         if !sitting.back_to_back.is_empty() {
             let pairs = sitting.back_to_back.iter();
@@ -360,7 +327,7 @@ impl Schedule<'_> {
                 pairs.join("; ")
             ));
         }
-        if !checks_only && !self.untried.is_empty() {
+        if !self.untried.is_empty() {
             lines.push(format!(
                 "Never tried: {} in scope. The notice with each later message names what is next in line.",
                 untried_count(&self.untried)
@@ -371,7 +338,7 @@ impl Schedule<'_> {
             .into_iter()
             .filter(|plan| self.leaves_out(plan))
             .count();
-        if !checks_only && left_out > 0 {
+        if left_out > 0 {
             lines.push(format!(
                 "They want no review checks, so {} right last time and due now {} left out of the line. Taking the wish back in `standing` brings them back.",
                 counted(left_out, "item"),
@@ -385,13 +352,8 @@ impl Schedule<'_> {
             ));
         }
         if !later.is_empty() {
-            let head = if checks_only {
-                "Also due, for another sitting"
-            } else {
-                "Also to come back, later in the line or inside a larger task"
-            };
             lines.push(format!(
-                "{head}: {}.",
+                "Also to come back, later in the line or inside a larger task: {}.",
                 named(later, LATER_NAMED, ", ", name)
             ));
         }
@@ -401,8 +363,8 @@ impl Schedule<'_> {
         lines
     }
 
-    pub(crate) fn next_fact(&self, checks_only: bool, open: &[&str]) -> Option<String> {
-        let line = self.line(checks_only);
+    pub(crate) fn next_fact(&self, open: &[&str]) -> Option<String> {
+        let line = &self.queue;
         if line.is_empty() && self.on_list().next().is_none() {
             return None;
         }
@@ -493,7 +455,7 @@ impl Schedule<'_> {
         let (book, view) = (self.book, self.book.view);
         let titled = |item: &String| full_title(view, item);
         let day = |day: NaiveDate| day.to_string();
-        let sitting = self.sitting(false);
+        let sitting = self.sitting();
         let mut ranked: Vec<&ItemPlan> = self.on_list().collect();
         ranked.sort_by(|a, b| order(a, b));
         ranked.sort_by_key(|plan| {
