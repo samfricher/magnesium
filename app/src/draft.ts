@@ -18,31 +18,6 @@ export const NO_DRAFT: Draft = { text: "", field: null, asTyped: false, quote: n
 
 export type Sent = { role: Role; learner: string; ms: number; draft: Draft; marks: string[] };
 
-const words = (value: unknown): string | null => (typeof value === "string" && value.trim() !== "" ? value : null);
-
-export function readDraft(kept: unknown): Draft {
-  if (typeof kept === "string") return { ...NO_DRAFT, text: kept };
-  if (typeof kept !== "object" || kept === null) return NO_DRAFT;
-  const raw = kept as Record<string, unknown>;
-  return {
-    text: typeof raw.text === "string" ? raw.text : "",
-    field: words(raw.field),
-    asTyped: raw.asTyped === true,
-    quote: words(raw.quote),
-    files: Array.isArray(raw.files) ? raw.files.filter((each): each is string => typeof each === "string") : [],
-    confidence: CONFIDENCE.find((each) => each === raw.confidence) ?? null,
-  };
-}
-
-export function readSent(kept: unknown): Sent | null {
-  if (typeof kept !== "object" || kept === null) return null;
-  const raw = kept as Record<string, unknown>;
-  const role = (["rest", "line", "answer", "chat"] as const).find((each) => each === raw.role);
-  const draft = readDraft(raw.draft);
-  if (!role || typeof raw.learner !== "string" || typeof raw.ms !== "number" || !holdsWords(draft)) return null;
-  return { role, learner: raw.learner, ms: raw.ms, draft, marks: Array.isArray(raw.marks) ? raw.marks.filter((each): each is string => typeof each === "string") : [] };
-}
-
 export function saysSomething(draft: Draft): boolean {
   return !bareLine(draft.text) || draft.field !== null || draft.files.length > 0;
 }
@@ -51,9 +26,7 @@ export function holdsWords(draft: Draft): boolean {
   return saysSomething(draft) || draft.quote !== null;
 }
 
-export function sameDraft(a: Draft, b: Draft): boolean {
-  return a === b || JSON.stringify(readDraft(a)) === JSON.stringify(readDraft(b));
-}
+export const sameDraft = (a: Draft, b: Draft): boolean => JSON.stringify(a) === JSON.stringify(b);
 
 export function onTheLine(draft: Draft): Draft {
   if (draft.field === null) return draft;

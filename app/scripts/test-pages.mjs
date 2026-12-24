@@ -30,14 +30,14 @@ const [older, first] = pages.slice(-2);
 const shown = reduce(emptySession, { type: "shown", turns: drawn(first, null) });
 const grown = reduce(shown, { type: "older", turns: drawn(older, null) });
 const both = [...older.turns, ...first.turns].map((turn) => turn.ms);
-assert.deepEqual([...grown.earlier.map((turn) => turn.ms), grown.live.since], both, "an earlier page goes above what is drawn");
+assert.deepEqual([...grown.earlier.map((turn) => turn.ms), grown.live.ms], both, "an earlier page goes above what is drawn");
 assert.equal(reduce(grown, { type: "older", turns: drawn(older, null) }), grown, "a page that arrives twice is not drawn twice");
 
 const writing = { ...grown, live: { ...grown.live, status: "streaming" } };
 const marked = reduce(writing, { type: "marks", turns: drawn({ ...older, turns: [...older.turns, ...first.turns] }, marks) });
 assert.deepEqual(
   marked.earlier.filter((turn) => turn.marks).map((turn) => turn.ms),
-  whole.filter((turn) => turn.marks && both.includes(turn.ms) && turn.ms < grown.live.since).map((turn) => turn.ms),
+  whole.filter((turn) => turn.marks && both.includes(turn.ms) && turn.ms < grown.live.ms).map((turn) => turn.ms),
   "marks that arrive late find their turns, even while a reply is being written",
 );
 assert.equal(marked.live, writing.live, "a reply being written is left alone");

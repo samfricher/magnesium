@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 
 import { api } from "../bridge";
-import { asShown, splitAttached, splitQuote } from "../lesson";
+import { splitAttached, splitQuote } from "../lesson";
 import { noticedAfter, noticedKey, noticedLabel, strikeOf } from "../noticed";
 import { renderPlain } from "../render";
 import { openBeside, readHome, readMapAgain } from "../space";
@@ -25,7 +25,7 @@ function Message({ folder, event, day }: { folder: string; event: string; day: s
         <Rich text={message.text} final onSource={(source) => openBeside(folder, source.path, source.page)} onNote={note} place={`noticed\u0000${event}`} />
       </div>
     );
-  const quoted = splitQuote(asShown({ learner: message.text }).text);
+  const quoted = splitQuote(message.text);
   const attached = splitAttached(quoted.text);
   return (
     <div className="map-message" data-role="noticed-message">

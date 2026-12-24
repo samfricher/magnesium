@@ -16,7 +16,7 @@ const OPENS = either(
   new RegExp(`\\\\(?=[[(]|begin\\{(?:${ENVIRONMENT})\\})`),
   /\$(?=\S[^]{0,198}(?![^]))(?=(?:\\[^]?|(?!\n\n)[^\\$])*(?![^]))/,
 );
-const PIECES = new RegExp(
+export const PIECES = new RegExp(
   either(
     FENCED,
     /(?<ticks>`+)(?:[^]*?\k<ticks>)?/,
@@ -266,16 +266,3 @@ export function coverage(text: string, task: string): number {
 }
 
 export const poses = (reply: string, task: string): boolean => coverage(reply, task) >= 0.8;
-
-export function heldAnswerGoes(
-  held: { question: string; id: string | null },
-  after: { posed: string | null | undefined; task: string | null; taskUnseen: boolean; reply: string },
-): "answer" | "unmarked" | "line" {
-  const byRecord = Boolean(held.id) && after.posed !== undefined;
-  if (byRecord && after.posed !== held.id) return "line";
-  const bare = (text: string) => text.replace(/\s+/g, "");
-  const asked = bare(held.question);
-  if (asked === "" || !bare(after.task ?? after.reply).includes(asked)) return "line";
-  if (after.task !== null || byRecord) return "answer";
-  return after.taskUnseen ? "unmarked" : "line";
-}

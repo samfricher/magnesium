@@ -131,7 +131,7 @@ export function newSession(folder = folderInFront(), pending?: Pending): void {
   if (waiting) {
     activate(waiting.key);
     if (pending?.kind === "start") void handles[waiting.key]?.start();
-    if (pending?.kind === "checks") void handles[waiting.key]?.checks(pending.answer);
+    if (pending?.kind === "checks") void handles[waiting.key]?.checks();
     return;
   }
   addSession(folder, { pending });

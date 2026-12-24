@@ -210,9 +210,6 @@ export type Setup = { runtime: RuntimeSetup; account: Account; payment: Payment;
 
 export type About = { version: string; commit: string | null };
 
-export type CameraDevice = { device: string; actions: string[] };
-export type CameraPick = { device: string; action: string };
-export type PhotosArrived = { paths: string[]; folder: string | null; group: string; tab: string | null; error: string | null };
 
 export type GlassState = { can: boolean; liquid: boolean; reduce: boolean };
 export type GlassMaterial = "frosted" | "liquid";

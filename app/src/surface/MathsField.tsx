@@ -2,6 +2,7 @@ import type { MathfieldElement } from "mathlive";
 import { createElement, forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
 
 import { fieldShortcuts } from "../maths";
+import { useLatest } from "../stable";
 
 export type MathsFieldHandle = {
   focus: () => void;
@@ -22,8 +23,8 @@ const loadMathsField = () =>
 
 type Props = {
   label: string;
-  initial?: string;
-  takes?: boolean;
+  initial: string;
+  takes: boolean;
   onChange: (latex: string) => void;
   onKey: (event: KeyboardEvent, empty: boolean) => void;
 };
@@ -31,8 +32,7 @@ type Props = {
 export const MathsField = forwardRef<MathsFieldHandle, Props>(function MathsField(props, ref) {
   const [ready, setReady] = useState(loaded);
   const field = useRef<MathfieldElement | null>(null);
-  const latest = useRef(props);
-  latest.current = props;
+  const latest = useLatest(props);
 
   useEffect(() => {
     let live = true;
@@ -58,7 +58,7 @@ export const MathsField = forwardRef<MathsFieldHandle, Props>(function MathsFiel
       if (blank) el.executeCommand("moveToNextPlaceholder");
     }
     const over = new AbortController();
-    let tries = takes === false ? 0 : 40;
+    let tries = takes ? 40 : 0;
     const take = () => {
       if (over.signal.aborted || tries-- <= 0 || document.activeElement === el) return;
       el.focus();

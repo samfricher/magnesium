@@ -8,39 +8,23 @@ import { keepBox, type LineBox } from "../lineBox";
 import { largeTex, readLine, texSpans, typeOnto } from "../maths";
 import { renderPlain } from "../render";
 import { whenShown } from "../shown";
-
-export type LineKey = {
-  key: string;
-  code: string;
-  keyCode: number;
-  metaKey: boolean;
-  ctrlKey: boolean;
-  altKey: boolean;
-  shiftKey: boolean;
-  isComposing: boolean;
-  preventDefault: () => void;
-  stopPropagation: () => void;
-};
-
-export type LinePaste = { clipboardData: DataTransfer | null; preventDefault: () => void };
+import { useLatest } from "../stable";
 
 type Props = {
   value: string;
   drawn: boolean;
   reads: boolean;
-  className?: string;
   drive: string;
   label: string;
   placeholder: string;
-  hidden?: boolean;
-  row?: boolean;
+  hidden: boolean;
+  shown: boolean;
+  takenKey: (event: KeyboardEvent) => boolean;
   onChange: (value: string) => void;
-  onKey?: (event: LineKey, box: LineBox) => void;
-  takenKey?: (event: KeyboardEvent) => boolean;
-  onPaste?: (event: LinePaste) => void;
-  onBlur?: (to: HTMLElement | null) => void;
-  onPress?: () => void;
-  shown?: boolean;
+  onKey: (event: KeyboardEvent, box: LineBox) => void;
+  onPaste: (event: ClipboardEvent) => void;
+  onBlur: (to: HTMLElement | null) => void;
+  onPress: () => void;
 };
 
 const PlainLine = forwardRef<LineBox, Props>(function PlainLine(props, ref) {
@@ -50,9 +34,8 @@ const PlainLine = forwardRef<LineBox, Props>(function PlainLine(props, ref) {
   const shrunk = useRef(false);
 
   useLayoutEffect(() => {
-    const area = el.current;
-    if (!area) return;
-    const made: LineBox = {
+    const area = el.current!;
+    box.current = {
       el: area,
       value: () => area.value,
       from: () => area.selectionStart,
@@ -66,14 +49,12 @@ const PlainLine = forwardRef<LineBox, Props>(function PlainLine(props, ref) {
         area.dispatchEvent(new Event("input", { bubbles: true }));
       },
     };
-    box.current = made;
-    return keepBox(made);
+    return keepBox(box.current);
   }, []);
   useImperativeHandle(ref, () => box.current!, []);
 
   useLayoutEffect(() => {
-    const area = el.current;
-    if (!area) return;
+    const area = el.current!;
     const text = props.value;
     if (text.length < length.current || text === "") shrunk.current = true;
     length.current = text.length;
@@ -94,37 +75,19 @@ const PlainLine = forwardRef<LineBox, Props>(function PlainLine(props, ref) {
   return (
     <textarea
       ref={el}
-      className={`field${props.className ? ` ${props.className}` : ""}`}
+      className="field"
       hidden={props.hidden}
       data-drive={props.drive}
-      data-row={props.row ? "" : undefined}
       aria-label={props.label}
       rows={1}
       value={props.value}
       spellCheck
       placeholder={props.placeholder}
       onChange={(event) => props.onChange(event.target.value)}
-      onKeyDown={(event) =>
-        box.current &&
-        props.onKey?.(
-          {
-            key: event.key,
-            code: event.code,
-            keyCode: event.keyCode,
-            metaKey: event.metaKey,
-            ctrlKey: event.ctrlKey,
-            altKey: event.altKey,
-            shiftKey: event.shiftKey,
-            isComposing: event.nativeEvent.isComposing,
-            preventDefault: () => event.preventDefault(),
-            stopPropagation: () => event.stopPropagation(),
-          },
-          box.current,
-        )
-      }
-      onPaste={(event) => props.onPaste?.(event)}
-      onBlur={(event) => props.onBlur?.(event.relatedTarget as HTMLElement | null)}
-      onMouseDown={() => props.onPress?.()}
+      onKeyDown={(event) => box.current && props.onKey(event.nativeEvent, box.current)}
+      onPaste={(event) => props.onPaste(event.nativeEvent)}
+      onBlur={(event) => props.onBlur(event.relatedTarget as HTMLElement | null)}
+      onMouseDown={props.onPress}
     />
   );
 });
@@ -210,9 +173,8 @@ const DrawnLine = forwardRef<LineBox, Props>(function DrawnLine(props, ref) {
   const view = useRef<EditorView | null>(null);
   const kept = useRef<EditorState | null>(null);
   const box = useRef<LineBox | null>(null);
-  const latest = useRef(props);
-  latest.current = props;
-  const shown = props.shown !== false;
+  const latest = useLatest(props);
+  const { shown } = props;
   const change = (spec: TransactionSpec) => {
     if (view.current) view.current.dispatch(spec);
     else if (kept.current) kept.current = kept.current.update(spec).state;
@@ -229,7 +191,6 @@ const DrawnLine = forwardRef<LineBox, Props>(function DrawnLine(props, ref) {
       spellcheck: "true",
       autocapitalize: "sentences",
       writingsuggestions: "false",
-      ...(given.row ? { "data-row": "" } : {}),
     });
 
   useLayoutEffect(() => {
@@ -242,7 +203,7 @@ const DrawnLine = forwardRef<LineBox, Props>(function DrawnLine(props, ref) {
             keydown(event, editor) {
               taken.current = false;
               if (event.isComposing || event.keyCode === 229) return false;
-              taken.current = latest.current.takenKey?.(event) === true;
+              taken.current = latest.current.takenKey(event);
               const undo = built.current;
               const picked = editor.state.selection.main;
               const plain = !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey;
@@ -252,19 +213,19 @@ const DrawnLine = forwardRef<LineBox, Props>(function DrawnLine(props, ref) {
                 editor.dispatch({ changes: { from: 0, to: undo.after.length, insert: undo.raw }, selection: { anchor: undo.caret }, userEvent: "delete.backward" });
                 return true;
               }
-              if (box.current) latest.current.onKey?.(event, box.current);
+              if (box.current) latest.current.onKey(event, box.current);
               return event.defaultPrevented;
             },
             paste(event) {
-              latest.current.onPaste?.(event);
+              latest.current.onPaste(event);
               return event.defaultPrevented;
             },
             blur(event) {
-              latest.current.onBlur?.(event.relatedTarget as HTMLElement | null);
+              latest.current.onBlur(event.relatedTarget as HTMLElement | null);
               return false;
             },
             mousedown(event, editor) {
-              latest.current.onPress?.();
+              latest.current.onPress();
               const target = event.target instanceof Element ? event.target.closest<HTMLElement>(".line-maths") : null;
               if (!target || event.button !== 0 || event.detail > 1 || event.shiftKey) return false;
               const from = editor.posAtDOM(target);
@@ -392,9 +353,9 @@ const DrawnLine = forwardRef<LineBox, Props>(function DrawnLine(props, ref) {
   }, [props.placeholder]);
   useEffect(() => {
     change({ effects: parts.current.named.reconfigure(named(props)) });
-  }, [props.drive, props.label, props.row]);
+  }, [props.drive, props.label]);
 
-  return <div ref={host} className={`field drawn${props.className ? ` ${props.className}` : ""}`} hidden={props.hidden} />;
+  return <div ref={host} className="field drawn" hidden={props.hidden} />;
 });
 
 export const AnswerLine = forwardRef<LineBox, Props>(function AnswerLine(props, ref) {

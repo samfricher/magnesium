@@ -62,10 +62,8 @@ const windowCore = {
   attach: (path: string, group: string, folder: string) => invoke<string>("attach", { path, group, folder }),
   attachBytes: (name: string, bytes: Uint8Array, group: string, folder: string) =>
     invoke<string>("attach_bytes", { name, bytes: Array.from(bytes), group, folder }),
-  cameraDevices: () => invoke<T.CameraDevice[]>("camera_devices"),
-  takePhoto: (at: { x: number; y: number }, group: "working" | "attached", folder: string, pick: T.CameraPick | undefined, tab: string) =>
-    invoke<string[]>("take_photo", { ...at, group, folder, pick, tab }),
-  onPhotos: heard<T.PhotosArrived>("photos"),
+  cameraDevices: () => invoke<string[]>("camera_devices"),
+  takePhoto: (at: { x: number; y: number }, group: "working" | "attached", folder: string) => invoke<string[]>("take_photo", { ...at, group, folder }),
   addMaterial: (paths: string[], folder: string) => invoke<T.Added>("add_material", { paths, folder }),
   addPastedText: (text: string, folder: string) => invoke<T.Added>("add_pasted_text", { text, folder }),
   materialList: (folder: string) => invoke<T.Materials>("material_list", { folder }),
