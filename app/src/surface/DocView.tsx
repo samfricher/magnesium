@@ -2,7 +2,7 @@ import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffec
 
 import { core } from "../bridge";
 import { citedIn } from "../cite";
-import { stepZoom, type OpenDoc, type Zoom } from "../docs";
+import { stepZoom, type OpenDoc } from "../docs";
 import { openPdf, pdfLib, type Pdf } from "../pdf";
 import { renderMarkdown } from "../render";
 import type { Source } from "../types";
@@ -187,7 +187,7 @@ const PdfDoc = forwardRef<DocHandle, Props & { pdf: Pdf }>(function PdfDoc({ pdf
   useEffect(() => onKind({ pages: pdf.numPages, zoom, refused: false }), [pdf, zoom, onKind]);
 
   useImperativeHandle(ref, () => ({
-    zoom: (by) => onPlace({ zoom: by === 0 ? "fit" : (stepZoom(doc.zoom, fit, by) as Zoom) }),
+    zoom: (by) => onPlace({ zoom: by === 0 ? "fit" : stepZoom(zoom, by) }),
     focus: () => box.current?.focus({ preventScroll: true }),
   }));
 

@@ -1,8 +1,8 @@
-import type { Answering } from "./prefs";
+import type { Prefs } from "./prefs";
 
-export type FixedKey = [keys: string[], what: string];
+type FixedKey = [keys: string[], what: string];
 
-export function fixedKeys(answer: Answering): FixedKey[][] {
+export function fixedKeys(answer: Prefs["answer"]): FixedKey[][] {
   return [
     [
       [["↩"], "send"],

@@ -1,6 +1,5 @@
+import { byFolder } from "./tell";
 import type { Mark, Struck } from "./types";
-
-export const MARKS_SHOWN = 3;
 
 export const answerOf = (mark: Mark): string => mark.id.slice(0, mark.id.indexOf(":"));
 
@@ -17,16 +16,4 @@ export function marksOn(item: string, marks: Mark[]): ItemMark[] {
 
 export const withOthers = (others: number): string | null => (others === 0 ? null : `with ${others} other ${others === 1 ? "part" : "parts"} of the same answer`);
 
-type Tell = (struck: Struck) => void;
-const listeners = new Map<string, Set<Tell>>();
-
-export function onStruck(folder: string, tell: Tell): () => void {
-  const all = listeners.get(folder) ?? new Set();
-  all.add(tell);
-  listeners.set(folder, all);
-  return () => void all.delete(tell);
-}
-
-export function tellStruck(folder: string, struck: Struck): void {
-  listeners.get(folder)?.forEach((tell) => tell(struck));
-}
+export const { on: onStruck, tell: tellStruck } = byFolder<Struck>();

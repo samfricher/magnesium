@@ -104,7 +104,7 @@ export const SidePanel = memo(function SidePanel(props: Props) {
     const open = docs.open.some((doc) => doc.path === item.path);
     return {
       id: item.path,
-      kind: "thing",
+      thing: true,
       label: item.title,
       text: `${item.title} ${item.kind}`,
       hint: open ? "open" : item.kind,
@@ -139,10 +139,8 @@ export const SidePanel = memo(function SidePanel(props: Props) {
     {props.picking && (
       <Layer
         name="Open a document"
-        mode="filter"
         placeholder={openable === null ? "Reading the space…" : openable.length === 0 ? "Nothing to open in this space yet" : "A paper or a note"}
         rows={openRows}
-        keys=""
         onClose={() => props.onPicking(false)}
       />
     )}
