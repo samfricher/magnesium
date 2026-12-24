@@ -20,13 +20,8 @@ function useNear(box: RefObject<HTMLElement | null>, margin: string, first = fal
   return near;
 }
 
-type Guard = { of: unknown; instead: ReactNode; onFall: (error: string) => void; children: ReactNode };
-
-class Shelter extends Component<Guard, { of: unknown; down: boolean }> {
-  state = { of: this.props.of, down: false };
-  static getDerivedStateFromProps({ of }: Guard, was: { of: unknown }) {
-    return of === was.of ? null : { of, down: false };
-  }
+class Shelter extends Component<{ onFall: (error: string) => void; children: ReactNode }, { down: boolean }> {
+  state = { down: false };
   static getDerivedStateFromError() {
     return { down: true };
   }
@@ -34,7 +29,7 @@ class Shelter extends Component<Guard, { of: unknown; down: boolean }> {
     this.props.onFall(String(error));
   }
   render() {
-    return this.state.down ? this.props.instead : this.props.children;
+    return this.state.down ? null : this.props.children;
   }
 }
 
@@ -88,9 +83,10 @@ export default memo(function Visual({ source, place, tall = false, onBeside }: P
       aria-label={drawing ? title || "An interactive picture" : undefined}
     >
       {!drawn && waiting}
-      {live && (
-        <Shelter of={drawing} onFall={visual.refuse} instead={undrawn}>
-          {drawing ? <Card visual={visual} shown={shown} tall={tall} onBeside={onBeside} /> : error === LEFT ? left : undrawn}
+      {live && !drawing && (error === LEFT ? left : undrawn)}
+      {live && drawing && (
+        <Shelter onFall={visual.refuse}>
+          <Card visual={visual} shown={shown} tall={tall} onBeside={onBeside} />
         </Shelter>
       )}
     </figure>
@@ -145,13 +141,16 @@ function Body({ visual, shown: { drawing, error }, tall }: Card) {
   const most = useRef({ width, height: 0 });
   if (most.current.width !== width) most.current = { width, height: 0 };
   else if (box.current && !error) most.current.height = Math.max(most.current.height, box.current.offsetHeight);
-  const none = <p className="vis-none">It could not be drawn at this setting. Move it to another.</p>;
   return (
     <div style={{ minHeight: most.current.height }}>
       <div className="vis-body" ref={box}>
-        <Shelter of={drawing} onFall={visual.refuse} instead={none}>
-          {error ? none : <Pieces pieces={drawing!.pieces} tall={tall} />}
-        </Shelter>
+        {error ? (
+          <p className="vis-none">It could not be drawn at this setting. Move it to another.</p>
+        ) : (
+          <Shelter onFall={visual.refuse}>
+            <Pieces pieces={drawing!.pieces} tall={tall} />
+          </Shelter>
+        )}
       </div>
     </div>
   );
