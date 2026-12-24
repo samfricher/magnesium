@@ -1,7 +1,8 @@
 #!/bin/sh
 set -eu
 USAGE="usage: scripts/land.sh [--dry-run] [--body-dir <dir>] <pull request number>...
-       merges the pull requests in a scratch worktree, runs the gate on those exact files, and squashes each one in
+       merges the pull requests in a scratch worktree, runs the gate on those exact files, and squashes each one in;
+       then cancels their unfinished hosted runs and removes their worktrees, unless something in one could be lost or is in use
        --dry-run   stop after the gate; its stamp stays, so landing the same files later skips the gate
        --body-dir  take each squash message from <dir>/<number>.txt instead of the pull request's first section
        exits 75 when the Mac slept through a failing gate: run the same command again with the lid open"
@@ -26,6 +27,7 @@ done
 [ -n "$PRS" ] || { echo "$USAGE" >&2; exit 64; }
 
 HERE=$(cd "$(dirname "$0")" && pwd)
+STARTED=$(pwd -P)
 cd "$HERE/.."
 TARGET=$(cat scripts/working-branch)
 COMMON=$(git rev-parse --path-format=absolute --git-common-dir)
@@ -106,9 +108,57 @@ for n in $PRS; do
     sleep 3
   done
   message "$n" >"$WORK/message"
+  echo "$tip" >"$WORK/$n.tip"
   gh pr merge "$n" --squash --subject "$(pr "$n" title) (#$n)" --body-file "$WORK/message" --match-head-commit "$tip"
   git fetch --quiet origin
   now=$(git rev-parse "origin/$TARGET")
   [ "$(tree "$now")" = "$want" ] || die "STOP: after #$n, $TARGET is $now, whose files are not the tested ones ($want); nothing more will land"
   say "#$n landed: $TARGET is $now, with the files as tested"
+done
+
+unlanded_files() {
+  printf '%s\n' "$2" | while IFS= read -r line; do
+    name=${line#???}
+    case "$line" in
+      ""|"!! target/"|"!! app/target/"|"!! app/node_modules/"|"!! app/dist/"|"!! app/src-tauri/gen/"|"!! "*__pycache__/|"!! "*.DS_Store) ;;
+      "!! .impeccable/"|"!! app/.impeccable/") find "$1/$name" -type f ! -name hook.cache.json ;;
+      "!! "*) cmp -s "$1/$name" "$MAIN/$name" || cmp -s "$1/$name" "$3/$name" || echo "$name" ;;
+      *) echo "$name" ;;
+    esac
+  done | head -n 1
+}
+verdict() {
+  real=$(cd "$1" && pwd -P) || { echo "it could not be opened"; return; }
+  [ "$1" != "$MAIN" ] || { echo "it is the main checkout"; return; }
+  for used in "$STARTED" "$(pwd -P)"; do
+    case "$used/" in "$real"/*) echo "this land was started from it"; return ;; esac
+  done
+  git merge-base --is-ancestor "$(git -C "$1" rev-parse HEAD)" "$2" || { echo "it has commits that did not land"; return; }
+  files=$(git -C "$1" status --porcelain --ignored --untracked-files=normal) && own=$(git -C "$1" rev-parse --absolute-git-dir) || { echo "git could not read it"; return; }
+  left=$(unlanded_files "$1" "$files" "$own") || { echo "its files could not be checked"; return; }
+  [ -z "$left" ] || { echo "$left did not land"; return; }
+  open=$(lsof -nPw -u "$(id -u)" -Fn 2>/dev/null) || true
+  [ -n "$open" ] || { echo "lsof could not tell whether it is in use"; return; }
+  if printf '%s\n' "$open" | sed 's|$|/|' | grep -F "n$real/" >/dev/null; then echo "a process is working in it"; return; fi
+  echo safe
+}
+clean_up() {
+  ref=$(pr "$1" headRefName) || { say "GitHub did not name the branch of #$1, so its worktree and hosted runs were left"; return; }
+  tip=$(cat "$WORK/$1.tip")
+  ids=$(gh run list --branch "$ref" --commit "$tip" --event pull_request --json databaseId,status --jq '.[] | select(.status != "completed") | .databaseId') || say "the hosted runs of #$1 could not be read, so none was cancelled"
+  for id in $ids; do
+    if gh run cancel "$id" >/dev/null 2>&1; then say "cancelled hosted run $id of #$1"; else say "hosted run $id of #$1 was not cancelled"; fi
+  done
+  at=$(git worktree list --porcelain | awk -v branch="branch refs/heads/$ref" '/^worktree /{ at = substr($0, 10) } $0 == branch { print at; exit }')
+  [ -n "$at" ] || return 0
+  why=$(verdict "$at" "$tip")
+  if [ "$why" = safe ]; then
+    if why=$(git worktree remove "$at" 2>&1); then say "removed $at"; return; fi
+    why=$(printf '%s\n' "$why" | head -n 1)
+  fi
+  say "kept $at: $why"
+}
+MAIN=$(git worktree list --porcelain | sed -n '1s/^worktree //p')
+for n in $PRS; do
+  (clean_up "$n") || say "the clean-up after #$n stopped early; #$n landed all the same"
 done

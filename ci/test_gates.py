@@ -19,6 +19,9 @@ def option(name):
 
 if sys.argv[1] == "api":
     sys.exit(print(os.environ["STUB_HOSTED"]))
+if sys.argv[1] == "run":
+    open(os.environ["HOSTED_CALLS"], "a").write(" ".join(sys.argv[2:9]) + "\\n")
+    sys.exit(print("77") if sys.argv[2] == "list" else os.environ.get("CANCEL_FAILS"))
 verb, number = sys.argv[2:4]
 pulls = json.load(open(os.environ["PULLS"]))
 pull = pulls[number]
@@ -52,7 +55,7 @@ class Gates(unittest.TestCase):
         (self.top / "gitconfig").write_text("[user]\n\tname = t\n\temail = t@example.com\n")
         kept = {name: value for name, value in os.environ.items() if not name.startswith(("GIT_", "MAGNESIUM_"))}
         self.env = kept | {"PATH": f"{self.top / 'bin'}{os.pathsep}{kept['PATH']}", "GIT_CONFIG_GLOBAL": str(self.top / "gitconfig"), "ORIGIN": str(self.origin),
-                           "PULLS": str(self.top / "pulls.json"), "GATED": str(self.top / "gated"), "STUB_HOSTED": "success  Core (Linux x64)\ncancelled  Core (macOS ARM64)"}
+                           "PULLS": str(self.top / "pulls.json"), "GATED": str(self.top / "gated"), "HOSTED_CALLS": str(self.top / "hosted"), "STUB_HOSTED": "success  Core (Linux x64)\ncancelled  Core (macOS ARM64)"}
         self.git("init", "-q", "--bare", str(self.origin), where=self.top)
         self.git("clone", "-q", str(self.origin), str(self.repo), where=self.top)
         self.git("checkout", "-q", "-b", "rebuild")
@@ -118,6 +121,31 @@ class Gates(unittest.TestCase):
         self.assertEqual((code, self.gated(), self.landed()), (1, 0, ["change"]))
         self.assertIn("#2 conflicts", said)
         self.assertEqual(len(self.git("worktree", "list").splitlines()), 1)
+
+    def test_landing_removes_only_worktrees_that_nobody_could_miss(self):
+        (self.repo / ".git/info/exclude").write_text("AGENTS.md\ntarget/\n")
+        (self.repo / "AGENTS.md").write_text("rules\n")
+        cases = ("clean", "untracked file", "edited AGENTS.md", "commit that did not land", "process", "started from it")
+        trees = {name: self.top / f"tree-{number}" for number, name in enumerate(cases, 1)}
+        for number, (name, tree) in enumerate(trees.items(), 1):
+            self.pull(str(number), "rebuild", {f"docs/{number}.md": "x\n"})
+            self.git("worktree", "add", "-q", str(tree), f"p{number}")
+            (tree / "AGENTS.md").write_text("rules\n")
+            (tree / "target").mkdir()
+            (tree / "target/built").write_text("x")
+        (trees["untracked file"] / "notes.txt").write_text("mine\n")
+        (trees["edited AGENTS.md"] / "AGENTS.md").write_text("mine\n")
+        self.git("commit", "-q", "--allow-empty", "-m", "later", where=trees["commit that did not land"])
+        working = subprocess.Popen(["sleep", "300"], cwd=trees["process"])
+        self.addCleanup(working.wait)
+        self.addCleanup(working.kill)
+        numbers = [str(number) for number in range(1, len(cases) + 1)]
+        done = subprocess.run(["sh", str(self.repo / "scripts/land.sh"), *numbers], cwd=trees["started from it"], env=self.env | {"CANCEL_FAILS": "refused"}, capture_output=True, text=True)
+        self.assertEqual((done.returncode, len(self.landed())), (0, len(cases) + 1), done.stdout + done.stderr)
+        kept = {name for name, tree in trees.items() if (tree / "docs/a.md").exists()}
+        self.assertEqual(kept, set(cases[1:] if shutil.which("lsof") else cases), done.stdout)
+        calls = Path(self.env["HOSTED_CALLS"]).read_text()
+        self.assertIn(f"list --branch p1 --commit {self.git('rev-parse', 'p1', where=self.origin)} --event pull_request\ncancel 77\n", calls)
 
     def test_the_changed_files_choose_the_parts_and_an_unknown_file_chooses_all(self):
         everything = {"npm-ci", "words", "pages", "smoke", "rust", "core", "headless"}

@@ -8,15 +8,29 @@ MAIN=$(git worktree list --porcelain | sed -n '1s/^worktree //p')
 git worktree add -b "$BRANCH" "$DEST" "$BASE" >&2
 
 for name in CLAUDE.md AGENTS.md; do
-  if [ -f "$MAIN/$name" ]; then cp "$MAIN/$name" "$DEST/$name"; fi
+  if [ -f "$MAIN/$name" ]; then
+    cp "$MAIN/$name" "$DEST/$name"
+    cp "$MAIN/$name" "$(git -C "$DEST" rev-parse --absolute-git-dir)/$name"
+  fi
 done
+latest_build() {
+  latest="" found=""
+  git worktree list --porcelain | sed -n 's/^worktree //p' | {
+    while IFS= read -r tree; do
+      built_at=$(ls -t "$tree/$1"/debug/.fingerprint/*/invoked.timestamp 2>/dev/null | head -n 1)
+      if [ -n "$built_at" ] && { [ -z "$latest" ] || [ "$built_at" -nt "$latest" ]; } && lockf -ks -t 0 "$tree/$1/debug/.cargo-lock" true; then
+        latest=$built_at
+        found=$tree/$1
+      fi
+    done
+    echo "$found"
+  }
+}
 for built in target app/target; do
-  for source in "$PWD/$built" "$PWD"/.worktrees/*/"$built"; do
-    if [ -d "$source" ] && [ -d "$(dirname "$DEST/$built")" ]; then
-      cp -cR "$source" "$DEST/$built" 2>/dev/null || { rm -rf "${DEST:?}/$built"; echo "worktree-new: $built was not copied, so the first build is a full one" >&2; }
-      break
-    fi
-  done
+  source=$(latest_build "$built")
+  if [ -n "$source" ] && [ -d "$(dirname "$DEST/$built")" ]; then
+    cp -cR "$source" "$DEST/$built" 2>/dev/null || { rm -rf "${DEST:?}/$built"; echo "worktree-new: $built was not copied, so the first build is a full one" >&2; }
+  fi
 done
 git -C "$DEST" ls-files -z | (cd "$DEST" && xargs -0 touch -ch)
 if [ -f "$DEST/app/package-lock.json" ]; then
