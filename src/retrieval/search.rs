@@ -729,6 +729,9 @@ mod tests {
         fs::remove_file(root.join("deleted.md")).unwrap();
         fs::write(root.join(".magnesium/magnesiumignore"), "ignored.md\n").unwrap();
         assert_eq!(found(&Policy::read(&root).unwrap()), (1, true, false));
+        let report = search_sources(&root, &request).unwrap();
+        assert_eq!(report.hits.len(), 1);
+        assert_ne!(report.coverage, "complete");
         fs::remove_dir_all(root).unwrap();
     }
 }

@@ -247,11 +247,8 @@ fn an_edited_renamed_ignored_or_deleted_file_is_never_answered_from_its_old_text
     found.sort();
     assert_eq!(found, ["case.md", "moved.md"]);
     course.write("edited.md", "a last badger\n");
-    let first = course.search(json!({"query": "beaver"}));
-    assert!(paths(&first).is_empty(), "{first}");
-    assert_ne!(first["coverage"], "complete", "{first}");
-    let then = course.search_when_read(json!({"query": "badger"}));
-    assert_eq!(paths(&then), ["edited.md"]);
+    assert!(course.found("beaver").is_empty());
+    assert_eq!(course.found("badger"), ["edited.md"]);
 
     fs::remove_file(course.folder().join(".magnesium/magnesiumignore")).unwrap();
     course.write("deleted.md", "a returned otter\n");

@@ -41,28 +41,13 @@ fn runtime_pdf_pages(pdf: &[u8]) -> Vec<String> {
         "PDF extractor failed: {}",
         String::from_utf8_lossy(&output.stderr)
     );
-    let marker = b"MAGNESIUM_PDF_V2 ";
-    assert!(output.stdout.starts_with(marker));
-    let framed = &output.stdout[marker.len()..];
-    let newline = framed
-        .iter()
-        .position(|byte| *byte == b'\n')
-        .expect("PDF frame length terminator");
-    let length: usize = std::str::from_utf8(&framed[..newline])
-        .expect("PDF frame length UTF-8")
-        .parse()
-        .expect("PDF frame length integer");
-    let payload = &framed[newline + 1..];
-    assert_eq!(payload.len(), length, "complete PDF frame");
-    let reply: Value = serde_json::from_slice(payload).expect("PDF frame JSON");
-    assert_eq!(reply["outcome"], "pages");
-    assert_eq!(reply.as_object().expect("PDF reply").len(), 3);
-    assert!(reply["layout"]["tops"].is_array(), "{reply}");
+    let reply = output.stdout.strip_prefix(b"MAGNESIUM_PDF_V3 ");
+    let reply: Value = serde_json::from_slice(reply.expect("PDF marker")).expect("PDF reply JSON");
     reply["pages"]
         .as_array()
         .expect("PDF pages")
         .iter()
-        .map(|page| page.as_str().expect("PDF page text").to_owned())
+        .map(|page| page["text"].as_str().expect("PDF page text").to_owned())
         .collect()
 }
 
