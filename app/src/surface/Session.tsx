@@ -276,17 +276,6 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
 
   const replyOf = (ms: number) => view.current?.querySelector<HTMLElement>(`article.turn[data-ms="${ms}"] .tutor`) ?? null;
 
-  const [heldStep, setHeldStep] = useState<number | null>(null);
-  const holdingStep = heldStep !== null && heldStep === live?.ms && !folded;
-  useLayoutEffect(() => {
-    if (heldStep !== null && !holdingStep) setHeldStep(null);
-  }, [heldStep, holdingStep]);
-  const holdStep = (ms: number) => {
-    const reply = replyOf(ms);
-    if (folded || !active || !view.current || view.current.clientHeight === 0) return;
-    if (!reply || reply.getBoundingClientRect().top > view.current.getBoundingClientRect().top) setHeldStep(ms);
-  };
-
   const measureEnd = (): boolean | null => {
     const el = view.current;
     if (!el || el.clientHeight === 0 || !inLesson) return null;
@@ -521,9 +510,6 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
       case "text_delta":
       case "text_done":
         if (event.text.trim() !== "") heard.current = true;
-        return;
-      case "step_begun":
-        if (live) holdStep(live.ms);
         return;
       case "ready":
         if (event.plugin_missing) void api.interrupt().catch(() => {});
@@ -881,7 +867,7 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
     return (
       <Turn
         key={`${turn.ms}-${kept.unloaded + at}`}
-        turn={holdingStep && turn.step && turn.ms === heldStep ? { ...turn, step: undefined } : turn}
+        turn={turn}
         first={at === shownFrom}
         last={at === turns.length - 1}
         open={at === task?.at}

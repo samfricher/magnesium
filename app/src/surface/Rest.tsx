@@ -12,7 +12,7 @@ const clock = (ms: number) => {
   return `${String(when.getHours()).padStart(2, "0")}:${String(when.getMinutes()).padStart(2, "0")}`;
 };
 
-export const upNext = (plan: Plan | null) => plan?.items.find((each) => each.status === "doing") ?? plan?.items.find((each) => each.status === "todo") ?? null;
+export const upNext = (plan: Plan | null) => plan?.items.find((each) => each.status === "todo") ?? null;
 
 export function restingOn(home: Home | null, plan: Plan | null): Resting {
   const still = { line: false, begins: false, unread: false, checksDue: false };

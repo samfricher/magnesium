@@ -1,29 +1,22 @@
-import type { AgentEvent, Mark, Plan, PlanItem, PlanPart } from "./types";
+import type { AgentEvent, Mark, Plan, PlanItem } from "./types";
 
 type Emit = (event: AgentEvent) => void;
-
-const isoDay = (ahead: number) => {
-  const date = new Date();
-  date.setDate(date.getDate() + ahead);
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
-};
 
 const EXAM = "2026-11-17";
 const MOVED = "2026-11-24";
 
 function firstItems(): PlanItem[] {
   return [
-    { id: "diagnostic-paper", title: "Diagnostic paper", status: "done", day: isoDay(-6), note: "50 min, marked the same evening" },
-    { id: "repair-reading-v-max-and-k-m", title: "Repair: reading $V_{max}$ and $K_m$", status: "doing", day: isoDay(0), note: "the y-intercept and the slope" },
-    { id: "paper-b", title: "Paper B", status: "todo", day: isoDay(1), note: "50 min, timed, cold" },
-    { id: "cold-redos-of-the-gap-log", title: "Cold redos of the gap log", status: "todo", day: isoDay(2), note: "from a blank page" },
-    { id: "paper-c", title: "Paper C", status: "todo", day: isoDay(4), note: "at exam level" },
+    { id: "diagnostic-paper", title: "Diagnostic paper", status: "done" },
+    { id: "repair-reading-v-max-and-k-m", title: "Repair: reading $V_{max}$ and $K_m$", status: "todo" },
+    { id: "paper-b", title: "Paper B", status: "todo" },
+    { id: "cold-redos-of-the-gap-log", title: "Cold redos of the gap log", status: "todo" },
+    { id: "paper-c", title: "Paper C", status: "todo" },
   ];
 }
 
 function planText(date: string, items: PlanItem[]): string {
-  const rows = items.map((item, at) => `| ${at + 1} | ${item.title} | ${item.note ?? ""} | ${item.status} | ${item.day ?? ""} |`).join("\n");
+  const rows = items.map((item, at) => `| ${at + 1} | ${item.title} | ${item.status} |`).join("\n");
   return [
     "# Midterm 1: study plan",
     "",
@@ -37,8 +30,8 @@ function planText(date: string, items: PlanItem[]): string {
     "",
     "## 6. Blocks",
     "",
-    "| # | Block | Purpose | Status | Day |",
-    "|---|---|---|---|---|",
+    "| # | Block | Status |",
+    "|---|---|---|",
     rows,
     "",
   ].join("\n");
@@ -49,20 +42,11 @@ let items = firstItems();
 
 export function demoPlan(): Plan {
   return {
-    target: "midterm-1",
     title: "Midterm 1",
     exam_date: examDate,
     goal: "PS3 Q3 · reading $V_{max}$ and $K_m$ from a Lineweaver–Burk plot",
-    steps: [
-      { step: "Write the rate equation", status: "done" },
-      { step: "Take reciprocals of both sides", status: "done" },
-      { step: "What the y-intercept gives", status: "doing" },
-      { step: "What the slope gives", status: "todo" },
-      { step: "Check the units", status: "todo" },
-    ],
     items: items.map((item) => ({ ...item })),
     text: planText(examDate, items),
-    path: "Study/midterm-1/plan.md",
   };
 }
 
@@ -71,7 +55,7 @@ export function demoResetPlan(): void {
   items = firstItems();
 }
 
-export function demoChangePlan(): PlanPart[] {
+export function demoChangePlan(): void {
   examDate = examDate === EXAM ? MOVED : EXAM;
   const next = items.findIndex((item) => item.status !== "done");
   if (next >= 0 && next + 2 < items.length) {
@@ -79,7 +63,6 @@ export function demoChangePlan(): PlanPart[] {
     [swapped[next + 1], swapped[next + 2]] = [swapped[next + 2], swapped[next + 1]];
     items = swapped;
   }
-  return ["exam_date", "items", "text"];
 }
 
 const asksForPlanChange = (lower: string) => lower.includes("change the plan") || lower.includes("change my plan");
@@ -115,7 +98,8 @@ export function demoBaseReply(text: string): string | null {
 
 export function demoAfterTurn(text: string, emit: Emit): void {
   if (!asksForPlanChange(text.toLowerCase())) return;
-  emit({ type: "plan_changed", what: demoChangePlan() });
+  demoChangePlan();
+  emit({ type: "plan_changed" });
 }
 
 export function demoMarked(mark: Mark, emit: Emit): void {

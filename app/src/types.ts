@@ -18,7 +18,6 @@ export type Home = {
   last: { goal: string; stopped_at: string | null } | null;
   checks_due: number | null;
   checks_alone: number | null;
-  posed_check?: string | null;
   next_up: { name: string; day: string | null; block: string | null } | null;
   papers: Paper[];
   sitting: PaperSitting | null;
@@ -49,10 +48,7 @@ export type Turn = {
   check?: boolean;
   mark_ids?: string[] | null;
   closing?: string[] | null;
-  step?: StepBegun | null;
 };
-
-export type StepBegun = { n: number; of: number; name: string };
 
 export type LessonPage = {
   total: number;
@@ -70,7 +66,6 @@ export type LessonInfo = {
   current: boolean;
   title: string | null;
   opened_ms: number;
-  goal?: string | null;
 };
 
 export type Workspace = { folder: string; name: string; opened_ms: number | null; latest: LessonInfo | null };
@@ -97,28 +92,19 @@ export type ModelAt = { folder: string; session: string | null; live: boolean };
 
 export type Opened = { resumed: boolean; turns: Turn[] };
 
-export type Step = { step: string; status: "todo" | "doing" | "done" | string };
-
 export type PlanItem = {
   id: string;
   title: string;
-  status: "todo" | "doing" | "done";
-  day: string | null;
-  note: string | null;
+  status: "todo" | "done";
 };
 
 export type Plan = {
-  target: string | null;
   title: string | null;
   exam_date: string | null;
   goal: string | null;
-  steps: Step[];
   items: PlanItem[];
   text: string | null;
-  path: string | null;
 };
-
-export type PlanPart = "exam_date" | "items" | "goal" | "steps" | "text";
 
 export type Choice = { label: string; description: string | null };
 
@@ -142,12 +128,11 @@ export type AgentEvent =
   | { type: "turn_ended"; ok: boolean; interrupted: boolean; error: string | null }
   | { type: "notice"; kind: NoticeKind; text: string }
   | { type: "exited"; expected: boolean; detail: string | null }
-  | { type: "plan_changed"; what: PlanPart[] }
+  | { type: "plan_changed" }
   | { type: "marked"; mark: Mark; quiet?: boolean }
   | { type: "open_task"; task: string | null; posed: boolean; fallback?: boolean; check?: boolean }
   | { type: "answers_only"; on: boolean }
   | { type: "closing"; lines: string[] }
-  | ({ type: "step_begun" } & StepBegun)
   | { type: "settled" };
 
 export type Words = { shown: string; sent: string };

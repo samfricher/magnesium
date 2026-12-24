@@ -127,12 +127,6 @@ export const Turn = memo(function Turn({ turn, first, last, open, writing, divid
     <article className={`turn${open ? " open" : ""}${first ? " first" : ""}${last ? " last" : ""}`} data-ms={turn.ms}>
       {divider && <hr className="sitting-rule" />}
       <Learner turn={turn} showQuestion={showQuestion} onMark={onMark} onStrike={onStrike} />
-      {turn.step && (
-        <h2 className="step-head visually-hidden" data-role="step-head">
-          {`Step ${turn.step.n} of ${turn.step.of}: `}
-          <Line text={turn.step.name} />
-        </h2>
-      )}
       {turn.tutor.trim() !== "" && (
         <div className="tutor">
           <Rich text={turn.tutor} final={!writing} stopped={turn.interrupted} task={task ?? turn.posed} caret={writing} {...reply} />

@@ -1,5 +1,5 @@
 import type { Memory } from "./prefs";
-import type { AgentEvent, Answer, Mark, NoticeKind, Signals, StepBegun, Struck } from "./types";
+import type { AgentEvent, Answer, Mark, NoticeKind, Signals, Struck } from "./types";
 import type { PlanDiff } from "./words";
 
 export type Card = Extract<AgentEvent, { type: "permission" | "question" }>;
@@ -19,7 +19,6 @@ export type LessonTurn = {
   marks?: Mark[];
   change?: PlanDiff;
   closing?: string[];
-  step?: StepBegun;
   lost?: boolean;
 };
 
@@ -161,8 +160,6 @@ function onEvent(state: SessionState, event: AgentEvent): SessionState {
       return marked(state, event.mark, event.quiet === true);
     case "closing":
       return onLive(state, { closing: event.lines });
-    case "step_begun":
-      return onLive(state, { step: { n: event.n, of: event.of, name: event.name } });
     case "settled":
       return { ...state, taskUntold: false };
     case "answers_only":

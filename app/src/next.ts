@@ -9,7 +9,7 @@ export const checksAlone = (home: Pick<Home, "checks_alone" | "sitting"> | null)
 
 export function startsOn(
   home: Pick<Home, "next_up" | "sitting" | "checks_due"> | null,
-  item: Pick<PlanItem, "title" | "note"> | null,
+  item: Pick<PlanItem, "title"> | null,
 ): { next: string; where: string | null } | null {
   const first = home?.sitting ? null : home?.next_up;
   const about = home?.next_up?.block ?? item?.title ?? null;
@@ -19,5 +19,5 @@ export function startsOn(
     return { next: about, where: first.name === about ? "The whole paper, in one sitting." : `First: ${first.name}${from}.` };
   }
   if (about === null) return null;
-  return { next: about, where: home?.checks_due ? "First: a question from earlier." : (item?.note ?? null) };
+  return { next: about, where: home?.checks_due ? "First: a question from earlier." : null };
 }

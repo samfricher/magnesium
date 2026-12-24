@@ -19,7 +19,6 @@ export function rebuild(saved: SavedTurn[], marks: Mark[] | null, session: strin
     if (turn.noted && turn.posed && turn.task) lesson.posed = turn.task;
     if (owned[at].length > 0) lesson.marks = owned[at];
     if (turn.closing && turn.closing.length > 0) lesson.closing = turn.closing;
-    if (turn.step) lesson.step = turn.step;
     const change = changeOf ? changeOf(turn.learner, turn.tutor) : null;
     if (change) lesson.change = change as PlanDiff;
     if (turn.noted) open = turn.task ?? null;

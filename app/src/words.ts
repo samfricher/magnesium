@@ -82,11 +82,11 @@ function slipWords(mark: Mark): string | null {
   return mark.error === "slip" && mark.help === "none" && (mark.mark === "wrong" || mark.mark === "partly") ? "A slip, not a gap: it clears no days." : null;
 }
 
-type Change = { what: string; detail: string; route?: boolean };
+type Change = { what: string; detail: string };
 
 export type PlanDiff = {
   changes: Change[];
-  moved: Record<string, "up" | "down" | "new" | "day">;
+  moved: Record<string, "up" | "down" | "new">;
   examFrom: string | null;
 };
 
@@ -99,30 +99,21 @@ export function planDiff(before: Plan | null, after: Plan): PlanDiff {
     const detail = from && to ? `${shortDay(from)} → ${shortDay(to)}` : to ? `now on ${shortDay(to)}` : "no date now";
     changes.push({ what: after.title ?? before.title ?? "The exam", detail });
   }
-  const was = new Map(before.items.map((item) => [item.id, item]));
+  const was = new Set(before.items.map((item) => item.id));
   const is = new Set(after.items.map((item) => item.id));
   const kept = after.items.filter((item) => was.has(item.id));
   const keptBefore = before.items.filter((item) => is.has(item.id));
   kept.forEach((item, at) => {
     const old = keptBefore.findIndex((other) => other.id === item.id);
     if (old !== at) moved[item.id] = old > at ? "up" : "down";
+    if (old > at) changes.push({ what: item.title, detail: kept[at + 1] ? `now before ${kept[at + 1].title}` : "moved up" });
   });
-  kept.forEach((item, at) => {
-    if (moved[item.id] === "up") changes.push({ what: item.title, detail: kept[at + 1] ? `now before ${kept[at + 1].title}` : "moved up" });
-  });
-  const redayed = kept.filter((item) => item.day && item.day !== was.get(item.id)!.day);
-  for (const item of redayed) moved[item.id] ??= "day";
-  if (redayed.length >= 3) changes.push({ what: "The blocks", detail: `re-spaced from ${shortDay(redayed[0].day!)}` });
-  else for (const item of redayed) changes.push({ what: item.title, detail: `now on ${shortDay(item.day!)}` });
   for (const item of after.items) {
     if (was.has(item.id)) continue;
     moved[item.id] = "new";
     changes.push({ what: item.title, detail: "added" });
   }
   for (const item of before.items) if (!is.has(item.id)) changes.push({ what: item.title, detail: "taken off" });
-  if (after.goal && after.goal !== before.goal) changes.push({ what: "The goal", detail: after.goal, route: true });
-  const route = (plan: Plan) => plan.steps.map((step) => step.step).join("\n");
-  if (after.steps.length > 0 && route(before) !== route(after)) changes.push({ what: "The route", detail: `${after.steps.length} steps`, route: true });
   if (changes.length === 0 && before.text !== after.text) changes.push({ what: "The plan file", detail: "rewritten" });
   return { changes, moved, examFrom: from && to && from !== to ? from : null };
 }
@@ -160,21 +151,6 @@ export function sessionName(info: { title: string | null; opening: string }, fal
   const plain = info.opening.trim();
   if (plain && !saidByTheWindow(plain)) return firstWords(plain, 80);
   return fallback ?? "A session";
-}
-
-export function namedByItsWords(info: { title: string | null; opening: string }): boolean {
-  const said = info.opening.trim();
-  if (said === "" || saidByTheWindow(said)) return false;
-  const name = info.title?.trim() ?? "";
-  return name === "" || name === said || name === firstWords(said, 80);
-}
-
-export function goalName(goal: string | null | undefined, said = ""): string | null {
-  const name = firstWords(withoutPaths(goal ?? ""), 80);
-  if (name === "") return null;
-  const plain = (text: string) => text.replace(/\s+/g, " ").trim().toLowerCase();
-  const words = plain(said);
-  return words !== "" && (plain(name) === words || words.startsWith(plain(name))) ? null : name;
 }
 
 const SEGMENT = String.raw`[^\s/"'“”,;:()<>]+`;

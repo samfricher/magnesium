@@ -421,10 +421,8 @@ function addMark(mark: Mark["mark"]) {
 
 export function demoCore(): Core {
   const plan = (folder?: string) => {
-    if ((folder ?? open) !== FOLDER) return { target: null, title: null, exam_date: null, goal: null, steps: [], items: [], text: null, path: null };
-    const kept = demoPlan();
-    const steps = task === "km" ? kept.steps?.map((step, at) => ({ ...step, status: at < 3 ? "done" : at === 3 ? "doing" : "todo" })) : kept.steps;
-    return { ...kept, goal: GOAL, steps };
+    if ((folder ?? open) !== FOLDER) return { title: null, exam_date: null, goal: null, items: [], text: null };
+    return { ...demoPlan(), goal: GOAL };
   };
   const workspaces = (): Workspace[] =>
     folders

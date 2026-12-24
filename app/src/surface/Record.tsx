@@ -60,11 +60,10 @@ function MarkLine({ mark, asked, onDispute, onStrike }: MarkProps) {
 
 function PlanChange({ change }: { change: PlanDiff }) {
   const rows = new Map<string, string>();
-  for (const { what, detail, route } of change.changes) {
+  for (const { what, detail } of change.changes) {
     const before = rows.get(what);
-    if (!route) rows.set(what, before === undefined ? detail : `${before}, ${detail.replace(/^now /, "")}`);
+    rows.set(what, before === undefined ? detail : `${before}, ${detail.replace(/^now /, "")}`);
   }
-  if (rows.size === 0) return null;
   return (
     <div className="record plan" data-role="plan-change">
       <p className="record-head">The plan changed</p>
