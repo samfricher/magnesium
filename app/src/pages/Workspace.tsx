@@ -306,9 +306,8 @@ export function WorkspacePage({ folder, front, focus }: { folder: string; front:
       className={`page workspace-page${layout}`}
       data-page="workspace"
       data-read={sessions ? "" : undefined}
-      style={withDocs ? ({ "--side-w": `${width}px` } as CSSProperties) : undefined}
     >
-      <div className="page-scroll">
+      <div className="page-scroll" style={withDocs ? ({ "--side-w": `${width}px` } as CSSProperties) : undefined}>
         <div
           className={`page-column mg space-column${hung ? "" : " stacked"}`}
           ref={column}

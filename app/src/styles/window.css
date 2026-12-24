@@ -126,8 +126,6 @@
 @supports not (content-visibility: hidden) {
   .session:not(.in-front) { visibility: hidden; }
 }
-.session.with-panel > .surface,
-.session.with-panel > .surface > .column { --side-w: inherit; }
 .session.with-panel .surface { right: var(--side-w); }
 .session.with-panel .column {
   --left: max(calc(var(--hang) + 30px), min(calc((100% + var(--side-w) - var(--measure)) / 2), calc(100% - var(--hang) - 28px - 24em)));

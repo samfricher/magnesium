@@ -824,6 +824,7 @@ export function Session({ tab }: { tab: SessionTab }) {
   const lookKey = keyFor("look-back");
   const expanded = panel && beside.fills;
   const width = fitPanelWidth(shell.panelWidth);
+  const room = panel ? ({ "--side-w": `${width}px` } as React.CSSProperties) : undefined;
 
   const drawTurn = (turn: LessonTurn, at: number) => {
     if (at < shownFrom) return null;
@@ -853,7 +854,6 @@ export function Session({ tab }: { tab: SessionTab }) {
     <div
       ref={box}
       className={`session${active ? " in-front" : ""}${panel ? " with-panel" : ""}${expanded ? " expanded" : ""}${expanded && beside.docs.lessonFront ? " lesson-front" : ""}`}
-      style={panel ? ({ "--side-w": `${width}px` } as React.CSSProperties) : undefined}
       data-phase={phase}
       data-busy={replying ? "yes" : "no"}
       data-tab={tab.key}
@@ -862,8 +862,8 @@ export function Session({ tab }: { tab: SessionTab }) {
       aria-hidden={active ? undefined : true}
       onCopy={onCopyMaths}
     >
-      <main className={scrolled ? "surface scrolled" : "surface"} ref={view} onScroll={onScroll}>
-        <div className="column">
+      <main className={scrolled ? "surface scrolled" : "surface"} style={room} ref={view} onScroll={onScroll}>
+        <div className="column" style={room}>
           <section className={`now ${phase}${page !== null ? " turnable" : ""}${folded ? " folded" : ""}`} ref={section}>
             {resting && (
               <Rest on={resting} focus={active && !covered} error={error} notes={notes} onStart={(skip) => void start("", skip)} onLookAgain={() => void refreshHome()}>

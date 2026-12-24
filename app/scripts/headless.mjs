@@ -143,8 +143,22 @@ await check("a mark struck as not an answer is struck in the record, and can be 
   assert.deepEqual(attempts().map((each) => each.mark).sort(), ["right", "wrong"]);
 });
 
-await check("a mark the learner disagrees with reaches the tutor by its own id", async () => {
+await check("the lesson makes room when an open panel widens for a mark", async () => {
+  const width = () => page.locator(".in-front .side").evaluate((panel) => panel.getBoundingClientRect().width);
+  await page.keyboard.press("Meta+P");
+  await page.locator(".in-front .side").waitFor();
+  const narrow = await width();
   await press(page.locator('.in-front [data-drive="margin-mark"]').last());
+  await until("the panel widens", async () => (await width()) > narrow);
+  await until("the lesson ends where the panel begins", () =>
+    page.evaluate(() => {
+      const [lesson, panel] = [".surface", ".side"].map((part) => document.querySelector(`.in-front ${part}`).getBoundingClientRect());
+      return Math.abs(lesson.right - panel.left) <= 1;
+    }),
+  );
+});
+
+await check("a mark the learner disagrees with reaches the tutor by its own id", async () => {
   await press(by("dispute").last());
   await until("the tutor hears which mark", () => /^I think this mark is wrong: .+\n\n\(Study window\)\nMark disputed: \S+:\S/.test(heard().at(-1)));
   await until("the reply is over", async () => (await page.locator(".live-dot").count()) === 0);
