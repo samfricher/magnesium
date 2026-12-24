@@ -63,6 +63,19 @@ const moves = {
     await open.page.screenshot({ path });
     return { ok: true, path };
   },
+  drawn: async () => ({
+    ok: true,
+    ...(await open.page.evaluate(() => {
+      const words = (each) => (each.textContent ?? "").trim().slice(0, 120);
+      const all = (what) => Array.from(document.querySelectorAll(what)).filter((each) => each.checkVisibility());
+      return {
+        formulas: all(".formula").length,
+        undrawn: all(".formula:not([data-tex])").map(words),
+        failed: all('[data-role="visual"][data-failed]').map((each) => each.dataset.failed || words(each)),
+        wide: document.documentElement.scrollWidth > window.innerWidth + 1 ? [document.title || "the window"] : [],
+      };
+    })),
+  }),
   clock: async () => {
     await open.page.evaluate((now) => (window.__ahead = now), ahead());
     return { ok: true };
