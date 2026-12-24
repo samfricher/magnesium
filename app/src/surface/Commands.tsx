@@ -1,20 +1,20 @@
 import { useState } from "react";
 
-import { keyName, type KeyAction } from "../prefs";
+import { keyFor, type KeyAction } from "../prefs";
 import { frontTab, run } from "../shell";
 import { change, useShell } from "../state";
 import { displayName } from "../words";
 import { Layer, type Row } from "./Layer";
 
 export function Commands() {
-  const { prefs, spaces, panel } = useShell();
+  const { spaces, panel } = useShell();
   const [switching, setSwitching] = useState(false);
   const close = () => change({ overlay: null });
   const act = (command: string, arg?: string) => () => {
     close();
     run(command, arg);
   };
-  const row = (command: KeyAction, label: string, text: string, drive?: string): Row => ({ id: command, label, text, hint: keyName(prefs.keys[command]), drive, run: act(command) });
+  const row = (command: KeyAction, label: string, text: string, drive?: string): Row => ({ id: command, label, text, hint: keyFor(command), drive, run: act(command) });
   if (switching) {
     const rows = spaces.map((space): Row => {
       const name = displayName(space.name);

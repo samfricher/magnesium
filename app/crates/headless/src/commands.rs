@@ -34,8 +34,6 @@ static STAND_INS: &[(&str, Handler)] = commands![manager;
         note(json!({"opened_url": url}));
         json(())
     };
-    glass_state() => json(json!({"can": true, "liquid": false, "reduce": false}));
-    set_glass() => json(());
 ];
 
 pub fn call(manager: &Manager, cmd: &str, args: &Value) -> Reply {

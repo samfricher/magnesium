@@ -42,7 +42,6 @@ function menuSpec(): MenuSpec {
   const page = tab.kind === "session" ? "Lesson" : "Page";
   const filling = docs !== null && docs.expanded && !docs.lessonFront;
   return {
-    keys: state.prefs.keys,
     workspaces: state.spaces.map((space) => ({ id: space.folder, title: displayName(space.name) })),
     tabs: state.tabs.map((each) => ({ id: each.key, title: tabTitle(each) })),
     disabled: commandsOff(),
@@ -79,7 +78,7 @@ export function keepWindowTold(): () => void {
 export function onKey(event: KeyboardEvent): void {
   if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
   const tab = frontTab();
-  const action = actionOf(event, state.prefs.keys);
+  const action = actionOf(event);
   const now = (act: () => void) => {
     event.preventDefault();
     act();

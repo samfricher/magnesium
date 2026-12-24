@@ -199,7 +199,6 @@ const COURSE = {
   source_pdf: () => Buffer.from(pdf(["The rate equation", "Where the line meets the y-axis: 1/Vmax", "The slope: Km/Vmax"])),
   attach: ({ path, group }) => `Study/handed-in/${group}/2026-11-12/${path.split("/").pop()}`,
   "plugin:dialog|open": () => ["/Users/you/Desktop/working.jpg"],
-  glass_state: () => ({ can: false, liquid: false, reduce: false }),
   ...runningOn(fable),
 };
 const LAST_WEEK = {
@@ -273,7 +272,6 @@ const SCENES = {
   "answers-only": { ...inEarlier, answers_only: () => true },
   settings: { ...atHome, steps: [menu("settings")] },
   "settings-keys": { ...atHome, steps: [menu("keys-help")] },
-  "settings-colour": { ...atHome, steps: [menu("settings"), click("colour-ink-light"), (on) => on.page.locator(".colour-picker").evaluate((el) => el.scrollIntoView({ block: "center" }))] },
   material: { ...inCourse, steps: [click("material-part"), click("material"), (on) => on.click(".file-row")] },
   panel: answered(menu("plan")),
   "panel-changed": answered(changes, menu("plan")),
@@ -339,7 +337,7 @@ export function sceneOf(name) {
 
 const WIDE = { width: 1040, height: 720 };
 const NARROW = { width: 720, height: 560 };
-const CHOSEN = { ruled: { line: "ruled" }, large: { size: 25 } };
+const CHOSEN = { large: { size: 25 } };
 const view = (scene, { size = scene.startsWith("paper-long") ? NARROW : WIDE, as = null } = {}) => ({
   name: [scene, size === NARROW && scene !== "paper-long" && "narrow", as].filter(Boolean).join("-"),
   scene,
@@ -350,7 +348,5 @@ const view = (scene, { size = scene.startsWith("paper-long") ? NARROW : WIDE, as
 export const VIEWS = [
   ...Object.keys(SCENES).flatMap((scene) => [view(scene), view(scene, { as: "large" })]),
   ...["s2-answer", "panel", "line-stuck", "model-lesson"].map((scene) => view(scene, { size: NARROW })),
-  ...["new-session", "line-stuck", "attach"].map((scene) => view(scene, { as: "ruled" })),
-  ...["s2-answer", "line-stuck"].map((scene) => view(scene, { size: NARROW, as: "ruled" })),
 ];
-export const SMOKE = ["s1-cold", "s2-answer", "s2-answer-large", "s2-answer-narrow", "workspace", "new-session", "panel-large", "panel-narrow", "settings", "line-stuck-narrow", "paper-long", "symbols", "s2-answer-narrow-ruled"];
+export const SMOKE = ["s1-cold", "s2-answer", "s2-answer-large", "s2-answer-narrow", "workspace", "new-session", "panel-large", "panel-narrow", "settings", "line-stuck-narrow", "paper-long", "symbols"];

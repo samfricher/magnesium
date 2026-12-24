@@ -7,7 +7,7 @@ import type { LineBox } from "../lineBox";
 import { takeWords } from "../lineWords";
 import { drawsMaths, fieldFromLine, fieldMaths, lineFromTex, mathsAmongWords, putFor, sentMaths, typeOnto, wordsFor } from "../maths";
 import { mathsKey, symbolOnto, type Caret, type Edit } from "../mathsKeys";
-import { flushPlaces, keepPlace, type KeyAction, type MathsWay } from "../prefs";
+import { flushPlaces, keepPlace, keyFor, type MathsWay } from "../prefs";
 import { renderPlain } from "../render";
 import { selecting } from "../selection";
 import { useStable } from "../stable";
@@ -54,8 +54,6 @@ type Props = {
   modelList?: ReactNode;
   shown: boolean;
   cardWaits?: boolean;
-  keyFor: (action: KeyAction) => string;
-  takenKey: (event: KeyboardEvent) => boolean;
   onModel?: () => void;
   onMenuOpened: () => void;
   onTakePhoto?: (at: { x: number; y: number }, working: boolean) => void;
@@ -459,7 +457,6 @@ export const Composer = memo(
       props.onHelp?.(STUCK[which], said.signals ?? {});
     };
 
-    const keysOf = (action: KeyAction) => props.keyFor(action) || undefined;
     const stuckRows = (): LineRow[] =>
       (
         [
@@ -467,7 +464,7 @@ export const Composer = memo(
           ["lost", "I’m lost", "lost"],
           ["dont-know", "I don’t know", "unknown"],
         ] as const
-      ).map(([id, label, which]) => ({ id, label, keys: keysOf(which), group: "help", disabled: busy, run: () => help(which) }));
+      ).map(([id, label, which]) => ({ id, label, keys: keyFor(which), group: "help", disabled: busy, run: () => help(which) }));
     const moreRows = (): LineRow[] => {
       const closing = (run: () => void, back = false) => () => {
         closeMenu(back);
@@ -476,9 +473,9 @@ export const Composer = memo(
       const symbols = built ? (field ? "Back to words" : finder ? "Hide the symbol finder" : "Find a symbol") : finder ? "Hide symbols" : "Symbols";
       const rows: (LineRow | false | undefined)[] = [
         props.onTakePhoto && { id: "take-photo", label: "Take photo", icon: "camera", group: "attach", run: closing(takePhoto) },
-        { id: "attach", label: "Photo or file", icon: "photo", keys: keysOf("attach"), group: "attach", run: closing(() => void pick()) },
+        { id: "attach", label: "Photo or file", icon: "photo", keys: keyFor("attach"), group: "attach", run: closing(() => void pick()) },
         props.onModel && { id: "model", label: "Model", icon: "model", detail: props.model ?? undefined, leads: true, group: "session", run: props.onModel },
-        { id: "symbols", label: symbols, icon: "symbols", keys: keysOf("symbols"), group: "line", run: closing(toggleMaths, !built) },
+        { id: "symbols", label: symbols, icon: "symbols", keys: keyFor("symbols"), group: "line", run: closing(toggleMaths, !built) },
         built && !field && { id: "maths-field", label: "Maths field", icon: "maths", group: "line", run: closing(openField) },
         built && !field && (draws || asTyped) && { id: "as-typed", label: asTyped ? "Read the line as maths" : "Send as typed", group: "line", run: closing(flipTyped, true) },
       ];
@@ -487,7 +484,7 @@ export const Composer = memo(
     const flipTyped = () => set({ asTyped: !asTyped });
 
     const act = { type: "button", onMouseDown: keepKeys, "data-stop": card ? "" : undefined } as const;
-    const stopKey = props.keyFor("stop-reply") || "esc";
+    const stopKey = keyFor("stop-reply");
     const tools = (
       <span className="line-tools" role="group" aria-label={card ? undefined : "The line's tools"}>
         {built && !field && (asTyped || amongWords) && (
@@ -613,7 +610,6 @@ export const Composer = memo(
             value={text}
             placeholder={props.label || (props.placeholder ?? "")}
             shown={props.shown}
-            takenKey={props.takenKey}
             onChange={change}
             onKey={onKeyDown}
             onPaste={onPaste}
@@ -653,7 +649,6 @@ export const Composer = memo(
           <MathsWords
             words={words}
             inField={field !== null}
-            findKey={keysOf("symbols")}
             onPut={(type) => box.current && putAt({ from: box.current.from(), to: box.current.to() }, putFor(type))}
             onFind={toggleMaths}
           />

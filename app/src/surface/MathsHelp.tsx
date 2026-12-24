@@ -1,6 +1,7 @@
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { findSymbols, type MathsFound } from "../maths";
+import { keyFor } from "../prefs";
 import { renderPlain } from "../render";
 
 const SYMBOLS: [show: string, name: string, insert?: string][] = [
@@ -38,9 +39,9 @@ export function SymbolPad({ onPut }: { onPut: (symbol: string) => void }) {
   );
 }
 
-type WordsProps = { words: { tex: string; type: string }[]; inField: boolean; findKey?: string; onPut: (type: string) => void; onFind: () => void };
+type WordsProps = { words: { tex: string; type: string }[]; inField: boolean; onPut: (type: string) => void; onFind: () => void };
 
-export function MathsWords({ words, inField, findKey, onPut, onFind }: WordsProps) {
+export function MathsWords({ words, inField, onPut, onFind }: WordsProps) {
   return (
     <p className="with maths-words" data-role="maths-words" aria-label="What to type for the maths here">
       {words.map(({ tex, type }) => {
@@ -63,7 +64,7 @@ export function MathsWords({ words, inField, findKey, onPut, onFind }: WordsProp
       })}
       {!inField && (
         <button type="button" className="maths-word put maths-find-open" data-drive="maths-find-open" onMouseDown={keepKeys} onClick={onFind}>
-          Find a symbol{findKey && <span className="keys"> {findKey}</span>}
+          Find a symbol<span className="keys"> {keyFor("symbols")}</span>
         </button>
       )}
     </p>

@@ -22,8 +22,6 @@ mod camera;
 #[cfg(target_os = "macos")]
 mod drive;
 #[cfg(target_os = "macos")]
-mod glass;
-#[cfg(target_os = "macos")]
 mod share;
 #[cfg(target_os = "macos")]
 mod still;
@@ -94,8 +92,6 @@ fn native() -> impl Fn(Invoke) -> bool {
         share::share_file,
         camera::camera_devices,
         camera::take_photo,
-        glass::glass_state,
-        glass::set_glass,
     ]
 }
 

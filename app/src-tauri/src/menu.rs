@@ -15,7 +15,6 @@ const MOST_TABS: usize = 20;
 #[derive(Default, Deserialize)]
 #[serde(default)]
 pub struct Spec {
-    keys: HashMap<String, String>,
     workspaces: Vec<Named>,
     tabs: Vec<Named>,
     disabled: Vec<String>,
@@ -77,14 +76,13 @@ type Menus = [(&'static str, Vec<Part>); 8];
 fn wanted(spec: &Spec) -> Menus {
     let command = |id: &'static str, title: &str, key: &str| {
         let title = spec.titles.get(id).map_or(title, String::as_str);
-        let key = spec.keys.get(id).map_or(key, String::as_str);
         Part::Choice(Choice {
             id: id.into(),
             command: id,
             arg: None,
             title: title.into(),
             enabled: !spec.disabled.iter().any(|off| off == id),
-            key: key.replace("++", "+="),
+            key: key.into(),
         })
     };
     let named = |id: String, command, named: &Named, key| {
@@ -203,14 +201,10 @@ fn wanted(spec: &Spec) -> Menus {
         ),
         ("Help", vec![command("keys-help", "Keys and Commands", "")]),
     ];
-    let free = |key: &String| {
-        let mut parts = menus.iter().flat_map(|(_, parts)| parts);
-        !parts.any(|part| matches!(part, Part::Choice(choice) if choice.key == *key))
-    };
     let tabs = spec.tabs.iter().take(MOST_TABS).enumerate();
     let tabs: Vec<_> = tabs
         .map(|(n, tab)| {
-            let key = (n < 9).then(|| format!("cmd+{}", n + 1)).filter(free);
+            let key = (1..9).contains(&n).then(|| format!("cmd+{}", n + 1));
             named(format!("tab-{n}"), "tab", tab, key.unwrap_or_default())
         })
         .collect();
@@ -238,17 +232,12 @@ fn change(
         menu.remove_at(at)?;
     }
     let items = menu.items()?;
-    for (at, ((old, new), item)) in pairs().take(same).zip(&items).enumerate() {
+    for ((old, new), item) in pairs().take(same).zip(&items) {
         let (Part::Choice(old), Part::Choice(choice), MenuItemKind::MenuItem(item)) =
             (old, new, item)
         else {
             continue;
         };
-        if old.key != choice.key {
-            menu.remove_at(at)?;
-            new.put(app, menu, at)?;
-            continue;
-        }
         if old.title != choice.title {
             item.set_text(&choice.title)?;
         }

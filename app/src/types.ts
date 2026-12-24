@@ -69,7 +69,6 @@ export type LessonInfo = {
 export type Workspace = { folder: string; name: string; opened_ms: number | null; latest: LessonInfo | null };
 
 export type MenuSpec = {
-  keys: Record<string, string>;
   workspaces: { id: string; title: string }[];
   tabs: { id: string; title: string }[];
   disabled: string[];
@@ -188,8 +187,6 @@ export type Setup = { runtime: RuntimeSetup; account: Account; payment: Payment;
 
 export type About = { version: string; commit: string | null };
 
-export type GlassState = { can: boolean; liquid: boolean; reduce: boolean };
-export type GlassMaterial = "frosted" | "liquid";
 
 export type MapEvidence = {
   answers: number;

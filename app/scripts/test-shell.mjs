@@ -60,8 +60,8 @@ assert.equal(state.tabs.length, 3, "a lesson that is open is not opened twice");
 await shell.closeTab(state.active);
 assert.deepEqual([shown(), shell.frontTab().kind], [["home -", "session /c/Algebra c"], "home"]);
 
-shell.prefer({ size: 21, keys: { ...state.prefs.keys, plan: "none" } });
-assert.deepEqual([loadPrefs().size, loadPrefs().keys.plan, loadPrefs().keys.home, loadPrefs().answer], [21, "none", "cmd+1", "card"], "a chosen setting is kept and the rest stay usual");
+shell.prefer({ size: 21 });
+assert.deepEqual([loadPrefs().size, loadPrefs().answer], [21, "card"], "a chosen setting is kept and the rest stay usual");
 
 const doc = { open: [{ path: "w4.pdf" }], shown: "w4.pdf", expanded: false, lessonFront: false };
 const off = (covered) => docCommandsOff(doc, { session: true, panel: true, covered }).sort();

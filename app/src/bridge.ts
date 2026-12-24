@@ -88,7 +88,5 @@ export const api = {
   setMenu: (spec: T.MenuSpec) => invoke<void>("set_menu", { spec }),
   onMenu: heard<T.MenuChoice>("menu"),
   onEvent: heard<T.AgentEvent>("agent"),
-  glassState: () => invoke<T.GlassState>("glass_state"),
-  setGlass: (material: T.GlassMaterial | null, dark: boolean | null) => invoke<void>("set_glass", { material, dark }),
 };
 

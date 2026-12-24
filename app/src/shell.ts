@@ -1,5 +1,4 @@
 import { api } from "./bridge";
-import { wantGlass } from "./glass";
 import { putOnLine } from "./lineWords";
 import { checksAlone } from "./next";
 import { applyPrefs, panelWidthKept, placeKey, savePrefs, type Prefs } from "./prefs";
@@ -44,7 +43,6 @@ export function prefer(more: Partial<Prefs>): void {
   change({ prefs: { ...state.prefs, ...more } });
   savePrefs(state.prefs);
   applyPrefs(state.prefs);
-  wantGlass(state.prefs.glass);
 }
 
 async function loadSpaces(): Promise<void> {
@@ -400,7 +398,6 @@ function restore(saved: Saved, asked: string | null): void {
 
 export async function start(): Promise<void> {
   applyPrefs(state.prefs);
-  wantGlass(state.prefs.glass);
   setupWait = api.setup();
   void api.about().then((about) => change({ about }), () => {});
   void api.onDrop(dropped, (dragging) => change({ dragging }));

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
 
 import { DRAWN_AT_MOST, FIRST_PAGE, takeTurns } from "../ahead";
 import { api } from "../bridge";
@@ -7,7 +7,7 @@ import { keptAmong, markedSince, marksSoFar, NO_DRAFT, type Draft, type Sent } f
 import { answerLabel } from "../formats";
 import { busy as isReplying, CHECKS_WORDS, disputeWords, emptySession, joinDiffs, opening, openingWords, pickedWords, reduce, STUCK, unanswered, withMark, type LessonTurn, type Live, type Said, type SessionState } from "../lesson";
 import { openTaskOf, taskText, type OpenTask } from "../openTask";
-import { actionOf, keepChange, keepPlace, keyName, movePlace, placeKey, placeOf, type KeyAction } from "../prefs";
+import { actionOf, keepChange, keepPlace, keyFor, movePlace, placeKey, placeOf } from "../prefs";
 import { AT_FOOT, fromFootOf, readingSpot } from "../reading";
 import { coverage, hasTask, liftMath, poses } from "../render";
 import { onCopyMaths, quotable, selectedWords, selecting } from "../selection";
@@ -736,11 +736,10 @@ export function Session({ tab }: { tab: SessionTab }) {
   });
   useEffect(() => () => void delete handles[tab.key], []);
 
-  const { keys } = prefs;
   const onKey = useStable((event: KeyboardEvent) => {
     if (event.defaultPrevented || covered || asking) return;
     const target = event.target instanceof HTMLElement ? event.target : null;
-    if (target?.closest("input, textarea, select, [contenteditable], .layer, .card") || actionOf(event, keys)) return;
+    if (target?.closest("input, textarea, select, [contenteditable], .layer, .card") || actionOf(event)) return;
     const commanded = event.metaKey || event.ctrlKey;
     const paste = commanded && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "v";
     const composing = !commanded && (event.isComposing || event.keyCode === 229 || event.key === "Process" || event.key === "Dead");
@@ -776,10 +775,8 @@ export function Session({ tab }: { tab: SessionTab }) {
     if (line && cardUp) boxes.setSide(line.classList.contains("for-answer") ? "answer" : "chat");
   };
 
-  const keyFor = useCallback((action: KeyAction) => keyName(keys[action]), [keys]);
-  const takenKey = useCallback((event: KeyboardEvent) => actionOf(event, keys) !== null, [keys]);
   const onLate = useStable((saved: string[]) => boxes.front()?.add(saved));
-  const anyLine = { placeKey: place, keyFor, takenKey, shown: active, onSend, onNote: note, ...attaching.tools };
+  const anyLine = { placeKey: place, shown: active, onSend, onNote: note, ...attaching.tools };
   const lessonLine = { ...anyLine, source: beside.source, maths: prefs.maths, onLate, onWrite, onEdit, onPutAway };
   const modelLine = { model: picker.name, modelOpen: picker.open, modelList: picker.list, onModel: togglePicker };
   const links = { linksOpen: beside.linksOpen, opensNow: beside.isPaper, onSource: beside.onSource, onNote: note };
@@ -794,7 +791,6 @@ export function Session({ tab }: { tab: SessionTab }) {
   }, [turns]);
   const placeOfTurn = (at: number) => `${folder}\u0000${tab.session ?? ""}\u0000${kept.unloaded + recorded[at]}`;
   const placeOfTask = ({ at }: OpenTask) => (at >= 0 ? placeOfTurn(at) : undefined);
-  const lookKey = keyFor("look-back");
   const expanded = panel && beside.fills;
   const width = fitPanelWidth(shell.panelWidth);
   const room = panel ? ({ "--side-w": `${width}px` } as React.CSSProperties) : undefined;
@@ -865,7 +861,7 @@ export function Session({ tab }: { tab: SessionTab }) {
                   </h1>
                   {page !== null && (
                     <button type="button" className="plain page-turn at-head" data-drive="look-back" aria-expanded={!folded} onMouseDown={keepKeys} onClick={turnPage}>
-                      {lookKey && <span className="keys">{lookKey}</span>} {folded ? "Show the lesson" : "Hide the lesson"}
+                      <span className="keys">{keyFor("look-back")}</span> {folded ? "Show the lesson" : "Hide the lesson"}
                     </button>
                   )}
                 </header>

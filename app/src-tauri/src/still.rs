@@ -189,8 +189,7 @@ pub fn keep(app: &AppHandle, then: fn(&AppHandle)) -> Option<()> {
     let window = crate::window::main(app)?;
     let ns_window = unsafe { &*(window.ns_window().ok()? as *const NSWindow) };
     let hidden = !ns_window.isVisible() || ns_window.isMiniaturized();
-    let glass = !ns_window.isOpaque();
-    if hidden || glass || window.is_fullscreen().unwrap_or(true) {
+    if hidden || window.is_fullscreen().unwrap_or(true) {
         return None;
     }
     let NSRect { origin, size } = ns_window.frame();

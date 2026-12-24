@@ -33,99 +33,31 @@ export const KEYS = [
 ] as const;
 
 export type KeyAction = (typeof KEYS)[number][0];
-type Keys = Record<KeyAction, string>;
 export type MathsWay = "plain" | "built";
 
 export type Prefs = {
-  face: string;
-  voice: string;
   size: number;
   measure: number;
   scheme: "system" | "light" | "dark";
-  ink: string;
-  inkDark: string;
-  ground: string;
-  groundDark: string;
-  text: string;
-  textDark: string;
   hints: boolean;
-  line: "bare" | "ruled" | "soft";
   maths: MathsWay;
   answer: "card" | "line";
-  glass: number;
-  keys: Keys;
 };
 
-export const DEFAULTS: Prefs = {
-  face: "charter",
-  voice: "system",
-  size: 17,
-  measure: 66,
-  scheme: "system",
-  ink: "blue-black",
-  inkDark: "blue-black",
-  ground: "",
-  groundDark: "",
-  text: "",
-  textDark: "",
-  hints: true,
-  line: "bare",
-  maths: "built",
-  answer: "card",
-  glass: 0,
-  keys: Object.fromEntries(KEYS.map(([action, , combo]) => [action, combo])) as Keys,
-};
+export const DEFAULTS: Prefs = { size: 17, measure: 66, scheme: "system", hints: true, maths: "built", answer: "card" };
 
 const PREFS = "mg.prefs.2";
 
-export function loadPrefs(): Prefs {
-  const kept = readJson<Partial<Prefs>>(PREFS);
-  return { ...DEFAULTS, ...kept, keys: { ...DEFAULTS.keys, ...kept?.keys } };
-}
-
+export const loadPrefs = (): Prefs => ({ ...DEFAULTS, ...readJson<Partial<Prefs>>(PREFS) });
 export const savePrefs = (prefs: Prefs): void => writeJson(PREFS, prefs);
-
-export const INKS: Record<string, [light: string, dark: string]> = {
-  "blue-black": ["#2f3f86", "#9aa9ee"],
-  "green-black": ["#2e5b4a", "#86c2a6"],
-  violet: ["#4e3c8c", "#bdaeef"],
-  graphite: ["#3b3e44", "#c7cad0"],
-};
-
-export const colourOf = (value: string, dark: boolean): string => INKS[value]?.[dark ? 1 : 0] ?? value;
-
-const FACES: Record<string, string> = {
-  charter: 'Charter, "Iowan Old Style", Georgia, serif',
-  iowan: '"Iowan Old Style", Charter, Georgia, serif',
-  newyork: 'ui-serif, "New York", "Iowan Old Style", Charter, Georgia, serif',
-  system: '-apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif',
-  mono: 'ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace',
-};
-
-export function faceCss(face: string, fallback = "charter"): string {
-  const name = face.replace(/["\\;{}]/g, "").trim();
-  return FACES[name.toLowerCase()] ?? (name === "" ? FACES[fallback] : `"${name}", ${FACES[fallback]}`);
-}
 
 export function applyPrefs(prefs: Prefs): void {
   const root = document.documentElement;
   const measure = (prefs.measure * 0.47).toFixed(2);
-  const styles = {
-    read: faceCss(prefs.face),
-    you: prefs.voice === "reading" ? "var(--read)" : faceCss(prefs.voice, "system"),
-    size: `${prefs.size}px`,
-    measure: `${measure}em`,
-    "measure-rem": `${measure}rem`,
-    "ink-l": colourOf(prefs.ink, false),
-    "ink-d": colourOf(prefs.inkDark, true),
-    "ground-l": prefs.ground,
-    "ground-d": prefs.groundDark,
-    "text-l": prefs.text,
-    "text-d": prefs.textDark,
-  };
-  for (const [name, value] of Object.entries(styles)) root.style.setProperty(`--${name}`, value);
+  root.style.setProperty("--size", `${prefs.size}px`);
+  root.style.setProperty("--measure", `${measure}em`);
+  root.style.setProperty("--measure-rem", `${measure}rem`);
   root.dataset.hints = prefs.hints ? "on" : "off";
-  root.dataset.field = prefs.line;
   root.dataset.maths = prefs.maths;
   if (prefs.scheme === "system") delete root.dataset.scheme;
   else root.dataset.scheme = prefs.scheme;
@@ -137,17 +69,9 @@ const modsOf = (event: Press) => [event.metaKey && "cmd", event.ctrlKey && "ctrl
 const keyOf = (event: Press) => (event.key === " " ? "space" : event.key.toLowerCase());
 const letterOf = (event: Press) => /^(?:Key|Digit)(\w)$/.exec(event.code)?.[1].toLowerCase();
 
-export function actionOf(event: Press, keys: Keys): KeyAction | null {
+export function actionOf(event: Press): KeyAction | null {
   const pressed = [keyOf(event), letterOf(event)].map((key) => [...modsOf(event), key].join("+"));
-  return KEYS.find(([action]) => pressed.includes(keys[action]))?.[0] ?? null;
-}
-
-export function comboOf(event: Press): string | null {
-  const key = keyOf(event);
-  const mods = modsOf(event);
-  if (["meta", "control", "alt", "shift", "capslock", "fn", "dead", "unidentified"].includes(key)) return null;
-  if (!/^f\d{1,2}$/.test(key) && !mods.some((mod) => mod !== "shift")) return null;
-  return [...mods, (event.altKey && letterOf(event)) || key].join("+");
+  return KEYS.find(([, , combo]) => pressed.includes(combo))?.[0] ?? null;
 }
 
 const MODS = [["ctrl", "⌃"], ["alt", "⌥"], ["shift", "⇧"], ["cmd", "⌘"]];
@@ -158,6 +82,8 @@ export function keyName(combo: string): string {
   const [, mods, key] = /^((?:\w+\+)*)(.+)$/.exec(combo)!;
   return `${MODS.map(([mod, mark]) => (mods.includes(mod) ? mark : "")).join("")}${KEY_NAMES[key] ?? key.toUpperCase()}`;
 }
+
+export const keyFor = (action: KeyAction): string => keyName(KEYS.find(([each]) => each === action)![2]);
 
 const PANEL = "mg.panel";
 

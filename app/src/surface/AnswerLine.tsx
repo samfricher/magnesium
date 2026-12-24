@@ -6,6 +6,7 @@ import { history, historyKeymap, insertNewline, standardKeymap } from "@codemirr
 
 import { keepBox, type LineBox } from "../lineBox";
 import { largeTex, readLine, texSpans, typeOnto } from "../maths";
+import { actionOf } from "../prefs";
 import { renderPlain } from "../render";
 import { whenShown } from "../shown";
 import { useLatest } from "../stable";
@@ -19,7 +20,6 @@ type Props = {
   placeholder: string;
   hidden: boolean;
   shown: boolean;
-  takenKey: (event: KeyboardEvent) => boolean;
   onChange: (value: string) => void;
   onKey: (event: KeyboardEvent, box: LineBox) => void;
   onPaste: (event: ClipboardEvent) => void;
@@ -203,7 +203,7 @@ const DrawnLine = forwardRef<LineBox, Props>(function DrawnLine(props, ref) {
             keydown(event, editor) {
               taken.current = false;
               if (event.isComposing || event.keyCode === 229) return false;
-              taken.current = latest.current.takenKey(event);
+              taken.current = actionOf(event) !== null;
               const undo = built.current;
               const picked = editor.state.selection.main;
               const plain = !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey;
