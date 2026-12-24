@@ -1,4 +1,5 @@
 use std::env;
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
@@ -32,20 +33,25 @@ pub fn program() -> Option<PathBuf> {
     embedded().or_else(|| paths::find_program("magnesium"))
 }
 
-fn run(folder: &Path, args: &[&str], seconds: u64) -> Result<String, String> {
+fn run<A: AsRef<OsStr>>(folder: &Path, args: &[A], seconds: u64) -> Result<String, String> {
     let program = program().ok_or("the magnesium program is not installed")?;
     let mut command = command(&program);
     command.current_dir(folder).args(args);
     paths::run(command, Duration::from_secs(seconds))
 }
 
-fn asked(folder: &Path, args: &[&str]) -> Result<Value, String> {
+fn asked<A: AsRef<OsStr>>(folder: &Path, args: &[A]) -> Result<Value, String> {
     let out = run(folder, args, 10)?;
     serde_json::from_str(&out).map_err(|e| format!("its answer was not readable ({e})"))
 }
 
-fn by_hand(folder: &Path, args: &[&str]) -> Result<Value, String> {
-    let args = [&["_internal"], args].concat();
+fn by_hand(
+    folder: &Path,
+    what: &str,
+    named: impl IntoIterator<Item = String>,
+) -> Result<Value, String> {
+    let mut args = vec!["_internal".to_owned(), what.to_owned()];
+    args.extend(named);
     asked(folder, &args).map_err(|e| e.trim_start_matches("magnesium: ").to_owned())
 }
 
@@ -184,19 +190,17 @@ pub struct LineStruck {
 }
 
 pub fn strike_line(folder: &Path, asked: &LineStruck) -> Result<(), String> {
-    let mut args = vec!["strike".to_owned()];
-    match (asked.line, asked.turn, &asked.item) {
-        (Some(line), _, _) => args.push(format!("--line={line}")),
+    let mut named = match (asked.line, asked.turn, &asked.item) {
+        (Some(line), _, _) => vec![format!("--line={line}")],
         (None, Some(turn), Some(item)) => {
-            args.push(format!("--explained={turn}"));
-            args.push(format!("--item={item}"));
+            vec![format!("--explained={turn}"), format!("--item={item}")]
         }
         _ => return Err("nothing was named to strike".to_owned()),
-    }
+    };
     if !asked.struck {
-        args.push("--back".to_owned());
+        named.push("--back".to_owned());
     }
-    by_hand(folder, &args.iter().map(String::as_str).collect::<Vec<_>>()).map(drop)
+    by_hand(folder, "strike", named).map(drop)
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -210,24 +214,21 @@ pub struct StandingChange {
 }
 
 pub fn standing(folder: &Path, change: &StandingChange) -> Result<Value, String> {
-    let mut args = vec!["standing".to_owned()];
     let named = [
         ("add", &change.add),
         ("end", &change.end),
         ("move", &change.moved),
     ];
-    for (name, value) in named {
-        args.extend(value.iter().map(|value| format!("--{name}={value}")));
-    }
-    if change.every_course {
-        args.push("--every-course".to_owned());
-    }
-    by_hand(folder, &args.iter().map(String::as_str).collect::<Vec<_>>())
-        .map(|mut value| value["standing"].take())
+    let named = named
+        .into_iter()
+        .filter_map(|(name, value)| Some(format!("--{name}={}", value.as_ref()?)));
+    let everywhere = change.every_course.then(|| "--every-course".to_owned());
+    let mut kept = by_hand(folder, "standing", named.chain(everywhere))?;
+    Ok(kept["standing"].take())
 }
 
 pub fn message(folder: &Path, event: &str) -> Result<Value, String> {
-    by_hand(folder, &["message", &format!("--event={event}")])
+    by_hand(folder, "message", [format!("--event={event}")])
 }
 
 pub fn closing(folder: &Path, since_ms: i64) -> Option<Vec<String>> {

@@ -79,7 +79,7 @@ pub fn home(folder: &Path, store: &Store) -> Home {
         checks: runtime::Checks::default(),
         papers: Vec::new(),
         sitting: store.folder(folder).paper,
-        block_minutes: store.block_minutes(),
+        block_minutes: store.settings().block_minutes.unwrap_or(50),
     };
     let closed = |home: Home, state, message: String| Home {
         state,

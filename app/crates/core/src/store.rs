@@ -84,12 +84,19 @@ impl SessionNote {
 struct Data {
     recent: Vec<String>,
     folders: BTreeMap<String, FolderState>,
-    block_minutes: Option<u32>,
-    payment: Option<Payment>,
-    permissions: Option<Permissions>,
-    pick: Option<Pick>,
-    models: Option<ModelList>,
-    window: Option<Value>,
+    models: ModelList,
+    #[serde(flatten)]
+    settings: Settings,
+}
+
+#[derive(Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    pub block_minutes: Option<u32>,
+    pub payment: Payment,
+    pub permissions: Permissions,
+    pub pick: Option<Pick>,
+    pub window: Option<Value>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -279,71 +286,39 @@ impl Store {
         });
     }
 
-    pub fn window(&self) -> Option<Value> {
-        self.data().window.clone()
+    pub fn settings(&self) -> Settings {
+        self.data().settings.clone()
     }
 
-    pub fn set_window(&self, value: Value) {
-        self.change(|data| data.window = Some(value));
-    }
-
-    pub fn block_minutes(&self) -> u32 {
-        self.data().block_minutes.unwrap_or(50)
-    }
-
-    pub fn set_block_minutes(&self, minutes: u32) {
-        self.change(|data| data.block_minutes = Some(minutes.clamp(5, 240)));
-    }
-
-    pub fn payment(&self) -> Payment {
-        self.data().payment.unwrap_or_default()
-    }
-
-    pub fn set_payment(&self, payment: Payment) {
-        self.change(|data| data.payment = Some(payment));
-    }
-
-    pub fn permissions(&self) -> Permissions {
-        self.data().permissions.unwrap_or_default()
-    }
-
-    pub fn set_permissions(&self, permissions: Permissions) {
-        self.change(|data| data.permissions = Some(permissions));
-    }
-
-    pub fn pick(&self) -> Option<Pick> {
-        self.data().pick.clone()
-    }
-
-    pub fn set_pick(&self, pick: Pick) {
-        self.change(|data| data.pick = Some(pick));
+    pub fn set(&self, change: impl FnOnce(&mut Settings)) {
+        self.change(|data| change(&mut data.settings));
     }
 
     pub fn models(&self) -> ModelList {
-        self.data().models.clone().unwrap_or_default()
+        self.data().models.clone()
     }
 
     pub fn received_models(&self, received: Option<Vec<ModelOption>>) {
         self.change(|data| {
             let Some(models) = received else {
-                data.models.get_or_insert_default().failed = true;
+                data.models.failed = true;
                 return;
             };
-            if data.pick.is_none()
+            if data.settings.pick.is_none()
                 && let Some(default) = models::default_of(&models)
             {
                 let shown = models::find(&models, default.id()).unwrap_or(default);
-                data.pick = Some(Pick {
+                data.settings.pick = Some(Pick {
                     model: default.id().to_owned(),
                     name: Some(shown.name.clone()),
                     effort: None,
                 });
             }
-            data.models = Some(ModelList {
+            data.models = ModelList {
                 models,
                 at_ms: Some(now_ms()),
                 failed: false,
-            });
+            };
         });
     }
 

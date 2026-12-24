@@ -92,7 +92,7 @@ pub static SHARED: &[(&str, Handler)] = commands![manager;
     };
     window_state() => json(manager.window_state());
     set_window_state(value: Value) => {
-        manager.store().set_window(value);
+        manager.store().set(|all| all.window = Some(value));
         json(())
     };
     set_up(folder: Option<String>) => {
@@ -146,7 +146,8 @@ pub static SHARED: &[(&str, Handler)] = commands![manager;
     stop(stoppedAt: Option<String>) => json(manager.stop(stoppedAt.as_deref())?);
     plan(folder: Option<String>) => json(plan::read(&at(manager, folder)?));
     set_block_minutes(minutes: u32) => {
-        manager.store().set_block_minutes(minutes);
+        let minutes = Some(minutes.clamp(5, 240));
+        manager.store().set(|all| all.block_minutes = minutes);
         json(())
     };
     attach(folder: Option<String>, path: PathBuf, group: String) =>

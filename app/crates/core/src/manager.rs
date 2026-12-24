@@ -325,7 +325,8 @@ impl Desk {
     fn not_offered(&self, model: &str) -> AgentEvent {
         let name = self
             .store
-            .pick()
+            .settings()
+            .pick
             .filter(|pick| pick.model == model)
             .and_then(|pick| pick.name)
             .unwrap_or_else(|| model.to_owned());
@@ -551,7 +552,7 @@ impl Manager {
     }
 
     pub fn window_state(&self) -> Option<serde_json::Value> {
-        self.store().window()
+        self.store().settings().window
     }
 
     pub fn transcript_file(&self, folder: &Path) -> PathBuf {
@@ -578,7 +579,7 @@ impl Manager {
 
     pub fn models(&self) -> ModelChoice {
         let list = self.store().models();
-        let pick = self.store().pick();
+        let pick = self.store().settings().pick;
         let offered = |pick: &Pick| models::find(&list.models, &pick.model).is_some();
         ModelChoice {
             not_offered: !list.models.is_empty() && !pick.as_ref().is_none_or(offered),
@@ -597,7 +598,7 @@ impl Manager {
             && !kept.failed
             && kept.at_ms.is_some_and(|at| now_ms() - at < 30_000);
         if !fresh {
-            let listed = self.harness.models(self.store().payment());
+            let listed = self.harness.models(self.store().settings().payment);
             self.store().received_models(listed);
         }
         self.models()
@@ -605,7 +606,7 @@ impl Manager {
 
     pub fn set_pick(&self, model: &str, effort: Option<&str>) -> AgentResult<ModelChoice> {
         let pick = self.checked_pick(model, effort)?;
-        self.store().set_pick(pick);
+        self.store().set(|all| all.pick = Some(pick));
         Ok(self.models())
     }
 
@@ -633,7 +634,7 @@ impl Manager {
         let name = match models::find(&list, &id).or(row) {
             Some(row) => Some(row.name.clone()),
             None => {
-                let kept = self.store().pick().filter(|pick| pick.model == id);
+                let kept = self.store().settings().pick.filter(|pick| pick.model == id);
                 kept.and_then(|pick| pick.name)
             }
         };
@@ -687,7 +688,7 @@ impl Manager {
                 note.effort.clone_from(&pick.effort);
             });
         }
-        self.store().set_pick(pick);
+        self.store().set(|all| all.pick = Some(pick));
         Ok(self.models_at(Some(&folder), session, live))
     }
 
@@ -744,7 +745,7 @@ impl Manager {
             let note = saved.sessions.get(id).cloned().unwrap_or_default();
             return (note.model, note.effort);
         }
-        let Some(pick) = self.store().pick() else {
+        let Some(pick) = self.store().settings().pick else {
             return (None, None);
         };
         let list = self.store().models().models;
@@ -882,22 +883,22 @@ impl Manager {
         Setup {
             runtime: install::check(),
             account: self.account(),
-            payment: self.store().payment(),
-            permissions: self.store().permissions(),
+            payment: self.store().settings().payment,
+            permissions: self.store().settings().permissions,
         }
     }
 
     pub fn account(&self) -> Account {
-        self.harness.account(self.store().payment())
+        self.harness.account(self.store().settings().payment)
     }
 
     pub fn set_payment(&self, payment: Payment) -> Account {
-        self.store().set_payment(payment);
+        self.store().set(|all| all.payment = payment);
         self.harness.account(payment)
     }
 
     pub fn set_permissions(&self, permissions: Permissions) -> AgentResult<()> {
-        self.store().set_permissions(permissions);
+        self.store().set(|all| all.permissions = permissions);
         match self.inner().going() {
             Ok(conversation) => conversation.set_permissions(permissions),
             Err(_) => Ok(()),
@@ -905,7 +906,7 @@ impl Manager {
     }
 
     pub fn sign_in(&self) -> AgentResult<()> {
-        self.harness.sign_in(self.store().payment())
+        self.harness.sign_in(self.store().settings().payment)
     }
 
     pub fn open_session(&self, resume: bool) -> AgentResult<Opened> {
@@ -1018,10 +1019,10 @@ impl Manager {
             lesson,
             resume,
             allowed,
-            payment: self.store().payment(),
+            payment: self.store().settings().payment,
             model,
             effort,
-            permissions: self.store().permissions(),
+            permissions: self.store().settings().permissions,
         };
         let sink = {
             let (desk, buffer) = (Arc::clone(&self.desk), Arc::clone(&buffer));
