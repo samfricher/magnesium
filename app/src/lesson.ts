@@ -18,7 +18,6 @@ export type LessonTurn = Omit<Turn, "posed"> & {
   posed?: string;
   question?: string;
   closing?: string[];
-  held?: string;
   lost?: true;
 };
 
@@ -40,7 +39,6 @@ export type Live = {
   question?: string;
   closing?: string[];
   step?: StepBegun;
-  held?: string;
   lost?: true;
 };
 
@@ -52,7 +50,6 @@ export type SessionState = {
   live: Live | null;
   cards: Card[];
   notices: Notice[];
-  startedMs: number | null;
   task?: { text: string | null; fallback?: boolean; check?: boolean };
   taskUntold?: boolean;
   answersOnly?: boolean;
@@ -64,7 +61,6 @@ export const emptySession: SessionState = {
   live: null,
   cards: [],
   notices: [],
-  startedMs: null,
 };
 
 export type Action =
@@ -75,7 +71,7 @@ export type Action =
   | { type: "struck"; marks: Mark[]; task: Struck["task"] }
   | { type: "reopened" }
   | { type: "released" }
-  | { type: "sent"; shown: string; now: number; said?: Said; question?: string; signals?: Signals; held?: string }
+  | { type: "sent"; shown: string; now: number; said?: Said; question?: string; signals?: Signals }
   | { type: "planned"; change: PlanDiff }
   | { type: "picked"; shown: string; now: number }
   | { type: "event"; event: AgentEvent }
@@ -83,7 +79,6 @@ export type Action =
   | { type: "dismiss"; text: string }
   | { type: "failed"; error: string }
   | { type: "unsent"; ms: number }
-  | { type: "stopped" }
   | { type: "reset" };
 
 export function plainTurn(turn: Turn): LessonTurn {
@@ -118,7 +113,6 @@ export function turnOf(live: Live): LessonTurn {
     ...(live.question ? { question: live.question } : {}),
     ...(live.closing ? { closing: live.closing } : {}),
     ...(live.step ? { step: live.step } : {}),
-    ...(live.held ? { held: live.held } : {}),
     ...(live.lost ? { lost: true } : {}),
   };
 }
@@ -327,11 +321,9 @@ export function reduce(state: SessionState, action: Action): SessionState {
           ...(action.said ? { said: action.said } : {}),
           ...(action.signals ? { signals: action.signals } : {}),
           ...(action.question ? { question: action.question } : {}),
-          ...(action.held ? { held: action.held } : {}),
         },
         cards: [],
         notices: state.notices.filter((n) => !aboutTheTurn(n)),
-        startedMs: state.startedMs ?? action.now,
       };
     }
     case "planned": {
@@ -350,7 +342,6 @@ export function reduce(state: SessionState, action: Action): SessionState {
         ...state,
         earlier: previous ? [...state.earlier, previous] : state.earlier,
         live: { ...blankLive(action.shown, action.now, "waiting"), pick: true },
-        startedMs: state.startedMs ?? action.now,
       };
     }
     case "event":
@@ -372,8 +363,6 @@ export function reduce(state: SessionState, action: Action): SessionState {
       if (state.live?.pick) return { ...state, earlier: state.earlier.slice(0, at), live: null };
       return { ...state, earlier: state.earlier.filter((_, n) => n !== at) };
     }
-    case "stopped":
-      return { ...emptySession };
     case "reset":
       return { ...emptySession };
   }

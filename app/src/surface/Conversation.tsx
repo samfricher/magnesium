@@ -255,21 +255,15 @@ type TurnProps = {
   onNote: (text: string) => void;
   onMark?: (mark: Mark) => void;
   onStrike?: Strike;
-  waiting?: boolean;
   place: string;
 };
 
-export const Turn = memo(function Turn({ turn, first, last, open, linksOpen, opensNow, writing, divider, task, showQuestion, onSource, onNote, onMark, onStrike, waiting, place }: TurnProps) {
+export const Turn = memo(function Turn({ turn, first, last, open, linksOpen, opensNow, writing, divider, task, showQuestion, onSource, onNote, onMark, onStrike, place }: TurnProps) {
   const reply = turn.tutor;
   return (
     <article className={`turn${open ? " open" : ""}${first ? " first" : ""}${last ? " last" : ""}`} data-ms={turn.ms}>
       {divider && <hr className="sitting-rule" />}
       <Learner turn={turn} showQuestion={showQuestion} onMark={onMark} onStrike={onStrike} />
-      {waiting && (
-        <p className="record quiet" data-role="held">
-          goes when the tutor finishes
-        </p>
-      )}
       {turn.step && (
         <h2 className="step-head visually-hidden" data-role="step-head">
           {`Step ${turn.step.n} of ${turn.step.of}: `}

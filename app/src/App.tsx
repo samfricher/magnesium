@@ -210,7 +210,7 @@ export function App() {
       if (waiting) {
         activate(waiting.key);
         if (pending?.kind === "start") void handles.current[waiting.key]?.start();
-        else if (pending?.kind === "checks") void handles.current[waiting.key]?.checks(pending.answer);
+        else if (pending?.kind === "checks") void handles.current[waiting.key]?.checks();
         return;
       }
       addSession({ folder: where, session: null, title: NEW_TITLE, ...(pending ? { pending } : {}) });

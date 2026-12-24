@@ -300,9 +300,8 @@ export interface Core {
   setBlockMinutes(minutes: number): Promise<void>;
   attach(path: string, group: string, folder?: string): Promise<string>;
   attachBytes(name: string, bytes: Uint8Array, group: string, folder?: string): Promise<string>;
-  cameraDevices(): Promise<CameraDevice[]>;
-  takePhoto(at: { x: number; y: number }, group: "working" | "attached", folder?: string | null, pick?: CameraPick, tab?: string | null): Promise<string[]>;
-  onPhotos(handler: (arrived: PhotosArrived) => void): Promise<() => void>;
+  cameraDevices(): Promise<string[]>;
+  takePhoto(at: { x: number; y: number }, group: "working" | "attached", folder?: string | null): Promise<string[]>;
   addMaterial(paths: string[], folder?: string): Promise<Added>;
   addPastedText(text: string, folder?: string): Promise<Added>;
   materialList(folder?: string): Promise<Materials>;
@@ -330,9 +329,6 @@ export interface Core {
   setGlass(material: GlassMaterial | null, dark: boolean | null): Promise<void>;
 }
 
-export type CameraDevice = { device: string; actions: string[] };
-export type CameraPick = { device: string; action: string };
-export type PhotosArrived = { paths: string[]; folder: string | null; group: string; tab: string | null; error: string | null };
 
 export type GlassState = { can: boolean; liquid: boolean; reduce: boolean };
 export type GlassMaterial = "frosted" | "liquid";

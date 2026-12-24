@@ -2,20 +2,17 @@ import { forwardRef, startTransition, useCallback, useEffect, useImperativeHandl
 
 import { DRAWN_AT_MOST, FIRST_PAGE, OLDER_PAGE, takeTurns } from "../ahead";
 import { holdsWords, keptAmong, markedSince, marksSoFar, NO_DRAFT, sameDraft, together, type Draft, type Sent } from "../draft";
-import { sentMaths } from "../maths";
 import { NONE_WAITING, nextToGo, reached, waits, type Box } from "../sendQueue";
 import { busy as isBusyNow, CHECKS_WORDS, disputeWords, emptySession, fromMemory, keptThrough, linksOpenBeside, lookedAt, openingWords, opening, pickedWords, reduce, sourceOf, STUCK, turnMemory, turnOf, tutorText, unanswered, withMark, type LessonTurn, type Said, type SessionState } from "../lesson";
 import { actionOf, flushPlaces, keepChange, keyName, keepPlace, movePlace, placeKey as keyOf, placeOf, type KeyAction, type Memory, type Prefs } from "../prefs";
 import { answerLabel } from "../formats";
-import { coverage, hasTask, heldAnswerGoes, liftMath, poses, renderMarkdown } from "../render";
+import { coverage, hasTask, liftMath, poses, renderMarkdown } from "../render";
 import { openTaskOf, taskText, type OpenTask } from "../openTask";
-import { sentHomeDraft } from "../homeDraft";
-import { becameTurn, giveToLine, hold, turnKey, withHeld, type Held, type HomeAnswer } from "../heldAnswer";
 import { setupReady } from "../setup";
 import type { SourceRef } from "../sources";
 import { pictureAt, visualNews, type News } from "../visual/store";
 import type { AgentEvent, Answer, Core, Decision, Home, LessonPage, Mark, Plan, Setup, Signals, Struck, Turn as SavedTurn } from "../types";
-import { displayName, firstWords, goalName, markWords, namedByItsWords, passDaySpoken, passWords, planDiff, withoutPaths, type PlanDiff } from "../words";
+import { displayName, firstWords, markWords, passDaySpoken, passWords, planDiff, withoutPaths, type PlanDiff } from "../words";
 import { startsOn } from "../next";
 import { AnswerCard } from "./AnswerCard";
 import { Composer, type ComposerHandle, type Sending } from "./Composer";
@@ -39,10 +36,8 @@ import { askInShort, askOf, parkedAsk } from "../taskLine";
 
 export type Pending =
   | { kind: "start" }
-  | { kind: "checks"; answer?: HomeAnswer }
+  | { kind: "checks" }
   | { kind: "paper"; shown: string; sent: string };
-
-export type { HomeAnswer };
 
 export type SessionTab = { key: string; kind: "session"; folder: string; session: string | null; title: string; pending?: Pending };
 
@@ -58,7 +53,7 @@ export type SessionHandle = {
   state: () => SessionState;
   say: (text: string, said?: Said) => Promise<void>;
   start: (words?: string) => Promise<boolean>;
-  checks: (answer?: HomeAnswer) => Promise<boolean>;
+  checks: () => Promise<boolean>;
   taskOpen: () => boolean;
   answerPage: () => AnswerPage;
   busy: () => boolean;
@@ -94,8 +89,6 @@ type Props = {
   onStarted: (key: string) => void;
 };
 
-export { setupReady };
-
 const CARD_SEEN = 64;
 const PART_SEEN = 96;
 
@@ -105,10 +98,6 @@ function AnswersOnly() {
       Answers only, until this sitting ends. Say so to practise again.
     </p>
   );
-}
-
-export function taskMayBeOpen(session: SessionState): boolean {
-  return session.task === undefined || session.task.fallback === true;
 }
 
 type Loaded = { id: string | null; turns: SavedTurn[]; start: PageStart; marks: Mark[] | null; asking: boolean };
@@ -266,53 +255,6 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
   inFront.current = props.active;
   const restoring = useRef<number | null>(null);
   const started = useRef(false);
-  const [homeAnswer, setHomeAnswerState] = useState<Held | null>(null);
-  const [otherCheck, setOtherCheck] = useState<string | null>(null);
-  const homeAnswerNow = useRef<typeof homeAnswer>(null);
-  const setHomeAnswer = useCallback((next: typeof homeAnswer | ((old: typeof homeAnswer) => typeof homeAnswer)) => {
-    const value = typeof next === "function" ? next(homeAnswerNow.current) : next;
-    homeAnswerNow.current = value;
-    setHomeAnswerState(value);
-  }, []);
-  const withdrawHomeAnswer = useCallback((another = false) => {
-    const held = homeAnswerNow.current;
-    if (!held || held.sending || held.back) return;
-    setHomeAnswer({ ...held, back: true });
-    withdrawn.current = held;
-    if (another) setOtherCheck(held.question);
-  }, [setHomeAnswer]);
-  const backWaited = useRef(0);
-  const backTimer = useRef<number | null>(null);
-  const giveBack = useCallback(() => {
-    const held = homeAnswerNow.current;
-    if (!held || !held.back) return;
-    const went = giveToLine(held, front(), backWaited.current, 20);
-    if (went === "given") {
-      backWaited.current = 0;
-      setHomeAnswer(null);
-    } else if (went === "wait" && backTimer.current === null) {
-      backTimer.current = window.setTimeout(() => {
-        backTimer.current = null;
-        if (!homeAnswerNow.current?.back) return;
-        backWaited.current += 1;
-        giveBack();
-      }, 50);
-    }
-  }, [setHomeAnswer]);
-  useLayoutEffect(giveBack);
-  useEffect(
-    () => () => {
-      if (backTimer.current !== null) window.clearTimeout(backTimer.current);
-      backTimer.current = null;
-    },
-    [],
-  );
-
-  const withdrawn = useRef<HomeAnswer | null>(null);
-
-  const provisionalTitle = useRef(false);
-  const typedAtStart = useRef<string>("");
-
   const place = keyOf(folder, tab.session, tab.key);
   const placeWas = useRef(place);
   useLayoutEffect(() => {
@@ -532,11 +474,6 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
     }
     if (event.type === "open_task" || event.type === "settled" || event.type === "exited") setSettling(false);
     if (event.type === "turn_ended" && now.current.session.task === undefined) setSettling(false);
-    const held = homeAnswerNow.current;
-    if (held && !held.ended && !held.sending && (event.type === "turn_ended" || event.type === "exited")) {
-      if (unheard || (event.type === "turn_ended" && event.interrupted)) withdrawHomeAnswer();
-      else setHomeAnswer({ ...held, ended: true });
-    }
     if (event.type === "turn_ended" || event.type === "exited") props.onBusy(props.tab.key, false);
     if (event.type === "turn_ended") void refreshHome();
     if (event.type === "turn_started") setMarkSaid("");
@@ -549,7 +486,6 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
       const words = [markWords(mark), passDaySpoken(mark), passWords(mark)].filter(Boolean).join(" ");
       setMarkSaid((said) => (said ? `${said} ${words}` : words));
     }
-    if (event.type === "turn_ended" && provisionalTitle.current) void nameByOwnGoal();
     if (event.type === "plan_changed") {
       const was = now.current.plan;
       void refreshPlan().then((fresh) => {
@@ -605,7 +541,6 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
         dispatch({ type: "failed", error: String(problem) });
         return false;
       }
-      provisionalTitle.current = false;
       dispatch({ type: "reset" });
       setSittingTitle(titleWas);
       props.onTitle(props.tab.key, titleWas);
@@ -633,10 +568,6 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
     const typed = words?.trim() ?? "";
     const item = plan?.items.find((each) => each.status === "doing") ?? plan?.items.find((each) => each.status === "todo") ?? null;
     if (typed !== "") {
-      if (!continuing) {
-        provisionalTitle.current = true;
-        typedAtStart.current = typed;
-      }
       return begin(continuing, typed, undefined, continuing ? sittingTitle : (item?.title ?? displayName(current.name)), (api) => api.sendNewLesson(typed), sent);
     }
     const title = continuing ? sittingTitle || current.last?.goal || displayName(current.name) : (item?.title ?? displayName(current.name));
@@ -647,20 +578,13 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
     return begin(continuing, shown, "opening", title, (api) => api.sendNewLesson(shown));
   };
 
-  const checks = async (answer?: HomeAnswer): Promise<boolean> => {
-    if (answer && answer.words.trim() !== "") setHomeAnswer(hold(answer, Date.now()));
-    const begun = now.current.home !== null && (await begin(false, CHECKS_WORDS, "opening", "Quick checks", (api) => api.sendNewLesson(CHECKS_WORDS)));
-    if (!begun) withdrawHomeAnswer();
-    return begun;
-  };
+  const checks = async (): Promise<boolean> =>
+    now.current.home !== null && (await begin(false, CHECKS_WORDS, "opening", "Quick checks", (api) => api.sendNewLesson(CHECKS_WORDS)));
 
-  const say = async (text: string, said?: Said, question?: string, held?: Held, signals?: Signals, sent?: Sent): Promise<boolean> => {
+  const say = async (text: string, said?: Said, question?: string, signals?: Signals, sent?: Sent): Promise<boolean> => {
     const { session, props } = now.current;
     const picture = signals ? visualNews(box.current) : null;
     if (picture) signals = { ...signals, picture: picture.line };
-    if (!held) withdrawHomeAnswer();
-    setOtherCheck(null);
-    const fromHome = held ?? (withdrawn.current && [withdrawn.current.words, sentMaths(withdrawn.current.words).text].includes(text.trim()) ? withdrawn.current : null);
     let shown = false;
     try {
       if (!session.open || !props.live) {
@@ -670,25 +594,17 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
       }
       spot.follow();
       heard.current = false;
-      dispatch({ type: "sent", shown: text, now: sent?.ms ?? Date.now(), ...(said ? { said } : {}), ...(question ? { question } : {}), ...(signals ? { signals } : {}), ...(held ? { held: held.key } : {}) });
+      dispatch({ type: "sent", shown: text, now: sent?.ms ?? Date.now(), ...(said ? { said } : {}), ...(question ? { question } : {}), ...(signals ? { signals } : {}) });
       shown = true;
       act();
       going.current = picture;
       await api.send(text, signals);
-      if (fromHome) {
-        sentHomeDraft(folder, fromHome.question, fromHome.words);
-        if (fromHome === withdrawn.current) withdrawn.current = null;
-      }
     } catch (problem) {
       going.current = null;
       if (shown) dispatch({ type: "failed", error: String(problem) });
       else note(String(problem));
       dispatch({ type: "released" });
-      if (sent && !shown && held) settleSent(sent);
-      else if (sent && onItsWay.current === sent) {
-        if (held) withdrawn.current = held;
-        comesBack(sent);
-      }
+      if (sent && onItsWay.current === sent) comesBack(sent);
     }
     return shown;
   };
@@ -708,7 +624,7 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
       return;
     }
     setRaised(false);
-    void sayRef.current(text, role === "answer" ? "answer" : undefined, now.current.task?.text, undefined, signals, sent ?? undefined);
+    void sayRef.current(text, role === "answer" ? "answer" : undefined, now.current.task?.text, signals, sent ?? undefined);
   }, [setRaised]);
   const sendsFromRef = useRef(sendsFrom);
   sendsFromRef.current = sendsFrom;
@@ -719,7 +635,7 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
   const sayRef = useRef(say);
   sayRef.current = say;
 
-  const askHelp = useCallback((words: string, signals: Signals) => void sayRef.current(words, "help", undefined, undefined, signals), []);
+  const askHelp = useCallback((words: string, signals: Signals) => void sayRef.current(words, "help", undefined, signals), []);
   const [askedMark, setAskedMark] = useState<string | null>(null);
   const openMark = useCallback((mark: Mark) => {
     setAskedMark(mark.id);
@@ -727,7 +643,7 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
   }, []);
   const dispute = useCallback((mark: Mark) => {
     if (isBusyNow(now.current.session)) return;
-    void sayRef.current(disputeWords(mark), undefined, undefined, undefined, { dispute: mark.id });
+    void sayRef.current(disputeWords(mark), undefined, undefined, { dispute: mark.id });
   }, []);
   useEffect(
     () =>
@@ -787,7 +703,7 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
     started.current = true;
     props.onStarted(tab.key);
     if (pending.kind === "start") void start();
-    else if (pending.kind === "checks") void checks(pending.answer);
+    else if (pending.kind === "checks") void checks();
     else if (pending.kind === "paper") void begin(true, pending.shown, undefined, sittingTitle || "The paper", (api) => api.sendShown(pending.shown, pending.sent));
   }, [phase, tab.pending]);
 
@@ -818,28 +734,15 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
     const later = window.setTimeout(lookForCamera, 1500);
     return () => window.clearTimeout(later);
   }, [props.active, lookForCamera]);
-  useEffect(() => {
-    let stop: (() => void) | null = null;
-    let alive = true;
-    void api.onPhotos((arrived) => {
-      if (arrived.tab !== tab.key) return;
-      if (arrived.error) note(arrived.error);
-      if (arrived.paths.length > 0) front()?.add(arrived.paths);
-    }).then((off) => (alive ? (stop = off) : off()));
-    return () => {
-      alive = false;
-      stop?.();
-    };
-  }, [api, note, tab.key]);
   const onTakePhoto = useCallback(
     (at: { x: number; y: number }, working: boolean) => {
       const to = boxInFront();
-      void api.takePhoto(at, working ? "working" : "attached", folder, undefined, tab.key).then(
+      void api.takePhoto(at, working ? "working" : "attached", folder).then(
         (paths) => to()?.add(paths),
         (problem) => note(String(problem).replace(/^Error: /, "")),
       );
     },
-    [api, folder, note, tab.key],
+    [api, folder, note],
   );
   const onPasteImage = useCallback((name: string, bytes: Uint8Array, working: boolean) => api.attachBytes(name, bytes, working ? "working" : "attached", folder), [api, folder]);
 
@@ -999,9 +902,9 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
       setSettling(false);
     },
     state: () => now.current.session,
-    say: async (text, said) => void (await say(text, said, undefined, undefined, said === "answer" ? { answer: true } : undefined)),
+    say: async (text, said) => void (await say(text, said, undefined, said === "answer" ? { answer: true } : undefined)),
     start: (words) => start(words),
-    checks: (answer) => checks(answer),
+    checks,
     taskOpen: () => now.current.task !== null,
     answerPage: () => now.current.page,
     busy: () => isBusyNow(now.current.session),
@@ -1027,7 +930,7 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
       state: () => handleRef.current.state(),
       say: (t, s) => handleRef.current.say(t, s),
       start: (w) => handleRef.current.start(w),
-      checks: (a) => handleRef.current.checks(a),
+      checks: () => handleRef.current.checks(),
       taskOpen: () => handleRef.current.taskOpen(),
       answerPage: () => handleRef.current.answerPage(),
       busy: () => handleRef.current.busy(),
@@ -1186,43 +1089,6 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
   const label = useMemo(() => (task ? answerLabel(task.text) : null), [task?.text]);
   const openAt = task?.at ?? -1;
   now.current.task = task;
-  const homeAnswerSent = homeAnswer !== null && becameTurn(homeAnswer, session);
-  useEffect(() => {
-    const held = homeAnswerNow.current;
-    if (!held) return;
-    if (becameTurn(held, session)) return setHomeAnswer(null);
-    if (held.back || !held.ended || held.sending || held.reading || settling || isBusyNow(session)) return;
-    if (held.id && held.posed === undefined) {
-      setHomeAnswer({ ...held, reading: true });
-      void (async () => {
-        let posed: string | null = null;
-        for (let tries = 0; tries < 8 && posed === null; tries++) {
-          if (tries > 0) await new Promise((done) => window.setTimeout(done, 400));
-          posed = (await api.home(folder).catch(() => null))?.posed_check ?? null;
-        }
-        const still = homeAnswerNow.current;
-        if (still && still.key === held.key) setHomeAnswer({ ...still, reading: false, posed });
-      })();
-      return;
-    }
-    const goes = heldAnswerGoes(held, { posed: held.id ? held.posed : undefined, task: task?.text ?? null, taskUnseen: task === null && taskMayBeOpen(session), reply: turns[turns.length - 1]?.tutor ?? "" });
-    if (goes === "line") return withdrawHomeAnswer(true);
-    const sending = { ...held, sending: true };
-    const drawn = props.prefs.maths === "built" ? sentMaths(held.words) : { text: held.words, expr: null };
-    const expr = drawn.expr !== null && new TextEncoder().encode(drawn.expr).length <= 400 ? { expr: drawn.expr } : {};
-    const source = sourceOf(task, memoryNow.current);
-    setHomeAnswer(sending);
-    const sent = sendsFrom(goes === "answer" ? "answer" : "line", drawn.text, { ...NO_DRAFT, text: held.words });
-    onItsWay.current = sent;
-    keepPlace(now.current.place, { sent });
-    void sayRef.current(drawn.text, goes === "answer" ? "answer" : undefined, task?.text, sending, goes === "answer" ? { answer: true, ...(source ? { source } : {}), ...expr } : {}, sent).then((shown) => {
-      const still = homeAnswerNow.current;
-      if (still?.key !== sending.key) return;
-      if (shown) return setHomeAnswer(null);
-      withdrawn.current = still;
-      setHomeAnswer({ ...still, sending: false, back: true });
-    });
-  }, [homeAnswer, homeAnswerSent, settling, task, session, turns, setHomeAnswer, withdrawHomeAnswer]);
   const taskText_ = task?.text ?? null;
   useEffect(() => {
     props.onTaskChange(tab.key, taskText_ !== null);
@@ -1657,37 +1523,6 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
     },
     [api, note],
   );
-  const nameSession = (name: string) => {
-    setSittingTitle(name);
-    props.onTitle(props.tab.key, name);
-    const id = now.current.props.tab.session;
-    if (id) void api.renameSession(folder, id, name).catch(() => {});
-  };
-  const ownGoal = async (): Promise<{ goal: string | null; opening: string; title: string | null } | null> => {
-    const id = now.current.props.tab.session;
-    if (!id) return null;
-    const info = (await api.lessons(folder).catch(() => [])).find((each) => each.session === id);
-    return info ? { goal: info.goal ?? null, opening: info.opening, title: info.title } : null;
-  };
-  const nameByOwnGoal = async () => {
-    const own = await ownGoal();
-    const name = own ? goalName(own.goal, typedAtStart.current) : null;
-    if (!provisionalTitle.current || !name || name === sittingTitle) return;
-    provisionalTitle.current = false;
-    nameSession(name);
-  };
-
-  const renamedOnce = useRef(false);
-  useEffect(() => {
-    if (renamedOnce.current || !props.tab.session) return;
-    renamedOnce.current = true;
-    void ownGoal().then((own) => {
-      if (!own || !namedByItsWords(own)) return;
-      const name = goalName(own.goal, own.opening);
-      if (name && name !== own.title) nameSession(name);
-    });
-  }, [props.tab.session]);
-
   const paperList = (home?.papers ?? []).map((paper) => paper.path).join("\0");
   const paperPaths = useMemo(() => new Set(paperList === "" ? [] : paperList.split("\0")), [paperList]);
   const isPaper = useCallback((path: string) => paperPaths.has(path) || /(^|\/)papers?\//i.test(path), [paperPaths]);
@@ -1748,10 +1583,6 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
     },
     [api, folder, note, setDocs],
   );
-  const stopReply = useCallback(() => {
-    withdrawHomeAnswer();
-    interrupt();
-  }, [interrupt, withdrawHomeAnswer]);
   const firstMs = turns[0]?.ms;
   const recordBefore = useMemo(() => {
     if (!recordPage || recordPage.id !== tab.session) return [];
@@ -1959,13 +1790,13 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
                     <Rich text={askOf(task.text)} final linksOpen={linksBeside} opensNow={isPaper} onSource={onSource} onNote={note} place={placeOfTask(openAt)} />
                   </div>
                 )}
-                {withHeld(sittingTurns, homeAnswer && props.prefs.maths === "built" ? { ...homeAnswer, words: sentMaths(homeAnswer.words).text } : homeAnswer, session).map((turn, at, drawn) => {
+                {sittingTurns.map((turn, at, drawn) => {
                   const index = drawFrom + at;
                   const live = index === turns.length - 1 && session.live !== null;
                   const before = index > 0 ? turns[index - 1] : null;
                   return (
                     <Turn
-                      key={turnKey(turn, firstIndex + index)}
+                      key={`${turn.ms}-${firstIndex + index}`}
                       turn={holdingStep && turn.step && turn.ms === heldStep ? { ...turn, step: undefined } : turn}
                       first={index === shownFrom}
                       last={at === drawn.length - 1}
@@ -1980,16 +1811,10 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
                       onNote={note}
                       onMark={openMark}
                       onStrike={strike}
-                      waiting={homeAnswer !== null && !homeAnswerSent && turn.held === homeAnswer.key}
                       place={placeOfTurn(index)}
                     />
                   );
                 })}
-                {otherCheck !== null && !isBusyNow(session) && (
-                  <p className="record quiet other-check" data-role="other-check">
-                    Your answer from Home was not sent: this may not be the check Home asked. It is on the line, to send for this one or to change.
-                  </p>
-                )}
                 <p className="visually-hidden" role="status" aria-live="polite" data-role="mark-said">
                   {markSaid}
                 </p>
@@ -2067,7 +1892,7 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
                       onMenuOpened={lookForCamera}
                       onTakePhoto={camera ? onTakePhoto : undefined}
                       onHelp={cardUp ? undefined : askHelp}
-                      onStop={ownBusy ? stopReply : undefined}
+                      onStop={ownBusy ? interrupt : undefined}
                       stopWords={session.cards.length > 0 ? "stop the tutor" : "stop the reply"}
                       cardWaits={session.cards.length > 0}
                       onAcross={cardUp ? toCard : undefined}
