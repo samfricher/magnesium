@@ -36,7 +36,7 @@ const ROW = 19;
 const RIGHT = 10;
 const TAGS_AT_MOST = 40;
 const FILLED = ["curve", "path", "bars", "area"];
-const SWATCHES: Record<string, string> = { area: "area", bars: "bar", point: "dot" };
+const SWATCHES: Record<string, string> = { area: "area", bars: "bars", point: "dot" };
 
 const plain = (value: number, [low, high]: [number, number]) => {
   const places = clamp(2 - Math.floor(Math.log10(high - low || 1)), 0, 8);
