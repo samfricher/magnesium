@@ -5,7 +5,7 @@ import { Decoration, type DecorationSet, EditorView, type KeyBinding, WidgetType
 import { history, historyKeymap, insertNewline, standardKeymap } from "@codemirror/commands";
 
 import { keepBox, type LineBox } from "../lineBox";
-import { buildUp, largeTex, readLine, texSpans } from "../maths";
+import { largeTex, readLine, texSpans, typeOnto } from "../maths";
 import { renderPlain } from "../render";
 import { whenShown } from "../shown";
 
@@ -175,20 +175,16 @@ function draw(state: EditorState): DecorationSet {
   for (let n = 1; n <= doc.lines; n++) {
     const line = doc.line(n);
     if (line.length === 0) continue;
-    let at = line.from;
     for (const part of readLine(line.text, true).parts) {
-      const length = part.kind === "text" ? part.text.length : part.src.length;
-      if (part.kind === "maths" && !given.some((span) => span.from < at + length && span.to > at)) {
-        const to = at + length;
-        const within = picked.empty && picked.head > at && picked.head < to;
-        const closing = within && typing && /^[)\]]+$/.test(doc.sliceString(picked.head, to));
-        const open = picked.empty ? within && !closing : picked.from < to && picked.to > at;
-        if (!open) {
-          marks.push(Decoration.replace({ widget: new Drawn(part.tex, part.src) }).range(at, closing ? picked.head : to));
-          if (closing) marks.push(Decoration.replace({}).range(picked.head, to));
-        }
-      }
-      at += length;
+      const at = line.from + part.from;
+      const to = at + part.src.length;
+      if (part.tex === null || given.some((span) => span.from < to && span.to > at)) continue;
+      const within = picked.empty && picked.head > at && picked.head < to;
+      const closing = within && typing && /^[)\]]+$/.test(doc.sliceString(picked.head, to));
+      const open = picked.empty ? within && !closing : picked.from < to && picked.to > at;
+      if (open) continue;
+      marks.push(Decoration.replace({ widget: new Drawn(part.tex, part.src) }).range(at, closing ? picked.head : to));
+      if (closing) marks.push(Decoration.replace({}).range(picked.head, to));
     }
   }
   return Decoration.set(marks, true);
@@ -298,8 +294,8 @@ const DrawnLine = forwardRef<LineBox, Props>(function DrawnLine(props, ref) {
           const before = doc.slice(0, from) + text;
           const after = doc.slice(to);
           if ((before + after).trimStart().startsWith("/")) return false;
-          const shown = buildUp(before, text);
-          if (shown === null) return false;
+          const shown = typeOnto(doc.slice(0, from), text);
+          if (shown === before) return false;
           let same = 0;
           while (same < from && same < shown.length && doc[same] === shown[same]) same += 1;
           editor.dispatch({ changes: { from: same, to, insert: shown.slice(same) }, selection: { anchor: shown.length }, userEvent: "input.type", scrollIntoView: true });

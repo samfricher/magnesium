@@ -5,7 +5,7 @@ import type { ReactNode } from "react";
 import { CONFIDENCE, holdsWords, NO_DRAFT, onTheLine, saysSomething, type Confidence, type Draft } from "../draft";
 import { bareLine as bare, sentWords, STUCK, type Role, type SourceState } from "../lesson";
 import type { Signals } from "../types";
-import { buildUp, enclosed, fieldFromLine, fieldMaths, findSymbols, lineFromTex, mathsAmongWords, previewOf, putFor, sentMaths, typeOnto, wordsFor, type MathsFound } from "../maths";
+import { drawsMaths, enclosed, fieldFromLine, fieldMaths, findSymbols, lineFromTex, mathsAmongWords, putFor, sentMaths, typeOnto, wordsFor, type MathsFound } from "../maths";
 import { takeWords } from "../lineWords";
 import { flushPlaces, keepPlace, type KeyAction, type MathsWay } from "../prefs";
 import { renderPlain } from "../render";
@@ -232,7 +232,7 @@ export const Composer = memo(
     const typed = !bare(said);
     const content = typed || files.length > 0;
     const command = text.trimStart().startsWith("/");
-    const draws = useMemo(() => reads && !command && text.split("\n").some((each) => previewOf(each, true) !== null), [reads, text, command]);
+    const draws = useMemo(() => reads && !command && drawsMaths(text), [reads, text, command]);
     const amongWords = useMemo(() => draws && mathsAmongWords(text), [draws, text]);
     const fieldOnLine = way === "built" && fieldOpen && !fieldBelow;
     const words = useMemo(
@@ -627,8 +627,8 @@ export const Composer = memo(
       if (fieldOpen && mathsField.current?.type(char)) return;
       const line = box.current;
       if (!line) return;
-      const typedTo = line.value().slice(0, line.to()) + char;
-      const head = (reads && !command ? buildUp(typedTo, char) : null) ?? typedTo;
+      const before = line.value().slice(0, line.to());
+      const head = reads && !command ? typeOnto(before, char) : before + char;
       caretAt.current = head.length;
       change(head + line.value().slice(line.to()));
     };
@@ -687,7 +687,6 @@ export const Composer = memo(
         }
         return true;
       };
-      const typedOn = (key: string) => buildUp(before + key, key) ?? before + key;
       if (inMath(before) || /`[^`]*$/.test(before)) return false;
       if (event.key === "\\" && !event.shiftKey) {
         event.preventDefault();
@@ -706,11 +705,11 @@ export const Composer = memo(
       const closer = event.key === "(" ? ")" : event.key === "[" ? "]" : null;
       if (closer && (after === "" || /^[\s)\]},;]/.test(after))) {
         pairs.current += 1;
-        return put(typedOn(event.key), closer + after);
+        return put(typeOnto(before, event.key), closer + after);
       }
       if ((event.key === ")" || event.key === "]") && pairs.current > 0 && after.startsWith(event.key)) {
         pairs.current -= 1;
-        return put(typedOn(event.key), after.slice(1));
+        return put(typeOnto(before, event.key), after.slice(1));
       }
       if (event.key === "Backspace" && !event.shiftKey && pairs.current > 0 && /[([]$/.test(before) && after.startsWith(before.endsWith("(") ? ")" : "]")) {
         pairs.current -= 1;
