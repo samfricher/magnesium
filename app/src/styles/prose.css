@@ -7,6 +7,7 @@
   overflow-wrap: break-word;
 }
 .prose > :first-child { margin-top: 0; }
+.prose [data-lifted] { display: none; }
 .prose p { margin: 0 0 0.85em; }
 .prose h1,
 .prose h2,
@@ -28,7 +29,8 @@
 .prose strong { font-weight: 600; }
 .prose a { color: inherit; text-decoration: underline; text-decoration-color: var(--faint); text-underline-offset: 3px; }
 .prose a:hover { text-decoration-color: var(--ink); }
-.prose a.source { cursor: pointer; }
+.prose a.source,
+.prose code.path { cursor: pointer; }
 .prose blockquote { margin: 0 0 0.85em; padding-left: 1em; border-left: 1px solid var(--faint); color: var(--quiet); }
 .prose hr { border: 0; border-top: 1px solid var(--faint); margin: 1.4em 0; }
 
@@ -38,7 +40,9 @@
   border-radius: 3px;
   background: var(--tint);
 }
-.prose code.path { cursor: pointer; text-decoration: underline; text-decoration-color: var(--faint); text-underline-offset: 3px; }
+.prose code.path { text-decoration: underline; text-decoration-color: var(--faint); text-underline-offset: 3px; }
+.prose code.path.titled:hover { text-decoration-color: var(--ink); }
+.prose code.titled { padding: 0; border-radius: 0; background: none; font: inherit; }
 .prose pre {
   margin: 0 0 0.85em;
   padding: 0.75em 0.9em;
@@ -96,41 +100,33 @@ math .tml-tag { padding-left: 2em; }
 .prose p.task > strong:first-child::after { content: "."; }
 
 .prose.has-task-rule { position: relative; }
-.prose.has-task-rule::before {
+.turn.open .prose.has-task-rule::before {
   content: "";
   position: absolute;
   left: calc(-1 * var(--hang));
   top: var(--task-top);
   height: var(--task-height);
   width: 2px;
-  background: transparent;
+  background: color-mix(in srgb, var(--ink) 45%, var(--faint));
   pointer-events: none;
 }
-.turn.open .prose.has-task-rule::before { background: color-mix(in srgb, var(--ink) 45%, var(--faint)); }
 
 .turn.open .tutor { margin-bottom: 0; }
 
 .prose .earlier { font: 400 0.765rem/1 var(--app); color: var(--quiet); margin-right: 0.35em; }
 
-.now > article.turn:not(.open):not(.last) > .tutor {
-  margin-bottom: 0.85rem;
-}
+.now > article.turn:not(.open, .last) > .tutor { margin-bottom: 0.85rem; }
 .now > article.turn > .tutor > .prose { contain-intrinsic-block-size: auto 300px; }
-.now > article.turn:not(.open):not(.last) > .tutor > .prose {
+.now > article.turn:not(.open, .last) > .tutor > .prose {
   margin: -0.25em 0 -0.25em calc(-1 * var(--hang));
   padding: 0.25em 0 0.25em var(--hang);
 }
-:root:not([data-whole]) .now[data-measured] > article.turn:not(.open):not(.last):not([data-sizing]) > .tutor > .prose:not(:has(img, .diagram, pre.diagram-wait, .visual)) { content-visibility: auto; }
-.now > article.turn:not(.open):not(.last) > .tutor > .prose > :last-child,
-.now > article.turn:not(.open):not(.last) > .tutor > .prose > :last-child > :last-child,
-.now > article.turn:not(.open):not(.last) > .tutor > .prose > :last-child > :last-child > :last-child {
-  margin-bottom: 0;
-}
-.now > article.turn:not(.open):not(.last) > .tutor > .prose > :first-child > :first-child,
-.now > article.turn:not(.open):not(.last) > .tutor > .prose > :first-child > :first-child > :first-child {
-  margin-top: 0;
-}
-.now > article.turn:not(.open):not(.last) > .tutor > .prose.has-task-rule::before { left: 0; }
+.now[data-measured] > article.turn:not(.open, .last, [data-sizing]) > .tutor > .prose:not(:has(img, .diagram, pre.diagram-wait, .visual)) { content-visibility: auto; }
+.now > article.turn:not(.open, .last) > .tutor > .prose > :last-child,
+.now > article.turn:not(.open, .last) > .tutor > .prose > :last-child > :last-child,
+.now > article.turn:not(.open, .last) > .tutor > .prose > :last-child > :last-child > :last-child { margin-bottom: 0; }
+.now > article.turn:not(.open, .last) > .tutor > .prose > :first-child > :first-child,
+.now > article.turn:not(.open, .last) > .tutor > .prose > :first-child > :first-child > :first-child { margin-top: 0; }
 
 .prose .fmt { margin: 0.9rem 0 1rem; }
 .prose .fmt-head { margin: 0 0 0.35rem; font: 400 0.765rem/1.5 var(--app); color: var(--ink); }
