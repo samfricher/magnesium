@@ -66,7 +66,7 @@ export const { on: onLooked, tell: tellLooked } = byFolder();
 
 export function withOpened(docs: Docs, path: string, page: number | null): Docs {
   const open = docs.open.some((doc) => doc.path === path)
-    ? docs.open.map((doc) => (doc.path === path && page !== null ? { ...doc, page } : doc))
+    ? docs.open.map((doc) => (doc.path === path && page !== null ? { ...doc, page, scroll: 0 } : doc))
     : [...docs.open, { path, page: page ?? 1, zoom: "fit" as const, scroll: 0 }];
   return { ...docs, open, shown: path, lessonFront: false };
 }
