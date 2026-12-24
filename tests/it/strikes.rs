@@ -52,6 +52,8 @@ fn a_strike_takes_the_mark_out_of_everything_opens_the_task_again_and_can_be_tak
         (&json!(true), &json!("wrong"))
     );
     assert_eq!(attempts[0]["outcome"], Value::Null);
+    let page = l.prints(&["attempts"]);
+    assert!(page.contains("struck out, not an answer"), "{page}");
     strike(&l, &["--back", &answer]);
     assert_eq!(seen(), before);
 

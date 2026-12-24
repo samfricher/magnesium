@@ -288,3 +288,39 @@ fn a_paper_in_the_plan_is_set_whole_and_leaves_the_line_when_it_is_answered() {
     assert_eq!(papers(), Vec::<Value>::new());
     assert!(!l.line().concat().contains("new outline.a1"));
 }
+
+#[test]
+fn once_a_block_is_done_the_line_and_the_next_lesson_follow_the_block_after_it() {
+    let names = ["a", "b", "a2", "a3", "b2", "b3"];
+    let kind = |name: &str| if name.len() == 1 { "idea" } else { "question" };
+    let item =
+        |kind: &str, name: &str| json!({"kind": kind, "title": name.to_uppercase(), "ref": name});
+    let mut items: Vec<Value> = names.iter().map(|name| item(kind(name), name)).collect();
+    items.extend([item("task", "d1"), item("task", "d2")]);
+    let link = |item: &str, idea: &str| json!({"item": item, "uses": [idea]});
+    let scope = names.map(|name| json!({"ref": format!("outline.{name}"), "state": "in"}));
+    let block =
+        |task: &str, minutes: u32| json!({"title": task, "tasks": [task], "minutes": minutes});
+    let l = Lesson::mapped(json!({
+        "target": "m",
+        "facts": {"label": "Midterm", "at": "2999-01-02 09:00"},
+        "items": items,
+        "links": [link("task.d1", "outline.a"), link("outline.a2", "outline.a"), link("outline.a3", "outline.a"),
+                  link("task.d2", "outline.b"), link("outline.b2", "outline.b"), link("outline.b3", "outline.b")],
+        "scope": scope,
+        "blocks": [block("task.d1", 10), block("task.d2", 90)],
+    }));
+    assert_eq!(l.line()[2..], ["new outline.a2", "new outline.b2"]);
+    l.answers_alone("task.d1", "right");
+    let second = ["new task.d2", "new outline.b2", "new outline.a2"];
+    assert_eq!(l.line()[..3], second);
+    l.days(1);
+    l.says("hello again");
+    let state = l.turn(json!({"message": "talk"}))["state"].to_string();
+    let at = |item: &str| {
+        state
+            .find(item)
+            .unwrap_or_else(|| panic!("{item}: {state}"))
+    };
+    assert!(at("outline.b2") < at("outline.a2"), "{state}");
+}

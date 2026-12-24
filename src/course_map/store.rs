@@ -145,7 +145,7 @@ pub(crate) fn open(workspace: &Workspace) -> Result<Connection, String> {
     let mut conn = connect(&path).map_err(fail)?;
     if !there {
         let tx = begin(&mut conn)?;
-        let map = Map::load(&tx).map_err(fail)?;
+        let map = read(&tx)?;
         if map.revision == 0 {
             map.save(&tx).map_err(fail)?;
         }
@@ -159,8 +159,8 @@ pub(crate) fn existing(workspace: &Workspace) -> Result<Option<Connection>, Stri
     there.then(|| open(workspace)).transpose()
 }
 
-pub(crate) fn check(workspace: &Workspace) -> Result<(), String> {
-    load(workspace).map(drop).map_err(|error| {
+pub(crate) fn read(conn: &Connection) -> Result<Map, String> {
+    Map::load(conn).map_err(|error| {
         format!("this folder's course map cannot be read by this Magnesium, so it was left as it is ({error})")
     })
 }
@@ -169,6 +169,6 @@ pub(crate) fn load(workspace: &Workspace) -> Result<Option<(Connection, Map)>, S
     let Some(conn) = existing(workspace)? else {
         return Ok(None);
     };
-    let map = Map::load(&conn).map_err(fail)?;
+    let map = read(&conn)?;
     Ok(Some((conn, map)))
 }
