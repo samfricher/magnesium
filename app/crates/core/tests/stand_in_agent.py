@@ -65,7 +65,8 @@ key_source = os.environ.get("STAND_IN_KEY_SOURCE") or ("ANTHROPIC_API_KEY" if os
 log("start", {
     "args": args,
     "api_key": "ANTHROPIC_API_KEY" in os.environ,
-    **{name: os.environ.get(name) for name in ("MAGNESIUM_SURFACE", "MAGNESIUM_SESSION", "MAGNESIUM_LESSON", "MAGNESIUM_GUIDANCE", "ENABLE_CLAUDEAI_MCP_SERVERS")},
+    **{name: os.environ.get(name) for name in (
+        "MAGNESIUM_SURFACE", "MAGNESIUM_SESSION", "MAGNESIUM_LESSON", "MAGNESIUM_GUIDANCE", "ENABLE_CLAUDEAI_MCP_SERVERS")},
 })
 
 if args[:2] == ["auth", "status"]:
