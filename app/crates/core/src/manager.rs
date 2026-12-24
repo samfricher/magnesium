@@ -17,7 +17,7 @@ use crate::files;
 use crate::install::{self, RuntimeSetup};
 use crate::models::{self, ModelOption, Pick};
 use crate::plan::{self, Plan};
-use crate::runtime::{self, Mark};
+use crate::runtime::{self, Mark, OpenTask};
 use crate::store::{FolderState, NotedTask, PaperSitting, SessionNote, Store, Turn};
 use crate::study::{self, Home, Paper};
 
@@ -157,6 +157,17 @@ fn trimmed(text: Option<&str>) -> Option<String> {
 
 fn named_in(list: &[ModelOption], model: &str) -> String {
     models::find(list, model).map_or_else(|| model.to_owned(), |row| row.id().to_owned())
+}
+
+fn noted(open: Option<OpenTask>) -> NotedTask {
+    NotedTask {
+        check: open.as_ref().is_some_and(|task| task.check),
+        task: open.map(|task| task.text),
+    }
+}
+
+fn task_line(noted: &NotedTask, posed: bool) -> serde_json::Value {
+    json!({"noted": true, "task": noted.task, "posed": posed, "check": noted.check})
 }
 
 impl Desk {
@@ -442,13 +453,10 @@ impl Settling {
         };
         let open = lesson.open_task;
         let posed = open.as_ref().is_some_and(|t| t.posed_at_ms >= self.sent_ms);
-        let noted = NotedTask {
-            check: open.as_ref().is_some_and(|task| task.check),
-            task: open.map(|task| task.text),
-        };
+        let noted = noted(open);
         if self.told.as_ref() != Some(&noted) {
+            self.keep(task_line(&noted, posed));
             let NotedTask { task, check } = noted.clone();
-            self.keep(json!({"noted": true, "task": task, "posed": posed, "check": check}));
             self.say_if_latest(AgentEvent::OpenTask {
                 fallback: task.is_none(),
                 task,
@@ -862,15 +870,12 @@ impl Manager {
         let answered_in = runtime::strike(folder, answer, struck).map_err(AgentError)?;
         let session = session.or(answered_in);
         let task = session.as_deref().and_then(|session| {
-            let open = runtime::lesson(folder, Some(session))?.open_task;
-            let check = open.as_ref().is_some_and(|task| task.check);
-            let task = open.map(|task| task.text);
+            let noted = noted(runtime::lesson(folder, Some(session))?.open_task);
             if let Some(turn) = self.store().turns(folder, session).last() {
-                let posed = turn.posed && turn.task == task;
-                let noted = json!({"noted": true, "task": task, "posed": posed, "check": check});
-                self.store().note_turn(folder, session, turn.ms, noted);
+                let line = task_line(&noted, turn.posed && turn.task == noted.task);
+                self.store().note_turn(folder, session, turn.ms, line);
             }
-            Some(NotedTask { task, check })
+            Some(noted)
         });
         Ok(Struck {
             marks: runtime::marks(folder),
