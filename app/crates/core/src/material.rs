@@ -261,9 +261,6 @@ fn search_line(name: &str, verdict: &Value) -> Option<String> {
         "scanned" => {
             format!("\"{name}\" is a scan with no text, so its text cannot be searched.")
         }
-        "scan_converted" => {
-            format!("\"{name}\" is a scan with no text. The conversion worker will try to read it.")
-        }
         "partly_scanned" => format!(
             "{} of the {} pages of \"{name}\" have no text and cannot be searched.",
             verdict["pages_without_text"].as_u64().unwrap_or(0),
