@@ -1,6 +1,7 @@
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -127,6 +128,13 @@ class Gates(unittest.TestCase):
             self.write({name: "x\n"})
             said = self.script("gate", "--list")[1]
             self.assertEqual({line.split(":")[0] for line in said.splitlines()} - {"gate"}, parts, name)
+
+    def test_hosted_checks_run_on_the_working_branch_and_on_pull_requests_into_it(self):
+        workflow = (SCRIPTS.parent / ".github/workflows/ci.yml").read_text()
+        pushed, ignored = (re.search(rf"^    {key}: \[(.*)\]$", workflow, re.M)[1].split(", ") for key in ("branches", "branches-ignore"))
+        working = (SCRIPTS / "working-branch").read_text().strip()
+        self.assertIn(working, pushed)
+        self.assertNotIn(working, ignored)
 
     def test_an_install_needs_green_hosted_checks_and_the_real_window(self):
         for code, env in ((1, {"STUB_HOSTED": "failure  Core (Linux x64)"}), (75, {"STUB_HOSTED": "success  Docs\nin_progress  Core (Linux x64)"}), (75, {"STUB_HOSTED": ""}), (1, {"WINDOW_FAILS": "1"})):
