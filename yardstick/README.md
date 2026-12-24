@@ -4,6 +4,8 @@ The yardstick measures Magnesium with six checks, and counts from real use. It r
 
 It reaches Magnesium only the way a learner's tools do: the `magnesium` command line, the hooks and tools Claude Code calls, and Claude Code itself with the plugin. All of that sits in one file, `adapter.py`.
 
+To find out whether a change made Magnesium better or worse, start with [COMPARE.md](COMPARE.md): it plays the same situations with two versions, or builds plans with both, and a reviewer who is not told which is which says what is better and why.
+
 ## Run it
 
 ```bash

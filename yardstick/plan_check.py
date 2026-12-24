@@ -244,7 +244,7 @@ def off_the_web(folder: Path, instead: tuple[str, ...] = ()) -> None:
     save(path, value)
 
 
-def build_one(job: tuple, args) -> dict:
+def build_plan(job: tuple, args) -> dict:
     side, binary, fixture, n = job
     out = Path(args.out) / side
     work = Path(args.work or Path(tempfile.gettempdir()) / "magnesium-plan-check") / f"{side}-{fixture.name}-{n}"
@@ -258,10 +258,20 @@ def build_one(job: tuple, args) -> dict:
         found = leaked(place.root, aims(fixture), web)
     finally:
         adapter.release(place)
-    stem = out / f"plan-build-{fixture.name}-built-{n}"
-    row = {"side": side, "fixture": fixture.name, "n": n, "minutes": built.get("minutes"), "cost_usd": built.get("cost_usd"), "map": built.get("map"), "leaked": found, "web": looked_up(web),
+    return {"side": side, "fixture": fixture.name, "n": n, "minutes": built.get("minutes"), "cost_usd": built.get("cost_usd"), "map": built.get("map"), "leaked": found, "web": looked_up(web),
            "errors": [t["error"] for t in built.get("turns", []) if t.get("error")], "signed_out": built.get("signed_out")}
-    map_file = stem.with_name(stem.name + "-map.sqlite")
+
+
+def saved_as(job: tuple, args) -> tuple[Path, Path]:
+    side, _, fixture, n = job
+    stem = Path(args.out) / side / f"plan-build-{fixture.name}-built-{n}"
+    return stem, stem.with_name(stem.name + "-map.sqlite")
+
+
+def build_one(job: tuple, args) -> dict:
+    side, binary, fixture, n = job
+    row = build_plan(job, args)
+    stem, map_file = saved_as(job, args)
     if map_file.is_file() and plan_marks.blocks_in(map_file):
         row["scores"] = hold(map_file, stem, fixture, 60 * hours_of(fixture), Path(args.kept), args.judge, binary)
     return row
