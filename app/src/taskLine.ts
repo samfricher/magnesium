@@ -11,7 +11,7 @@ export function taskPlain(markdown: string): string {
       const { dollars, square, block, round, dollar } = found.at(-1);
       const tex = dollars ?? square ?? block ?? round ?? dollar;
       if (tex !== undefined) return keep(texKey(tex));
-      const code = /^(`+)([^]*)\1$/.exec(whole)?.[2];
+      const code = /(`+)(?!`)([^]*[^`])\1/.exec(whole)?.[2];
       return code ? keep(code) : whole;
     })
     .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")

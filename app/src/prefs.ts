@@ -1,4 +1,4 @@
-import { NO_DRAFT, readDraft, readSent, type Draft, type Sent } from "./draft";
+import { NO_DRAFT, type Draft, type Sent } from "./draft";
 
 export type Face = string;
 export type Scheme = "system" | "light" | "dark";
@@ -353,8 +353,7 @@ export type Place = {
   seenMs: number;
 };
 
-type OlderPlace = { draft?: string; answerDraft?: string };
-type Places = { by: Record<string, Partial<Place> & OlderPlace> };
+type Places = { by: Record<string, Partial<Place>> };
 
 const blankPlace: Place = { line: NO_DRAFT, answer: NO_DRAFT, sent: null, fromFoot: 0, inLesson: false, memory: null, seenMs: 0 };
 
@@ -367,12 +366,7 @@ function allPlaces(): Places {
 
 export const placeKey = (folder: string, session: string | null, tab: string) => `${folder}#${session ?? tab}`;
 
-export function placeOf(key: string): Place {
-  const kept = allPlaces().by[key];
-  if (!kept) return blankPlace;
-  const { draft, answerDraft, ...place } = kept;
-  return { ...blankPlace, ...place, line: readDraft(place.line ?? draft), answer: readDraft(place.answer ?? answerDraft), sent: readSent(place.sent) };
-}
+export const placeOf = (key: string): Place => ({ ...blankPlace, ...allPlaces().by[key] });
 
 export function movePlace(from: string, to: string): void {
   const all = allPlaces();

@@ -353,7 +353,7 @@ export function sentWords(line: Line): { text: string; signals?: Signals } {
   return { text, signals };
 }
 
-export function attachedWords(paths: string[], working: boolean): string {
+function attachedWords(paths: string[], working: boolean): string {
   const list = paths.join(", ");
   const photos = paths.every((path) => !/\.pdf$/i.test(path));
   if (working) return `${paths.length === 1 ? (photos ? "Photo" : "File") : photos ? "Photos" : "Files"} of my working: ${list}`;
