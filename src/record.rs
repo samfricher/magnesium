@@ -7,6 +7,7 @@ pub(crate) mod log;
 mod memory;
 mod noticed;
 mod queue;
+mod rules;
 mod schedule;
 mod search;
 mod standing;
@@ -37,6 +38,7 @@ mod tests;
 #[cfg(test)]
 mod untried_tests;
 
+use std::collections::BTreeSet;
 use std::path::Path;
 
 use rusqlite::{Connection, OptionalExtension, params};
@@ -479,36 +481,26 @@ fn asked_again_today(
         facts::sitting_start(conn, posed_ms),
         posed_ms,
     );
-    let items: Vec<String> = conn
-        .prepare("SELECT item FROM task_items WHERE task_no = ?1")
-        .and_then(|mut statement| {
-            statement
-                .query_map([task_no], |r| r.get(0))?
-                .collect::<Result<_, _>>()
-        })
-        .unwrap_or_default();
-    items
+    task_items(conn, task_no)
         .iter()
         .any(|item| schedule.items.get(item).is_some_and(|plan| plan.recheck))
 }
 
 fn can_pass(conn: &Connection, task_no: i64, own_ids: bool, now_ms: i64) -> bool {
     let rollover = crate::study_day::Rollover::current();
-    let items: Vec<String> = conn
-        .prepare("SELECT item FROM task_items WHERE task_no = ?1")
-        .and_then(|mut statement| {
-            statement
-                .query_map([task_no], |r| r.get(0))?
-                .collect::<Result<_, _>>()
+    let items = task_items(conn, task_no);
+    rules::Past::of(conn, own_ids, &items, &BTreeSet::new()).is_ok_and(|past| {
+        items.iter().any(|item| {
+            let shown = past.last_shown(item, i64::MAX, Some(task_no));
+            crate::study_day::pass_eligible(shown, now_ms, rollover)
+                && past.named_beside(item, Some(task_no), now_ms).is_none()
         })
-        .unwrap_or_default();
-    items.iter().any(|item| {
-        turn::last_shown(conn, item, i64::MAX, Some(task_no))
-            .is_ok_and(|shown| crate::study_day::pass_eligible(shown, now_ms, rollover))
-            && !(own_ids
-                && turn::named_beside(conn, item, Some(task_no), now_ms)
-                    .is_ok_and(|beside| beside.is_some()))
     })
+}
+
+fn task_items(conn: &Connection, task_no: i64) -> BTreeSet<String> {
+    let items = conn.values("SELECT item FROM task_items WHERE task_no = ?1", [task_no]);
+    items.unwrap_or_default().into_iter().collect()
 }
 
 pub(crate) use store::{OpenedOnce, path};
@@ -1079,14 +1071,7 @@ pub(crate) fn strike(
     struck: bool,
     now_ms: i64,
 ) -> Result<bool, String> {
-    let own_ids = !crate::course_map::names_items(workspace);
-    strikes::strike(
-        &mut *store::open(workspace)?,
-        answer,
-        struck,
-        own_ids,
-        now_ms,
-    )
+    strikes::strike(&mut *store::open(workspace)?, answer, struck, now_ms)
 }
 
 fn conversation_of(workspace: &Workspace, answer: &str) -> Option<String> {

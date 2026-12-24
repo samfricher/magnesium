@@ -380,7 +380,7 @@ impl StateMachineTest for Record {
                     false,
                     at,
                 );
-                let (_, _, outcome, error) = &committed.answers[0].marks[0];
+                let outcome = &committed.answers[0].marks[0].verdict;
                 let (after, reset) = passes_of(&record.conn, id, at);
                 match outcome.outcome {
                     "pass" => {
@@ -402,7 +402,7 @@ impl StateMachineTest for Record {
                         }
                         assert!(after == before + 1 || after == before);
                     }
-                    "missed" if *error == Some(ErrorKind::Slip) => assert_eq!(after, before),
+                    "missed" if outcome.error == Some(ErrorKind::Slip) => assert_eq!(after, before),
                     "missed" | "helped" => {
                         assert_eq!(after, 0);
                         assert!(reset);
@@ -443,7 +443,7 @@ impl StateMachineTest for Record {
                     false,
                     at,
                 );
-                assert_eq!(committed.answers[0].marks[0].2.outcome, "test");
+                assert_eq!(committed.answers[0].marks[0].verdict.outcome, "test");
                 record.answer_ids.push(committed.answers[0].id.clone());
             }
             Step::Amend(message, item) => {
@@ -497,20 +497,7 @@ impl StateMachineTest for Record {
 
     fn check_invariants(record: &Self::SystemUnderTest, told: &Told) {
         let conn = &record.conn;
-        assert!(state::projections_current(conn));
-        let kept = state::projection_text(conn).expect("the projections read");
-        conn.execute_batch("SAVEPOINT rebuilt")
-            .expect("a savepoint");
-        state::rebuild_in(conn).expect("the projections rebuild");
-        let rebuilt = state::projection_text(conn).expect("the projections read");
-        conn.execute_batch("ROLLBACK TO rebuilt; RELEASE rebuilt")
-            .expect("the rebuild is undone");
-        assert_eq!(kept, rebuilt, "the kept projections differ from a rebuild");
-        let replayed = state::replay(conn, i64::MAX);
-        assert_eq!(
-            state::projected(conn).expect("the projections read"),
-            replayed
-        );
+        let replayed = state::states(conn, i64::MAX);
         let explains: i64 = conn
             .query_row(
                 "SELECT count(*) FROM turn_kinds WHERE message = 'explain'",

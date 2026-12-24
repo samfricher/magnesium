@@ -37,6 +37,7 @@ use super::memory::{Memory, Rating, recall_after, stability_after};
 use super::queue::{self, Costs, Entry, Why};
 pub(crate) use super::state::Last;
 use super::state::{ItemState, Kind};
+use super::turn::{Help, Mark, wire};
 use super::untried::{self, Untried};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -228,7 +229,7 @@ impl ItemPlan {
     fn last_was_a_gap(&self) -> bool {
         self.last
             .as_ref()
-            .is_some_and(|last| !last.slip && (last.mark != "right" || last.help != "none"))
+            .is_some_and(|last| !last.slip && (last.mark != Mark::Right || last.help != Help::None))
     }
 
     pub(crate) fn why(&self) -> &'static str {
@@ -676,7 +677,7 @@ fn rested_and_right(state: &ItemState, shown: Option<&Vec<i64>>, today: NaiveDat
     let Some(last) = state.last.as_ref() else {
         return false;
     };
-    if last.day != today || last.mark != "right" || last.help != "none" || last.looked {
+    if last.day != today || last.mark != Mark::Right || last.help != Help::None || last.looked {
         return false;
     }
     let before = state
@@ -1312,7 +1313,7 @@ fn pass_words(plan: &ItemPlan, today: NaiveDate) -> String {
 
 fn last_words(plan: &ItemPlan, today: NaiveDate) -> Option<String> {
     let last = plan.last.as_ref()?;
-    let before = plan.sure_wrong && last.mark == "right";
+    let before = plan.sure_wrong && last.mark == Mark::Right;
     let mut text = format!(
         "{}last answer {} {}",
         if before {
@@ -1320,14 +1321,14 @@ fn last_words(plan: &ItemPlan, today: NaiveDate) -> Option<String> {
         } else {
             ""
         },
-        last.mark,
+        wire(&last.mark),
         short_day(last.day, today)
     );
     if last.slip {
         text.push_str(" (a slip)");
     }
-    if last.help != "none" {
-        text.push_str(&format!(", with help ({})", last.help));
+    if last.help != Help::None {
+        text.push_str(&format!(", with help ({})", wire(&last.help)));
     }
     if plan.sure_wrong && !before {
         text.push_str(", said sure and got it wrong");

@@ -162,9 +162,7 @@ pub(crate) fn open(workspace: &Workspace) -> Result<Record, String> {
     crate::workspace::reject_symlink_components(&path, workspace.control()).map_err(fail)?;
     refuse_links(&path)?;
     create_private(&path)?;
-    let conn = prepare(connect(&path, OpenFlags::SQLITE_OPEN_READ_WRITE)?, || {
-        own_ids(workspace)
-    })?;
+    let conn = prepare(connect(&path, OpenFlags::SQLITE_OPEN_READ_WRITE)?)?;
     if let Some(id) = folder_id(workspace)?
         && !owned(&conn, &id)?
     {
@@ -179,10 +177,6 @@ pub(crate) fn open(workspace: &Workspace) -> Result<Record, String> {
         conn: Some(conn),
         path,
     })
-}
-
-fn own_ids(workspace: &Workspace) -> bool {
-    !crate::course_map::names_items(workspace)
 }
 
 fn folder_id(workspace: &Workspace) -> Result<Option<String>, String> {
@@ -273,7 +267,7 @@ pub(crate) fn open_read(workspace: &Workspace) -> Result<Option<Record>, String>
         drop(open(workspace)?);
         conn = read()?;
     }
-    super::strikes::leave_out(&conn, || own_ids(workspace))?;
+    super::strikes::leave_out(&conn)?;
     conn.execute_batch("PRAGMA query_only=ON;").map_err(fail)?;
     Ok(Some(Record {
         conn: Some(conn),
@@ -283,7 +277,7 @@ pub(crate) fn open_read(workspace: &Workspace) -> Result<Option<Record>, String>
 
 #[cfg(test)]
 pub(crate) fn in_memory() -> Result<Connection, String> {
-    prepare(Connection::open_in_memory().map_err(fail)?, || true)
+    prepare(Connection::open_in_memory().map_err(fail)?)
 }
 
 fn keep_a_write_ahead_log(conn: &Connection) -> rusqlite::Result<()> {
@@ -304,10 +298,7 @@ fn keep_a_write_ahead_log(conn: &Connection) -> rusqlite::Result<()> {
     }
 }
 
-pub(super) fn prepare(
-    mut conn: Connection,
-    own_ids: impl FnOnce() -> bool,
-) -> Result<Connection, String> {
+pub(super) fn prepare(mut conn: Connection) -> Result<Connection, String> {
     crate::locks::wait(&conn, WAIT).map_err(fail)?;
     keep_a_write_ahead_log(&conn).map_err(fail)?;
     conn.execute_batch(
@@ -318,10 +309,7 @@ pub(super) fn prepare(
     if version(&conn)? != VERSION {
         create(&mut conn)?;
     }
-    super::strikes::leave_out(&conn, own_ids)?;
-    if !super::state::projections_current(&conn) {
-        super::state::rebuild_projections(&mut conn)?;
-    }
+    super::strikes::leave_out(&conn)?;
     Ok(conn)
 }
 

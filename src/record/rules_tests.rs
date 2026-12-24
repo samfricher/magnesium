@@ -77,8 +77,8 @@ fn outcome_of(committed: &Committed, answer: usize, item: &str) -> &'static str 
     committed.answers[answer]
         .marks
         .iter()
-        .find(|(i, _, _, _)| i == item)
-        .map(|(_, _, o, _)| o.outcome)
+        .find(|part| part.item == item)
+        .map(|part| part.verdict.outcome)
         .unwrap()
 }
 
@@ -460,11 +460,11 @@ fn outside_the_window_an_answer_that_does_not_say_its_source_is_practice() {
     assert_eq!(outcome_of(&unsaid, 0, "x"), "practised");
     assert!(
         unsaid.answers[0].marks[0]
-            .2
+            .verdict
             .why
             .contains("nobody said whether it was from memory"),
         "{}",
-        unsaid.answers[0].marks[0].2.why
+        unsaid.answers[0].marks[0].verdict.why
     );
     assert!(unsaid.warnings.is_empty(), "{:?}", unsaid.warnings);
 
@@ -569,7 +569,7 @@ fn a_task_asked_cold_still_passes_and_one_taught_in_the_same_reply_is_practice()
     let same_day = said_in(&mut conn, lesson, 4, right_closed("b"), noon() + MINUTE);
     assert_eq!(outcome_of(&same_day, 0, "b"), "pass");
     assert_eq!(
-        same_day.answers[0].marks[0].2.why,
+        same_day.answers[0].marks[0].verdict.why,
         "from a blank page, never shown or asked before"
     );
 
@@ -584,27 +584,8 @@ fn a_task_asked_cold_still_passes_and_one_taught_in_the_same_reply_is_practice()
     assert_eq!(outcome_of(&taught, 0, "c"), "practised");
 }
 
-fn standing(conn: &Connection, item: &str) -> (Value, Vec<(String, i64, i64)>, Value) {
-    let state: String = conn
-        .query_row(
-            "SELECT state FROM item_state_proj WHERE item = ?1",
-            [item],
-            |r| r.get(0),
-        )
-        .unwrap();
-    let mut statement = conn
-        .prepare("SELECT confidence, answers, right FROM calibration_proj WHERE item = ?1 ORDER BY confidence")
-        .unwrap();
-    let calibration = statement
-        .query_map([item], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
-        .unwrap()
-        .collect::<Result<Vec<_>, _>>()
-        .unwrap();
-    let read = json!({
-        "sureness": super::evidence::sureness(conn),
-        "errors": super::evidence::errors(conn, None),
-    });
-    (serde_json::from_str(&state).unwrap(), calibration, read)
+fn standing(conn: &Connection, item: &str) -> super::state::ItemState {
+    super::state::states(conn, i64::MAX)[item].clone()
 }
 
 #[test]
@@ -642,7 +623,7 @@ fn a_wrong_sure_guess_on_an_item_with_two_standing_passes_changes_nothing_the_re
     );
     assert_eq!(outcome_of(&second, 0, "x"), "pass");
     let before = standing(&conn, "x");
-    assert_eq!(before.0["passes"].as_array().unwrap().len(), 2);
+    assert_eq!(before.passes.len(), 2);
 
     let guessed = sent_in(
         &mut conn,
@@ -653,7 +634,10 @@ fn a_wrong_sure_guess_on_an_item_with_two_standing_passes_changes_nothing_the_re
     )
     .expect("a guess asked for before teaching is recorded");
     assert_eq!(outcome_of(&guessed, 0, "x"), "practised");
-    assert_eq!(guessed.answers[0].marks[0].3, None, "a guess is no gap");
+    assert_eq!(
+        guessed.answers[0].marks[0].verdict.error, None,
+        "a guess is no gap"
+    );
     let kept: i64 = conn
         .query_row(
             "SELECT guess FROM answers WHERE answer_id = ?1",
@@ -663,12 +647,6 @@ fn a_wrong_sure_guess_on_an_item_with_two_standing_passes_changes_nothing_the_re
         .unwrap();
     assert_eq!(kept, 1);
     assert_eq!(standing(&conn, "x"), before);
-
-    let rebuilt = {
-        super::state::rebuild_projections(&mut conn).unwrap();
-        standing(&conn, "x")
-    };
-    assert_eq!(rebuilt, before);
 
     let right_guess = sent_in(
         &mut conn,
@@ -710,17 +688,6 @@ fn sat(item: &str, mark: &str, test: &str, extra: Value) -> Value {
         answer.extend(extra);
     }
     json!({"message": "answer", "answers": [answer]})
-}
-
-fn item_state(conn: &Connection, item: &str) -> Value {
-    let state: String = conn
-        .query_row(
-            "SELECT state FROM item_state_proj WHERE item = ?1",
-            [item],
-            |r| r.get(0),
-        )
-        .unwrap();
-    serde_json::from_str(&state).unwrap()
 }
 
 #[test]
@@ -765,20 +732,22 @@ fn a_test_logged_days_after_it_was_sat_is_dated_and_folded_on_the_day_it_was_sat
         )
         .unwrap();
     assert_eq!(day, day_of(noon() + 2 * DAY));
-    let state = item_state(&conn, "x");
+    let state = standing(&conn, "x");
+    let passes: Vec<String> = state
+        .passes
+        .iter()
+        .map(|(day, _)| day.to_string())
+        .collect();
     assert_eq!(
-        state["passes"],
-        json!([[day_of(noon() + 4 * DAY), false]]),
-        "the pass two days after the test still stands: {state}"
+        passes,
+        [day_of(noon() + 4 * DAY)],
+        "the pass two days after the test still stands"
     );
-    assert_eq!(state["last"]["day"], json!(day_of(noon() + 4 * DAY)));
-    assert_eq!(state["memory"]["lapses"], json!(1));
-
-    let rebuilt = {
-        super::state::rebuild_projections(&mut conn).unwrap();
-        item_state(&conn, "x")
-    };
-    assert_eq!(rebuilt, state);
+    assert_eq!(
+        state.last.unwrap().day.to_string(),
+        day_of(noon() + 4 * DAY)
+    );
+    assert_eq!(state.memory.unwrap().lapses, 1);
 }
 
 #[test]

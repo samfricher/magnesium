@@ -148,19 +148,6 @@ CREATE TABLE amendments(
   record_json TEXT NOT NULL CHECK (json_valid(record_json))
 );
 
-CREATE TABLE item_state_proj(
-  item TEXT PRIMARY KEY,
-  state TEXT NOT NULL CHECK (json_valid(state))
-) STRICT, WITHOUT ROWID;
-
-CREATE TABLE calibration_proj(
-  item TEXT NOT NULL,
-  confidence TEXT NOT NULL CHECK (confidence IN ('sure','unsure','guess')),
-  answers INTEGER NOT NULL CHECK (answers > 0),
-  right INTEGER NOT NULL CHECK (right BETWEEN 0 AND answers),
-  PRIMARY KEY(item, confidence)
-) STRICT, WITHOUT ROWID;
-
 CREATE VIEW turn_kinds AS
 SELECT t.turn_no AS turn_no, t.at_ms AS at_ms,
        CASE WHEN EXISTS(SELECT 1 FROM answers a WHERE a.turn_no = t.turn_no) THEN 'answer'

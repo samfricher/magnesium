@@ -30,17 +30,6 @@ fn inside(step: &str, answers: &[(&str, &str, Value)]) -> Value {
     json!({"message": "answer", "answers": answers, "noticed": [{"item": step, "saw": "used", "words": "the step inside it", "in_answer": named}]})
 }
 
-fn same_when_rebuilt(conn: &Connection) {
-    assert!(state::projections_current(conn));
-    let kept = state::projection_text(conn).unwrap();
-    conn.execute_batch("SAVEPOINT rebuilt").unwrap();
-    state::rebuild_in(conn).unwrap();
-    let rebuilt = state::projection_text(conn).unwrap();
-    conn.execute_batch("ROLLBACK TO rebuilt; RELEASE rebuilt")
-        .unwrap();
-    assert_eq!(kept, rebuilt);
-}
-
 fn map(uses: &[(&str, &str)], items: &[&str]) -> RecordView {
     let mut view = RecordView::default();
     for item in items {
@@ -64,10 +53,12 @@ fn on(conn: &Connection, view: &RecordView, at: i64) -> Schedule {
 }
 
 fn lines(conn: &Connection) -> Vec<(String, String, String)> {
-    conn.prepare(&format!(
-        "SELECT o.item, o.kind, o.text FROM observations o WHERE NOT {} ORDER BY o.observation_no",
-        super::noticed::MARKED_BESIDE
-    ))
+    conn.prepare(
+        "SELECT o.item, o.kind, o.text FROM observations o
+          WHERE NOT EXISTS(SELECT 1 FROM answer_items i JOIN answers b ON b.answer_no = i.answer_no
+                            WHERE b.turn_no = o.turn_no AND i.item = o.item)
+          ORDER BY o.observation_no",
+    )
     .unwrap()
     .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
     .unwrap()
@@ -476,7 +467,7 @@ fn a_step_done_right_in_a_larger_answer_clears_the_warning_and_counts_one_day() 
     assert_eq!(step.passes.len(), 1);
     assert!(!step.passes[0].1, "a step is never the new setting");
     assert!(step.due.unwrap() > held.today);
-    assert_eq!(step.last.as_ref().unwrap().mark, "wrong");
+    assert_eq!(step.last.as_ref().unwrap().mark, super::turn::Mark::Wrong);
     assert_eq!(state::states(&conn, i64::MAX)["step"].answers, 1);
     say(
         &mut conn,
@@ -632,7 +623,6 @@ fn a_strike_takes_the_line_out_of_the_state_and_putting_it_back_restores_it() {
     let warned = |conn: &Connection| !on(conn, &view, now).items["big"].foundation_risk.is_empty();
     assert_eq!((passes(&conn), warned(&conn)), (1, false));
     assert_eq!(noticed::strike(&mut conn, 1, true, now).unwrap(), "step");
-    assert!(state::projections_current(&conn));
     assert_eq!((passes(&conn), warned(&conn)), (0, true));
     noticed::strike(&mut conn, 1, true, now).unwrap();
     noticed::strike(&mut conn, 1, false, now).unwrap();
@@ -668,14 +658,6 @@ fn a_struck_answer_takes_the_steps_seen_in_it_with_it() {
         larger("big", "step", "used", "none"),
         noon() + DAY,
     );
-    let answer: i64 = conn
-        .query_row(
-            "SELECT answer_no FROM answers WHERE answer_id = ?1",
-            [&sent.answers[0].id],
-            |r| r.get(0),
-        )
-        .unwrap();
-    assert_eq!(noticed::items_on(&conn, answer).unwrap(), ["step"]);
     let passes = |conn: &Connection| {
         state::states(conn, noon() + DAY + MINUTE)
             .get("step")
@@ -683,9 +665,9 @@ fn a_struck_answer_takes_the_steps_seen_in_it_with_it() {
     };
     assert_eq!(passes(&conn), 1);
     let id = &sent.answers[0].id;
-    super::strikes::strike(&mut conn, id, true, true, noon() + DAY + MINUTE).unwrap();
+    super::strikes::strike(&mut conn, id, true, noon() + DAY + MINUTE).unwrap();
     assert_eq!(passes(&conn), 0);
-    super::strikes::strike(&mut conn, id, false, true, noon() + DAY + 2 * MINUTE).unwrap();
+    super::strikes::strike(&mut conn, id, false, noon() + DAY + 2 * MINUTE).unwrap();
     assert_eq!(passes(&conn), 1);
 }
 
@@ -700,7 +682,7 @@ fn a_correction_of_where_an_answer_came_from_moves_the_steps_seen_in_it() {
         larger("big", "step", "used", "none"),
         noon() + DAY,
     );
-    let passes = |conn: &Connection| state::projected(conn).unwrap()["step"].passes.len();
+    let passes = |conn: &Connection| state::states(conn, i64::MAX)["step"].passes.len();
     assert_eq!(passes(&conn), 1);
     say(
         &mut conn,
@@ -708,7 +690,6 @@ fn a_correction_of_where_an_answer_came_from_moves_the_steps_seen_in_it() {
         json!({"message": "talk", "correct": [{"answer": sent.answers[0].id, "item": "big", "mark": "right", "source": "open", "note": "had the notes open"}]}),
         noon() + DAY + MINUTE,
     );
-    assert!(state::projections_current(&conn));
     assert_eq!(passes(&conn), 0);
 }
 
@@ -814,7 +795,6 @@ fn a_remark_beside_an_answer_is_discussion_and_earns_no_pass_day() {
         assert_eq!(row.in_an_answer, named);
         let passes = state::states(&conn, i64::MAX)["chain"].passes.len();
         assert_eq!(passes, usize::from(named), "named in the answer: {named}");
-        same_when_rebuilt(&conn);
     }
 }
 
@@ -905,26 +885,8 @@ fn striking_one_answer_of_a_paper_takes_exactly_the_lines_seen_in_it() {
             {"item": "s2", "saw": "gap", "words": "slipped on s2", "in_answer": "q2"}]}),
         noon() + DAY,
     );
-    let answer_no = |id: &str| -> i64 {
-        conn.query_row(
-            "SELECT answer_no FROM answers WHERE answer_id = ?1",
-            [id],
-            |r| r.get(0),
-        )
-        .unwrap()
-    };
-    let numbers: Vec<i64> = sent.answers.iter().map(|a| answer_no(&a.id)).collect();
-    let on = |n: usize| noticed::items_on(&conn, numbers[n]).unwrap();
-    assert_eq!(
-        (on(0), on(1), on(2)),
-        (vec!["s1".to_owned()], vec!["s2".to_owned()], vec![])
-    );
     assert_eq!(state::states(&conn, i64::MAX)["s1"].passes.len(), 1);
-    conn.execute(
-        "INSERT INTO answer_strikes(answer_no, struck, at_ms) VALUES(?1, 1, ?2)",
-        [numbers[0], noon() + DAY + MINUTE],
-    )
-    .unwrap();
+    super::strikes::strike(&mut conn, &sent.answers[0].id, true, noon() + DAY + MINUTE).unwrap();
     let rows = noticed::rows(&conn, &Moves::load(&conn), i64::MAX);
     assert!(!rows.contains_key("s1"), "{rows:?}");
     assert!(rows["s2"][0].in_an_answer);
@@ -939,7 +901,6 @@ fn steps_count_once_a_day_and_not_at_all_beside_a_pass_of_the_item_itself() {
     say(&mut conn, 1, set("step", "d1"), noon());
     say(&mut conn, 2, wrong("step"), noon() + MINUTE);
     let of = |conn: &Connection| {
-        same_when_rebuilt(conn);
         let state = state::states(conn, i64::MAX)["step"].clone();
         (
             state.passes.len(),
@@ -1032,7 +993,6 @@ fn no_number_of_steps_settles_an_item_before_or_after_a_miss() {
                 let mut sent = larger("big", "step", "used", "none");
                 sent["answers"][0]["posed"] = json!("new_setting");
                 say(&mut conn, n, sent, noon() + day * DAY + minutes * MINUTE);
-                same_when_rebuilt(&conn);
             }
             let plan = &on(&conn, &view, noon() + day * DAY + 40 * MINUTE).items["step"];
             assert_eq!(plan.passes.len(), day as usize);
@@ -1164,7 +1124,6 @@ fn a_corrected_source_is_the_one_a_step_is_judged_by() {
             noon() + DAY + MINUTE,
         );
         assert_eq!(warned(&conn), warned_after, "{first}, then {then}");
-        same_when_rebuilt(&conn);
     }
 }
 
@@ -1220,7 +1179,6 @@ fn a_gap_that_has_closed_stays_closed_whatever_is_answered_later() {
             (None, 0),
             "a later {later} answer"
         );
-        same_when_rebuilt(&conn);
         say(&mut conn, 23, asked("step", "gap"), noon() + 9 * DAY);
         assert_eq!(
             shown(&conn, noon() + 9 * DAY + MINUTE).0,
@@ -1260,7 +1218,6 @@ fn a_mark_and_a_step_that_become_one_item_are_one_answer_however_the_state_is_bu
                 (1, 1)
             );
             state::write_moves(&conn, &[("old".into(), Some("new".into()))], noon()).unwrap();
-            same_when_rebuilt(&conn);
             let shown = |conn: &Connection| {
                 noticed::rows(conn, &Moves::load(conn), i64::MAX)
                     .values()
@@ -1269,7 +1226,6 @@ fn a_mark_and_a_step_that_become_one_item_are_one_answer_however_the_state_is_bu
             };
             let lines = shown(&conn);
             say(&mut conn, 2, asked("new", "used"), noon() + MINUTE);
-            same_when_rebuilt(&conn);
             let now = &state::states(&conn, i64::MAX)["new"];
             assert_eq!((now.answers, now.rights, now.passes.len()), (1, 1, 1));
             assert_eq!(now.memory.unwrap().reviews, 1);
@@ -1313,7 +1269,6 @@ fn a_step_met_for_the_first_time_counts_on_a_course_map_and_waits_a_day_without_
             )
             .unwrap();
         }
-        same_when_rebuilt(&conn);
         let passes = state::states(&conn, i64::MAX)
             .get("step")
             .map_or(0, |state| state.passes.len());
@@ -1420,7 +1375,6 @@ proptest::proptest! {
                 }
                 Did::Slept => at += DAY,
             }
-            same_when_rebuilt(&conn);
         }
         for (item, list) in state::events(&conn, i64::MAX) {
             let mut passed = BTreeSet::new();

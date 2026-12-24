@@ -10,6 +10,12 @@ pub(crate) trait Sql {
     fn row<T: Columns>(&self, sql: &str, params: impl Params) -> Result<Option<T>>;
     fn values<T: FromSql>(&self, sql: &str, params: impl Params) -> Result<Vec<T>>;
     fn value<T: FromSql>(&self, sql: &str, params: impl Params) -> Result<T>;
+    fn each<T>(
+        &self,
+        sql: &str,
+        params: impl Params,
+        read: impl FnMut(&Row<'_>) -> Result<T>,
+    ) -> Result<Vec<T>>;
 }
 
 impl Sql for Connection {
@@ -34,5 +40,14 @@ impl Sql for Connection {
     fn value<T: FromSql>(&self, sql: &str, params: impl Params) -> Result<T> {
         self.prepare_cached(sql)?
             .query_row(params, |row| row.get(0))
+    }
+
+    fn each<T>(
+        &self,
+        sql: &str,
+        params: impl Params,
+        read: impl FnMut(&Row<'_>) -> Result<T>,
+    ) -> Result<Vec<T>> {
+        self.prepare_cached(sql)?.query_map(params, read)?.collect()
     }
 }

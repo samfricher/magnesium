@@ -1,16 +1,18 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use chrono::NaiveDate;
-use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
+use rusqlite::types::{FromSql, FromSqlError, FromSqlResult, ToSqlOutput, ValueRef};
+use rusqlite::{Connection, ToSql, Transaction, TransactionBehavior, params};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::facts;
+use super::rules::{Fix, Given, Past, Verdict};
 use super::store::fail;
 use crate::ids::{ItemId, TurnId};
 use crate::message::{self, HostContext, NewMessage, Origin, Speaker};
-use crate::study_day::{PassWait, Rollover, pass_wait};
+use crate::sql::Sql;
 use crate::workspace::Workspace;
 
 #[derive(Clone, Copy, Debug, Deserialize, JsonSchema, PartialEq, Eq, Serialize)]
@@ -93,6 +95,36 @@ pub(crate) fn wire<T: Serialize>(value: &T) -> String {
         .and_then(|v| v.as_str().map(str::to_owned))
         .unwrap_or_default()
 }
+
+macro_rules! stored_as_its_name {
+    ($($kind:ty),*) => {$(
+        impl ToSql for $kind {
+            fn to_sql(&self) -> rusqlite::Result<ToSqlOutput<'_>> {
+                Ok(wire(self).into())
+            }
+        }
+
+        impl FromSql for $kind {
+            fn column_result(value: ValueRef<'_>) -> FromSqlResult<Self> {
+                serde_json::from_value(value.as_str()?.into())
+                    .map_err(|error| FromSqlError::Other(error.into()))
+            }
+        }
+    )*};
+}
+
+stored_as_its_name!(
+    Message,
+    Mark,
+    ErrorKind,
+    Help,
+    Sureness,
+    SourceState,
+    Posed,
+    AnswerKind,
+    Choice,
+    Saw
+);
 
 #[derive(Clone, Debug, Default, Deserialize, JsonSchema, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -210,10 +242,7 @@ pub(crate) struct Noticed {
 
 impl Noticed {
     pub(crate) fn named_answer(&self) -> Option<&str> {
-        self.in_answer
-            .as_deref()
-            .map(str::trim)
-            .filter(|named| !named.is_empty())
+        kept_words(self.in_answer.as_deref())
     }
 }
 
@@ -601,9 +630,7 @@ pub(crate) fn said_in(text: &str) -> Said {
     said
 }
 
-const GUESSED: &str = "a guess asked for before teaching: it earns no pass and clears none";
 pub(crate) const GUESS_NOT_TEST: &str = "turn: a real test is sat, not guessed before teaching: send a test mark without guess, or a guess as practice";
-pub(crate) const SOURCE_NOT_SAID: &str = "nobody said whether it was from memory";
 
 fn as_said(answer: &AnswerRecord, said: &Said, single: bool) -> AnswerRecord {
     if answer.kind == AnswerKind::Test {
@@ -623,219 +650,14 @@ fn as_said(answer: &AnswerRecord, said: &Said, single: bool) -> AnswerRecord {
     }
 }
 
-pub(crate) struct Outcome {
-    pub(crate) outcome: &'static str,
-    pub(crate) why: String,
-    pub(crate) if_from_memory: bool,
-    pub(crate) first_met: bool,
-}
-
-pub(super) const SECOND_SLIP: &str = ", a gap, the second slip with no pass in between";
-
-impl Outcome {
-    pub(super) fn say_kind(&mut self, sent: Option<ErrorKind>, kept: Option<ErrorKind>) {
-        if self.outcome == "missed" {
-            self.why.push_str(match (sent, kept) {
-                (Some(ErrorKind::Slip), Some(ErrorKind::Gap)) => SECOND_SLIP,
-                (_, Some(ErrorKind::Slip)) => ", a slip",
-                (_, Some(ErrorKind::Gap)) => ", a gap",
-                (_, None) => ", no kind said, so it counts as a gap",
-            });
-        }
-    }
-}
-
-pub(crate) fn last_shown(
-    tx: &Connection,
-    item: &str,
-    before_turn: i64,
-    except_task: Option<i64>,
-) -> Result<Option<i64>, String> {
-    tx.query_row(
-        "SELECT max(at) FROM (
-           SELECT t.at_ms AS at FROM touches x JOIN turns t ON t.turn_no = x.turn_no
-            WHERE x.item = ?1 AND x.turn_no < ?2
-           UNION ALL
-           SELECT t.at_ms FROM task_items i JOIN tasks k ON k.task_no = i.task_no JOIN turns t ON t.turn_no = k.turn_no
-            WHERE i.item = ?1 AND k.task_no IS NOT ?3 AND k.turn_no < ?2
-           UNION ALL
-           SELECT a.at_ms FROM answer_items i JOIN answers a ON a.answer_no = i.answer_no
-            WHERE i.item = ?1 AND a.turn_no < ?2 AND a.kind = 'practice')",
-        params![item, before_turn, except_task],
-        |r| r.get(0),
-    )
-    .map_err(fail)
-}
-
-fn clock(at_ms: i64) -> String {
-    chrono::DateTime::from_timestamp_millis(at_ms)
-        .map(|t| t.with_timezone(&chrono::Local).format("%H:%M").to_string())
-        .unwrap_or_default()
-}
-
-pub(crate) fn named_beside(
-    tx: &Connection,
-    item: &str,
-    task_no: Option<i64>,
-    now_ms: i64,
-) -> Result<Option<String>, String> {
-    let Some(task_no) = task_no else {
-        return Ok(None);
-    };
-    let found: Option<(i64, String, String)> = tx
-        .query_row(
-            "SELECT t.at_ms, x.how, x.item
-               FROM tasks k JOIN turns t ON t.turn_no = k.turn_no
-               JOIN touches x ON x.turn_no = k.turn_no AND x.item <> ?1
-              WHERE k.task_no = ?2
-                AND NOT EXISTS (SELECT 1 FROM touches y WHERE y.item = ?1 AND y.turn_no < k.turn_no)
-                AND NOT EXISTS (SELECT 1 FROM task_items i JOIN tasks j ON j.task_no = i.task_no
-                                 WHERE i.item = ?1 AND j.turn_no < k.turn_no)
-                AND NOT EXISTS (SELECT 1 FROM answer_items i JOIN answers a ON a.answer_no = i.answer_no
-                                 WHERE i.item = ?1 AND a.turn_no <= k.turn_no)
-              ORDER BY x.item, x.how LIMIT 1",
-            params![item, task_no],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-        )
-        .optional()
-        .map_err(fail)?;
-    Ok(found
-        .filter(|(at, _, _)| !pass_wait(Some(*at), now_ms, Rollover::current()).is_open())
-        .map(|(at, how, other)| first_named(at, &how, &other)))
-}
-
-pub(super) fn first_named(at_ms: i64, how: &str, other: &str) -> String {
-    let how = match how {
-        "hinted" => "hinted at",
-        "worked" => "worked",
-        "read" => "set reading on",
-        _ => "explained",
-    };
-    format!(
-        "first named in the reply at {} that {how} {other}: with no course map the record cannot tell the two apart",
-        clock(at_ms)
-    )
-}
-
-fn beside(
-    tx: &Connection,
-    own_ids: bool,
-    item: &str,
-    task_no: Option<i64>,
-    at_ms: i64,
-) -> Result<Option<String>, String> {
-    if own_ids {
-        named_beside(tx, item, task_no, at_ms)
-    } else {
-        Ok(None)
-    }
-}
-
 pub(crate) const IF_FROM_MEMORY: &str = "Right. It counts as a pass if you did it from memory.";
 
-pub(super) struct Posing {
-    pub(super) posed: Posed,
-    pub(super) shown: Option<i64>,
-    pub(super) beside: Option<String>,
-    pub(super) at_ms: i64,
-    pub(super) now_ms: i64,
-}
-
-fn practised(why: impl Into<String>) -> Outcome {
-    Outcome {
-        outcome: "practised",
-        why: why.into(),
-        if_from_memory: false,
-        first_met: false,
-    }
-}
-
-pub(super) fn decide(mark: Mark, answer: &AnswerRecord, posing: &Posing) -> Outcome {
-    let silent = |outcome, why| Outcome {
-        outcome,
-        why,
-        if_from_memory: false,
-        first_met: false,
-    };
-    if answer.kind == AnswerKind::Test {
-        let test = answer.test.as_deref().unwrap_or("a real test");
-        return silent("test", format!("marked on {test}"));
-    }
-    if answer.guess {
-        return practised(GUESSED);
-    }
-    if answer.help != Help::None {
-        return silent("helped", format!("help given: {}", wire(&answer.help)));
-    }
-    if mark != Mark::Right {
-        return silent("missed", wire(&mark));
-    }
-    if posing.posed == Posed::StepSupplied {
-        return practised("the task supplied a step it tests");
-    }
-    let rollover = Rollover::current();
-    let too_soon = match pass_wait(posing.shown, posing.at_ms, rollover) {
-        PassWait::SameDay { shown_ms } => Some(format!(
-            "shown or asked earlier the same day, at {}",
-            clock(shown_ms)
-        )),
-        PassWait::TooSoon { shown_ms } => Some(format!(
-            "shown or asked at {}, under 6 hours before: a pass needs a night's sleep and 6 hours between",
-            clock(shown_ms)
-        )),
-        PassWait::Open => posing.beside.clone(),
-    };
-    if let Some(why) = too_soon {
-        let from = crate::study_day::earliest_pass_ms(posing.at_ms, rollover);
-        let why = if from > posing.now_ms {
-            format!(
-                "{why}, so it can count from {}",
-                moment(from, posing.now_ms)
-            )
-        } else {
-            why
-        };
-        return practised(why);
-    }
-    match answer.source {
-        None => Outcome {
-            if_from_memory: true,
-            first_met: posing.shown.is_none(),
-            ..practised(SOURCE_NOT_SAID)
-        },
-        Some(SourceState::Open) => practised("the source was open"),
-        Some(SourceState::Peeked) => practised("the source was peeked"),
-        Some(SourceState::Closed) => silent(
-            "pass",
-            match posing.shown {
-                Some(at) => format!(
-                    "from a blank page, last shown or asked {}",
-                    crate::sittings::local_day(at)
-                ),
-                None => "from a blank page, never shown or asked before".into(),
-            },
-        ),
-    }
-}
-
-fn moment(at_ms: i64, now_ms: i64) -> String {
-    let day = |ms: i64| {
-        chrono::DateTime::from_timestamp_millis(ms)
-            .map(|t| t.with_timezone(&chrono::Local).date_naive())
-    };
-    match (day(at_ms), day(now_ms)) {
-        (Some(at), Some(now)) if at == now => clock(at_ms),
-        (Some(at), Some(now)) if at.pred_opt() == Some(now) => format!("{} tomorrow", clock(at_ms)),
-        (Some(at), _) => format!("{} on {at}", clock(at_ms)),
-        _ => clock(at_ms),
-    }
-}
-
 pub(super) struct OpenTask {
-    task_no: i64,
-    turn_no: i64,
-    reference: String,
-    posed: Posed,
+    pub(super) task_no: i64,
+    pub(super) turn_no: i64,
+    pub(super) thread: String,
+    pub(super) reference: String,
+    pub(super) posed: Posed,
 }
 
 pub(super) const PART_MARKS: [char; 7] = ['.', ' ', ':', '/', '-', '_', '#'];
@@ -851,13 +673,8 @@ pub(crate) fn tasks_of(thread: &str, earlier: &str) -> String {
 }
 
 impl OpenTask {
-    pub(super) fn of(task_no: i64, turn_no: i64, reference: &str, posed: Posed) -> Self {
-        Self {
-            task_no,
-            turn_no,
-            reference: reference.to_owned(),
-            posed,
-        }
+    pub(super) fn is(&self, thread: &str, reference: &str, posed: Posed) -> bool {
+        self.thread == thread && self.reference == reference && self.posed == posed
     }
 
     pub(super) fn takes(&self, tx: &Connection, reference: Option<&str>) -> Result<bool, String> {
@@ -873,26 +690,21 @@ impl OpenTask {
         {
             return Ok(true);
         }
-        let written: bool = tx
-            .query_row(
-                "SELECT EXISTS(SELECT 1 FROM openings WHERE turn_no = ?1 AND lower(trim(ref)) = ?2)
-                    AND NOT EXISTS(SELECT 1 FROM openings WHERE turn_no = ?1 AND lower(trim(ref)) = ?3)",
-                params![self.turn_no, named, whole],
-                |r| r.get(0),
-            )
-            .map_err(fail)?;
-        if written {
+        let written = tx.value(
+            "SELECT EXISTS(SELECT 1 FROM openings WHERE turn_no = ?1 AND lower(trim(ref)) = ?2)
+                AND NOT EXISTS(SELECT 1 FROM openings WHERE turn_no = ?1 AND lower(trim(ref)) = ?3)",
+            params![self.turn_no, named, whole],
+        );
+        if written.map_err(fail)? {
             return Ok(true);
         }
-        let words: Option<String> = tx
-            .query_row(
-                "SELECT text FROM task_words WHERE task_no = ?1",
-                [self.task_no],
-                |r| r.get(0),
-            )
-            .optional()
-            .map_err(fail)?;
-        Ok(words.is_some_and(|words| names_a_part(&words.to_lowercase(), &named)))
+        let words = tx.row::<(String,)>(
+            "SELECT text FROM task_words WHERE task_no = ?1",
+            [self.task_no],
+        );
+        Ok(words
+            .map_err(fail)?
+            .is_some_and(|(words,)| names_a_part(&words.to_lowercase(), &named)))
     }
 }
 
@@ -906,35 +718,26 @@ fn names_a_part(words: &str, named: &str) -> bool {
         })
 }
 
-fn posed_from(text: &str) -> Posed {
-    match text {
-        "step_supplied" => Posed::StepSupplied,
-        "new_setting" => Posed::NewSetting,
-        _ => Posed::AsSource,
-    }
-}
-
 fn open_task(tx: &Connection, thread: &str, turn_no: i64) -> Result<Option<OpenTask>, String> {
-    tx.query_row(
+    let row = tx.row(
         &format!(
-            "SELECT task_no, turn_no, ref, posed FROM tasks k
+            "SELECT k.task_no, k.turn_no, k.thread, k.ref, k.posed FROM tasks k
               WHERE k.turn_no < ?1 AND (k.closed_turn IS NULL OR k.closed_turn = ?1)
                 AND {}
               ORDER BY k.task_no DESC LIMIT 1",
             tasks_of("?2", " AND m.turn_no < ?1")
         ),
         params![turn_no, thread],
-        |r| {
-            Ok(OpenTask {
-                task_no: r.get(0)?,
-                turn_no: r.get(1)?,
-                reference: r.get(2)?,
-                posed: posed_from(&r.get::<_, String>(3)?),
-            })
-        },
-    )
-    .optional()
-    .map_err(fail)
+    );
+    Ok(row
+        .map_err(fail)?
+        .map(|(task_no, turn_no, thread, reference, posed)| OpenTask {
+            task_no,
+            turn_no,
+            thread,
+            reference,
+            posed,
+        }))
 }
 
 pub(crate) struct Captured {
@@ -1018,16 +821,9 @@ pub(crate) struct Kept {
 
 impl Kept {
     pub(crate) fn read(conn: &Connection, view: Option<&crate::course_map::RecordView>) -> Self {
-        let answered = conn
-            .prepare("SELECT DISTINCT item FROM answer_items")
-            .and_then(|mut statement| {
-                statement
-                    .query_map([], |r| r.get::<_, String>(0))?
-                    .collect::<Result<BTreeSet<_>, _>>()
-            })
-            .unwrap_or_default();
+        let answered = conn.values("SELECT DISTINCT item FROM answer_items", []);
         Self {
-            answered,
+            answered: answered.unwrap_or_default().into_iter().collect(),
             retired: view.map(|v| v.retired.clone()).unwrap_or_default(),
             moves: super::state::Moves::load(conn),
         }
@@ -1083,12 +879,12 @@ const ANSWERS_AT_MOST: usize = 40;
 const NOTICED_AT_MOST: usize = 12;
 const LINE_BYTES: usize = 400;
 
+fn kept_words(text: Option<&str>) -> Option<&str> {
+    text.map(str::trim).filter(|text| !text.is_empty())
+}
+
 fn question_of(answer: &AnswerRecord) -> Option<&str> {
-    answer
-        .reference
-        .as_deref()
-        .map(str::trim)
-        .filter(|r| !r.is_empty())
+    kept_words(answer.reference.as_deref())
 }
 
 pub(crate) const EXPLAINED_FIRST: &str = "turn: the reply sets a task, so say what it explained first: list the items it explained or showed in reply.explained, or send an empty list when the task is asked cold.";
@@ -1410,17 +1206,23 @@ fn choose_target(
     Ok(current)
 }
 
-pub(crate) type Marked = (String, Mark, Outcome, Option<ErrorKind>);
+pub(crate) struct Marked {
+    pub(crate) item: String,
+    pub(crate) mark: Mark,
+    pub(crate) verdict: Verdict,
+}
 
 pub(crate) struct Corrected {
     pub(crate) answer: String,
     pub(crate) item: String,
     pub(crate) mark: Mark,
-    pub(crate) outcome: Outcome,
+    pub(crate) verdict: Verdict,
 }
 
 pub(crate) struct Answered {
+    pub(crate) no: i64,
     pub(crate) id: String,
+    pub(crate) named: Option<String>,
     pub(crate) question: Option<String>,
     pub(crate) confidence: Option<Sureness>,
     pub(crate) guess: bool,
@@ -1457,41 +1259,252 @@ pub(crate) enum Row<'a> {
         learner_event: Option<&'a str>,
         reported: bool,
     },
-    Unsent(Unsent),
+    Unsent(Turn),
 }
 
-pub(crate) struct Unsent {
+pub(crate) struct Turn {
     learner_event: Option<String>,
-    turn_no: i64,
-    turn_id: TurnId,
+    no: i64,
+    id: TurnId,
     target: Option<String>,
     at_ms: i64,
     day: String,
 }
 
-const UNSENT: &str = "SELECT turn_no, turn_id, target, at_ms, day, learner_event FROM turns
-  WHERE turn_no = (SELECT max(turn_no) FROM turns WHERE thread = ?1)
-    AND reply_event IS NULL AND learner_reported = 0";
-
-pub(crate) fn unsent_turn(conn: &Connection, thread: &str) -> Result<Option<Unsent>, String> {
-    conn.query_row(UNSENT, [thread], |r| {
-        Ok(Unsent {
-            turn_no: r.get(0)?,
-            turn_id: TurnId::parse(&r.get::<_, String>(1)?).map_err(|why| {
-                rusqlite::Error::FromSqlConversionFailure(
-                    1,
-                    rusqlite::types::Type::Text,
-                    why.into(),
-                )
-            })?,
-            target: r.get(2)?,
-            at_ms: r.get(3)?,
-            day: r.get(4)?,
-            learner_event: r.get(5)?,
+pub(crate) fn unsent_turn(conn: &Connection, thread: &str) -> Result<Option<Turn>, String> {
+    let row = conn.row::<(i64, String, _, _, _, _)>(
+        "SELECT turn_no, turn_id, target, at_ms, day, learner_event FROM turns
+          WHERE turn_no = (SELECT max(turn_no) FROM turns WHERE thread = ?1)
+            AND reply_event IS NULL AND learner_reported = 0",
+        [thread],
+    );
+    row.map_err(fail)?
+        .map(|(no, id, target, at_ms, day, learner_event)| {
+            Ok(Turn {
+                learner_event,
+                no,
+                id: TurnId::parse(&id).map_err(fail)?,
+                target,
+                at_ms,
+                day,
+            })
         })
+        .transpose()
+}
+
+fn write_call(
+    tx: &Connection,
+    thread: &str,
+    request: &TurnRequest,
+    row: Row<'_>,
+    now_ms: i64,
+) -> Result<Turn, String> {
+    let sent = serde_json::to_string(request).map_err(fail)?;
+    let turn = match row {
+        Row::New {
+            id,
+            target,
+            learner_event,
+            reported,
+        } => {
+            let day = crate::sittings::local_day(now_ms).to_string();
+            let message = if request.answers.is_empty() {
+                request.message.unwrap_or(Message::Talk)
+            } else {
+                Message::Answer
+            };
+            tx.execute(
+                "INSERT INTO turns(turn_id, thread, target, at_ms, day, message, learner_event, learner_reported, record_json)
+                 VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                params![id, thread, target, now_ms, day, message, learner_event, reported, sent],
+            )
+            .map_err(fail)?;
+            return Ok(Turn {
+                learner_event: None,
+                no: tx.last_insert_rowid(),
+                id: id.to_owned(),
+                target,
+                at_ms: now_ms,
+                day,
+            });
+        }
+        Row::Unsent(turn) => turn,
+    };
+    if unsent_turn(tx, thread)?.is_none_or(|latest| latest.no != turn.no) {
+        return Err("turn: the reply to the learner's latest message was sent while this call ran, so nothing more can be added to it".into());
+    }
+    let recorded: Vec<String> = tx
+        .values(
+            "SELECT answer_id FROM answers WHERE turn_no = ?1 ORDER BY answer_no",
+            [turn.no],
+        )
+        .map_err(fail)?;
+    if !request.answers.is_empty() && !recorded.is_empty() {
+        return Err(format!(
+            "turn: the marks for the learner's latest message are recorded already, in {}: a message's answers go in one call. Change a mark with correct.",
+            recorded.join(", ")
+        ));
+    }
+    tx.execute(
+        "INSERT INTO amendments(turn_no, at_ms, record_json) VALUES(?1, ?2, ?3)",
+        params![turn.no, now_ms, sent],
+    )
+    .map_err(fail)?;
+    Ok(turn)
+}
+
+fn posed_how(
+    answer: &AnswerRecord,
+    open: Option<&OpenTask>,
+    on: Option<&OpenTask>,
+) -> Result<Posed, String> {
+    let known = answer.posed.or(on.map(|task| task.posed));
+    if let Some(posed) = known {
+        return Ok(posed);
+    }
+    if answer.kind == AnswerKind::Test {
+        return Ok(Posed::AsSource);
+    }
+    Err(match (open, question_of(answer)) {
+        (Some(task), Some(q)) => {
+            let whole = task.reference.trim();
+            format!("turn: the open task is {whole}, and {q} is neither {whole} nor a part of it (a part is named {whole}.{q}), so say how {q} was posed: posed step_supplied, as_source or new_setting")
+        }
+        (None, Some(q)) => format!("turn: no task is open, so say how {q} was posed: posed step_supplied, as_source or new_setting"),
+        (_, None) => "turn: no task is open, so say how this one was posed: posed step_supplied, as_source or new_setting".into(),
     })
-    .optional()
-    .map_err(fail)
+}
+
+fn write_answers(
+    tx: &Connection,
+    thread: &str,
+    turn: &Turn,
+    request: &TurnRequest,
+    said: &Said,
+    now_ms: i64,
+) -> Result<Vec<Answered>, String> {
+    if request.answers.is_empty() {
+        return Ok(Vec::new());
+    }
+    let open = open_task(tx, thread, turn.no)?;
+    let single = request.answers.len() == 1;
+    let (sent_ms, sent_day) = said.sent_with(turn);
+    let items = request.answers.iter().flat_map(|answer| &answer.items);
+    let items = items.map(|part| part.item.clone()).collect();
+    let mut past = Past::of(tx, said.own_ids, &items, &BTreeSet::new())?;
+    let mut answers = Vec::new();
+    let mut closes = None;
+    for sent in &request.answers {
+        let answer = as_said(sent, said, single);
+        let named = question_of(&answer);
+        let on = match &open {
+            Some(task) if task.takes(tx, named)? => Some(task),
+            _ => None,
+        };
+        let task = on.map(|task| task.task_no);
+        if marked_before(tx, &said.looked_again.marks, &answer, task)? {
+            return Err(LOOK_AGAIN.into());
+        }
+        closes = closes.or(task);
+        let question = named.or(on.map(|task| task.reference.as_str()));
+        let posed = posed_how(&answer, open.as_ref(), on)?;
+        let (at_ms, day) = sat_when(&answer, &said.tests, sent_ms, &sent_day)?;
+        let id = new_id("a")?;
+        tx.execute(
+            "INSERT INTO main.answers(answer_id, turn_no, task_no, kind, test, posed, help, confidence, source, at_ms, day, ref, guess)
+             VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+            params![
+                id,
+                turn.no,
+                task,
+                answer.kind,
+                answer.test,
+                posed,
+                answer.help,
+                answer.confidence,
+                answer.source,
+                at_ms,
+                day,
+                question,
+                answer.guess.then_some(1)
+            ],
+        )
+        .map_err(fail)?;
+        let no = tx.last_insert_rowid();
+        past.give(
+            no,
+            Given {
+                turn: turn.no,
+                task,
+                posed,
+                at_ms,
+                kind: answer.kind,
+                test: answer.test.clone(),
+                help: answer.help,
+                source: answer.source,
+                guess: answer.guess,
+            },
+        );
+        let mut marks = Vec::new();
+        for part in &answer.items {
+            let verdict = past.mark(no, &part.item, part.mark, part.error, now_ms);
+            tx.execute(
+                "INSERT INTO main.answer_items(answer_no, item, mark, outcome, why, error) VALUES(?1, ?2, ?3, ?4, ?5, ?6)",
+                params![no, part.item, part.mark, verdict.outcome, verdict.why, verdict.error],
+            )
+            .map_err(fail)?;
+            let note = kept_words(part.note.as_deref())
+                .or_else(|| request.noticed_beside(part, named.filter(|_| !single)));
+            if let Some(note) = note {
+                tx.execute(
+                    "INSERT INTO main.notes(answer_no, item, text) VALUES(?1, ?2, ?3)",
+                    params![no, part.item, note],
+                )
+                .map_err(fail)?;
+            }
+            marks.push(Marked {
+                item: part.item.clone(),
+                mark: part.mark,
+                verdict,
+            });
+        }
+        answers.push(Answered {
+            no,
+            id,
+            named: named.map(str::to_owned),
+            question: question.map(str::to_owned),
+            confidence: answer.confidence,
+            guess: answer.guess,
+            marks,
+        });
+    }
+    if let Some(task) = closes {
+        tx.execute(
+            "UPDATE main.tasks SET closed_turn = ?2 WHERE task_no = ?1 AND closed_turn IS NULL",
+            params![task, turn.no],
+        )
+        .map_err(fail)?;
+    }
+    Ok(answers)
+}
+
+fn misplaced(noticed: &Noticed, answers: &[Answered]) -> Option<String> {
+    let named = noticed.named_answer()?;
+    let refs: Vec<&str> = answers.iter().filter_map(|a| a.named.as_deref()).collect();
+    if answers.len() == 1 || refs.contains(&named) {
+        return None;
+    }
+    let item = &noticed.item;
+    Some(if answers.is_empty() {
+        format!(
+            "noticed on {item} named in_answer {named}, but this call has no answers; it is kept as said beside an answer"
+        )
+    } else {
+        format!(
+            "noticed on {item} named in_answer {named}, none of this call's answers ({}); it is kept as said beside them",
+            refs.join(", ")
+        )
+    })
 }
 
 pub(crate) fn write(
@@ -1507,265 +1520,37 @@ pub(crate) fn write(
         return Err(LOOK_AGAIN.into());
     }
     let tx = Transaction::new(conn, TransactionBehavior::Immediate).map_err(fail)?;
-    let projected = super::state::projections_current(&tx);
     let amended = matches!(row, Row::Unsent(_));
-    let (turn_no, turn_id, target, first, at_ms, day) = match row {
-        Row::New {
-            id,
-            target,
-            learner_event,
-            reported,
-        } => {
-            let day = crate::sittings::local_day(now_ms).to_string();
-            let first: bool = !tx
-                .query_row(
-                    "SELECT EXISTS(SELECT 1 FROM turns WHERE thread = ?1)",
-                    [thread],
-                    |r| r.get(0),
-                )
-                .map_err(fail)?;
-            let message = if !request.answers.is_empty() {
-                Message::Answer
-            } else {
-                request.message.unwrap_or(Message::Talk)
-            };
-            tx.execute(
-                "INSERT INTO turns(turn_id, thread, target, at_ms, day, message, learner_event, learner_reported, record_json)
-                 VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
-                params![
-                    id,
-                    thread,
-                    target,
-                    now_ms,
-                    day,
-                    wire(&message),
-                    learner_event,
-                    reported,
-                    serde_json::to_string(request).map_err(fail)?
-                ],
+    let first = !amended
+        && !tx
+            .value::<bool>(
+                "SELECT EXISTS(SELECT 1 FROM turns WHERE thread = ?1)",
+                [thread],
             )
             .map_err(fail)?;
-            let turn_no = tx.last_insert_rowid();
-            (turn_no, id.to_owned(), target, first, now_ms, day)
-        }
-        Row::Unsent(unsent) => {
-            let still = unsent_turn(&tx, thread)?.is_some_and(|t| t.turn_no == unsent.turn_no);
-            if !still {
-                return Err("turn: the reply to the learner's latest message was sent while this call ran, so nothing more can be added to it".into());
-            }
-            if !request.answers.is_empty() {
-                let recorded: Vec<String> = tx
-                    .prepare("SELECT answer_id FROM answers WHERE turn_no = ?1 ORDER BY answer_no")
-                    .and_then(|mut statement| {
-                        statement
-                            .query_map([unsent.turn_no], |r| r.get(0))?
-                            .collect::<Result<_, _>>()
-                    })
-                    .map_err(fail)?;
-                if !recorded.is_empty() {
-                    return Err(format!(
-                        "turn: the marks for the learner's latest message are recorded already, in {}: a message's answers go in one call. Change a mark with correct.",
-                        recorded.join(", ")
-                    ));
-                }
-            }
-            tx.execute(
-                "INSERT INTO amendments(turn_no, at_ms, record_json) VALUES(?1, ?2, ?3)",
-                params![
-                    unsent.turn_no,
-                    now_ms,
-                    serde_json::to_string(request).map_err(fail)?
-                ],
-            )
-            .map_err(fail)?;
-            (
-                unsent.turn_no,
-                unsent.turn_id,
-                unsent.target,
-                false,
-                unsent.at_ms,
-                unsent.day,
-            )
-        }
-    };
-    let mut warnings = Vec::new();
-    let mut answered = Vec::new();
-    let mut stored_as = Vec::new();
-    let open = open_task(&tx, thread, turn_no)?;
-    let mut answered_open = false;
-    let single = request.answers.len() == 1;
-    let (sent_at, sent_day) = match said.sent_ms.filter(|sent| *sent < at_ms) {
-        Some(sent) => (sent, crate::sittings::local_day(sent).to_string()),
-        None => (at_ms, day.clone()),
-    };
-    for sent in &request.answers {
-        let answer = &as_said(sent, &said, single);
-        let on_task = match &open {
-            Some(task) if task.takes(&tx, question_of(answer))? => Some(task),
-            _ => None,
-        };
-        let task_no = on_task.map(|t| t.task_no);
-        if marked_before(&tx, &said.looked_again.marks, answer, task_no)? {
-            return Err(LOOK_AGAIN.into());
-        }
-        answered_open |= on_task.is_some();
-        let question = question_of(answer)
-            .map(str::to_owned)
-            .or_else(|| on_task.map(|t| t.reference.clone()));
-        let posed = match (on_task, answer.posed) {
-            (_, Some(posed)) => posed,
-            (Some(task), None) => task.posed,
-            (None, None) if answer.kind == AnswerKind::Test => Posed::AsSource,
-            (None, None) => {
-                return Err(match (&open, question_of(answer)) {
-                    (Some(task), Some(q)) => {
-                        let whole = task.reference.trim();
-                        format!("turn: the open task is {whole}, and {q} is neither {whole} nor a part of it (a part is named {whole}.{q}), so say how {q} was posed: posed step_supplied, as_source or new_setting")
-                    }
-                    (None, Some(q)) => format!("turn: no task is open, so say how {q} was posed: posed step_supplied, as_source or new_setting"),
-                    (_, None) => "turn: no task is open, so say how this one was posed: posed step_supplied, as_source or new_setting".into(),
-                });
-            }
-        };
-        let (answer_at, answer_day) = sat_when(answer, &said.tests, sent_at, &sent_day)?;
-        let answer_id = new_id("a")?;
-        tx.execute(
-            "INSERT INTO main.answers(answer_id, turn_no, task_no, kind, test, posed, help, confidence, source, at_ms, day, ref, guess)
-             VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
-            params![
-                answer_id,
-                turn_no,
-                task_no,
-                wire(&answer.kind),
-                answer.test,
-                wire(&posed),
-                wire(&answer.help),
-                answer.confidence.as_ref().map(wire),
-                answer.source.as_ref().map(wire),
-                answer_at,
-                answer_day,
-                question,
-                answer.guess.then_some(1)
-            ],
-        )
-        .map_err(fail)?;
-        let answer_no = tx.last_insert_rowid();
-        stored_as.push((question_of(answer).map(str::to_owned), answer_no));
-        let mut marks = Vec::new();
-        for item in &answer.items {
-            let posing = Posing {
-                posed,
-                shown: last_shown(&tx, &item.item, turn_no, task_no)?,
-                beside: beside(&tx, said.own_ids, &item.item, task_no, sent_at)?,
-                at_ms: sent_at,
-                now_ms,
-            };
-            let mut outcome = decide(item.mark, answer, &posing);
-            let error = if answer.guess {
-                None
-            } else {
-                resolve_slip(
-                    &tx,
-                    &item.item,
-                    answer_no,
-                    answer_at,
-                    item.mark,
-                    answer.help,
-                    item.error,
-                )?
-            };
-            outcome.say_kind(item.error, error);
-            tx.execute(
-                "INSERT INTO main.answer_items(answer_no, item, mark, outcome, why, error) VALUES(?1, ?2, ?3, ?4, ?5, ?6)",
-                params![
-                    answer_no,
-                    item.item,
-                    wire(&item.mark),
-                    outcome.outcome,
-                    outcome.why,
-                    error.as_ref().map(wire)
-                ],
-            )
-            .map_err(fail)?;
-            let agrees = |saw: Saw| (saw == Saw::Used) == (item.mark == Mark::Right);
-            let seen = request
-                .noticed
-                .iter()
-                .filter(|noticed| {
-                    noticed
-                        .named_answer()
-                        .is_none_or(|named| single || question_of(answer) == Some(named))
-                })
-                .find(|noticed| noticed.item.trim() == item.item.trim() && agrees(noticed.saw))
-                .map(|noticed| noticed.words.trim());
-            if let Some(note) = item
-                .note
-                .as_deref()
-                .map(str::trim)
-                .filter(|n| !n.is_empty())
-                .or(seen)
-            {
-                tx.execute(
-                    "INSERT INTO main.notes(answer_no, item, text) VALUES(?1, ?2, ?3)",
-                    params![answer_no, item.item, note],
-                )
-                .map_err(fail)?;
-            }
-            marks.push((item.item.clone(), item.mark, outcome, error));
-        }
-        answered.push(Answered {
-            id: answer_id,
-            question,
-            confidence: answer.confidence,
-            guess: answer.guess,
-            marks,
-        });
-    }
-    if let Some(task) = open.as_ref().map(|t| t.task_no).filter(|_| answered_open) {
-        super::strikes::close_task(&tx, task, turn_no)?;
-    }
-    let posed_task = match &request.reply {
-        Some(reply) => write_reply(&tx, thread, turn_no, reply)?,
+    let turn = write_call(&tx, thread, request, row, now_ms)?;
+    let answers = write_answers(&tx, thread, &turn, request, &said, now_ms)?;
+    let task = match &request.reply {
+        Some(reply) => write_reply(&tx, thread, turn.no, reply)?,
         None => None,
     };
-    let noticed: Vec<Noticed> = request
+    if !said.own_ids {
+        super::noticed::mark_mapped(&tx, turn.no).map_err(fail)?;
+    }
+    let noticed: Vec<&Noticed> = request
         .noticed
         .iter()
         .filter(|noticed| noticed.saw == Saw::Gap || !said.assent)
-        .cloned()
         .collect();
-    if !said.own_ids {
-        super::noticed::mark_mapped(&tx, turn_no)?;
-    }
-    for one in &noticed {
-        let Some(named) = one.named_answer() else {
-            continue;
-        };
-        if stored_as.len() == 1
-            || stored_as
-                .iter()
-                .any(|(question, _)| question.as_deref() == Some(named))
-        {
-            continue;
-        }
-        let refs: Vec<&str> = stored_as.iter().filter_map(|(q, _)| q.as_deref()).collect();
-        warnings.push(if stored_as.is_empty() {
-            format!(
-                "noticed on {} named in_answer {named}, but this call has no answers; it is kept as said beside an answer",
-                one.item
-            )
-        } else {
-            format!(
-                "noticed on {} named in_answer {named}, none of this call's answers ({}); it is kept as said beside them",
-                one.item,
-                refs.join(", ")
-            )
-        });
-    }
-    let noticed = super::noticed::write(&tx, turn_no, sent_at, &noticed, &stored_as)?;
+    let mut warnings: Vec<String> = noticed
+        .iter()
+        .filter_map(|noticed| misplaced(noticed, &answers))
+        .collect();
+    super::noticed::write(&tx, turn.no, said.sent_with(&turn).0, &noticed, &answers)
+        .map_err(fail)?;
     let (mut standing, ended) = super::standing::from_turn(
         &tx,
-        turn_no,
+        turn.no,
         &request.standing,
         said.message.as_deref(),
         now_ms,
@@ -1774,50 +1559,50 @@ pub(crate) fn write(
     if let Some(on) = request.answers_only {
         tx.execute(
             "INSERT INTO wishes(turn_no, wish, state, at_ms) VALUES(?1, 'answers_only', ?2, ?3)",
-            params![turn_no, on, now_ms],
+            params![turn.no, on, now_ms],
         )
         .map_err(fail)?;
     }
     let mut cuts = Vec::new();
     for leave in &request.leave {
-        let holds = leave
-            .holds
-            .as_deref()
-            .map(str::trim)
-            .filter(|h| !h.is_empty());
-        let against = match leave.choice {
-            Choice::Cut => target.clone().or_else(|| said.only_test_to_come.clone()),
-            _ => target.clone(),
-        };
+        let holds = kept_words(leave.holds.as_deref());
+        let cut = leave.choice == Choice::Cut;
+        let against = turn
+            .target
+            .as_ref()
+            .or(said.only_test_to_come.as_ref().filter(|_| cut));
         tx.execute(
             "INSERT INTO choices(turn_no, item, target, choice, holds, at_ms) VALUES(?1, ?2, ?3, ?4, ?5, ?6)",
-            params![turn_no, leave.item, against, wire(&leave.choice), holds, now_ms],
+            params![turn.no, leave.item, against, leave.choice, holds, now_ms],
         )
         .map_err(fail)?;
-        if leave.choice == Choice::Cut {
-            cuts.push((leave.item.clone(), against, holds.map(str::to_owned)));
+        if cut {
+            cuts.push((
+                leave.item.clone(),
+                against.cloned(),
+                holds.map(str::to_owned),
+            ));
         }
     }
     let mut disputed = Vec::new();
-    for dispute in request.dispute.iter().chain(
-        said.disputes
-            .iter()
-            .filter(|d| !amended && !names(&request.dispute, d)),
-    ) {
-        match record_dispute(&tx, dispute, turn_no, now_ms)? {
-            Ok(found) => disputed.push(found),
-            Err(why) => warnings.push(why),
+    let by_window = said.disputes.iter().filter(|dispute| {
+        let named = |sent: &Dispute| sent.item.trim() == dispute.item.trim();
+        !amended && !request.dispute.iter().any(named)
+    });
+    for dispute in request.dispute.iter().chain(by_window) {
+        match record_dispute(&tx, dispute, turn.no, now_ms).map_err(fail)? {
+            Some(found) => disputed.push(found),
+            None => warnings.push(format!(
+                "the disputed mark on {} was not recorded: no answer marked on it was found",
+                dispute.item.trim()
+            )),
         }
     }
-    let corrections = whole_corrections(&tx, &request.correct, said.own_ids, now_ms)?;
-    let corrected = corrections
-        .iter()
-        .map(|correction| apply_correction(&tx, correction, turn_no, said.own_ids, now_ms))
-        .collect::<Result<Vec<_>, _>>()?;
+    let corrected = correct(&tx, &request.correct, turn.no, said.own_ids, now_ms)?;
     if request.end_sitting {
         tx.execute(
             "INSERT INTO sitting_ends(turn_no, at_ms) VALUES(?1, ?2)",
-            params![turn_no, now_ms],
+            params![turn.no, now_ms],
         )
         .map_err(fail)?;
     }
@@ -1825,8 +1610,8 @@ pub(crate) fn write(
         tx.execute(
             "INSERT INTO openings(turn_no, target, ref, items_json, text, key, at_ms) VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7)",
             params![
-                turn_no,
-                target,
+                turn.no,
+                turn.target,
                 opening.reference.trim(),
                 serde_json::to_string(&opening.items).map_err(fail)?,
                 opening.text.trim(),
@@ -1836,89 +1621,32 @@ pub(crate) fn write(
         )
         .map_err(fail)?;
     }
-    let mut asking: Vec<i64> = {
-        let mut statement = tx
-            .prepare("SELECT task_no FROM tasks WHERE turn_no = ?1")
-            .map_err(fail)?;
-        statement
-            .query_map([turn_no], |r| r.get(0))
-            .map_err(fail)?
-            .collect::<Result<_, _>>()
-            .map_err(fail)?
-    };
-    asking.extend(posed_task.filter(|task| !asking.contains(task)));
+    let asking: Vec<i64> = tx
+        .values(
+            "SELECT task_no FROM tasks WHERE turn_no = ?1 OR task_no = ?2 ORDER BY task_no = ?2, task_no",
+            params![turn.no, task],
+        )
+        .map_err(fail)?;
     for task in asking {
-        super::check::link(&tx, task, turn_no, now_ms)?;
+        super::check::link(&tx, task, turn.no, now_ms)?;
     }
-    let mut touched: BTreeSet<String> = answered
-        .iter()
-        .flat_map(|answer| answer.marks.iter().map(|(item, _, _, _)| item.clone()))
-        .collect();
-    touched.extend(corrected.iter().map(|correction| correction.item.clone()));
-    touched.extend(noticed);
-    for correction in corrections.iter().filter(|c| c.source.is_some()) {
-        if let Some(stored) = StoredAnswer::read(&tx, &correction.answer)? {
-            touched.extend(items_of(&tx, stored.answer_no, None)?);
-            touched.extend(super::noticed::items_on(&tx, stored.answer_no)?);
-        }
-    }
-    super::strikes::leave_out(&tx, || said.own_ids)?;
-    super::state::refresh(&tx, &touched, projected)?;
     tx.commit().map_err(fail)?;
     super::standing::finish(ended, now_ms, &mut standing, &mut warnings);
     Ok(Committed {
         thread: thread.to_owned(),
         corrected,
         disputed,
-        turn_no,
-        task: posed_task,
-        turn_id,
+        turn_no: turn.no,
+        task,
+        turn_id: turn.id,
         first,
         amended,
-        answers: answered,
+        answers,
         cuts,
-        target,
+        target: turn.target,
         standing,
         warnings,
     })
-}
-
-fn resolve_slip(
-    tx: &Connection,
-    item: &str,
-    before_answer: i64,
-    at_ms: i64,
-    mark: Mark,
-    help: Help,
-    requested: Option<ErrorKind>,
-) -> Result<Option<ErrorKind>, String> {
-    if mark == Mark::Right {
-        return Ok(None);
-    }
-    if requested != Some(ErrorKind::Slip) || help != Help::None {
-        return Ok(requested);
-    }
-    let repeated: bool = tx
-        .query_row(
-            "WITH earlier AS (
-               SELECT a.at_ms, a.answer_no,
-                      CASE WHEN a.kind = 'test' THEN m.mark = 'right' ELSE m.outcome = 'pass' END AS pass,
-                      m.mark <> 'right' AND a.help = 'none' AND m.error IS 'slip' AS slip
-                 FROM marks m JOIN answers a ON a.answer_no = m.answer_no
-                WHERE m.item = ?1 AND a.answer_no <> ?2
-                  AND (a.at_ms < ?3 OR (a.at_ms = ?3 AND a.answer_no < ?2)))
-             SELECT EXISTS(SELECT 1 FROM earlier s WHERE s.slip
-                       AND NOT EXISTS(SELECT 1 FROM earlier p WHERE p.pass
-                                         AND (p.at_ms, p.answer_no) > (s.at_ms, s.answer_no)))",
-            params![item, before_answer, at_ms],
-            |r| r.get(0),
-        )
-        .map_err(fail)?;
-    Ok(Some(if repeated {
-        ErrorKind::Gap
-    } else {
-        ErrorKind::Slip
-    }))
 }
 
 fn write_reply(
@@ -1927,24 +1655,20 @@ fn write_reply(
     turn_no: i64,
     reply: &ReplyRecord,
 ) -> Result<Option<i64>, String> {
-    for explained in reply
-        .explained
-        .iter()
-        .flatten()
-        .filter(|e| !e.form.trim().is_empty())
-    {
-        tx.execute(
-            "INSERT OR IGNORE INTO explained_as(turn_no, item, form) VALUES(?1, ?2, ?3)",
-            params![turn_no, explained.item, explained.form.trim()],
-        )
-        .map_err(fail)?;
+    for explained in reply.explained.iter().flatten() {
+        if let Some(form) = kept_words(Some(&explained.form)) {
+            tx.execute(
+                "INSERT OR IGNORE INTO explained_as(turn_no, item, form) VALUES(?1, ?2, ?3)",
+                params![turn_no, explained.item, form],
+            )
+            .map_err(fail)?;
+        }
     }
-    let explained = reply.explained_items();
     for (how, items) in [
-        ("explained", explained.as_slice()),
-        ("hinted", reply.hinted.as_slice()),
-        ("worked", reply.worked.as_slice()),
-        ("read", reply.read.as_slice()),
+        ("explained", &reply.explained_items()),
+        ("hinted", &reply.hinted),
+        ("worked", &reply.worked),
+        ("read", &reply.read),
     ] {
         for item in items {
             tx.execute(
@@ -1954,43 +1678,65 @@ fn write_reply(
             .map_err(fail)?;
         }
     }
-    if let Some(task) = &reply.task {
-        let again: Option<i64> = tx
-            .query_row(
-                "SELECT task_no FROM tasks WHERE closed_turn IS NULL AND thread = ?1 AND ref = ?2 AND posed = ?3
-                  ORDER BY task_no DESC LIMIT 1",
-                params![thread, task.reference.trim(), wire(&task.posed)],
-                |r| r.get(0),
+    let Some(task) = &reply.task else {
+        return Ok(None);
+    };
+    let again = tx.row::<(i64,)>(
+        "SELECT task_no FROM tasks WHERE closed_turn IS NULL AND thread = ?1 AND ref = ?2 AND posed = ?3
+          ORDER BY task_no DESC LIMIT 1",
+        params![thread, task.reference.trim(), task.posed],
+    );
+    let task_no = match again.map_err(fail)? {
+        Some((task_no,)) => task_no,
+        None => {
+            tx.execute(
+                "UPDATE main.tasks SET closed_turn = ?1 WHERE closed_turn IS NULL AND thread = ?2",
+                params![turn_no, thread],
             )
-            .optional()
             .map_err(fail)?;
-        if let Some(task_no) = again {
-            for item in &task.items {
-                tx.execute(
-                    "INSERT OR IGNORE INTO main.task_items(task_no, item) VALUES(?1, ?2)",
-                    params![task_no, item],
-                )
-                .map_err(fail)?;
-            }
-            return Ok(Some(task_no));
+            tx.execute(
+                "INSERT INTO main.tasks(turn_no, thread, ref, posed) VALUES(?1, ?2, ?3, ?4)",
+                params![turn_no, thread, task.reference.trim(), task.posed],
+            )
+            .map_err(fail)?;
+            tx.last_insert_rowid()
         }
-        super::strikes::close_thread(tx, thread, turn_no)?;
+    };
+    for item in &task.items {
         tx.execute(
-            "INSERT INTO main.tasks(turn_no, thread, ref, posed) VALUES(?1, ?2, ?3, ?4)",
-            params![turn_no, thread, task.reference.trim(), wire(&task.posed)],
+            "INSERT OR IGNORE INTO main.task_items(task_no, item) VALUES(?1, ?2)",
+            params![task_no, item],
         )
         .map_err(fail)?;
-        let task_no = tx.last_insert_rowid();
-        for item in &task.items {
-            tx.execute(
-                "INSERT OR IGNORE INTO main.task_items(task_no, item) VALUES(?1, ?2)",
-                params![task_no, item],
-            )
-            .map_err(fail)?;
-        }
-        return Ok(Some(task_no));
     }
-    Ok(None)
+    Ok(Some(task_no))
+}
+
+impl TurnRequest {
+    fn noticed_beside(&self, part: &ItemMark, named: Option<&str>) -> Option<&str> {
+        let wanted = if part.mark == Mark::Right {
+            Saw::Used
+        } else {
+            Saw::Gap
+        };
+        self.noticed
+            .iter()
+            .filter(|noticed| noticed.saw == wanted && noticed.item.trim() == part.item.trim())
+            .find(|noticed| {
+                let its_answer = noticed.named_answer();
+                named.is_none() || its_answer.is_none() || its_answer == named
+            })
+            .map(|noticed| noticed.words.trim())
+    }
+}
+
+impl Said {
+    fn sent_with(&self, turn: &Turn) -> (i64, String) {
+        match self.sent_ms.filter(|sent| *sent < turn.at_ms) {
+            Some(sent) => (sent, crate::sittings::local_day(sent).to_string()),
+            None => (turn.at_ms, turn.day.clone()),
+        }
+    }
 }
 
 fn plan_only(request: &TurnRequest) -> bool {
@@ -2053,15 +1799,11 @@ fn replay(
     if message_waits {
         return Ok(None);
     }
-    let latest: Option<(i64, String, String)> = conn
-        .query_row(
-            "SELECT turn_no, turn_id, record_json FROM turns WHERE thread = ?1 ORDER BY turn_no DESC LIMIT 1",
-            [thread],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-        )
-        .optional()
-        .map_err(fail)?;
-    let Some((turn_no, turn_id, kept)) = latest else {
+    let latest = conn.row::<(i64, String, String)>(
+        "SELECT turn_no, turn_id, record_json FROM turns WHERE thread = ?1 ORDER BY turn_no DESC LIMIT 1",
+        [thread],
+    );
+    let Some((turn_no, turn_id, kept)) = latest.map_err(fail)? else {
         return Ok(None);
     };
     let sent = serde_json::to_value(request).map_err(fail)?;
@@ -2069,25 +1811,18 @@ fn replay(
         return Ok(None);
     }
     let mut out = json!({"turn": turn_id, "replayed": REPLAYED});
-    let answer: Option<String> = conn
-        .query_row(
-            "SELECT answer_id FROM answers WHERE turn_no = ?1 ORDER BY answer_no LIMIT 1",
+    let (answer, ended) = conn
+        .row::<(Option<String>, bool)>(
+            "SELECT (SELECT answer_id FROM answers WHERE turn_no = ?1 ORDER BY answer_no LIMIT 1),
+                    EXISTS(SELECT 1 FROM sitting_ends WHERE turn_no = ?1)",
             [turn_no],
-            |r| r.get(0),
         )
-        .optional()
-        .map_err(fail)?;
+        .map_err(fail)?
+        .unwrap_or_default();
     if let Some(answer) = answer {
         out["answer"] = json!(answer);
     }
-    let ended: i64 = conn
-        .query_row(
-            "SELECT count(*) FROM sitting_ends WHERE turn_no = ?1",
-            [turn_no],
-            |r| r.get(0),
-        )
-        .map_err(fail)?;
-    if ended > 0 {
+    if ended {
         out["sitting_ended"] = json!("Sitting ended.");
     }
     if let Some(task) = facts::open_task(conn, thread) {
@@ -2099,267 +1834,96 @@ fn replay(
     Ok(Some(out))
 }
 
-pub(super) fn unwire<T: serde::de::DeserializeOwned>(text: &str) -> Result<T, String> {
-    serde_json::from_value(json!(text)).map_err(fail)
-}
-
-struct StoredAnswer {
-    answer_no: i64,
-    turn_no: i64,
-    task_no: Option<i64>,
-    posed: Posed,
-    at_ms: i64,
-    record: AnswerRecord,
-}
-
-impl StoredAnswer {
-    fn read(tx: &Connection, answer: &str) -> Result<Option<Self>, String> {
-        Self::found(tx, "a.answer_id = ?1", answer.trim())
-    }
-
-    fn found(
-        tx: &Connection,
-        which: &str,
-        key: impl rusqlite::ToSql,
-    ) -> Result<Option<Self>, String> {
-        let found = tx
-            .query_row(
-                &format!("SELECT a.answer_no, a.turn_no, a.task_no, a.kind, a.test, coalesce(a.posed, 'as_source'),
-                        a.help, (SELECT m.source FROM marks m WHERE m.answer_no = a.answer_no LIMIT 1),
-                        a.at_ms, coalesce(a.guess, 0)
-                   FROM answers a WHERE {which}"),
-                [key],
-                |r| {
-                    Ok((
-                        r.get::<_, i64>(0)?,
-                        r.get::<_, i64>(1)?,
-                        r.get::<_, Option<i64>>(2)?,
-                        r.get::<_, String>(3)?,
-                        r.get::<_, Option<String>>(4)?,
-                        r.get::<_, String>(5)?,
-                        r.get::<_, String>(6)?,
-                        r.get::<_, Option<String>>(7)?,
-                        r.get::<_, i64>(8)?,
-                        r.get::<_, bool>(9)?,
-                    ))
-                },
-            )
-            .optional()
-            .map_err(fail)?;
-        let Some((answer_no, turn_no, task_no, kind, test, posed, help, source, at_ms, guess)) =
-            found
-        else {
-            return Ok(None);
-        };
-        Ok(Some(Self {
-            answer_no,
-            turn_no,
-            task_no,
-            posed: unwire(&posed)?,
-            at_ms,
-            record: AnswerRecord {
-                reference: None,
-                items: Vec::new(),
-                help: unwire(&help)?,
-                confidence: None,
-                source: source.as_deref().map(unwire).transpose()?,
-                kind: unwire(&kind)?,
-                test,
-                sat_on: None,
-                posed: None,
-                guess,
-                expr: None,
-            },
-        }))
-    }
-
-    fn decide(
-        &self,
-        tx: &Connection,
-        item: &str,
-        mark: Mark,
-        source: Option<SourceState>,
-        own_ids: bool,
-        now_ms: i64,
-    ) -> Result<Outcome, String> {
-        let record = AnswerRecord {
-            source: source.or(self.record.source),
-            ..self.record.clone()
-        };
-        let posing = Posing {
-            posed: self.posed,
-            shown: last_shown(tx, item, self.turn_no, self.task_no)?,
-            beside: beside(tx, own_ids, item, self.task_no, self.at_ms)?,
-            at_ms: self.at_ms,
-            now_ms,
-        };
-        Ok(decide(mark, &record, &posing))
-    }
-}
-
-pub(super) fn step_passes(
-    conn: &Connection,
-    answer_no: i64,
-    item: &str,
-    own_ids: bool,
-) -> Result<bool, String> {
-    let Some(stored) = StoredAnswer::found(conn, "a.answer_no = ?1", answer_no)? else {
-        return Ok(false);
-    };
-    let outcome = stored.decide(conn, item, Mark::Right, None, own_ids, stored.at_ms)?;
-    Ok(matches!(outcome.outcome, "pass" | "test"))
-}
-
-fn whole_corrections(
+fn correct(
     tx: &Connection,
     sent: &[Correction],
-    own_ids: bool,
-    now_ms: i64,
-) -> Result<Vec<Correction>, String> {
-    let source_of = |answer: &str| {
-        sent.iter()
-            .rev()
-            .filter(|c| c.answer.trim() == answer.trim())
-            .find_map(|c| c.source)
-    };
-    let mut all: Vec<Correction> = sent
-        .iter()
-        .map(|c| Correction {
-            source: source_of(&c.answer),
-            ..c.clone()
-        })
-        .collect();
-    let answers: BTreeSet<&str> = sent.iter().map(|c| c.answer.trim()).collect();
-    for answer in answers {
-        let (Some(source), Some(stored)) = (source_of(answer), StoredAnswer::read(tx, answer)?)
-        else {
-            continue;
-        };
-        for item in items_of(tx, stored.answer_no, Some(Mark::Right))? {
-            if sent
-                .iter()
-                .any(|c| c.answer.trim() == answer && c.item.trim() == item)
-            {
-                continue;
-            }
-            let was = stored.decide(tx, &item, Mark::Right, None, own_ids, now_ms)?;
-            let now = stored.decide(tx, &item, Mark::Right, Some(source), own_ids, now_ms)?;
-            if was.why != now.why {
-                all.push(Correction {
-                    answer: answer.to_owned(),
-                    item,
-                    mark: Mark::Right,
-                    note: None,
-                    error: None,
-                    source: Some(source),
-                });
-            }
-        }
-    }
-    Ok(all)
-}
-
-fn items_of(tx: &Connection, answer_no: i64, mark: Option<Mark>) -> Result<Vec<String>, String> {
-    tx.prepare(
-        "SELECT item FROM marks WHERE answer_no = ?1 AND (?2 IS NULL OR mark = ?2) ORDER BY item",
-    )
-    .and_then(|mut statement| {
-        statement
-            .query_map(params![answer_no, mark.as_ref().map(wire)], |r| r.get(0))?
-            .collect()
-    })
-    .map_err(fail)
-}
-
-fn apply_correction(
-    tx: &Connection,
-    correction: &Correction,
     turn_no: i64,
     own_ids: bool,
     now_ms: i64,
-) -> Result<Corrected, String> {
-    let item = correction.item.trim();
-    let Some(stored) = StoredAnswer::read(tx, &correction.answer)? else {
-        if super::strikes::is_struck(tx, &correction.answer)? {
-            return Err(format!(
-                "turn: the learner said {} was no answer, so it has no mark to correct",
-                correction.answer
-            ));
-        }
-        return Err(format!("turn: no answer {} to correct", correction.answer));
-    };
-    let before: Option<(String, Option<String>)> = tx
-        .query_row(
-            "SELECT mark, error FROM marks WHERE answer_no = ?1 AND item = ?2",
-            params![stored.answer_no, item],
-            |r| Ok((r.get(0)?, r.get(1)?)),
+) -> Result<Vec<Corrected>, String> {
+    if sent.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut ids = BTreeMap::new();
+    let mut fixes = Vec::new();
+    for correction in sent {
+        let (answer, item) = (correction.answer.trim(), correction.item.trim());
+        let found = tx.row::<(i64, bool, bool)>(
+            "SELECT m.answer_no, EXISTS(SELECT 1 FROM answers a WHERE a.answer_no = m.answer_no),
+                    EXISTS(SELECT 1 FROM answer_items i WHERE i.answer_no = m.answer_no AND i.item = ?2)
+               FROM main.answers m WHERE m.answer_id = ?1",
+            [answer, item],
+        );
+        let no = match found.map_err(fail)? {
+            Some((no, true, true)) => no,
+            Some((_, true, false)) => {
+                return Err(format!(
+                    "turn: answer {} did not use {item}",
+                    correction.answer
+                ));
+            }
+            Some((_, false, _)) => {
+                return Err(format!(
+                    "turn: the learner said {} was no answer, so it has no mark to correct",
+                    correction.answer
+                ));
+            }
+            None => return Err(format!("turn: no answer {} to correct", correction.answer)),
+        };
+        ids.insert(no, answer.to_owned());
+        fixes.push(Fix {
+            answer: no,
+            item: item.to_owned(),
+            mark: correction.mark,
+            error: correction.error,
+            source: correction.source,
+            at_ms: now_ms,
+        });
+    }
+    let answers: BTreeSet<i64> = ids.keys().copied().collect();
+    let mut items = BTreeSet::new();
+    for answer in &answers {
+        items.extend(items_of(tx, *answer)?);
+    }
+    let mut past = Past::of(tx, own_ids, &items, &answers)?;
+    let mut corrected = Vec::new();
+    for (nth, (fix, verdict)) in past.correct(&fixes).into_iter().enumerate() {
+        let note = sent
+            .get(nth)
+            .and_then(|sent| kept_words(sent.note.as_deref()));
+        tx.execute(
+            "INSERT INTO main.corrections(answer_no, item, turn_no, mark, outcome, why, note, at_ms, error, source)
+             VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+            params![
+                fix.answer,
+                fix.item,
+                turn_no,
+                fix.mark,
+                verdict.outcome,
+                verdict.why,
+                note,
+                now_ms,
+                verdict.error,
+                fix.source
+            ],
         )
-        .optional()
         .map_err(fail)?;
-    let Some((mark_before, error_before)) = before else {
-        return Err(format!(
-            "turn: answer {} did not use {item}",
-            correction.answer
-        ));
-    };
-    let requested = match (correction.error, error_before) {
-        (None, Some(error)) if mark_before == wire(&correction.mark) => Some(unwire(&error)?),
-        (requested, _) => requested,
-    };
-    let mut outcome = stored.decide(
-        tx,
-        item,
-        correction.mark,
-        correction.source,
-        own_ids,
-        now_ms,
-    )?;
-    let error = if stored.record.guess {
-        None
-    } else {
-        resolve_slip(
-            tx,
-            item,
-            stored.answer_no,
-            stored.at_ms,
-            correction.mark,
-            stored.record.help,
-            requested,
-        )?
-    };
-    outcome.say_kind(requested, error);
-    let note = correction
-        .note
-        .as_deref()
-        .map(str::trim)
-        .filter(|n| !n.is_empty());
-    tx.execute(
-        "INSERT INTO main.corrections(answer_no, item, turn_no, mark, outcome, why, note, at_ms, error, source)
-         VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
-        params![
-            stored.answer_no,
-            item,
-            turn_no,
-            wire(&correction.mark),
-            outcome.outcome,
-            outcome.why,
-            note,
-            now_ms,
-            error.as_ref().map(wire),
-            correction.source.as_ref().map(wire)
-        ],
-    )
-    .map_err(fail)?;
-    Ok(Corrected {
-        answer: correction.answer.trim().to_owned(),
-        item: item.to_owned(),
-        mark: correction.mark,
-        outcome,
-    })
+        corrected.push(Corrected {
+            answer: ids[&fix.answer].clone(),
+            item: fix.item,
+            mark: fix.mark,
+            verdict,
+        });
+    }
+    Ok(corrected)
 }
 
-fn names(list: &[Dispute], other: &Dispute) -> bool {
-    list.iter().any(|d| d.item.trim() == other.item.trim())
+fn items_of(tx: &Connection, answer: i64) -> Result<Vec<String>, String> {
+    tx.values(
+        "SELECT item FROM answer_items WHERE answer_no = ?1",
+        [answer],
+    )
+    .map_err(fail)
 }
 
 fn record_dispute(
@@ -2367,52 +1931,25 @@ fn record_dispute(
     dispute: &Dispute,
     turn_no: i64,
     now_ms: i64,
-) -> Result<Result<Disputed, String>, String> {
+) -> rusqlite::Result<Option<Disputed>> {
     let item = dispute.item.trim();
-    let found: Option<(i64, String, String)> = match dispute
-        .answer
-        .as_deref()
-        .map(str::trim)
-        .filter(|a| !a.is_empty())
-    {
-        Some(answer) => tx
-            .query_row(
-                "SELECT a.answer_no, a.answer_id, m.mark FROM marks m JOIN answers a ON a.answer_no = m.answer_no
-                  WHERE a.answer_id = ?1 AND m.item = ?2",
-                params![answer, item],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-            )
-            .optional(),
-        None => tx
-            .query_row(
-                "SELECT a.answer_no, a.answer_id, m.mark FROM marks m JOIN answers a ON a.answer_no = m.answer_no
-                  WHERE m.item = ?1 ORDER BY a.answer_no DESC LIMIT 1",
-                [item],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-            )
-            .optional(),
-    }
-    .map_err(fail)?;
-    let Some((answer_no, answer, mark)) = found else {
-        return Ok(Err(format!(
-            "the disputed mark on {item} was not recorded: no answer marked on it was found"
-        )));
+    let found = tx.row::<(i64, _, _, _)>(
+        "SELECT a.answer_no, a.answer_id, m.mark, coalesce(
+                  (SELECT c.note FROM corrections c WHERE c.answer_no = a.answer_no AND c.item = m.item
+                    ORDER BY c.correction_no DESC LIMIT 1),
+                  (SELECT n.text FROM notes n WHERE n.answer_no = a.answer_no AND n.item = m.item))
+           FROM marks m JOIN answers a ON a.answer_no = m.answer_no
+          WHERE m.item = ?1 AND (?2 IS NULL OR a.answer_id = ?2) ORDER BY a.answer_no DESC LIMIT 1",
+        params![item, kept_words(dispute.answer.as_deref())],
+    )?;
+    let Some((answer_no, answer, mark, note)) = found else {
+        return Ok(None);
     };
     tx.execute(
         "INSERT INTO main.disputes(turn_no, answer_no, item, at_ms) VALUES(?1, ?2, ?3, ?4)",
         params![turn_no, answer_no, item, now_ms],
-    )
-    .map_err(fail)?;
-    let note = tx
-        .query_row(
-            "SELECT coalesce(
-               (SELECT c.note FROM corrections c WHERE c.answer_no = ?1 AND c.item = ?2 ORDER BY c.correction_no DESC LIMIT 1),
-               (SELECT n.text FROM notes n WHERE n.answer_no = ?1 AND n.item = ?2))",
-            params![answer_no, item],
-            |r| r.get::<_, Option<String>>(0),
-        )
-        .map_err(fail)?;
-    Ok(Ok(Disputed {
+    )?;
+    Ok(Some(Disputed {
         answer,
         item: item.to_owned(),
         mark,
@@ -2430,21 +1967,17 @@ fn marked_before(
 ) -> Result<bool, String> {
     let question = question_of(answer).map(str::to_lowercase);
     for mark in marks {
-        let found: Option<(i64, Option<i64>, Option<String>)> = tx
-            .query_row(
-                "SELECT answer_no, task_no, lower(ref) FROM answers WHERE answer_id = ?1",
-                [mark.answer.as_deref().unwrap_or_default()],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-            )
-            .optional()
-            .map_err(fail)?;
-        let Some((answer_no, task_no, reference)) = found else {
+        let found = tx.row::<(i64, Option<i64>, Option<String>)>(
+            "SELECT answer_no, task_no, lower(ref) FROM answers WHERE answer_id = ?1",
+            [mark.answer.as_deref()],
+        );
+        let Some((answer_no, task_no, reference)) = found.map_err(fail)? else {
             continue;
         };
         if on_task.is_some() && on_task != task_no {
             continue;
         }
-        let used = items_of(tx, answer_no, None)?;
+        let used = items_of(tx, answer_no)?;
         if on_task.is_some()
             || (question.is_some() && question == reference)
             || answer.items.iter().any(|part| used.contains(&part.item))

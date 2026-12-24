@@ -110,10 +110,7 @@ fn text_of(conn: &Connection, sql: &str) -> Vec<String> {
 }
 
 fn derived(conn: &Connection, now: i64) -> Vec<(String, String)> {
-    let mut out = vec![(
-        "the kept state of each item".to_owned(),
-        state::projection_text(conn).unwrap(),
-    )];
+    let mut out = Vec::new();
     let mut say = |name: &str, text: String| out.push((name.to_owned(), text));
     say(
         "marks",
@@ -122,15 +119,6 @@ fn derived(conn: &Connection, now: i64) -> Vec<(String, String)> {
             "SELECT t.turn_no, a.at_ms, a.ref, a.posed, k.ref, k.turn_no, m.item, m.mark, m.outcome, m.why, m.error, m.source
                FROM marks m JOIN answers a ON a.answer_no = m.answer_no JOIN turns t ON t.turn_no = a.turn_no
                LEFT JOIN tasks k ON k.task_no = a.task_no ORDER BY a.answer_no, m.item",
-        )
-        .join("\n"),
-    );
-    say(
-        "first marks",
-        text_of(
-            conn,
-            "SELECT a.turn_no, i.item, i.mark, i.outcome, i.why, i.error FROM answer_items i
-               JOIN answers a ON a.answer_no = i.answer_no ORDER BY a.answer_no, i.item",
         )
         .join("\n"),
     );
@@ -476,15 +464,15 @@ impl Run {
         for nth in 0..said.answers.len() {
             let id = keep(nth)
                 .then(|| made.next().unwrap())
-                .map(|made| format!("{} {}", made.id, made.marks[0].0));
+                .map(|made| format!("{} {}", made.id, made.marks[0].item));
             self.ids.push(id);
         }
     }
 
-    fn strike(&mut self, nth: usize, struck: bool, own_ids: bool, at: i64) {
+    fn strike(&mut self, nth: usize, struck: bool, at: i64) {
         let id = self.ids[nth].clone().unwrap();
         let (id, _) = id.split_once(' ').unwrap();
-        assert!(strike(&mut self.conn, id, struck, own_ids, at).unwrap());
+        assert!(strike(&mut self.conn, id, struck, at).unwrap());
     }
 }
 
@@ -543,13 +531,13 @@ fn one_of_two_answers_struck_takes_its_own_noticed_line_and_leaves_the_other_ans
                 let now = at + 5 * MINUTE;
                 let before = derived(&whole.conn, now);
                 let nth = struck.iter().position(|struck| *struck).unwrap();
-                whole.strike(nth, true, false, now);
+                whole.strike(nth, true, now);
                 assert_eq!(
                     same(&whole.conn, &never.conn, now),
                     Ok(()),
                     "{saw}, first struck {first_struck}, item {item}"
                 );
-                whole.strike(nth, false, false, now);
+                whole.strike(nth, false, now);
                 assert_eq!(derived(&whole.conn, now), before);
             }
         }
@@ -557,31 +545,31 @@ fn one_of_two_answers_struck_takes_its_own_noticed_line_and_leaves_the_other_ans
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig { cases: 64, failure_persistence: None, ..ProptestConfig::default() })]
+    #![proptest_config(ProptestConfig { failure_persistence: None, ..ProptestConfig::default() })]
 
     #[test]
     fn a_struck_answer_leaves_every_number_as_if_it_had_never_been_recorded(
         history in proptest::collection::vec(said(), 2..12),
-        own_ids in any::<bool>(),
+        mapped in proptest::option::of(0..8_usize),
     ) {
         let struck = struck_in(&history);
         let (mut whole, mut never) = (Run::new(), Run::new());
         let mut at = noon();
         for (n, said) in history.iter().enumerate() {
             at += said.wait;
-            whole.turn(n, said, own_ids, at, false, &struck);
-            never.turn(n, said, own_ids, at, true, &struck);
+            whole.turn(n, said, mapped.is_none_or(|from| n < from), at, false, &struck);
+            never.turn(n, said, mapped.is_none_or(|from| n < from), at, true, &struck);
         }
         let now = at + 5 * MINUTE;
         let before = derived(&whole.conn, now);
         for nth in (0..struck.len()).filter(|nth| struck[*nth]) {
-            whole.strike(nth, true, own_ids, now);
+            whole.strike(nth, true, now);
         }
         prop_assert_eq!(same(&whole.conn, &never.conn, now), Ok(()));
-        leave_out(&whole.conn, || own_ids).unwrap();
+        leave_out(&whole.conn).unwrap();
         prop_assert_eq!(same(&whole.conn, &never.conn, now), Ok(()));
         for nth in (0..struck.len()).filter(|nth| struck[*nth]) {
-            whole.strike(nth, false, own_ids, now);
+            whole.strike(nth, false, now);
         }
         prop_assert_eq!(derived(&whole.conn, now), before);
     }
@@ -589,7 +577,7 @@ proptest! {
     #[test]
     fn a_lesson_that_goes_on_after_a_strike_records_what_it_would_have_without_the_answer(
         history in proptest::collection::vec(said(), 2..12),
-        own_ids in any::<bool>(),
+        mapped in proptest::option::of(0..8_usize),
     ) {
         let struck = struck_in(&history);
         let (mut whole, mut never) = (Run::new(), Run::new());
@@ -598,8 +586,8 @@ proptest! {
         for (n, said) in history.iter().enumerate() {
             at += said.wait;
             let first = whole.ids.len();
-            whole.turn(n, said, own_ids, at, false, &struck);
-            never.turn(n, said, own_ids, at, true, &struck);
+            whole.turn(n, said, mapped.is_none_or(|from| n < from), at, false, &struck);
+            never.turn(n, said, mapped.is_none_or(|from| n < from), at, true, &struck);
             waiting.extend(
                 said.answers
                     .iter()
@@ -607,19 +595,51 @@ proptest! {
                     .filter_map(|(nth, given)| Some((n + given.strike?, first + nth))),
             );
             for (_, nth) in waiting.extract_if(.., |(when, _)| *when <= n) {
-                whole.strike(nth, true, own_ids, at + MINUTE);
+                whole.strike(nth, true, at + MINUTE);
             }
         }
         for (_, nth) in waiting {
-            whole.strike(nth, true, own_ids, at + MINUTE);
+            whole.strike(nth, true, at + MINUTE);
         }
         let now = at + 5 * MINUTE;
         prop_assert_eq!(same(&whole.conn, &never.conn, now), Ok(()));
-        prop_assert!(state::projections_current(&whole.conn));
-        let kept = state::projection_text(&whole.conn).unwrap();
-        state::rebuild_projections(&mut whole.conn).unwrap();
-        prop_assert_eq!(kept, state::projection_text(&whole.conn).unwrap());
     }
+}
+
+#[test]
+fn an_answer_struck_beside_another_leaves_what_the_other_showed() {
+    let new_setting = |item: &str| {
+        let mut request = pose("d1", &[item], &[]);
+        request["reply"]["task"]["posed"] = json!("new_setting");
+        request
+    };
+    let history = |struck: bool| {
+        let mut conn = store::in_memory().unwrap();
+        let mut at = noon();
+        let mut say = |conn: &mut Connection, n, request| {
+            at += 2 * MINUTE;
+            send(conn, THREADS[0], n, request, false, at).unwrap()
+        };
+        say(&mut conn, 1, new_setting("c"));
+        let mut answers = json!([
+            {"ref": "d1", "items": [{"item": "c", "mark": "right"}], "help": "none", "source": "closed"},
+            {"ref": "own", "items": [{"item": "a", "mark": "right"}], "help": "none", "source": "closed", "posed": "as_source"},
+        ]);
+        if !struck {
+            answers.as_array_mut().unwrap().pop();
+        }
+        let request = json!({"message": "answer", "answers": answers, "noticed": [
+            {"item": "b", "saw": "used", "words": "used it to finish", "in_answer": "d1"}]});
+        let answered = say(&mut conn, 2, request);
+        say(&mut conn, 3, new_setting("b"));
+        if struck {
+            strike(&mut conn, &answered.answers[1].id, true, noon() + DAY).unwrap();
+        }
+        state::states(&conn, noon() + DAY)
+    };
+    let kept = history(true);
+    assert_eq!(kept["b"].passes.len(), 1);
+    assert_eq!(kept, history(false));
 }
 
 #[test]
@@ -640,7 +660,6 @@ fn the_task_a_struck_answer_closed_is_open_again_and_its_next_answer_can_pass() 
         &mut conn,
         &question.answers[0].id,
         true,
-        false,
         noon() + 2 * MINUTE,
     )
     .unwrap();
@@ -657,7 +676,7 @@ fn the_task_a_struck_answer_closed_is_open_again_and_its_next_answer_can_pass() 
         noon() + 3 * MINUTE,
     )
     .unwrap();
-    assert_eq!(real.answers[0].marks[0].2.outcome, "pass");
+    assert_eq!(real.answers[0].marks[0].verdict.outcome, "pass");
     assert_eq!(real.answers[0].question.as_deref(), Some("d1"));
     assert_eq!(facts::open_task(&conn, lesson), None);
 }
@@ -685,7 +704,7 @@ fn an_answer_given_after_the_one_struck_is_judged_again_against_the_task_itself(
         noon() + 2 * MINUTE,
     )
     .unwrap();
-    assert_eq!(real.answers[0].marks[0].2.outcome, "practised");
+    assert_eq!(real.answers[0].marks[0].verdict.outcome, "practised");
     let outcome = |conn: &Connection| -> Vec<String> {
         text_of(
             conn,
@@ -694,9 +713,9 @@ fn an_answer_given_after_the_one_struck_is_judged_again_against_the_task_itself(
     };
     let before = outcome(&conn);
     let id = &question.answers[0].id;
-    strike(&mut conn, id, true, false, noon() + 3 * MINUTE).unwrap();
+    strike(&mut conn, id, true, noon() + 3 * MINUTE).unwrap();
     assert_eq!(outcome(&conn), [r#"Text("right") Text("pass") Text("d1")"#]);
-    strike(&mut conn, id, false, false, noon() + 4 * MINUTE).unwrap();
+    strike(&mut conn, id, false, noon() + 4 * MINUTE).unwrap();
     assert_eq!(outcome(&conn), before);
 }
 
@@ -727,9 +746,9 @@ fn an_answer_marked_the_day_after_it_was_sent_is_judged_again_by_when_it_was_sen
         Some(three + 2 * HOUR + 30 * MINUTE),
     )
     .unwrap();
-    assert_eq!(late.answers[0].marks[0].2.outcome, "practised");
+    assert_eq!(late.answers[0].marks[0].verdict.outcome, "practised");
     let id = &question.answers[0].id;
-    strike(&mut conn, id, true, false, three + DAY + 10 * HOUR).unwrap();
+    strike(&mut conn, id, true, three + DAY + 10 * HOUR).unwrap();
     assert_eq!(
         text_of(&conn, "SELECT m.mark, m.outcome, m.why FROM marks m"),
         [
@@ -762,7 +781,7 @@ fn an_answer_marked_while_another_was_struck_is_judged_again_when_that_one_is_pu
     )
     .unwrap();
     let id = &first.answers[0].id;
-    strike(&mut conn, id, true, false, noon() + 3 * MINUTE).unwrap();
+    strike(&mut conn, id, true, noon() + 3 * MINUTE).unwrap();
     let second = add(
         &mut conn,
         lesson,
@@ -771,14 +790,14 @@ fn an_answer_marked_while_another_was_struck_is_judged_again_when_that_one_is_pu
         noon() + 4 * MINUTE,
         None,
     );
-    assert_eq!(second.answers[0].marks[0].2.outcome, "pass");
+    assert_eq!(second.answers[0].marks[0].verdict.outcome, "pass");
     let outcome = |conn: &Connection| {
         text_of(
             conn,
             "SELECT m.mark, m.outcome FROM marks m ORDER BY m.answer_no",
         )
     };
-    strike(&mut conn, id, false, false, noon() + 5 * MINUTE).unwrap();
+    strike(&mut conn, id, false, noon() + 5 * MINUTE).unwrap();
     assert_eq!(
         outcome(&conn),
         [
@@ -832,7 +851,7 @@ fn what_was_noticed_in_a_struck_answer_goes_with_it_and_comes_back_with_it() {
         ]
     );
     let id = &question.answers[0].id;
-    strike(&mut conn, id, true, false, later).unwrap();
+    strike(&mut conn, id, true, later).unwrap();
     let struck = view(&conn);
     assert_eq!(struck.0, ["c"]);
     assert_eq!(struck.1, ["c"]);
@@ -842,7 +861,7 @@ fn what_was_noticed_in_a_struck_answer_goes_with_it_and_comes_back_with_it() {
         [r#"Text("b explained")"#, r#"Text("c gap")"#],
         "what the tutor looks up leaves them out too"
     );
-    strike(&mut conn, id, false, false, later).unwrap();
+    strike(&mut conn, id, false, later).unwrap();
     assert_eq!(view(&conn), before);
 }
 
@@ -860,14 +879,7 @@ fn a_task_the_lesson_has_moved_past_stays_closed() {
         noon() + MINUTE,
     )
     .unwrap();
-    strike(
-        &mut conn,
-        &marked.answers[0].id,
-        true,
-        false,
-        noon() + 2 * MINUTE,
-    )
-    .unwrap();
+    strike(&mut conn, &marked.answers[0].id, true, noon() + 2 * MINUTE).unwrap();
     assert_eq!(
         facts::open_task(&conn, lesson).as_deref(),
         Some("d2 (b), posed as the source poses it")
@@ -892,11 +904,11 @@ fn a_strike_is_a_row_beside_the_answer_and_the_answer_stays() {
     )
     .unwrap();
     let id = marked.answers[0].id.clone();
-    assert!(strike(&mut conn, &id, true, false, noon()).unwrap());
-    assert!(!strike(&mut conn, &id, true, false, noon()).unwrap());
-    assert!(strike(&mut conn, &id, false, false, noon()).unwrap());
-    assert!(!strike(&mut conn, &id, false, false, noon()).unwrap());
-    assert!(strike(&mut conn, &id, true, false, noon()).unwrap());
+    assert!(strike(&mut conn, &id, true, noon()).unwrap());
+    assert!(!strike(&mut conn, &id, true, noon()).unwrap());
+    assert!(strike(&mut conn, &id, false, noon()).unwrap());
+    assert!(!strike(&mut conn, &id, false, noon()).unwrap());
+    assert!(strike(&mut conn, &id, true, noon()).unwrap());
     assert_eq!(
         text_of(
             &conn,
@@ -918,7 +930,7 @@ fn a_strike_is_a_row_beside_the_answer_and_the_answer_stays() {
             .is_err()
     );
     assert!(
-        strike(&mut conn, "a_nothing", true, false, noon())
+        strike(&mut conn, "a_nothing", true, noon())
             .unwrap_err()
             .contains("no answer a_nothing")
     );
@@ -938,7 +950,7 @@ fn a_struck_mark_cannot_be_corrected_and_says_why() {
     )
     .unwrap();
     let id = marked.answers[0].id.clone();
-    strike(&mut conn, &id, true, false, noon() + MINUTE).unwrap();
+    strike(&mut conn, &id, true, noon() + MINUTE).unwrap();
     let refused = send(
         &mut conn,
         lesson,
@@ -968,7 +980,7 @@ fn the_tutor_is_told_once_that_a_mark_was_struck_or_put_back() {
     .unwrap();
     let id = marked.answers[0].id.clone();
     assert_eq!(news(&conn, lesson), None);
-    strike(&mut conn, &id, true, false, noon() + 2 * MINUTE).unwrap();
+    strike(&mut conn, &id, true, noon() + 2 * MINUTE).unwrap();
     assert_eq!(
         news(&conn, lesson).as_deref(),
         Some(format!(" The learner says these marks were no answer, and they count for nothing: {id} on d1, a wrong.").as_str())
@@ -977,9 +989,9 @@ fn the_tutor_is_told_once_that_a_mark_was_struck_or_put_back() {
     let said = facts::turn_facts(&conn, None, lesson, noon() + 3 * MINUTE, false);
     assert!(said.iter().any(|(_, line)| line.contains("Open task: d1")));
     assert!(said.iter().any(|(_, line)| line.contains("were no answer")));
-    strike(&mut conn, &id, false, false, noon() + 3 * MINUTE).unwrap();
+    strike(&mut conn, &id, false, noon() + 3 * MINUTE).unwrap();
     assert_eq!(news(&conn, lesson), None);
-    strike(&mut conn, &id, true, false, noon() + 4 * MINUTE).unwrap();
+    strike(&mut conn, &id, true, noon() + 4 * MINUTE).unwrap();
     send(
         &mut conn,
         lesson,
@@ -990,7 +1002,7 @@ fn the_tutor_is_told_once_that_a_mark_was_struck_or_put_back() {
     )
     .unwrap();
     assert_eq!(news(&conn, lesson), None);
-    strike(&mut conn, &id, false, false, noon() + 6 * MINUTE).unwrap();
+    strike(&mut conn, &id, false, noon() + 6 * MINUTE).unwrap();
     assert!(
         news(&conn, lesson)
             .unwrap()

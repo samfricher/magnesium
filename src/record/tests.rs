@@ -39,8 +39,8 @@ fn outcome(committed: &Committed, item: &str) -> &'static str {
     committed.answers[0]
         .marks
         .iter()
-        .find(|(i, _, _, _)| i == item)
-        .map(|(_, _, o, _)| o.outcome)
+        .find(|part| part.item == item)
+        .map(|part| part.verdict.outcome)
         .unwrap()
 }
 
@@ -320,11 +320,11 @@ fn a_turn_the_disk_has_no_room_for_leaves_no_part_of_itself_and_can_be_sent_agai
         .query_row("PRAGMA page_count", [], |r| r.get(0))
         .unwrap();
     let items = |n: std::ops::Range<u32>| {
-        n.map(|i| json!({"item": format!("item-{i}"), "mark": "wrong", "note": "x".repeat(150)}))
+        n.map(|i| json!({"item": format!("item-{i}"), "mark": "wrong", "note": "x".repeat(390)}))
             .collect::<Vec<_>>()
     };
     let answer = json!({"message": "answer", "answers": [
-        {"items": items(0..12), "help": "none", "source": "closed"}]});
+        {"items": items(0..30), "help": "none", "source": "closed"}]});
     room(&conn, pages);
     let refused = sent(&mut conn, 2, answer.clone(), noon() + 5 * MINUTE)
         .err()
@@ -333,7 +333,7 @@ fn a_turn_the_disk_has_no_room_for_leaves_no_part_of_itself_and_can_be_sent_agai
     assert_eq!(rows(&conn), before);
     room(&conn, pages + 1000);
     sent(&mut conn, 2, answer, noon() + 5 * MINUTE).unwrap();
-    assert_eq!(rows(&conn)[2], before[2] + 12);
+    assert_eq!(rows(&conn)[2], before[2] + 30);
 }
 
 #[test]
@@ -348,7 +348,7 @@ fn a_pass_the_tutor_finds_was_marked_wrongly_is_withdrawn_by_a_correction() {
         correct(&answer, "mean", "partly"),
         noon() + 5 * MINUTE,
     );
-    assert_eq!(corrected.corrected[0].outcome.outcome, "missed");
+    assert_eq!(corrected.corrected[0].verdict.outcome, "missed");
     assert_eq!(
         marks_of(&conn, &answer, "mean"),
         ("partly".to_owned(), "missed".to_owned())
@@ -388,7 +388,7 @@ fn a_correction_always_takes_effect_and_the_latest_one_stands() {
         correct(&answer, "a", "right"),
         noon() + MINUTE,
     );
-    assert_eq!(corrected.corrected[0].outcome.outcome, "pass");
+    assert_eq!(corrected.corrected[0].verdict.outcome, "pass");
     assert_eq!(
         marks_of(&conn, &answer, "a"),
         ("right".to_owned(), "pass".to_owned())
@@ -400,7 +400,7 @@ fn a_correction_always_takes_effect_and_the_latest_one_stands() {
         noon() + 2 * MINUTE,
     )
     .unwrap();
-    assert_eq!(again.corrected[0].outcome.outcome, "missed");
+    assert_eq!(again.corrected[0].verdict.outcome, "missed");
     assert_eq!(
         marks_of(&conn, &answer, "a"),
         ("partly".to_owned(), "missed".to_owned())
@@ -484,7 +484,7 @@ fn a_mark_the_learner_disputes_is_recorded_whether_or_not_it_is_corrected() {
     )
     .unwrap();
     assert_eq!(clicked.disputed.len(), 1);
-    assert_eq!(clicked.corrected[0].outcome.outcome, "pass");
+    assert_eq!(clicked.corrected[0].verdict.outcome, "pass");
     let (disputes, corrections): (i64, i64) = conn
         .query_row(
             "SELECT (SELECT count(*) FROM disputes), (SELECT count(*) FROM corrections)",
@@ -1687,9 +1687,9 @@ fn slips_are_counted_apart_from_gaps_and_said_to_the_tutor_at_the_first_turn() {
     n += 1;
     let slip = say(&mut conn, n, slipped("y"), noon() + 11 * MINUTE);
     assert!(
-        slip.answers[0].marks[0].2.why.contains("a slip"),
+        slip.answers[0].marks[0].verdict.why.contains("a slip"),
         "{}",
-        slip.answers[0].marks[0].2.why
+        slip.answers[0].marks[0].verdict.why
     );
     n += 1;
     say(
@@ -1785,7 +1785,7 @@ fn a_task_sent_again_while_answering_a_question_is_the_same_task_and_no_earlier_
         outcome(&answered, "a"),
         "pass",
         "{}",
-        answered.answers[0].marks[0].2.why
+        answered.answers[0].marks[0].verdict.why
     );
     assert_eq!(tasks_in(&conn), 1, "the task sent again is the same task");
     say(&mut conn, 4, task_only("a", "d1"), noon() + 6 * MINUTE);
@@ -2048,7 +2048,7 @@ fn a_right_answer_on_a_later_day_becomes_a_pass_when_the_learner_says_it_was_fro
         from_memory(&id, "x", "closed"),
         noon() + DAY + 3 * MINUTE,
     );
-    assert_eq!(corrected.corrected[0].outcome.outcome, "pass");
+    assert_eq!(corrected.corrected[0].verdict.outcome, "pass");
     assert_eq!(passes(&conn, noon() + DAY + 4 * MINUTE), Some(1));
     assert_eq!(
         stored_source(&conn, "x"),
@@ -2062,7 +2062,7 @@ fn a_right_answer_on_a_later_day_becomes_a_pass_when_the_learner_says_it_was_fro
         json!({"message": "talk", "correct": [{"answer": id, "item": "x", "mark": "wrong"}]}),
         noon() + DAY + 5 * MINUTE,
     );
-    assert_eq!(wrong_after_all.corrected[0].outcome.outcome, "missed");
+    assert_eq!(wrong_after_all.corrected[0].verdict.outcome, "missed");
     assert_eq!(passes(&conn, noon() + DAY + 6 * MINUTE), Some(0));
     let right_again = say(
         &mut conn,
@@ -2071,11 +2071,10 @@ fn a_right_answer_on_a_later_day_becomes_a_pass_when_the_learner_says_it_was_fro
         noon() + DAY + 7 * MINUTE,
     );
     assert_eq!(
-        right_again.corrected[0].outcome.outcome, "pass",
+        right_again.corrected[0].verdict.outcome, "pass",
         "a later correction that names no source keeps the corrected one"
     );
     assert_eq!(passes(&conn, noon() + DAY + 8 * MINUTE), Some(1));
-    assert!(super::state::projections_current(&conn));
 }
 
 #[test]
@@ -2092,8 +2091,8 @@ fn an_answer_from_memory_on_the_day_it_was_taught_stays_practice_and_says_why() 
         from_memory(&answered.answers[0].id, "x", "closed"),
         at_clock(10, 12, 6),
     );
-    assert_eq!(corrected.corrected[0].outcome.outcome, "practised");
-    assert_eq!(corrected.corrected[0].outcome.why, same_day);
+    assert_eq!(corrected.corrected[0].verdict.outcome, "practised");
+    assert_eq!(corrected.corrected[0].verdict.why, same_day);
 }
 
 #[test]
@@ -2119,7 +2118,7 @@ fn a_look_the_window_saw_is_put_right_only_by_a_correction() {
         from_memory(&answered.answers[0].id, "x", "closed"),
         noon() + 2 * MINUTE,
     );
-    assert_eq!(corrected.corrected[0].outcome.outcome, "pass");
+    assert_eq!(corrected.corrected[0].verdict.outcome, "pass");
     assert_eq!(
         stored_source(&conn, "x"),
         (Some("peeked".to_owned()), Some("closed".to_owned()))
@@ -2153,7 +2152,7 @@ fn a_corrected_source_holds_for_every_item_of_the_answer() {
     let outcomes: Vec<(&str, &str)> = corrected
         .corrected
         .iter()
-        .map(|c| (c.item.as_str(), c.outcome.outcome))
+        .map(|c| (c.item.as_str(), c.verdict.outcome))
         .collect();
     assert_eq!(outcomes, [("x", "pass"), ("y", "pass")]);
     let after = listed(&conn, None, noon() + 3 * MINUTE);
@@ -2170,13 +2169,12 @@ fn a_corrected_source_holds_for_every_item_of_the_answer() {
         json!({"message": "talk", "correct": [{"answer": id, "item": "z", "mark": "wrong", "note": "lost a sign"}]}),
         noon() + 4 * MINUTE,
     );
-    assert_eq!(kept.corrected[0].outcome.outcome, "missed");
+    assert_eq!(kept.corrected[0].verdict.outcome, "missed");
     assert_eq!(
         error_of(&conn, "z").as_deref(),
         Some("slip"),
         "a correction that keeps the mark and names no kind keeps the kind"
     );
-    assert!(super::state::projections_current(&conn));
 }
 
 #[test]
@@ -2431,8 +2429,8 @@ fn why(committed: &Committed, item: &str) -> String {
     committed.answers[0]
         .marks
         .iter()
-        .find(|(i, _, _, _)| i == item)
-        .map(|(_, _, o, _)| o.why.clone())
+        .find(|part| part.item == item)
+        .map(|part| part.verdict.why.clone())
         .unwrap()
 }
 
@@ -2691,11 +2689,7 @@ fn a_record_on_disk_is_opened_in_wal_mode_with_foreign_keys_and_a_five_second_wa
         crate::workspace::os_random_hex(16).unwrap()
     ));
     std::fs::create_dir(&folder).unwrap();
-    let conn = store::prepare(
-        Connection::open(folder.join("record.sqlite")).unwrap(),
-        || true,
-    )
-    .unwrap();
+    let conn = store::prepare(Connection::open(folder.join("record.sqlite")).unwrap()).unwrap();
     let text = |pragma: &str| -> String {
         conn.query_row(&format!("PRAGMA {pragma}"), [], |r| {
             r.get::<_, rusqlite::types::Value>(0)
@@ -2719,16 +2713,6 @@ fn a_record_on_disk_is_opened_in_wal_mode_with_foreign_keys_and_a_five_second_wa
             "0"
         }
     );
-    for table in ["item_state_proj", "calibration_proj"] {
-        let strict: i64 = conn
-            .query_row(
-                "SELECT strict FROM pragma_table_list WHERE name = ?1",
-                [table],
-                |r| r.get(0),
-            )
-            .unwrap();
-        assert_eq!(strict, 1, "{table}");
-    }
     drop(conn);
     std::fs::remove_dir_all(&folder).unwrap();
 }
@@ -2789,7 +2773,7 @@ fn a_photo_the_tutor_misread_is_put_right_by_a_dispute_and_the_first_mark_stays_
     .unwrap();
     assert_eq!(put_right.disputed.len(), 1);
     assert_eq!(put_right.disputed[0].mark, "wrong");
-    assert_eq!(put_right.corrected[0].outcome.outcome, "pass");
+    assert_eq!(put_right.corrected[0].verdict.outcome, "pass");
     assert_eq!(
         marks_of(&conn, &answer, "a"),
         ("right".to_owned(), "pass".to_owned())

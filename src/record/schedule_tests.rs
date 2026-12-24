@@ -449,7 +449,10 @@ fn answers_on_a_moved_item_count_for_the_item_it_became() {
         b.due_on(plan.today),
         "a miss on task.a makes task.b due: {b:?}"
     );
-    assert_eq!(b.last.as_ref().map(|l| l.mark.as_str()), Some("wrong"));
+    assert_eq!(
+        b.last.as_ref().map(|l| l.mark),
+        Some(super::turn::Mark::Wrong)
+    );
     let d = &plan.items["task.d"];
     assert_eq!(
         d.passes,
@@ -462,15 +465,10 @@ fn answers_on_a_moved_item_count_for_the_item_it_became() {
     assert_eq!(state["task.d"].answers, 2);
     assert!(!state.contains_key("task.c"));
     miss_on(&mut conn, &mut n, "task.d", now);
-    assert!(super::state::projections_current(&conn));
     let state = super::state::states(&conn, now + DAY);
     assert_eq!(
         state["task.d"].answers, 3,
         "a later answer folds in with the moved ones"
-    );
-    assert_eq!(
-        super::state::projected(&conn).unwrap()["task.d"],
-        state["task.d"]
     );
 }
 

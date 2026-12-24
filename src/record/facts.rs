@@ -3,6 +3,7 @@ use std::collections::BTreeSet;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Value, json};
 
+use super::rules::Verdict;
 use super::turn::{Committed, Mark, wire};
 use crate::course_map::RecordView;
 
@@ -343,9 +344,9 @@ pub(crate) fn answers_only(conn: &Connection, since: i64) -> bool {
     .unwrap_or(false)
 }
 
-fn decided(mark: Mark, outcome: &super::turn::Outcome) -> String {
-    let why = outcome.why.as_str();
-    match outcome.outcome {
+fn decided(mark: Mark, verdict: &Verdict) -> String {
+    let why = verdict.why.as_str();
+    match verdict.outcome {
         "pass" => format!("a pass, {why}"),
         "practised" => format!("practised, not a pass, {why}"),
         "helped" => format!("helped, not a pass, {why}"),
@@ -710,14 +711,14 @@ fn exam_wrapper(
 
 fn tell_learner(committed: &Committed) -> Option<String> {
     let paper = committed.answers.len() > 1;
-    let only_the_source =
-        |mut marks: Box<dyn Iterator<Item = (Mark, &super::turn::Outcome)> + '_>| {
-            let mut found = false;
-            marks.all(|(mark, outcome)| {
-                found |= outcome.if_from_memory && (paper || !outcome.first_met);
-                mark == Mark::Right && outcome.outcome != "pass"
-            }) && found
-        };
+    let only_the_source = |marks: &[(Mark, &Verdict)]| {
+        marks
+            .iter()
+            .all(|(mark, verdict)| *mark == Mark::Right && verdict.outcome != "pass")
+            && marks
+                .iter()
+                .any(|(_, verdict)| verdict.if_from_memory && (paper || !verdict.first_met))
+    };
     let corrected: BTreeSet<&str> = committed
         .corrected
         .iter()
@@ -725,26 +726,22 @@ fn tell_learner(committed: &Committed) -> Option<String> {
         .collect();
     let mut names = Vec::new();
     for answer in &committed.answers {
-        if only_the_source(Box::new(answer.marks.iter().map(|(_, m, o, _)| (*m, o)))) {
-            names.push(answer.question.clone().unwrap_or_else(|| {
-                let items: Vec<&str> = answer
-                    .marks
-                    .iter()
-                    .map(|(item, ..)| item.as_str())
-                    .collect();
-                items.join(", ")
-            }));
+        let marks: Vec<_> = answer.marks.iter().map(|m| (m.mark, &m.verdict)).collect();
+        if only_the_source(&marks) {
+            let items = || answer.marks.iter().map(|m| m.item.as_str());
+            let question = answer.question.clone();
+            names.push(question.unwrap_or_else(|| items().collect::<Vec<_>>().join(", ")));
         }
     }
     for id in &corrected {
-        let items = || committed.corrected.iter().filter(|c| c.answer == *id);
-        if only_the_source(Box::new(items().map(|c| (c.mark, &c.outcome)))) {
-            names.push(
-                items()
-                    .map(|c| c.item.as_str())
-                    .collect::<Vec<_>>()
-                    .join(", "),
-            );
+        let (items, marks): (Vec<&str>, Vec<_>) = committed
+            .corrected
+            .iter()
+            .filter(|c| c.answer == *id)
+            .map(|c| (c.item.as_str(), (c.mark, &c.verdict)))
+            .unzip();
+        if only_the_source(&marks) {
+            names.push(items.join(", "));
         }
     }
     let sentence = super::turn::IF_FROM_MEMORY;
@@ -777,18 +774,19 @@ pub(crate) fn result(
                 .confidence
                 .map(|c| format!(" ({})", wire(&c)))
                 .unwrap_or_default();
-            for (item, mark, outcome, _) in &answer.marks {
+            for part in &answer.marks {
                 recorded.push(format!(
-                    "{head}{item} {}{sure}: {}",
-                    wire::<Mark>(mark),
-                    decided(*mark, outcome)
+                    "{head}{} {}{sure}: {}",
+                    part.item,
+                    wire(&part.mark),
+                    decided(part.mark, &part.verdict)
                 ));
-                named.push(item.clone());
+                named.push(part.item.clone());
             }
         }
         if let Some(line) = recorded
             .iter_mut()
-            .find(|line| line.ends_with(super::turn::SOURCE_NOT_SAID))
+            .find(|line| line.ends_with(super::rules::SOURCE_NOT_SAID))
         {
             line.push_str("; if the learner says it was, send correct with source closed");
         }
@@ -824,8 +822,8 @@ pub(crate) fn result(
                         "{} in {} now {}: {}",
                         c.item,
                         c.answer,
-                        wire::<Mark>(&c.mark),
-                        decided(c.mark, &c.outcome)
+                        wire(&c.mark),
+                        decided(c.mark, &c.verdict)
                     )
                 })
                 .collect::<Vec<_>>()
@@ -857,10 +855,8 @@ pub(crate) fn result(
         .iter()
         .filter(|answer| answer.confidence == Some(super::turn::Sureness::Sure) && !answer.guess)
         .flat_map(|answer| answer.marks.iter())
-        .filter(|(_, mark, _, error)| {
-            *mark != Mark::Right && *error != Some(super::turn::ErrorKind::Slip)
-        })
-        .map(|(item, _, _, _)| item.as_str())
+        .filter(|part| part.mark != Mark::Right && !part.verdict.is_slip())
+        .map(|part| part.item.as_str())
         .collect();
     if let Some(words) = tell_learner(committed) {
         out["tell_learner"] = json!(words);
@@ -895,10 +891,8 @@ pub(crate) fn result(
         .answers
         .iter()
         .flat_map(|answer| answer.marks.iter())
-        .filter(|(_, _, outcome, error)| {
-            outcome.outcome == "missed" && *error != Some(super::turn::ErrorKind::Slip)
-        })
-        .map(|(item, _, _, _)| item)
+        .filter(|part| part.verdict.outcome == "missed" && !part.verdict.is_slip())
+        .map(|part| &part.item)
         .collect();
     let mut at_risk = BTreeSet::new();
     let risks: Vec<String> = set_now

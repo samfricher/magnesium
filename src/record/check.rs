@@ -674,7 +674,7 @@ fn judge_answers(
                 now_ms
             ],
         );
-        let marks: Vec<Mark> = answered.marks.iter().map(|(_, mark, _, _)| *mark).collect();
+        let marks: Vec<Mark> = answered.marks.iter().map(|part| part.mark).collect();
         if let Some(clash) = clash(&judged, &marks) {
             let name = match &answered.question {
                 Some(question) => format!("{question} ({})", answered.id),
