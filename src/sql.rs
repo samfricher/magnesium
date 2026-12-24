@@ -36,3 +36,26 @@ impl Sql for Connection {
             .query_row(params, |row| row.get(0))
     }
 }
+
+macro_rules! rows_of {
+    ($(struct $name:ident { $($column:ident: $kind:ty,)* } $(and { $($later:ident: $more:ty,)* })?)*) => {$(
+        #[derive(Clone, Debug)]
+        pub(crate) struct $name {
+            $(pub(crate) $column: $kind,)*
+            $($(pub(crate) $later: $more,)*)?
+        }
+
+        impl TryFrom<&rusqlite::Row<'_>> for $name {
+            type Error = rusqlite::Error;
+
+            fn try_from(row: &rusqlite::Row<'_>) -> rusqlite::Result<Self> {
+                Ok(Self {
+                    $($column: row.get(stringify!($column))?,)*
+                    $($($later: Default::default(),)*)?
+                })
+            }
+        }
+    )*};
+}
+
+pub(crate) use rows_of;

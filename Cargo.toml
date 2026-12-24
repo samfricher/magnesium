@@ -23,7 +23,7 @@ clap = { version = "=4.6.6", default-features = false, features = ["help", "std"
 directories = "=6.0.0"
 pdf-extract = "=0.12.0"
 rmcp = { version = "=3.1.4", default-features = false, features = ["server"] }
-rusqlite = { version = "=0.40.2", default-features = false, features = ["bundled", "cache", "hooks"] }
+rusqlite = { version = "=0.40.2", default-features = false, features = ["bundled", "cache", "chrono", "hooks"] }
 same-file = "=1.0.6"
 schemars = { version = "=1.2.2", default-features = false, features = ["derive", "std"] }
 serde = { version = "=1.0.229", features = ["derive"] }
@@ -47,7 +47,6 @@ windows-permissions = "=0.2.4"
 
 [dev-dependencies]
 proptest = { version = "=1.12.0", default-features = false, features = ["std"] }
-proptest-state-machine = "=0.9.0"
 rusqlite = { version = "=0.40.2", default-features = false, features = ["trace"] }
 
 [profile.dev]

@@ -65,6 +65,12 @@ impl Workspace {
             .map_err(|error| error.to_string())
     }
 
+    pub(crate) fn needed_at(cwd: &Path) -> Result<Self, String> {
+        Self::discover(cwd)
+            .map_err(|error| error.to_string())?
+            .ok_or_else(|| "no Magnesium study folder here; run `magnesium init` first".to_owned())
+    }
+
     pub(crate) fn needed_here() -> Result<Self, String> {
         Self::here()?.ok_or_else(|| NOT_A_STUDY_FOLDER.to_owned())
     }
@@ -226,6 +232,19 @@ pub(crate) fn write_user_owned_atomic(path: &Path, bytes: &[u8]) -> io::Result<(
         windows::copy_access(path, temporary)?;
         Ok(())
     })
+}
+
+pub(crate) fn private_database(path: &Path, boundary: &Path) -> io::Result<bool> {
+    for suffix in ["", "-wal", "-shm", "-journal"] {
+        let mut file = path.as_os_str().to_owned();
+        file.push(suffix);
+        reject_symlink_components(Path::new(&file), boundary)?;
+    }
+    let there = path.try_exists()?;
+    if !there {
+        open_private_lock(path)?;
+    }
+    Ok(there)
 }
 
 pub(crate) fn open_private_lock(path: &Path) -> io::Result<fs::File> {

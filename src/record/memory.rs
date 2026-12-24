@@ -108,3 +108,43 @@ impl Memory {
         (days.floor() as i64).clamp(1, 36_500)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn after(reviews: &[(Rating, i64)]) -> Memory {
+        let day = |days| NaiveDate::default() + chrono::Duration::days(days);
+        let seen = reviews.iter().map(|&(rating, days)| (rating, day(days), 0));
+        Memory::after(seen).unwrap()
+    }
+
+    fn near(found: f32, expected: f32) {
+        assert!(
+            (found / expected - 1.0).abs() < 1e-4,
+            "{found} is not {expected}"
+        );
+    }
+
+    #[test]
+    fn the_memory_model_gives_the_published_values() {
+        use Rating::{Again, Good, Hard};
+        let published = [
+            (Again, 0),
+            (Good, 0),
+            (Good, 1),
+            (Good, 4),
+            (Good, 12),
+            (Good, 33),
+        ];
+        let memory = after(&published);
+        near(memory.stability, 53.62691);
+        near(memory.difficulty, 6.357_486_7);
+        assert_eq!(memory.days_until(0.9), 53);
+        let lapsed = after(&[(Good, 0), (Good, 3), (Hard, 12), (Again, 30), (Good, 31)]);
+        near(lapsed.stability, 3.820_711);
+        near(lapsed.difficulty, 8.245_995);
+        let later = lapsed.day + chrono::Duration::days(5);
+        near(lapsed.recall(later) as f32, 0.880_481);
+    }
+}

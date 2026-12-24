@@ -1,5 +1,5 @@
 use std::ops::Deref;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 use rusqlite::config::DbConfig;
@@ -8,7 +8,7 @@ use rusqlite::{Connection, ErrorCode, Transaction, TransactionBehavior};
 use super::SourceError;
 use crate::request::OperationCancellation;
 use crate::sql::Sql;
-use crate::workspace::{apply_sync_policy, reject_symlink_components};
+use crate::workspace::{apply_sync_policy, private_database};
 
 const CURRENT: (i64, i64) = (0x4d47_5349, 11);
 const LOCK_WAIT: Duration = Duration::from_secs(2);
@@ -86,18 +86,10 @@ impl Index {
         cancellation: &OperationCancellation,
     ) -> Result<Self, SourceError> {
         cancellation.check()?;
-        reject_links(path)?;
-        #[cfg(unix)]
-        let created = !path
-            .try_exists()
-            .map_err(|error| SourceError::io("inspect the source index", path, error))?;
+        let boundary = path.parent().and_then(Path::parent).unwrap_or(path);
+        private_database(path, boundary)
+            .map_err(|error| SourceError::io("open the source index", path, error))?;
         let connection = Connection::open(path)?;
-        #[cfg(unix)]
-        if created {
-            let private = std::os::unix::fs::PermissionsExt::from_mode(0o600);
-            std::fs::set_permissions(path, private)
-                .map_err(|error| SourceError::io("restrict the source index", path, error))?;
-        }
         apply_sync_policy(&connection)?;
         connection.busy_timeout(LOCK_WAIT)?;
         let index = Self {
@@ -196,16 +188,4 @@ pub(super) fn is_damaged(error: &rusqlite::Error) -> bool {
         error.sqlite_error_code(),
         Some(ErrorCode::NotADatabase | ErrorCode::DatabaseCorrupt)
     )
-}
-
-fn reject_links(path: &Path) -> Result<(), SourceError> {
-    let boundary = path.parent().and_then(Path::parent).unwrap_or(path);
-    for suffix in ["", "-wal", "-shm", "-journal"] {
-        let mut file = path.as_os_str().to_os_string();
-        file.push(suffix);
-        let file = PathBuf::from(file);
-        reject_symlink_components(&file, boundary)
-            .map_err(|error| SourceError::io("open the source index", &file, error))?;
-    }
-    Ok(())
 }

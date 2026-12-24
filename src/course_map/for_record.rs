@@ -10,7 +10,6 @@ use super::request::CourseMapRequest;
 use super::scope::{Scoped, Slot};
 use super::{A_GUESS_WITH_REPAIR, cuts_not_agreed, days_left, store, today};
 use crate::record::PlanEvidence;
-use crate::sql::Sql;
 use crate::workspace::Workspace;
 
 #[derive(Default)]
@@ -210,19 +209,16 @@ fn course_order(scoped: &Scoped<'_>) -> Vec<String> {
     owned(&order)
 }
 
-pub(crate) fn record_view(workspace: &Workspace) -> Option<RecordView> {
+pub(crate) fn record_view(
+    workspace: &Workspace,
+    marks: Option<&PlanEvidence>,
+) -> Option<RecordView> {
     let map = Plan::load(workspace)?.map;
     let view = RecordView::of(&map);
-    Some(match crate::record::plan_evidence(workspace) {
-        Some(marks) => view.after_answers(&map, &marks),
+    Some(match marks {
+        Some(marks) => view.after_answers(&map, marks),
         None => view,
     })
-}
-
-pub(crate) fn names_items(workspace: &Workspace) -> bool {
-    let conn = store::existing(workspace).ok().flatten();
-    let any = "SELECT EXISTS(SELECT 1 FROM items)";
-    conn.is_some_and(|conn| conn.value(any, []).unwrap_or(false))
 }
 
 pub(crate) struct PlanBlock {
@@ -249,15 +245,6 @@ pub(crate) struct PlanFacts {
 }
 
 impl PlanFacts {
-    #[cfg(test)]
-    pub(crate) fn of_blocks(blocks: Vec<PlanBlock>) -> Self {
-        Self {
-            blocks,
-            written_ms: Some(0),
-            ..Self::default()
-        }
-    }
-
     pub(crate) fn named(&self, id: &str) -> String {
         match self.titles.get(id) {
             Some(title) => format!("{id} ({title})"),

@@ -13,7 +13,6 @@ pub(crate) fn local_time(ms: i64) -> String {
 
 fn render(attempt: &Value) -> String {
     let text = |field: &str| attempt[field].as_str().unwrap_or_default();
-    let number = |field: &str| attempt[field].as_f64().unwrap_or_default();
     let has = |field: &str| attempt[field] == true;
     let question = match (text("paper"), text("paper_question")) {
         ("", _) => text("question").to_owned(),
@@ -24,17 +23,11 @@ fn render(attempt: &Value) -> String {
     if has("struck") {
         facts.push("struck out, not an answer".to_owned());
     }
-    facts.push(match attempt["marks"].is_null() {
-        true => text("mark").to_owned(),
-        false => format!("{} {}/{}", text("mark"), number("marks"), number("out_of")),
-    });
+    facts.push(text("mark").to_owned());
     facts.push(format!("help {}", text("help")));
     let confidence = attempt["confidence"].as_str().unwrap_or("none");
     facts.push(format!("confidence {confidence}"));
     facts.push(if has("cold") { "cold" } else { "not cold" }.to_owned());
-    if let Some(seconds) = attempt["seconds"].as_i64() {
-        facts.push(format!("{seconds} s"));
-    }
     if let Some(outcome) = attempt["outcome"].as_str() {
         facts.push(
             match (attempt["pass"].as_u64(), text("next_day"), text("error")) {
@@ -44,14 +37,6 @@ fn render(attempt: &Value) -> String {
                 (None, _, error) => format!("{outcome}, a {error}"),
             },
         );
-    }
-    if let Some(kind) = attempt["kind"].as_str() {
-        let stuck = if has("no_start") {
-            ", no starting move"
-        } else {
-            ""
-        };
-        facts.push(format!("kind {kind}{stuck}"));
     }
     format!(
         "{}  {}\n    {}. Tests: {}\n",
@@ -64,10 +49,7 @@ fn render(attempt: &Value) -> String {
 
 fn attempts_here() -> Result<Value, String> {
     let workspace = Workspace::needed_here()?;
-    let mut rows =
-        crate::record::answer_rows(&workspace, crate::study_day::now_ms())?.unwrap_or_default();
-    rows.extend(crate::record::struck_rows(&workspace)?);
-    rows.sort_by(|a, b| a["answered_at"].as_str().cmp(&b["answered_at"].as_str()));
+    let rows = crate::record::attempts(&workspace)?;
     Ok(json!({"attempts": rows}))
 }
 

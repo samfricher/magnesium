@@ -1,10 +1,9 @@
 use rusqlite::{Connection, OpenFlags, params};
 
 use crate::sql::Sql;
-pub(crate) use crate::study_day::local_day;
-use crate::workspace::{Workspace, apply_sync_policy, open_private_lock};
+use crate::study_day::SITTING_GAP_MS;
+use crate::workspace::{Workspace, apply_sync_policy, private_database};
 
-const GAP_MS: i64 = 3 * 60 * 60 * 1000;
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS sitting(
   sitting_no INTEGER PRIMARY KEY,
@@ -27,10 +26,8 @@ fn error(error: impl std::fmt::Display) -> String {
 }
 
 fn open(workspace: &Workspace) -> Result<Connection, String> {
-    let path = workspace.private_file("sittings.sqlite").map_err(error)?;
-    if !path.exists() {
-        open_private_lock(&path).map_err(error)?;
-    }
+    let path = workspace.control().join("sittings.sqlite");
+    private_database(&path, workspace.control()).map_err(error)?;
     let conn =
         Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_WRITE).map_err(error)?;
     conn.busy_timeout(crate::locks::at_most(std::time::Duration::from_secs(2)))
@@ -48,7 +45,7 @@ pub(crate) fn learner_wrote(workspace: &Workspace, now_ms: i64) -> Result<bool, 
                 "UPDATE sitting SET last_message_ms=?1, ended_ms=NULL, ended_by=NULL, shown_ms=NULL
                  WHERE {LATEST} AND ?1 - last_message_ms < ?2"
             ),
-            [now_ms, GAP_MS],
+            [now_ms, SITTING_GAP_MS],
         )
         .map_err(error)?;
     if goes_on == 0 {

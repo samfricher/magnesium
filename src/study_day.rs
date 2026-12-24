@@ -7,6 +7,7 @@ use chrono::{DateTime, Duration, Local, NaiveDate, NaiveTime, TimeZone};
 pub(crate) const DEFAULT_ROLLOVER_HOUR: u8 = 4;
 pub(crate) const LATEST_ROLLOVER_HOUR: u8 = 12;
 pub(crate) const PASS_GAP_MS: i64 = 6 * 60 * 60 * 1000;
+pub(crate) const SITTING_GAP_MS: i64 = 3 * 60 * 60 * 1000;
 
 const AHEAD_ENV: &str = "MAGNESIUM_TEST_AHEAD";
 

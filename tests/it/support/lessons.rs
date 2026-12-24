@@ -45,31 +45,6 @@ pub fn record(e: &TestEnvironment) -> Connection {
     v2::record(e)
 }
 
-fn task(item: &str) -> Value {
-    json!({"explained": [], "task": {"ref": item, "items": [item], "posed": "as_source"}})
-}
-
-pub fn study(e: &TestEnvironment, from: usize, answers: &[(&str, &str)]) -> Value {
-    let mut last = Value::Null;
-    let Some((first, _)) = answers.first() else {
-        return last;
-    };
-    prompt(e, &format!("p{from}"), "/magnesium:learn the next one");
-    turn(e, json!({"message": "talk", "reply": task(first)}));
-    for (at, (item, mark)) in answers.iter().enumerate() {
-        let id = format!("p{}", from + at);
-        stop(e, &id, &format!("Here is {item}: solve it."));
-        prompt(e, &format!("p{}", from + at + 1), "my answer, I'm sure");
-        let mut request = json!({"message": "answer", "answers": [{"items": [{"item": item, "mark": mark}],
-            "help": "none", "confidence": "sure", "source": "closed"}]});
-        if let Some((next, _)) = answers.get(at + 1) {
-            request["reply"] = task(next);
-        }
-        last = turn(e, request);
-    }
-    last
-}
-
 pub fn answered_before(e: &TestEnvironment, item: &str, days_ago: u64, mark: &str, outcome: &str) {
     let at = super::clock::study_days_ago(days_ago);
     let day = super::clock::study_day_of(at).to_string();

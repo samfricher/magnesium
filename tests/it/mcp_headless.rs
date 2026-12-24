@@ -1,5 +1,6 @@
 use serde_json::json;
 
+use crate::support::lesson::{marked, with};
 use crate::support::mcp::{McpClient, read_message, write_message};
 use crate::support::snapshot::{DatabaseSnapshot, RECORD_TABLES};
 use crate::support::{TestEnvironment, lessons, v2};
@@ -60,7 +61,10 @@ fn the_server_offers_its_seven_tools_and_each_stage_of_guidance_and_nothing_else
 fn nothing_that_only_reads_changes_the_record() {
     let e = TestEnvironment::study();
     lessons::map(&e, "m", "Midterm", &[("d1", "sign of b")]);
-    lessons::study(&e, 1, &[("task.d1", "right")]);
+    lessons::prompt(&e, "p1", "/magnesium:learn is b 7?");
+    let posed = json!({"posed": "as_source"});
+    let answers = [with(marked("task.d1", "right"), posed)];
+    lessons::turn(&e, json!({"message": "answer", "answers": answers}));
     let state = || DatabaseSnapshot::capture(&e.control("record.sqlite"), RECORD_TABLES).unwrap();
     let before = state();
     for arguments in [

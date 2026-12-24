@@ -7,7 +7,6 @@ use serde::{Deserialize, Serialize};
 
 const ITEM_BYTES: usize = 200;
 const SLUG_BYTES: usize = 40;
-const TURN_BYTES: usize = 64;
 
 pub(crate) fn new_id(prefix: &str) -> Result<String, String> {
     crate::workspace::os_random_hex(16)
@@ -74,7 +73,6 @@ macro_rules! text_id {
 
 text_id!(ItemId);
 text_id!(TargetSlug);
-text_id!(TurnId);
 
 impl ItemId {
     pub(crate) fn parse(text: &str) -> Result<Self, String> {
@@ -103,22 +101,6 @@ impl TargetSlug {
             ));
         }
         Ok(Self(slug))
-    }
-}
-
-impl TurnId {
-    pub(crate) fn parse(text: &str) -> Result<Self, String> {
-        if !text.starts_with('t')
-            || text.len() > TURN_BYTES
-            || !text.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
-        {
-            return Err(format!("a turn id begins with t; found {text:?}"));
-        }
-        Ok(Self(text.to_owned()))
-    }
-
-    pub(crate) fn new() -> Result<Self, String> {
-        new_id("t").map(Self)
     }
 }
 
