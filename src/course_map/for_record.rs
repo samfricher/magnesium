@@ -4,8 +4,8 @@ use rusqlite::Connection;
 use serde_json::json;
 
 use super::evidence::Evidence;
-use super::map::{Item, Map, Target};
-use super::plan::{Standing, TaskState};
+use super::map::{Block, Item, Links, Map, Target};
+use super::plan::{Standing, TaskState, words};
 use super::request::CourseMapRequest;
 use super::scope::{Scoped, Slot};
 use super::{A_GUESS_WITH_REPAIR, cuts_not_agreed, days_left, store, today};
@@ -83,23 +83,21 @@ impl RecordView {
     }
 
     pub(crate) fn of(map: &Map) -> Self {
-        let mut view = Self {
-            retired: map.retired.clone(),
-            takes: map
-                .takes
-                .iter()
-                .map(|(task, minutes)| (task.clone(), *minutes as f64 * A_GUESS_WITH_REPAIR))
-                .collect(),
-            ..Self::default()
-        };
-        let linked = |links: &BTreeMap<String, BTreeSet<String>>| {
+        let linked = |links: &Links| {
             let lists = links.iter();
             let lists = lists.map(|(id, linked)| (id.clone(), linked.iter().cloned().collect()));
-            lists.collect::<BTreeMap<String, Vec<String>>>()
+            lists.collect()
         };
-        view.uses = linked(&map.uses);
-        view.used_by = linked(&map.used_by);
-        view.confusable = linked(&map.confusable);
+        let takes = map.takes.iter();
+        let takes = takes.map(|(task, told)| (task.clone(), *told as f64 * A_GUESS_WITH_REPAIR));
+        let mut view = Self {
+            uses: linked(&map.uses),
+            used_by: linked(&map.used_by),
+            confusable: linked(&map.confusable),
+            retired: map.retired.clone(),
+            takes: takes.collect(),
+            ..Self::default()
+        };
         for item in &map.items {
             let id = || item.id.clone();
             let top = map.above(&item.id).last().copied().unwrap_or(&item.id);
@@ -177,15 +175,12 @@ impl RecordView {
             let Some(blocks) = self.ahead.get_mut(&target.slug) else {
                 continue;
             };
-            for block in blocks.iter_mut().filter(|block| !block.tasks.is_empty()) {
-                block
-                    .tasks
-                    .retain(|task| standing.task_state(task) == TaskState::Left);
-                if block.tasks.is_empty() {
-                    block.sections.clear();
-                }
-            }
-            blocks.retain(|block| !block.tasks.is_empty() || !block.sections.is_empty());
+            blocks.retain_mut(|block| {
+                let only_sections = block.tasks.is_empty() && !block.sections.is_empty();
+                let left = |task: &String| standing.task_state(task) == TaskState::Left;
+                block.tasks.retain(left);
+                only_sections || !block.tasks.is_empty()
+            });
         }
         self
     }
@@ -298,25 +293,25 @@ impl Plan {
         let moved_on = rolled.filter(|task| open.clone().any(|b| b.tasks.contains(task)));
         let forms = standing.forms().all.into_iter();
         let untried = forms.filter(|(_, form)| !form.tried && !form.cut);
-        let block = |block: &super::map::Block| {
-            let mut items = BTreeSet::new();
-            for task in block.tasks.iter() {
-                items.insert(task.clone());
-                let own = map.item(task).filter(|item| item.kind == "task");
-                items.extend(own.and_then(|item| item.r#ref.clone()));
-                items.extend(map.asks(task).into_iter().map(str::to_owned));
-            }
-            let under = block.sections.iter().flat_map(|section| map.under(section));
-            items.extend(under.map(str::to_owned));
+        let block = |block: &Block| {
+            let own = |task| map.item(task).filter(|item| item.kind == "task");
+            let own_ref = |task| own(task)?.r#ref.as_deref();
+            let tasks = words(&block.tasks);
+            let asked = tasks.flat_map(|task| map.asks(task).into_iter().chain(own_ref(task)));
+            let under = words(&block.sections).flat_map(|section| map.under(section));
+            let items = words(&block.tasks).chain(asked).chain(under);
             PlanBlock {
                 n: block.n,
                 title: block.title.clone(),
                 minutes: block.minutes,
-                items,
+                items: items.map(str::to_owned).collect(),
             }
         };
+        let not_agreed = cuts_not_agreed(&standing.scoped).into_iter();
         let skipped = ahead.skipped.iter().map(|(_, task)| *task);
-        let mut facts = PlanFacts {
+        let written = target.schedule.as_ref();
+        let titles = map.items.iter().map(|item| &item.id);
+        Some(PlanFacts {
             blocks: open.clone().map(block).collect(),
             next: ahead.next.map(|block| block.n),
             skipped: skipped.map(str::to_owned).collect(),
@@ -324,30 +319,12 @@ impl Plan {
             answered: done.cloned().collect(),
             moved_on: moved_on.cloned().collect(),
             untried: untried.map(|(id, _)| id.to_owned()).collect(),
-            not_agreed: cuts_not_agreed(&standing.scoped)
-                .into_iter()
-                .map(|(reason, ..)| reason.to_owned())
-                .collect(),
-            written_ms: target.schedule.as_ref().map(|written| written.written_ms),
-            replan_asked_ms: target
-                .schedule
-                .as_ref()
-                .and_then(|written| written.replan_asked_ms),
+            not_agreed: not_agreed.map(|(reason, _)| reason.to_owned()).collect(),
+            written_ms: written.map(|written| written.written_ms),
+            replan_asked_ms: written.and_then(|written| written.replan_asked_ms),
             past: days_left(target.at.as_deref(), today()).is_some_and(|days| days < 0),
-            titles: BTreeMap::new(),
-        };
-        let named = [
-            &facts.skipped,
-            &facts.broke,
-            &facts.answered,
-            &facts.moved_on,
-            &facts.untried,
-        ];
-        let named = named.into_iter().flatten().map(String::as_str);
-        let named = named.chain(ahead.left.iter().copied());
-        let titles = named.map(|id| (id.to_owned(), map.title(id)));
-        facts.titles = titles.collect();
-        Some(facts)
+            titles: titles.map(|id| (id.clone(), map.title(id))).collect(),
+        })
     }
 
     pub(crate) fn replan_asked(&self, slug: &str, now_ms: i64) {

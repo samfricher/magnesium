@@ -125,7 +125,7 @@ pub(crate) fn left_out(standing: &Standing<'_>, removed: &[(String, LeftOut)]) -
     )
 }
 
-fn noted<T: Serialize>(key: &str, rows: impl Iterator<Item = T>, note: &str) -> Value {
+pub(crate) fn noted<T: Serialize>(key: &str, rows: impl Iterator<Item = T>, note: &str) -> Value {
     some(rows).map_or(Value::Null, |rows| json!({key: rows, "note": note}))
 }
 

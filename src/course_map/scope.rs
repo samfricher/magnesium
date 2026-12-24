@@ -291,56 +291,43 @@ impl<'a> Weight<'a> {
 const SHARE_FLOOR: f64 = 1.0 / 3.0;
 
 fn share_out(map: &Map, rows: &mut [Weight<'_>], whole_paper: f64) {
-    let placed: f64 = rows.iter().map(|row| row.expected).sum();
-    let sure = if whole_paper > 0.0 {
-        placed / whole_paper
-    } else {
-        0.0
-    };
+    let sum = |part: fn(&Weight<'_>) -> f64| rows.iter().map(part).sum::<f64>();
+    let of = |part: f64, whole: f64| if whole > 0.0 { part / whole } else { 0.0 };
+    let placed = sum(|row| row.expected);
+    let listed = sum(|row| row.listed as f64);
+    let paper = sum(|row| row.paper_marks);
+    let sure = of(placed, whole_paper);
+    let told_by = [listed, paper].iter().filter(|told| **told > 0.0).count();
+
     let holds = |row: &Weight<'_>, kinds: &[&str]| {
         let mut inside = row.inside.iter();
         inside.any(|id| kinds.contains(&map.kind(id)))
     };
     let ideas = ["idea", "foundation", "form"];
     let taught = rows.iter().any(|row| holds(row, &ideas));
-    let asks = rows
-        .iter()
-        .map(|row| {
-            !taught
-                || row.listed > 0
-                || row.paper_marks > 0.0
-                || row.expected > 0.0
-                || holds(row, &ideas)
-                || holds(row, &["bridge", "exercise", "question"])
-        })
-        .collect::<Vec<_>>();
-    let asking = asks.iter().filter(|asks| **asks).count() as f64;
-    let material: f64 = rows
-        .iter()
-        .zip(&asks)
-        .filter(|(_, asks)| **asks)
-        .map(|(row, _)| f64::from(row.material))
-        .sum();
-    let listed: f64 = rows.iter().map(|row| row.listed as f64).sum();
-    let paper: f64 = rows.iter().map(|row| row.paper_marks).sum();
-    for (row, asks) in rows.iter_mut().zip(asks) {
-        let emphasis = [(row.listed as f64, listed), (row.paper_marks, paper)]
-            .into_iter()
-            .filter(|(_, total)| *total > 0.0)
-            .map(|(part, total)| part / total)
-            .collect::<Vec<_>>();
-        let emphasis = match (emphasis.len(), asks) {
-            (0, true) => f64::from(row.material) / material,
-            (0, false) => 0.0,
-            (told_by, _) => emphasis.iter().sum::<f64>() / told_by as f64,
+    let asks = |row: &Weight<'_>| {
+        !taught
+            || row.listed > 0
+            || row.paper_marks > 0.0
+            || row.expected > 0.0
+            || holds(row, &ideas)
+            || holds(row, &["bridge", "exercise", "question"])
+    };
+    let asked = rows.iter().filter(|row| asks(row));
+    let material: f64 = asked.clone().map(|row| f64::from(row.material)).sum();
+    let floor = SHARE_FLOOR / asked.count() as f64;
+
+    for row in rows {
+        let (floor, material) = match asks(row) {
+            true => (floor, of(f64::from(row.material), material)),
+            false => (0.0, 0.0),
+        };
+        let emphasis = match told_by {
+            0 => material,
+            _ => (of(row.listed as f64, listed) + of(row.paper_marks, paper)) / told_by as f64,
         };
         let beyond = (1.0 - sure) * emphasis;
-        let foreseen = if placed > 0.0 {
-            sure * row.expected / placed
-        } else {
-            0.0
-        };
-        let floor = if asks { SHARE_FLOOR / asking } else { 0.0 };
+        let foreseen = of(sure * row.expected, placed);
         let percent = |part: f64| ((floor + (1.0 - SHARE_FLOOR) * part) * 1000.0).round() / 10.0;
         row.share = percent(foreseen + beyond);
         row.beyond = percent(beyond);

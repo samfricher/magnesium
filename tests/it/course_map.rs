@@ -254,12 +254,16 @@ fn a_file_the_learner_keeps_out_never_reaches_the_map_or_its_search() {
     assert!(search("Study").get("on_the_map").is_none());
 
     let ignore = study.e.workspace.join(".magnesium/magnesiumignore");
-    std::fs::write(ignore, "Materials/\n").unwrap();
+    std::fs::write(ignore, "Materials/spread.md\nMaterials/marks.md\n").unwrap();
+    let keep_out = |path: &str| {
+        std::fs::write(study.e.workspace.join(path), "# My marks\n").unwrap();
+        let refused = study.refused(json!({"files": [{"path": path}]}));
+        assert!(refused.contains("left out of reading"), "{refused}");
+    };
+    keep_out("Materials/marks.md");
     let ignored = search("Materials");
     assert!(ignored.get("on_the_map").is_none(), "{ignored}");
-    std::fs::write(study.e.workspace.join("Materials/marks.md"), "# My marks\n").unwrap();
-    let refused = study.refused(json!({"files": [{"path": "Materials/marks.md"}]}));
-    assert!(refused.contains("left out of reading"), "{refused}");
+    keep_out("Materials/marks.md");
     let outside = study.refused(json!({"files": [{"path": "../outside.md"}]}));
     assert!(
         outside.contains("not a path inside this study folder"),
@@ -283,6 +287,10 @@ fn nothing_is_read_or_written_through_a_link_out_of_the_folder() {
     let warned = text(&written["page_warnings"]);
     assert!(warned.contains("plan.md was not written"), "{written}");
     assert_eq!(study.page("plan.md"), "by hand");
+    let pages = study.e.workspace.join("Study");
+    std::fs::rename(&pages, study.e.workspace.join("Moved")).unwrap();
+    symlink(&outside, &pages).unwrap();
+    study.write(json!({"facts": {"goal": "pass well"}}));
     assert_eq!(std::fs::read_dir(&outside).unwrap().count(), 0);
 
     let store = control.join("map.sqlite");

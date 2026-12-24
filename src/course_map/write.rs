@@ -8,7 +8,7 @@ use super::evidence::Evidence;
 use super::map::{
     Block, Carry, Item, LeftOut, Map, Rolled, Schedule, ScopeRow, StudyRule, Trace, relink,
 };
-use super::plan::Standing;
+use super::plan::{Standing, words};
 use super::request::{
     BlockWrite, CarryWrite, CourseMapRequest, ForecastWrite, ItemKind, ItemWrite, LinkWrite, Quote,
     ScopeState, ScopeWrite, SlotWrite, TargetFacts, TraceWrite, word,
@@ -587,12 +587,8 @@ impl Writing<'_> {
     }
 
     fn apply_scope(&mut self, slug: &str, rows: &[ScopeWrite]) -> Result<(), String> {
-        if rows.is_empty() {
-            return Ok(());
-        }
-        let scope = self.map.target_mut(slug).scope.iter();
-        let mut last = scope.map(|row| row.position).max().unwrap_or(0);
         for row in rows {
+            self.map.target_mut(slug);
             for mut reference in self.scope_refs(&row.r#ref)? {
                 if row.state == ScopeState::In
                     && let Some((copy, original)) = self.sectioned_copy(&reference)?
@@ -603,39 +599,40 @@ impl Writing<'_> {
                     ));
                 }
                 let scope = &mut self.map.target_mut(slug).scope;
+                let last = scope.iter().map(|row| row.position).max().unwrap_or(0);
                 let at = scope.iter().position(|kept| kept.r#ref == reference);
                 let earlier = at.map(|at| scope.remove(at));
-                last += 1;
-                let mut now = ScopeRow {
+                let new = |state: &str| ScopeRow {
                     target: slug.to_owned(),
-                    r#ref: reference,
-                    state: "in".to_owned(),
-                    position: last,
+                    r#ref: reference.clone(),
+                    state: state.to_owned(),
+                    position: last + 1,
                     ..ScopeRow::default()
                 };
-                match row.state {
-                    ScopeState::In => scope.push(now),
+                scope.extend(match row.state {
+                    ScopeState::Clear => None,
+                    ScopeState::In => Some(new("in")),
                     ScopeState::Cut => {
-                        let reason = cleaned(row.reason.as_deref(), MAX_NOTE);
-                        now.reason =
-                            Some(reason.ok_or(
-                                "a cut needs reason: what is cut, by its content, and why",
-                            )?);
-                        now.state = "cut".to_owned();
-                        now.confirmed = row.confirmed.unwrap_or(false);
-                        now.position = earlier.map_or(last, |earlier| earlier.position);
-                        scope.push(now);
+                        let reason = cleaned(row.reason.as_deref(), MAX_NOTE)
+                            .ok_or("a cut needs reason: what is cut, by its content, and why")?;
+                        Some(ScopeRow {
+                            reason: Some(reason),
+                            confirmed: row.confirmed.unwrap_or(false),
+                            position: earlier.map_or(last + 1, |earlier| earlier.position),
+                            ..new("cut")
+                        })
                     }
                     ScopeState::Confirm => {
                         let cut = earlier.filter(|earlier| earlier.state == "cut");
-                        let mut cut = cut.ok_or_else(|| {
-                            format!("{} has no cut to confirm for {slug}", now.r#ref)
+                        let cut = cut.ok_or_else(|| {
+                            format!("{reference} has no cut to confirm for {slug}")
                         })?;
-                        cut.confirmed = true;
-                        scope.push(cut);
+                        Some(ScopeRow {
+                            confirmed: true,
+                            ..cut
+                        })
                     }
-                    ScopeState::Clear => {}
-                }
+                });
                 scope.sort_by(|a, b| (a.position, &a.r#ref).cmp(&(b.position, &b.r#ref)));
                 self.report.count("scope_rows", 1);
             }
@@ -743,24 +740,18 @@ impl Writing<'_> {
             return;
         };
         let standing = Standing::new(&evidence, target);
-        let open: Vec<&str> = standing
-            .open_blocks()
-            .flat_map(|block| super::plan::words(&block.tasks))
-            .collect();
-        let moves = |task: &&str| {
+        let open = standing.open_blocks().flat_map(|block| words(&block.tasks));
+        let open = open.collect::<BTreeSet<_>>();
+        let mut owed = standing.still_owed(&closed);
+        owed.retain(|task| {
             !never_answered
                 || (evidence.answered_at(task).is_none()
                     && (open.contains(task) || !standing.asked_by_others(task)))
-        };
-        let owed = standing.still_owed(&closed).into_iter().filter(moves);
-        let owed = owed.map(str::to_owned).collect::<Vec<_>>();
-        if owed.is_empty() {
-            return;
-        }
-        let moving = owed.iter().filter(|task| !open.contains(&task.as_str()));
-        let moving = moving
-            .map(|task| (task.clone(), self.map.title(task)))
-            .collect::<Vec<_>>();
+        });
+        let moving = owed.iter().filter(|task| !open.contains(*task));
+        let moving = moving.map(|task| ((*task).to_owned(), self.map.title(task)));
+        let moving = moving.collect::<Vec<_>>();
+        let owed = owed.into_iter().map(str::to_owned).collect::<Vec<_>>();
         let minutes = closed.minutes.unwrap_or(0) as f64;
         let minutes = (minutes * moving.len() as f64 / closed.tasks.len() as f64).round() as i64;
 
@@ -774,10 +765,9 @@ impl Writing<'_> {
         }
         let blocks = &mut target.blocks;
         let is_open = |block: &Block| block.done.is_none();
-        let next = blocks
-            .iter()
-            .position(|block| is_open(block) && block.n > n);
-        let next = next.or_else(|| blocks.iter().position(is_open));
+        let mut later = blocks.iter();
+        let later = later.position(|block| is_open(block) && block.n > n);
+        let next = later.or_else(|| blocks.iter().position(is_open));
         let at = next.unwrap_or_else(|| {
             let last = blocks.iter().map(|block| block.n).max().unwrap_or(0);
             blocks.push(Block {

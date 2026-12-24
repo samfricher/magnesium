@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 
 use super::map::{Item, Map};
 use super::plan::Standing;
-use super::views::some;
+use super::views::{noted, some};
 use super::without_nulls;
 use crate::retrieval::IndexedFile;
 use crate::workspace::{Workspace, source_index_path};
@@ -74,17 +74,13 @@ pub(crate) fn beside_the_scope(
         let rows = rows.filter(move |row| row.state == state);
         rows.filter_map(|row| path_of(&row.r#ref))
     };
-    let of_items = |ids: &[&str]| {
-        let paths = ids.iter().filter_map(|id| map.file_of(map.item(id)?));
-        paths
-            .map(|file| file.path.as_str())
-            .collect::<BTreeSet<_>>()
+    let files_of = |ids: &[&str], state: &'static str| {
+        let paths = ids.iter().filter_map(|id| path_of(id));
+        paths.chain(rows(state)).collect::<BTreeSet<_>>()
     };
+    let cut = files_of(&scoped.cut, "cut");
+    let put_in = files_of(&scoped.items, "in");
     let named: BTreeSet<&str> = rows("in").collect();
-    let mut cut = of_items(&scoped.cut);
-    cut.extend(rows("cut"));
-    let mut put_in = of_items(&scoped.items);
-    put_in.extend(&named);
     let folders: BTreeSet<Option<&Path>> = named.iter().map(|p| Path::new(p).parent()).collect();
     let stem = |path: &str| Path::new(path).with_extension("");
     let stems: BTreeSet<_> = named.iter().map(|path| stem(path)).collect();
@@ -115,20 +111,21 @@ pub(crate) fn beside_the_scope(
         let paths = files.into_iter().map(|file| file.path.clone());
         paths.collect::<Vec<_>>()
     };
-    let with_items = map.items.iter().filter_map(|item| map.file_of(item));
-    let with_items: BTreeSet<&str> = with_items.map(|file| &*file.path).collect();
+    let with_items = |which: fn(&Item) -> bool| {
+        let items = map.items.iter().filter(|item| which(item));
+        let files = items.filter_map(|item| map.file_of(item));
+        files.map(|file| &*file.path).collect::<BTreeSet<_>>()
+    };
+    let read = with_items(|_| true);
+    let sectioned = with_items(|item| item.origin == "extracted");
     let mut unread = cut_too;
-    unread.retain(|file| by_eye(file) && !with_items.contains(file.path.as_str()));
+    unread.retain(|file| by_eye(file) && !read.contains(file.path.as_str()));
 
     let titled = files
         .iter()
         .filter(|file| readable(file) && !page_code(&file.path) && file.titled > 0)
         .map(|file| (stem(&file.path), file))
         .collect::<BTreeMap<_, _>>();
-    let extracted = |item: &&Item| item.origin == "extracted";
-    let sectioned = map.items.iter().filter(extracted);
-    let sectioned = sectioned.filter_map(|item| Some(map.file_of(item)?.path.as_str()));
-    let sectioned: BTreeSet<&str> = sectioned.collect();
     let copies = named.iter().filter(|path| !sectioned.contains(*path));
     let copies = copies.filter_map(|path| {
         let copy = titled.get(&stem(path)).filter(|copy| copy.path != *path)?;
@@ -137,10 +134,7 @@ pub(crate) fn beside_the_scope(
     json!({
         "beside_scope": listing(&paths(beside), shown, "Files in the same folders as the scope that are neither in it nor cut, images and scans among them. Leaving one out is a cut nobody named: read each, by eye where the runtime cannot, then put it in, or cut it with its content and reason."),
         "cut_unread": listing(&paths(unread), shown, "Images and scans you cut with nothing from them on the map. A file's name is not its content: open each, add an item for what it holds, then keep the cut or put it in. The plan is not done while this list is here."),
-        "copies_with_sections": some(copies).map(|copies| json!({
-            "files": copies,
-            "note": "Files in scope that have no sections of their own, beside a copy whose headings the runtime read. Use the copy, so its sections come from the file.",
-        })),
+        "copies_with_sections": noted("files", copies, "Files in scope that have no sections of their own, beside a copy whose headings the runtime read. Use the copy, so its sections come from the file."),
     })
 }
 
