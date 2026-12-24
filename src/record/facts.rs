@@ -499,16 +499,17 @@ fn tell_learner(committed: &Committed) -> Option<String> {
             names.push(question.unwrap_or_else(|| items.join(", ")));
         }
     }
-    let mut corrected: BTreeMap<&str, (Vec<&str>, Vec<(Mark, &Verdict)>)> = BTreeMap::new();
+    let mut corrected: BTreeMap<&str, Vec<_>> = BTreeMap::new();
     for (answer, fix) in &committed.corrected {
-        let (items, marks) = corrected.entry(answer).or_default();
-        items.push(&fix.item);
-        marks.push((fix.mark, &fix.verdict));
+        corrected.entry(answer).or_default().push(fix);
     }
-    let fixed = corrected
-        .values()
-        .filter(|(_, marks)| only_the_source(marks));
-    names.extend(fixed.map(|(items, _)| items.join(", ")));
+    for fixes in corrected.values() {
+        let marks: Vec<_> = fixes.iter().map(|fix| (fix.mark, &fix.verdict)).collect();
+        if only_the_source(&marks) {
+            let items: Vec<&str> = fixes.iter().map(|fix| &*fix.item).collect();
+            names.push(items.join(", "));
+        }
+    }
     match names.len() {
         0 => None,
         _ if committed.answers.len() + corrected.len() == 1 => Some(IF_FROM_MEMORY.to_owned()),

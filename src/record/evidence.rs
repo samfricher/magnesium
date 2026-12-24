@@ -71,9 +71,9 @@ pub(crate) fn read(book: &Book, viewed: Option<&str>) -> Evidence {
         for (answer, part) in &marks {
             count(entry, answer, part);
         }
-        let noted = book.on(home);
-        let noted = noted.filter(|(answer, part)| part.note.is_some() && !answer.recalled(part));
-        entry.note = noted.last().and_then(|(_, part)| part.note.clone());
+        let mut noted = book.on(home);
+        let noted = noted.rfind(|(answer, part)| part.note.is_some() && !answer.recalled(part));
+        entry.note = noted.and_then(|(_, part)| part.note.clone());
     }
     let mut shown: BTreeMap<&str, (usize, i64)> = BTreeMap::new();
     for touch in &book.touches {
