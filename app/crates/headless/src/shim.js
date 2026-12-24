@@ -1,105 +1,39 @@
 (() => {
-  if (window.top !== window || window.__TAURI_INTERNALS__) return;
-  const socket = new WebSocket(`ws://${location.host}/__ipc`);
-  socket.binaryType = "arraybuffer";
-  const opened = new Promise((done, fail) => {
-    socket.addEventListener("open", () => done(), { once: true });
-    socket.addEventListener("error", () => fail("the headless host could not be reached"), { once: true });
-  });
+  const callbacks = [];
+  const listening = new Map();
   const waiting = new Map();
-  const callbacks = new Map();
-  const listeners = new Map();
-  let asked = 0;
-  let heard = 0;
-  let made = 0;
-
-  const runCallback = (id, data) => {
-    const callback = callbacks.get(id);
-    if (callback) callback(data);
-  };
-
-  socket.addEventListener("message", (message) => {
-    if (typeof message.data === "string") {
-      const said = JSON.parse(message.data);
-      if (typeof said.event === "string") {
-        for (const [eventId, listener] of Array.from(listeners)) {
-          if (listener.event === said.event) runCallback(listener.handler, { event: said.event, id: eventId, payload: said.payload });
-        }
-        return;
-      }
-      const one = waiting.get(said.id);
-      if (!one) return;
-      waiting.delete(said.id);
-      if (said.ok) one.done(said.value);
-      else one.fail(said.error);
-      return;
-    }
-    const id = new DataView(message.data).getUint32(0);
-    const one = waiting.get(id);
-    if (!one) return;
-    waiting.delete(id);
-    one.done(message.data.slice(4));
+  const events = new EventSource("/__headless/events");
+  const opened = new Promise((done) => events.addEventListener("open", done));
+  events.addEventListener("message", ({ data }) => {
+    const said = JSON.parse(data);
+    for (const [id, event] of [...listening]) if (event === said.event) callbacks[id]({ event, id, payload: said.payload });
+    waiting.get(said.id)?.(said);
   });
-  socket.addEventListener("close", () => {
-    for (const one of waiting.values()) one.fail("the headless host closed");
-    waiting.clear();
+  events.addEventListener("error", () => {
+    events.close();
+    for (const answer of waiting.values()) answer({ error: "the headless host closed" });
   });
 
-  const local = (cmd, args) => {
+  const invoke = async (cmd, args = {}) => {
     if (cmd === "plugin:event|listen") {
-      heard += 1;
-      listeners.set(heard, { event: args.event, handler: args.handler });
-      return Promise.resolve(heard);
+      listening.set(args.handler, args.event);
+      return args.handler;
     }
-    if (cmd === "plugin:event|unlisten") {
-      listeners.delete(args.eventId);
-      return Promise.resolve(null);
-    }
-    if (cmd === "plugin:event|emit" || cmd === "plugin:event|emit_to") {
-      for (const [eventId, listener] of Array.from(listeners)) {
-        if (listener.event === args.event) runCallback(listener.handler, { event: args.event, id: eventId, payload: args.payload });
-      }
-      return Promise.resolve(null);
-    }
-    return null;
-  };
-
-  const invoke = (cmd, args = {}, _options) => {
-    if (cmd.startsWith("plugin:event|")) return local(cmd, args ?? {});
-    asked += 1;
-    const id = asked;
-    return opened.then(
-      () =>
-        new Promise((done, fail) => {
-          waiting.set(id, { done, fail });
-          socket.send(JSON.stringify({ id, cmd, args: args ?? {} }));
-        }),
-    );
+    if (cmd === "plugin:event|unlisten") return null;
+    await opened;
+    const id = `${performance.timeOrigin}/${Math.random()}`;
+    const answered = new Promise((done) => waiting.set(id, done));
+    await fetch("/__headless/ask", { method: "POST", body: JSON.stringify({ id, cmd, args }) });
+    const { value, bytes, error } = await answered;
+    waiting.delete(id);
+    if (error !== undefined) throw error;
+    return bytes === undefined ? value : Uint8Array.from(atob(bytes), (each) => each.charCodeAt(0)).buffer;
   };
 
   window.__TAURI_INTERNALS__ = {
     invoke,
-    transformCallback: (callback, once = false) => {
-      made += 1;
-      const id = made;
-      callbacks.set(id, (data) => {
-        if (once) callbacks.delete(id);
-        return callback && callback(data);
-      });
-      return id;
-    },
-    unregisterCallback: (id) => callbacks.delete(id),
-    runCallback,
-    callbacks,
-    convertFileSrc: (path, protocol = "asset") => `${protocol}://localhost/${encodeURIComponent(path)}`,
-    metadata: {
-      currentWindow: { label: "main" },
-      currentWebview: { windowLabel: "main", label: "main" },
-    },
-    plugins: {},
+    transformCallback: (callback) => callbacks.push(callback) - 1,
+    metadata: { currentWindow: { label: "main" }, currentWebview: { label: "main" } },
   };
-  window.__TAURI_EVENT_PLUGIN_INTERNALS__ = {
-    unregisterListener: (_event, id) => listeners.delete(id),
-  };
-  window.isTauri = true;
+  window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener: (_event, id) => listening.delete(id) };
 })();
