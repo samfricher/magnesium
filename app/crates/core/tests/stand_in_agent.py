@@ -3,6 +3,7 @@
 import json
 import os
 import re
+import subprocess
 import sys
 import threading
 import time
@@ -11,6 +12,7 @@ import uuid
 LOG = os.environ.get("STAND_IN_LOG")
 STATE = os.environ.get("STAND_IN_STATE")
 NO_PLUGIN = os.environ.get("STAND_IN_NO_PLUGIN") == "1"
+SCRIPT = os.environ.get("STAND_IN_SCRIPT")
 
 
 def clock():
@@ -363,12 +365,55 @@ def quits(text, when):
     return True
 
 
+def hook(event, **fields):
+    told = {"session_id": session, "cwd": os.getcwd(), "hook_event_name": event, **fields}
+    subprocess.run(["magnesium", "_internal", "hook"], input=json.dumps(told), text=True, check=True, stdout=subprocess.DEVNULL)
+
+
+def record_turn(arguments):
+    asked = [
+        {"id": 1, "method": "initialize", "params": {
+            "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "stand-in", "version": "1"}}},
+        {"method": "notifications/initialized"},
+        {"id": 2, "method": "tools/call", "params": {"name": "turn", "arguments": arguments}},
+    ]
+    done = subprocess.run(
+        ["magnesium", "_internal", "mcp-server"],
+        input="".join(json.dumps({"jsonrpc": "2.0", **each}) + "\n" for each in asked),
+        env={**os.environ, "CLAUDE_CODE_SESSION_ID": session}, text=True, check=True, stdout=subprocess.PIPE)
+    answer = json.loads(done.stdout.splitlines()[-1])["result"]["content"][0]["text"]
+    log("turn", json.loads(answer))
+    tool_id = use_tool("mcp__plugin_magnesium_magnesium__turn", arguments)
+    emit({"type": "user", "parent_tool_use_id": None, "session_id": session,
+          "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": tool_id, "content": answer}]}})
+
+
+def scripted(text, count):
+    with open(SCRIPT, encoding="utf-8") as handle:
+        found = next((each for each in json.load(handle) if re.search(each["when"], text)), None)
+    if found is None:
+        return False
+    if count == 1:
+        hook("SessionStart", source="startup")
+    hook("UserPromptSubmit", prompt=text, prompt_id=f"prompt-{count}")
+    if "turn" in found:
+        record_turn(found["turn"])
+    if say(found["say"], slow=found.get("pace", 0)):
+        hook("Stop", prompt_id=f"prompt-{count}", stop_hook_active=False, last_assistant_message=found["say"])
+        result(found["say"])
+    else:
+        stopped()
+    return True
+
+
 def turn(text):
     emit(init_message())
     history = load_history()
     history.append(text)
     save_history(history)
 
+    if SCRIPT and scripted(text, len(history)):
+        return
     if "EXPIRED" in text and STATE and not os.path.exists(os.path.join(STATE, "expired-once")):
         open(os.path.join(STATE, "expired-once"), "w").close()
         open(os.path.join(STATE, "expired"), "w").close()

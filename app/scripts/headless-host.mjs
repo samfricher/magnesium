@@ -1,6 +1,7 @@
-import { spawn } from "node:child_process";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { execFileSync, spawn } from "node:child_process";
+import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { webkit } from "playwright-core";
 
 const VIEW = { width: 1040, height: 720 };
@@ -25,6 +26,31 @@ export function scratchEnv(work) {
     PATH: `${bin}:${process.env.PATH}`,
     MAGNESIUM_APP_INSTALL_TO: join(work, "installed", "magnesium"),
     MAGNESIUM_HEADLESS_NOTED: join(work, "noted.log"),
+  };
+}
+
+export function scratchCourse(work, program, script = []) {
+  const env = scratchEnv(work);
+  const [course, state, magnesium, tutor] = ["Intro-Statistics", "state", "bin/magnesium", "bin/tutor"].map((name) => join(realpathSync(work), name));
+  for (const dir of [course, state]) mkdirSync(dir);
+  writeFileSync(join(course, "notes.md"), "# Notes\n\nThe slope of a line is its rise over its run.\n");
+  writeFileSync(magnesium, `#!/bin/sh\nHOME='${env.HOME}' exec '${program}' "$@"\n`, { mode: 0o755 });
+  writeFileSync(tutor, `#!/bin/sh\nexec python3 '${fileURLToPath(new URL("../crates/core/tests/stand_in_agent.py", import.meta.url))}' "$@"\n`, { mode: 0o755 });
+  writeFileSync(join(work, "script.json"), JSON.stringify(script));
+  execFileSync(magnesium, ["init"], { cwd: course, env, stdio: ["ignore", "ignore", "inherit"] });
+  return {
+    course,
+    magnesium,
+    env: {
+      ...env,
+      MAGNESIUM_APP_HOME: join(work, "window"),
+      MAGNESIUM_APP_BUNDLED: magnesium,
+      MAGNESIUM_APP_AGENT: tutor,
+      MAGNESIUM_APP_FOLDER: course,
+      STAND_IN_STATE: state,
+      STAND_IN_LOG: join(work, "tutor.log"),
+      STAND_IN_SCRIPT: join(work, "script.json"),
+    },
   };
 }
 
