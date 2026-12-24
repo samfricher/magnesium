@@ -12,6 +12,7 @@ from pathlib import Path
 DAY_TURNS_AT = timedelta(hours=4)
 ISO_DAY = re.compile(r"\b20\d\d-\d\d-\d\d\b")
 NAMED_DAY = re.compile(r"\b(?:(Mon|Tue|Wed|Thu|Fri|Sat|Sun)([a-z]*)(,? ))?(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)([a-z]*) (\d{1,2})\b")
+NEWER_TABLES = {"rolled": "target, task, from_block, closed, at_ms", "left_out": "target, item, what, from_block, at_ms", "takes": "task, minutes"}
 DATED_TEXT = {"targets": ("at", "words", "sessions"), "blocks": ("title", "opens_with", "note", "done")}
 
 
@@ -57,9 +58,19 @@ def named(found: re.Match, year: int, days: int) -> str:
     return f"{moved.strftime('%A' if rest else '%a')}{gap}{said}" if weekday else said
 
 
+def complete(map_file: Path):
+    with closing(sqlite3.connect(map_file)) as db, db:
+        if "forecast" not in {column for _, column, *_ in db.execute("PRAGMA table_info(targets)")}:
+            db.execute("ALTER TABLE targets ADD COLUMN forecast ANY")
+        for table, columns in NEWER_TABLES.items():
+            db.execute(f"CREATE TABLE IF NOT EXISTS {table}({columns})")
+
+
 def put(source: Path, to: Path, at: datetime, now: datetime):
     to.parent.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(source, to)
+    if to.name == "map.sqlite":
+        complete(to)
     moved, day, words = mover(at, now)
     with closing(sqlite3.connect(to)) as db, db:
         triggers = db.execute("SELECT name, sql FROM sqlite_master WHERE type = 'trigger'").fetchall()

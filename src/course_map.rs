@@ -34,7 +34,6 @@ pub(crate) use request::CourseMapRequest;
 use request::MapAction;
 use rusqlite::Connection;
 pub(crate) use scope::{Scoped, Slot};
-pub(crate) use store::check;
 use store::fail;
 use write::{Report, Writing, date_in, valid_slug};
 
@@ -190,7 +189,7 @@ fn write(workspace: &Workspace, request: &CourseMapRequest) -> Result<Value, Str
     let marks = crate::record::plan_evidence(workspace).unwrap_or_default();
     let tx = store::begin(&mut conn)?;
     let mut writing = Writing {
-        map: Map::load(&tx).map_err(fail)?,
+        map: store::read(&tx)?,
         root: workspace.root(),
         index: source_index_path(workspace.root()),
         marks: &marks,
