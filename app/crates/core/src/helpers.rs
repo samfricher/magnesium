@@ -750,9 +750,7 @@ mod tests {
     fn a_helper_run_is_refused_the_recording_tools_and_the_runtimes_own_files() {
         let args = planner_args(&helpers("/study", "/study/stats"), "test-2");
         let refused = after(&args, "--disallowedTools");
-        for tool in [REFUSED_TOOL] {
-            assert!(refused.contains(tool), "{tool}: {refused}");
-        }
+        assert!(refused.contains(REFUSED_TOOL), "{refused}");
         assert!(refused.contains("Write(//study/.magnesium/**)"));
         assert_eq!(after(&args, "--setting-sources"), "");
         assert_eq!(after(&args, "--model"), "sonnet");
