@@ -169,9 +169,6 @@ impl<'a> Line<'a> {
         let who = if spoken.tutor { "You" } else { "Learner" };
         let mut head = format!("[{who}, {}", moment(book, spoken.at_ms));
         let said = spoken.said.as_ref();
-        if let Some(sure) = said.and_then(|said| said.confidence.as_ref()) {
-            head.push_str(&format!(", confidence {}", wire(sure)));
-        }
         if let Some(source) = said.and_then(|said| said.source.as_ref()) {
             head.push_str(&format!(", source {}", wire(source)));
         }

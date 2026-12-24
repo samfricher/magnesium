@@ -7,7 +7,7 @@ use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
-use mg_core::agent::{AgentEvent, Decision, NoticeKind, Payment, Signals, Sureness};
+use mg_core::agent::{AgentEvent, Decision, NoticeKind, Payment, Signals};
 use mg_core::claude::ClaudeCode;
 use mg_core::{Manager, Store, runtime};
 use serde_json::Value;
@@ -372,17 +372,13 @@ fn a_message_a_clean_conversation_dies_on_reaches_the_one_before_it_whole() {
     fs::write(bench.dir.path().join("deadly"), "").unwrap();
     let signals = Signals {
         line: true,
-        confidence: Some(Sureness::Unsure),
         ..Signals::default()
     };
     bench.manager.send_beside("HISTORY", Some(signals)).unwrap();
     assert_eq!(bench.reply(), format!("This is turn 2 of {lesson}."));
     assert_eq!(bench.notices(), []);
     let told = bench.logged("received").last().unwrap().to_string();
-    assert!(
-        told.contains("Sent from: the line") && told.contains("Confidence: unsure"),
-        "{told}"
-    );
+    assert!(told.contains("Sent from: the line"), "{told}");
 }
 
 #[test]

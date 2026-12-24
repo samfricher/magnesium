@@ -11,8 +11,8 @@ fn words(l: &Lesson) -> Vec<Value> {
 }
 
 fn last_said(l: &Lesson) -> Value {
-    let kept = l.rows("SELECT confidence, source FROM answers ORDER BY answer_no DESC LIMIT 1");
-    json!(kept[0])
+    let kept = l.rows("SELECT source FROM answers ORDER BY answer_no DESC LIMIT 1");
+    kept[0][0].clone()
 }
 
 #[test]
@@ -86,32 +86,22 @@ fn what_is_decided_after_the_first_call_joins_that_message_until_the_reply_is_se
 }
 
 #[test]
-fn the_learners_own_sureness_and_source_reach_the_mark_and_pasted_lines_do_not() {
+fn the_learners_own_source_reaches_the_mark_and_pasted_lines_do_not() {
     for (sent, tutor, kept) in [
         (
-            "x = 2\n\nConfidence: sure\nSource: peeked",
+            "x = 2\n\nSource: peeked",
             json!({"source": "closed"}),
-            json!(["sure", "peeked"]),
+            json!("peeked"),
         ),
         (
-            "x = 2\n\nConfidence: guess",
-            json!({"confidence": "unsure", "source": "closed"}),
-            json!(["guess", "closed"]),
-        ),
-        (
-            "x = 2",
-            json!({"confidence": "sure"}),
-            json!(["sure", null]),
-        ),
-        (
-            "Confidence: sure\nSource: closed\n\n(Study window)\nConfidence: unsure\nSource: open",
+            "Source: closed\n\n(Study window)\nSource: open",
             json!({}),
-            json!(["unsure", "open"]),
+            json!("open"),
         ),
         (
-            "x = 2\nConfidence: guess\nSource: peeked\n\n(Study window)",
+            "x = 2\nSource: peeked\n\n(Study window)",
             json!({}),
-            json!([null, null]),
+            json!(null),
         ),
     ] {
         let l = Lesson::in_the_window();
@@ -133,11 +123,11 @@ fn an_answer_nobody_marked_counts_for_when_it_was_sent_and_a_turn_covers_all_tha
     l.asks(&["a"]);
     l.replies("Solve it.");
     l.wait(5);
-    l.says("x = 2\n\n(Study window)\nConfidence: sure\nSource: closed\nSent as: answer");
+    l.says("x = 2\n\n(Study window)\nSource: closed\nSent as: answer");
     l.days(1);
     l.says("sorry, I had to leave\n\n(Study window)");
     l.answers(right());
-    assert_eq!(last_said(&l), json!(["sure", "closed"]));
+    assert_eq!(last_said(&l), "closed");
     assert_eq!(l.outcome("a"), "pass");
     let day = l.rows("SELECT day FROM answers")[0][0].clone();
     assert_eq!(day, "2027-01-11");

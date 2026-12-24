@@ -15,8 +15,6 @@ export type Home = {
 export type Signals = {
   answer?: boolean;
   line?: boolean;
-  help?: boolean;
-  confidence?: "sure" | "unsure" | "guess" | null;
   source?: "closed" | "open" | "peeked" | null;
   dispute?: string | null;
   picture?: string | null;

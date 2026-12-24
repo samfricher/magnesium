@@ -5,7 +5,7 @@ import { api } from "../bridge";
 import { fitPanelWidth } from "../docs";
 import { keptAmong, markedSince, marksSoFar, NO_DRAFT, type Draft, type Sent } from "../draft";
 import { answerLabel } from "../formats";
-import { busy as isReplying, disputeWords, emptySession, joinDiffs, opening, openingWords, pickedWords, reduce, STUCK, unanswered, withMark, type LessonTurn, type Live, type Said, type SessionState } from "../lesson";
+import { busy as isReplying, disputeWords, emptySession, joinDiffs, opening, openingWords, pickedWords, reduce, unanswered, withMark, type LessonTurn, type Live, type Said, type SessionState } from "../lesson";
 import { openTaskOf, taskText, type OpenTask } from "../openTask";
 import { actionOf, keepChange, keepPlace, keyFor, movePlace, placeKey, placeOf } from "../prefs";
 import { AT_FOOT, fromFootOf, readingSpot } from "../reading";
@@ -66,7 +66,6 @@ const inShort = (task: string) => parkedAsk(task) ?? firstWords(askInShort(task)
 const copyOf = (task: string) => (askOf(task) !== task.trim() || /^(?:\*\*|#)/.test(task.trim()) ? inShort(task) : parkedAsk(task));
 
 function asksSomething(live: Live): boolean {
-  if (live.said === "help") return true;
   return live.said !== "answer" && (Boolean(live.signals?.dispute) || live.learner.startsWith("> ") || /\?\s*$/.test(live.learner));
 }
 
@@ -635,7 +634,6 @@ export function Session({ tab }: { tab: SessionTab }) {
     setRaised(false);
     void say(text, { said: role === "answer" ? "answer" : undefined, question: asked ?? undefined, signals, sent });
   });
-  const askHelp = useStable((words: string, signals: Signals) => void say(words, { said: "help", signals }));
   const interrupt = useStable(() => {
     if (hasTutor) void api.interrupt().catch((problem) => note(String(problem)));
   });
@@ -666,12 +664,6 @@ export function Session({ tab }: { tab: SessionTab }) {
 
   const command = (name: string): boolean => {
     switch (name) {
-      case "hint":
-      case "lost":
-      case "unknown":
-        if (!inLesson) return false;
-        if (!replying) askHelp(STUCK[name], { help: true, ...(beside.source ? { source: beside.source } : {}) });
-        return true;
       case "attach":
         boxes.front()?.pick();
         return true;
@@ -921,7 +913,6 @@ export function Session({ tab }: { tab: SessionTab }) {
                         memory={early === null ? beside.memory : null}
                         label={answerLabel(cardTask.text) ?? "Your answer"}
                         taskMaths={taskMaths}
-                        onHelp={askHelp}
                         onAcross={boxes.toChat}
                         onGone={boxes.onGone}
                         onQueue={boxes.cardWaits}
@@ -943,7 +934,6 @@ export function Session({ tab }: { tab: SessionTab }) {
                     label={cards ? null : label}
                     placeholder={cardUp ? "Ask or say anything" : undefined}
                     taskMaths={cards ? NO_MATHS : taskMaths}
-                    onHelp={cardUp ? undefined : askHelp}
                     onStop={replying ? interrupt : undefined}
                     cardWaits={asking}
                     onAcross={cardUp ? boxes.toCard : undefined}

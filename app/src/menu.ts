@@ -1,8 +1,8 @@
 import { api } from "./bridge";
 import { docCommandsOff, type Docs } from "./docs";
 import { actionOf, type KeyAction } from "./prefs";
-import { frontTab, goWorkspace, handles, mostRecent, press, saveOpen, spacePanel, tabTitle } from "./shell";
-import { docsBeside, knownOf } from "./space";
+import { frontTab, goWorkspace, handles, press, saveOpen, spacePanel, tabTitle } from "./shell";
+import { docsBeside } from "./space";
 import { onChange, state } from "./state";
 import type { MenuSpec } from "./types";
 import { displayName } from "./words";
@@ -23,9 +23,6 @@ function commandsOff(): string[] {
     symbols: !inSession,
     model: !inSession,
     plan: !inSession,
-    hint: !lesson?.taskOpen,
-    lost: !lesson?.taskOpen,
-    unknown: !lesson?.taskOpen,
     "look-back": !lesson?.page,
     "open-document": folder === null,
     "stop-reply": state.busy === null,

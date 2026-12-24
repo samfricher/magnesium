@@ -271,8 +271,6 @@ const SCENES = {
   panel: answered(menu("plan")),
   "panel-changed": answered(changes, menu("plan")),
   "first-more": fresh(click("more")),
-  "line-stuck": answered(click("stuck")),
-  "line-stuck-typing": answered(typed, click("stuck")),
   "line-more": answered(click("more")),
   "line-more-typing": answered(typed, click("more")),
   symbols: lesson(menu("symbols")),
@@ -336,6 +334,6 @@ const view = (scene, { size = scene.startsWith("paper-long") ? NARROW : WIDE, as
 
 export const VIEWS = [
   ...Object.keys(SCENES).flatMap((scene) => [view(scene), view(scene, { as: "large" })]),
-  ...["s2-answer", "panel", "line-stuck", "model-lesson"].map((scene) => view(scene, { size: NARROW })),
+  ...["s2-answer", "panel", "model-lesson"].map((scene) => view(scene, { size: NARROW })),
 ];
-export const SMOKE = ["s1-cold", "s2-answer", "s2-answer-large", "s2-answer-narrow", "workspace", "new-session", "panel-large", "panel-narrow", "settings", "line-stuck-narrow", "paper-long", "symbols"];
+export const SMOKE = ["s1-cold", "s2-answer", "s2-answer-large", "s2-answer-narrow", "workspace", "new-session", "panel-large", "panel-narrow", "settings", "symbols"];

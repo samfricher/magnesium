@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-pub(crate) use crate::record::{SourceState as SourceSeen, Sureness as Confidence};
+pub(crate) use crate::record::SourceState as SourceSeen;
 
 pub(crate) const TEXT_BYTES: usize = 256 * 1024;
 pub(crate) const KEY_BYTES: usize = 512;
@@ -75,8 +75,6 @@ pub(crate) struct Metadata {
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct WindowSaid {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) confidence: Option<Confidence>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) source: Option<SourceSeen>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

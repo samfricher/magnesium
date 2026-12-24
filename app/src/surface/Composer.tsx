@@ -1,8 +1,8 @@
 import { forwardRef, memo, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 
-import { holdsWords, NO_DRAFT, onTheLine, saysSomething, type Draft } from "../draft";
-import { bareLine, sentWords, STUCK, type Role, type SourceState } from "../lesson";
+import { holdsWords, NO_DRAFT, onTheLine, type Draft } from "../draft";
+import { bareLine, sentWords, type Role, type SourceState } from "../lesson";
 import type { LineBox } from "../lineBox";
 import { takeWords } from "../lineWords";
 import { drawsMaths, fieldFromLine, fieldMaths, lineFromTex, mathsAmongWords, putFor, sentMaths, typeOnto, wordsFor } from "../maths";
@@ -61,7 +61,6 @@ type Props = {
   onAttach: (paths: string[], working: boolean) => Promise<string[]>;
   onPasteImage: (name: string, bytes: Uint8Array, working: boolean) => Promise<string>;
   onPick: () => Promise<string[]>;
-  onHelp?: (words: string, signals: Signals) => void;
   onStop?: () => void;
   onWrite?: () => void;
   onEdit?: () => void;
@@ -72,7 +71,6 @@ type Props = {
 };
 
 type Field = { start: string; below: boolean; takes: boolean; made: number };
-type Menu = "stuck" | "more";
 
 const NO_MATHS: string[] = [];
 const KEEPS_KEYS =
@@ -99,11 +97,10 @@ export const Composer = memo(
     const [draft, drawDraft] = useState<Draft>(() => (built ? props.initial : onTheLine(props.initial)));
     const held = useRef(draft);
     held.current = draft;
-    const { text, quote, files, confidence, asTyped } = draft;
+    const { text, quote, files, asTyped } = draft;
 
     const box = useRef<LineBox>(null);
     const row = useRef<HTMLDivElement>(null);
-    const stuckButton = useRef<HTMLButtonElement>(null);
     const moreButton = useRef<HTMLButtonElement>(null);
     const caretAt = useRef<number | null>(null);
     const pairs = useRef(0);
@@ -114,7 +111,7 @@ export const Composer = memo(
     const newField = (start: string, line: string, takes: boolean): Field => ({ start, below: !bareLine(line), takes, made: made.current++ });
     const [field, setField] = useState<Field | null>(() => (draft.field === null ? null : newField(draft.field, draft.text, props.active && !props.paused)));
     const [finder, setFinder] = useState<(Caret & { slashed: boolean }) | null>(null);
-    const [menu, setMenu] = useState<Menu | null>(null);
+    const [menu, setMenu] = useState<"more" | null>(null);
     const [cramped, setCramped] = useState(false);
 
     const going = useRef(false);
@@ -150,7 +147,7 @@ export const Composer = memo(
     const change = useStable((next: string) => {
       const was = held.current;
       const empty = bareLine(next);
-      set({ text: next, ...(empty && was.files.length === 0 && was.field === null ? { confidence: null } : {}), ...(next === "" ? { asTyped: false } : {}) });
+      set({ text: next, ...(next === "" ? { asTyped: false } : {}) });
       if (empty !== bareLine(was.text)) props.onEdit?.();
       if (next !== "") props.onWrite?.();
     });
@@ -175,14 +172,6 @@ export const Composer = memo(
     const words = useMemo(() => (built && taskOpen && !finding ? wordsFor(taskMaths, field !== null) : []), [built, taskOpen, taskMaths, finding, field !== null]);
 
     const answers = card || (role === "line" && taskOpen);
-    const sures = answers || (role === "chat" && besideTask === true);
-    useEffect(() => {
-      if (held.current.confidence !== null && !saysSomething(held.current)) set({ confidence: null });
-    }, [content]);
-    useEffect(() => {
-      if (!sures && held.current.confidence !== null) set({ confidence: null });
-    }, [sures]);
-
     useLayoutEffect(() => {
       if (built || !field) return;
       setField(null);
@@ -205,7 +194,7 @@ export const Composer = memo(
         given = { ...draft, field: mathsField.current?.latex() ?? draft.field };
         said = `${said.trim()} $${fieldMaths(given.field ?? "")}$`.trim();
       }
-      props.onSend({ ...sentWords({ role, text: said, files, quote, confidence, source, taskOpen, besideTask }), role, draft: given });
+      props.onSend({ ...sentWords({ role, text: said, files, quote, source, taskOpen, besideTask }), role, draft: given });
       set(NO_DRAFT);
       flushPlaces();
       setFinder(null);
@@ -351,7 +340,7 @@ export const Composer = memo(
     }));
 
     const toRow = (): boolean => {
-      const stop = sures ? row.current?.querySelector<HTMLElement>("[data-stop]") : null;
+      const stop = answers ? row.current?.querySelector<HTMLElement>("[data-stop]") : null;
       stop?.focus();
       return stop != null;
     };
@@ -443,20 +432,6 @@ export const Composer = memo(
       setCramped(line !== undefined && page !== undefined && line.left - MARGIN.plus + MARGIN.menus * rem > page.right - MARGIN.edge);
       setMenu("more");
     };
-    const help = (which: keyof typeof STUCK) => {
-      setMenu(null);
-      const said = sentWords({ role, text: STUCK[which], files: [], quote: null, confidence: null, source, taskOpen, besideTask, help: true });
-      props.onHelp?.(STUCK[which], said.signals ?? {});
-    };
-
-    const stuckRows = (): LineRow[] =>
-      (
-        [
-          ["hint", "Hint", "hint"],
-          ["lost", "I’m lost", "lost"],
-          ["dont-know", "I don’t know", "unknown"],
-        ] as const
-      ).map(([id, label, which]) => ({ id, label, keys: keyFor(which), group: "help", disabled: busy, run: () => help(which) }));
     const moreRows = (): LineRow[] => {
       const closing = (run: () => void, back = false) => () => {
         closeMenu(back);
@@ -504,22 +479,7 @@ export const Composer = memo(
           <button {...act} className="quiet-act" data-drive="stop" title={`${props.cardWaits ? "Stop the tutor" : "Stop the reply"}   ${stopKey}`} onClick={props.onStop}>
             Stop
           </button>
-        ) : (
-          props.onHelp &&
-          !(card && busy) && (
-            <button
-              {...act}
-              ref={stuckButton}
-              className={`quiet-act${menu === "stuck" ? " open" : ""}`}
-              data-drive="stuck"
-              aria-haspopup="menu"
-              aria-expanded={menu === "stuck"}
-              onClick={() => setMenu(menu === "stuck" ? null : "stuck")}
-            >
-              Stuck
-            </button>
-          )
-        )}
+        ) : null}
       </span>
     );
 
@@ -571,7 +531,6 @@ export const Composer = memo(
         className={`line lesson for-${role}${rest ? " first" : ""}${props.active ? " on" : ""}${typed ? " typed" : ""}${cramped && menu === "more" ? " cramped" : ""}`}
         data-line={role}
       >
-        {menu === "stuck" && <LineMenu label="Stuck" rows={stuckRows()} opener={stuckButton} onClose={closeMenu} />}
         {quote !== null && <p className="quote" title="⌫ on an empty line takes it off" dangerouslySetInnerHTML={{ __html: `“${renderPlain(quote)}”` }} />}
         <div className="field-row">
           <span className="attached" role="group" aria-label="Files that go with the next message" aria-live="polite">
@@ -645,16 +604,12 @@ export const Composer = memo(
           />
         )}
         {finder && !built && <SymbolPad onPut={(symbol) => box.current && lay(symbolOnto(text, { from: box.current.from(), to: box.current.to() }, symbol))} />}
-        {sures && (
+        {(card || (answers && props.memory)) && (
           <AnswerRow
             row={row}
-            said={content}
-            confidence={confidence}
             memory={props.memory}
             before={card && plus}
             after={card && tools}
-            onSure={(sure) => set({ confidence: sure })}
-            onSend={() => send()}
             onType={typeOnWords}
             onWords={toWords}
             onPast={props.onAcross ?? toWords}

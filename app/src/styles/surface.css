@@ -213,10 +213,6 @@ button.next:hover { color: color-mix(in srgb, var(--text) 82%, var(--ink)); }
 .turn > .question { margin: 1.5rem 0 0; font-size: 0.941rem; line-height: 1.5; color: var(--quiet); }
 .turn > .question + .you-row > .you,
 .turn > .question + .said-quote { margin-top: 0.3rem; }
-.said-sure { color: var(--ink); }
-.you-row + .said-sure,
-.sent-files + .said-sure { display: block; margin: 0 0 1rem; font: 400 0.765rem/1.5 var(--app); color: var(--quiet); }
-.you-row + .said-sure { margin-top: -0.9rem; }
 .sent-files { margin: 0.15rem 0 0; font: 400 0.765rem/1.5 var(--app); color: var(--quiet); }
 .you-row + .sent-files { margin: -0.9rem 0 1.1rem; }
 
@@ -908,12 +904,7 @@ button.maths-word:is(:hover, .on) { background: var(--ink-soft); }
 .memory-switch.on .memory-track { background: var(--ink); border-color: var(--ink); }
 .memory-switch.on .memory-track::before { background: var(--ground); transform: translateX(9px); }
 .answer-end { display: inline-flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 0.25rem 1.4rem; margin-left: auto; }
-.sureness { display: inline-flex; align-items: baseline; gap: 0.75rem; white-space: nowrap; }
-.sureness .keys { color: var(--whisper); margin-right: -0.3rem; }
-.answer-row:focus-within .sureness .keys { visibility: hidden; }
-.answer-row:focus-within .sureness .letter { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }
-:root[data-input="key"] .answer-row :is(.choice, .memory-switch, .quiet-act):focus-visible { outline: 1.5px solid color-mix(in srgb, var(--ink) 60%, transparent); outline-offset: 3px; border-radius: 4px; text-decoration: none; }
-:root[data-input="key"] .answer-row .choice:focus-visible { border-radius: 3px; outline-offset: 2px; }
+:root[data-input="key"] .answer-row :is(.memory-switch, .quiet-act):focus-visible { outline: 1.5px solid color-mix(in srgb, var(--ink) 60%, transparent); outline-offset: 3px; border-radius: 4px; text-decoration: none; }
 .answer-row .line-tools { padding-bottom: 0; }
 .side-covered .memory-switch { font-size: 0.824rem; }
 

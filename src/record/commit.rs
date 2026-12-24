@@ -163,16 +163,11 @@ fn sat_when(
     Ok((noon.timestamp_millis().min(at_ms), sat))
 }
 
-fn as_said(answer: &AnswerRecord, said: &Said, single: bool) -> AnswerRecord {
+fn as_said(answer: &AnswerRecord, said: &Said) -> AnswerRecord {
     let mut answer = answer.clone();
-    if answer.kind != AnswerKind::Test {
-        answer.confidence = match single {
-            true => said.confidence.or(answer.confidence),
-            false => answer.confidence.or(said.confidence),
-        };
-        if said.source == Some(SourceState::Peeked) || answer.source.is_none() {
-            answer.source = said.source;
-        }
+    let looked = said.source == Some(SourceState::Peeked);
+    if answer.kind != AnswerKind::Test && (looked || answer.source.is_none()) {
+        answer.source = said.source;
     }
     answer
 }
@@ -324,7 +319,6 @@ fn write_answers(
 ) -> Done<Vec<Answered>> {
     let Sent { request, said, .. } = sent;
     let open = book.open_before(sent.thread, turn.no);
-    let single = request.answers.len() == 1;
     let sent_ms = said
         .sent_ms
         .filter(|sent| *sent < turn.at)
@@ -332,7 +326,7 @@ fn write_answers(
     let mut answers = Vec::new();
     let mut closes = None;
     for sent_as in &request.answers {
-        let marked = as_said(sent_as, said, single);
+        let marked = as_said(sent_as, said);
         let named = marked.question();
         let on = match open {
             Some(task) if task.takes(tx, named)? => Some(task),
@@ -379,7 +373,8 @@ fn write_answers(
                 "INSERT INTO answer_items(answer_no, item, mark, outcome, why, error) VALUES(?1, ?2, ?3, ?4, ?5, ?6)",
                 params![answer.no, part.item, part.mark, verdict.outcome, verdict.why, verdict.error],
             )?;
-            let beside = || request.noticed_beside(part, named.filter(|_| !single));
+            let beside =
+                || request.noticed_beside(part, named.filter(|_| request.answers.len() > 1));
             if let Some(note) = kept_words(part.note.as_deref()).or_else(beside) {
                 tx.execute(
                     "INSERT INTO notes(answer_no, item, text) VALUES(?1, ?2, ?3)",

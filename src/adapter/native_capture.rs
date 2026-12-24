@@ -121,7 +121,6 @@ fn window_block(text: &str) -> Option<WindowBlock<'_>> {
         let (name, value) = line.split_once(": ").unwrap_or((line, ""));
         match (name, value.trim()) {
             ("", _) | ("Picture", _) | ("Sent from", "the line") => {}
-            ("Confidence", word) => said.confidence = Some(choice(word)?),
             ("Source", word) => said.source = Some(choice(word)?),
             ("Sent as", "answer") => intent = Some(MessageIntent::Answer),
             ("Mark disputed", mark) => {

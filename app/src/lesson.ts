@@ -4,7 +4,7 @@ import type { PlanDiff } from "./words";
 
 export type Card = Extract<AgentEvent, { type: "permission" | "question" }>;
 
-export type Said = "answer" | "help" | "opening";
+export type Said = "answer" | "opening";
 
 export type LessonTurn = {
   ms: number;
@@ -246,8 +246,6 @@ export function saidByTheWindow(text: string): boolean {
   return opening(text) !== null;
 }
 
-export const STUCK = { hint: "Can I have a hint?", unknown: "I don't know", lost: "I'm lost" } as const;
-
 export function withQuote(quote: string, words: string): string {
   return `> ${quote}\n\n${words}`;
 }
@@ -278,11 +276,9 @@ export type Line = {
   text: string;
   files: string[];
   quote: string | null;
-  confidence: string | null;
   source: SourceState | null;
   taskOpen: boolean;
   besideTask?: boolean;
-  help?: boolean;
 };
 
 export const bareLine = (text: string) => /^[\s$]*$/.test(text);
@@ -331,9 +327,7 @@ export function sentWords(line: Line): { text: string; signals?: Signals } {
   const signals: Signals = {};
   if (line.source) signals.source = line.source;
   if (line.besideTask && line.role !== "answer") signals.line = true;
-  if (line.help) return { text, signals: { help: true, ...signals } };
   if (line.role === "answer") signals.answer = true;
-  if ((onTask || (line.role === "chat" && line.besideTask)) && line.confidence) signals.confidence = line.confidence as Signals["confidence"];
   return { text, signals };
 }
 

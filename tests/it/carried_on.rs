@@ -48,7 +48,7 @@ fn a_new_conversation_is_handed_the_open_task_its_key_and_what_was_said_and_only
         !start.contains("Solve $2x"),
         "it comes with the message: {start}"
     );
-    let handed = l.says("x = 3\n\n(Study window)\nConfidence: sure\nSource: closed");
+    let handed = l.says("x = 3\n\n(Study window)\nSource: closed");
     in_order(
         &handed,
         &[
@@ -65,7 +65,7 @@ fn a_new_conversation_is_handed_the_open_task_its_key_and_what_was_said_and_only
     for left_out in [
         "/magnesium:learn the drills",
         "NOT ON THE RECORD",
-        "Confidence: sure",
+        "Source: closed",
     ] {
         assert!(!handed.contains(left_out), "{left_out}: {handed}");
     }
@@ -91,8 +91,7 @@ fn a_new_conversation_is_handed_the_open_task_its_key_and_what_was_said_and_only
 #[test]
 fn an_answer_never_marked_is_handed_over_and_counts_for_the_day_it_was_sent() {
     let l = before_the_break();
-    let sent =
-        "x = 3, I halved\n\n(Study window)\nSent as: answer\nConfidence: sure\nSource: closed";
+    let sent = "x = 3, I halved\n\n(Study window)\nSent as: answer\nSource: closed";
     l.says(sent);
     let day = l.today().to_string();
     l.days(1);
@@ -100,14 +99,11 @@ fn an_answer_never_marked_is_handed_over_and_counts_for_the_day_it_was_sent() {
     let handed = l.says("did you get my answer?\n\n(Study window)");
     in_order(
         &handed,
-        &[
-            "confidence sure, source closed, NOT ON THE RECORD YET]",
-            "x = 3, I halved",
-        ],
+        &["source closed, NOT ON THE RECORD YET]", "x = 3, I halved"],
     );
     l.answers(right());
-    let kept = l.rows("SELECT day, confidence, source FROM answers");
-    assert_eq!(kept, [[json!(day), json!("sure"), json!("closed")]]);
+    let kept = l.rows("SELECT day, source FROM answers");
+    assert_eq!(kept, [[json!(day), json!("closed")]]);
     assert_eq!(l.outcome("outline.d1"), "pass");
     l.replies("Yes, and it is right.");
     l.moves_to("third");

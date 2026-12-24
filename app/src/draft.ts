@@ -2,19 +2,15 @@ import { bareLine, withQuote, type Role } from "./lesson";
 import { minuteOf } from "./marks";
 import { fieldMaths } from "./maths";
 
-export const CONFIDENCE = ["sure", "unsure", "guess"] as const;
-export type Confidence = (typeof CONFIDENCE)[number];
-
 export type Draft = {
   text: string;
   field: string | null;
   asTyped: boolean;
   quote: string | null;
   files: string[];
-  confidence: Confidence | null;
 };
 
-export const NO_DRAFT: Draft = { text: "", field: null, asTyped: false, quote: null, files: [], confidence: null };
+export const NO_DRAFT: Draft = { text: "", field: null, asTyped: false, quote: null, files: [] };
 
 export type Sent = { role: Role; learner: string; ms: number; draft: Draft; marks: string[] };
 
@@ -46,7 +42,6 @@ export function together(older: Draft, newer: Draft): Draft {
     asTyped: first.asTyped || newer.asTyped,
     quote: first.quote ?? newer.quote,
     files: [...first.files, ...newer.files.filter((each) => !first.files.includes(each))],
-    confidence: newer.confidence ?? first.confidence,
   };
 }
 

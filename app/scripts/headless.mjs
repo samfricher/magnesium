@@ -123,14 +123,13 @@ await check("a lesson starts, and its formula and its question are drawn", async
 await check("an answer reaches the tutor as typed, and the mark in the record is the mark on the page", async () => {
   await press(by("answer"));
   await page.keyboard.type("6/2");
-  await press(by("sure-sure"));
   await page.keyboard.press("Enter");
   await said("Right, the slope is");
-  assert.equal(heard().at(-1), "$\\frac{6}{2}$\n\n(Study window)\nSent as: answer\nConfidence: sure\nSource: closed");
+  assert.equal(heard().at(-1), "$\\frac{6}{2}$\n\n(Study window)\nSent as: answer\nSource: closed");
   await until("the mark is drawn", () => page.locator('.in-front [data-drive="margin-mark"]').count());
   await until("the tab no longer says the tutor is writing", async () => (await page.locator(".live-dot").count()) === 0);
   const [kept] = attempts();
-  assert.deepEqual([kept.mark, kept.confidence, kept.help], ["right", "sure", "none"]);
+  assert.deepEqual([kept.mark, kept.help], ["right", "none"]);
 });
 
 await check("a wrong answer is marked wrong in the record", async () => {

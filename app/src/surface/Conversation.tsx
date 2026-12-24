@@ -41,14 +41,8 @@ function Learner({ turn, showQuestion, onMark }: LearnerProps) {
   const { text: words, files, working } = splitAttached(text);
   const wrote = words.trim() !== "";
   const formula = ONE_FORMULA.exec(words.trim());
-  const sure = turn.signals?.confidence;
   const mark = marks.at(-1);
   const margin = mark && <MarginMark marks={marks} onMark={onMark} />;
-  const saidHow = sure && (
-    <span className="said-sure" data-role="said-how">
-      {sure}
-    </span>
-  );
   return (
     <>
       {showQuestion && mark && question && (
@@ -58,23 +52,21 @@ function Learner({ turn, showQuestion, onMark }: LearnerProps) {
       )}
       {quote && <p className="said-quote" dangerouslySetInnerHTML={{ __html: `“${renderPlain(quote)}”` }} />}
       {wrote && (
-        <div className={sure ? "you-row tagged" : "you-row"}>
+        <div className="you-row">
           {margin}
           <div
-            className={`you${turn.pick ? " pick" : turn.said === "help" ? " help" : ""}${mark ? " marked" : ""}`}
+            className={`you${turn.pick ? " pick" : ""}${mark ? " marked" : ""}`}
             data-mark={mark?.mark}
             dangerouslySetInnerHTML={{ __html: renderPlain(formula ? `$${largeTex(formula[1])}$` : words) }}
           />
         </div>
       )}
-      {wrote && saidHow}
       {files.length > 0 && (
         <p className="sent-files" data-role="sent-files">
           {working ? "with your work: " : "with "}
           {files.map((file) => file.split("/").pop()).join(", ")}
         </p>
       )}
-      {!wrote && saidHow}
       {!wrote && mark && (
         <p className="marked-alone">
           {margin}

@@ -44,7 +44,7 @@ pub(crate) use log::{CutShort, keep_aside, keep_replies_cut_short, keep_reply};
 pub(crate) use search::RecordRequest;
 pub(crate) use store::OpenedOnce;
 use store::path;
-pub(crate) use turn::{SourceState, Sureness, TurnRequest, thread_key};
+pub(crate) use turn::{SourceState, TurnRequest, thread_key};
 pub(crate) use untried::asks_what_it_uses;
 
 const TASK_WORDS: usize = 600;

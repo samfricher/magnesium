@@ -10,10 +10,7 @@ export function fixedKeys(answer: Prefs["answer"]): FixedKey[][] {
       [["esc"], "stop the reply, or leave the line"],
     ],
     [
-      [["⇥"], "from your answer, to how you answered"],
-      [["S"], "sure"],
-      [["U"], "unsure"],
-      [["G"], "a guess"],
+      [["⇥"], "from your answer, to the buttons under it"],
       [["Space"], "from memory, or not"],
     ],
     ...(answer === "card"

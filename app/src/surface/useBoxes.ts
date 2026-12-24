@@ -21,8 +21,6 @@ type Given = {
   onGivenBack: (sent: Sent) => void;
 };
 
-const unsure = (draft: Draft): Draft => ({ ...draft, confidence: null });
-
 export function useBoxes({ cards, cardNumber, cardUp, place, loading, inLesson, settled, replying, paused, free, onGivenBack }: Given) {
   const line = useRef<ComposerHandle>(null);
   const card = useRef<ComposerHandle>(null);
@@ -103,7 +101,7 @@ export function useBoxes({ cards, cardNumber, cardUp, place, loading, inLesson, 
     } else if (card.current && there.quote === null) {
       line.current.put(NO_DRAFT, false);
       card.current.put(together(card.current.draft(), there), take);
-    } else line.current.put(unsure(there), false);
+    } else line.current.put(there, false);
   }, [cards]);
 
   useLayoutEffect(() => {
@@ -133,7 +131,7 @@ export function useBoxes({ cards, cardNumber, cardUp, place, loading, inLesson, 
     const writingElsewhere = other?.holds() === true && writing !== null && writing.classList.contains("for-answer") !== (answer !== null);
     const take = !paused && !writingElsewhere;
     if (answer && take) setSide("answer");
-    to.put(together(answer || !cards || sent.role === "chat" ? sent.draft : unsure(sent.draft), to.draft()), take);
+    to.put(together(sent.draft, to.draft()), take);
     onGivenBack(sent);
   });
 
@@ -142,7 +140,7 @@ export function useBoxes({ cards, cardNumber, cardUp, place, loading, inLesson, 
     const words = left.current?.draft ?? (cardNumber === 0 ? placeOf(place).answer : NO_DRAFT);
     left.current = null;
     if (!holdsWords(words)) return;
-    line.current.put(together(line.current.draft(), cards ? unsure(words) : words), !paused && !cardUp);
+    line.current.put(together(line.current.draft(), words), !paused && !cardUp);
     keepPlace(place, { answer: card.current?.draft() ?? NO_DRAFT });
   }, [settled, cardNumber, place]);
 

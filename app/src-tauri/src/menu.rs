@@ -179,9 +179,6 @@ fn wanted(spec: &Spec) -> Menus {
         (
             "Session",
             vec![
-                command("hint", "Hint", "cmd+shift+h"),
-                command("lost", "I’m Lost", "cmd+shift+l"),
-                command("unknown", "I Don’t Know", "cmd+shift+d"),
                 Line,
                 command("look-back", "Show the Lesson", "cmd+arrowup"),
                 Line,

@@ -32,7 +32,7 @@ const turnsOf = (state) => (state.live ? [...state.earlier, state.live] : state.
 const ended = { type: "turn_ended", ok: true, interrupted: false, error: null };
 
 {
-  const typed = { text: "x = 2", files: [], quote: null, confidence: null, source: "closed" };
+  const typed = { text: "x = 2", files: [], quote: null, source: "closed" };
   const card = { ...typed, role: "answer", taskOpen: true };
   const chat = { ...typed, role: "chat", taskOpen: false, besideTask: true };
   const line = { ...typed, role: "line", taskOpen: true, besideTask: true };
@@ -40,24 +40,21 @@ const ended = { type: "turn_ended", ok: true, interrupted: false, error: null };
   const beside = { source: "closed", line: true };
   const cases = [
     [card, "x = 2", { answer: true, source: "closed" }],
-    [{ ...card, text: "", files: photo, confidence: "sure", source: "peeked" }, "Photo of my working: Study/working.png", { answer: true, confidence: "sure", source: "peeked" }],
-    [{ ...card, text: "Source: closed", confidence: "unsure", source: "open" }, "Source: closed", { answer: true, confidence: "unsure", source: "open" }],
+    [{ ...card, text: "", files: photo, source: "peeked" }, "Photo of my working: Study/working.png", { answer: true, source: "peeked" }],
+    [{ ...card, text: "Source: closed", source: "open" }, "Source: closed", { answer: true, source: "open" }],
     [{ ...card, text: "/help me" }, "/help me", { answer: true, source: "closed" }],
-    [{ ...card, text: "I'm lost", help: true, confidence: "sure" }, "I'm lost", { help: true, source: "closed" }],
     [chat, "x = 2", beside],
-    [{ ...chat, confidence: "guess" }, "x = 2", { ...beside, confidence: "guess" }],
-    [{ ...chat, confidence: "guess", source: null, besideTask: false }, "x = 2", {}],
+    [{ ...chat, source: null, besideTask: false }, "x = 2", {}],
     [{ ...chat, text: "my work", files: photo }, "my work\n\nA file for you to read: Study/working.png. It may be my working or material I’m learning from.", beside],
     [{ ...chat, text: "why?", quote: "the error" }, "> the error\n\nwhy?", beside],
     [{ ...chat, text: "/magnesium:papers" }, "/magnesium:papers", undefined],
-    [{ ...line, confidence: "guess" }, "x = 2", { ...beside, confidence: "guess" }],
-    [{ ...line, taskOpen: false, confidence: "guess" }, "x = 2", beside],
+    [{ ...line, taskOpen: false }, "x = 2", beside],
     [{ ...typed, role: "rest", taskOpen: false }, "x = 2", undefined],
   ];
   for (const [given, text, signals] of cases) assert.deepEqual(sentWords(given), signals ? { text, signals } : { text }, `${given.role}: ${text}`);
   assert.equal(disputeWords({ label: "variance" }), "I think this mark is wrong: variance.");
-  assert.deepEqual(splitQuote(cases[9][1]), { quote: "the error", text: "why?" });
-  assert.deepEqual(splitAttached(cases[8][1]), { text: "my work", files: photo, working: false });
+  assert.deepEqual(splitQuote(cases[7][1]), { quote: "the error", text: "why?" });
+  assert.deepEqual(splitAttached(cases[6][1]), { text: "my work", files: photo, working: false });
   assert.deepEqual(splitAttached(cases[1][1]), { text: "", files: photo, working: true });
 }
 
@@ -112,12 +109,12 @@ const ended = { type: "turn_ended", ok: true, interrupted: false, error: null };
 }
 
 {
-  const answer = draft({ text: "the mean is", field: "\\frac{1}{2}", files: ["a.png"], confidence: "unsure" });
+  const answer = draft({ text: "the mean is", field: "\\frac{1}{2}", files: ["a.png"] });
   const joined = [
     [answer, NO_DRAFT, answer],
     [NO_DRAFT, answer, answer],
-    [answer, draft({ text: "and then", files: ["a.png", "b.png"] }), draft({ text: "the mean is $\\frac{1}{2}$\nand then", files: ["a.png", "b.png"], confidence: "unsure" })],
-    [draft({ text: "first" }), draft({ field: "x^2", confidence: "sure" }), draft({ text: "first", field: "x^2", confidence: "sure" })],
+    [answer, draft({ text: "and then", files: ["a.png", "b.png"] }), draft({ text: "the mean is $\\frac{1}{2}$\nand then", files: ["a.png", "b.png"] })],
+    [draft({ text: "first" }), draft({ field: "x^2" }), draft({ text: "first", field: "x^2" })],
     [draft({ text: "why?", quote: "one" }), draft({ text: "and this?", quote: "two" }), draft({ text: "why?\n\n> two\n\nand this?", quote: "one" })],
     [draft({ text: "a", asTyped: true, files: ["a.png"] }), draft({ text: "b" }), draft({ text: "a\nb", asTyped: true, files: ["a.png"] })],
   ];

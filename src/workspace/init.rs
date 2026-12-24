@@ -21,7 +21,7 @@ macro_rules! plugin_files {
     };
 }
 
-const PLUGIN_FILES: [(&str, &str); 16] = plugin_files![
+const PLUGIN_FILES: [(&str, &str); 15] = plugin_files![
     ".claude-plugin/marketplace.json",
     ".claude-plugin/plugin.json",
     ".mcp.json",

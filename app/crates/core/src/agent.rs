@@ -83,14 +83,6 @@ pub enum AgentEvent {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum Sureness {
-    Sure,
-    Unsure,
-    Guess,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
 pub enum SourceSeen {
     Closed,
     Open,
@@ -103,10 +95,6 @@ pub struct Signals {
     pub answer: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub line: bool,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub help: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub confidence: Option<Sureness>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<SourceSeen>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -144,11 +132,6 @@ impl Signals {
     }
 
     pub fn after(&self, words: &str) -> String {
-        let confidence = self.confidence.map(|sure| match sure {
-            Sureness::Sure => "sure",
-            Sureness::Unsure => "unsure",
-            Sureness::Guess => "guess",
-        });
         let source = self.source.map(|seen| match seen {
             SourceSeen::Closed => "closed",
             SourceSeen::Open => "open",
@@ -158,7 +141,6 @@ impl Signals {
         for (name, value) in [
             ("Sent as", self.answer.then_some("answer")),
             ("Sent from", self.line.then_some("the line")),
-            ("Confidence", confidence),
             ("Source", source),
             ("Mark disputed", self.dispute.as_deref()),
             ("Picture", self.picture.as_deref()),

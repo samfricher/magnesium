@@ -1,7 +1,7 @@
 use rusqlite::Connection;
 
 use super::log;
-use super::turn::{Dispute, SourceState, Sureness, TurnRequest};
+use super::turn::{Dispute, SourceState, TurnRequest};
 use crate::adapter::native_capture;
 use crate::message::{HostContext, MessageIntent, WindowSaid};
 
@@ -15,7 +15,6 @@ pub(crate) struct Captured {
 
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Said {
-    pub(crate) confidence: Option<Sureness>,
     pub(crate) source: Option<SourceState>,
     pub(crate) disputes: Vec<Dispute>,
     pub(crate) assent: bool,
@@ -80,7 +79,6 @@ impl Said {
 
     fn chosen(chosen: WindowSaid) -> Self {
         Self {
-            confidence: chosen.confidence,
             source: chosen.source,
             disputes: disputes(chosen).collect(),
             ..Self::default()
@@ -95,9 +93,7 @@ impl Said {
             };
             let value = value.trim();
             let word = value.to_ascii_lowercase();
-            if name == "Confidence" {
-                said.confidence = read(&word).or(said.confidence);
-            } else if name.eq_ignore_ascii_case("source") {
+            if name.eq_ignore_ascii_case("source") {
                 if said.source != Some(SourceState::Peeked) {
                     said.source = read(&word).or(said.source);
                 }
