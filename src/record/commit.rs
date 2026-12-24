@@ -599,7 +599,7 @@ pub(crate) fn write(
     }
     let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
     let book = Book::read(&tx, "", view, FOREVER)?;
-    let mut past = Past::of(&book)?;
+    let mut past = Past::of(&book);
     let first = book.on_thread(thread).next().is_none();
     let turn = write_call(&tx, &book, &sent)?;
     let answers = write_answers(&tx, &book, &mut past, &turn, &sent)?;
@@ -886,7 +886,7 @@ fn record(
     let closing = request.end_sitting
         && crate::closing::end_sitting(workspace, Some(&host.host_thread_id), now_ms)
             .is_ok_and(|(_, shown)| shown.is_some());
-    let book = Book::open(&conn, &view, now_ms)?;
+    let book = Book::read(&conn, "", &view, now_ms)?;
     let schedule = Schedule::of(&book, committed.target.as_deref());
     let mut out = facts::result(&schedule, &committed, request);
     if let Some(recheck) = &committed.recheck {

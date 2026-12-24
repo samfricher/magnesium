@@ -55,7 +55,12 @@ fn read_in<T>(
     now_ms: i64,
     then: impl FnOnce(&Book) -> T,
 ) -> Done<T> {
-    Ok(then(&Book::open(conn, view.unwrap_or(&NO_MAP), now_ms)?))
+    Ok(then(&Book::read(
+        conn,
+        "",
+        view.unwrap_or(&NO_MAP),
+        now_ms,
+    )?))
 }
 
 fn read_with<T>(
@@ -80,7 +85,7 @@ pub(crate) fn evidence(
     now_ms: i64,
 ) -> Option<RecordEvidence> {
     let found = read_with(workspace, view, now_ms, |book| evidence::read(book, target));
-    found.ok()??.ok()
+    found.ok()?
 }
 
 pub(crate) fn errors(workspace: &Workspace, view: Option<&RecordView>) -> Value {
@@ -89,9 +94,8 @@ pub(crate) fn errors(workspace: &Workspace, view: Option<&RecordView>) -> Value 
 }
 
 pub(crate) fn plan_evidence(workspace: &Workspace) -> Option<PlanEvidence> {
-    let conn = store::open_read(workspace).ok()??;
-    let book = Book::read(&conn, "", &NO_MAP, now_ms()).ok()?;
-    Some(adapt::read(&book, None))
+    let found = read_with(workspace, None, now_ms(), |book| adapt::read(book, None));
+    found.ok()?
 }
 
 pub(crate) fn not_tried(
@@ -382,12 +386,11 @@ fn asked_again_today(book: &Book, target: Option<&str>, task: &Task) -> bool {
 
 fn can_pass(book: &Book, task: &Task) -> bool {
     let rollover = crate::study_day::Rollover::current();
-    rules::Past::of(book).is_ok_and(|past| {
-        task.items.iter().any(|item| {
-            let shown = past.last_shown(item, i64::MAX, Some(task.no));
-            crate::study_day::pass_eligible(shown, book.now, rollover)
-                && past.named_beside(item, Some(task.no), book.now).is_none()
-        })
+    let past = rules::Past::of(book);
+    task.items.iter().any(|item| {
+        let shown = past.last_shown(item, i64::MAX, Some(task.no));
+        crate::study_day::pass_eligible(shown, book.now, rollover)
+            && past.named_beside(item, Some(task.no), book.now).is_none()
     })
 }
 
@@ -546,27 +549,9 @@ pub(crate) fn standing_by_hand(
     Ok(json!({"standing": standing::to_json(Some(&conn))}))
 }
 
-pub(crate) fn answer_rows(workspace: &Workspace, now_ms: i64) -> Done<Option<Vec<Value>>> {
-    read(workspace, now_ms, attempts::rows)
-}
-
-pub(crate) fn struck_rows(workspace: &Workspace) -> Done<Vec<Value>> {
-    let Some(conn) = store::open_read(workspace)? else {
-        return Ok(Vec::new());
-    };
-    let view = record_view(workspace).unwrap_or_default();
-    let mut struck = strikes::struck(&conn)?;
-    struck.sort_by_key(|answer| answer.at);
-    let mut rows = Vec::new();
-    for (answer, part) in struck
-        .iter()
-        .flat_map(|a| a.parts.iter().map(move |part| (a, part)))
-    {
-        let mut row = attempts::row(&view, answer, part, None);
-        row["struck"] = json!(true);
-        rows.push(row);
-    }
-    Ok(rows)
+pub(crate) fn attempts(workspace: &Workspace) -> Done<Vec<Value>> {
+    let found = read(workspace, now_ms(), attempts::rows)?;
+    found.unwrap_or_else(|| Ok(Vec::new()))
 }
 
 pub(crate) fn print_strike(answer: &str, struck: bool) -> ExitCode {

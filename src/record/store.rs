@@ -200,28 +200,27 @@ pub(crate) fn open(workspace: &Workspace) -> Done<Record> {
     unlinked(workspace, &path)?;
     create_private(&path)?;
     let conn = prepare(connect(&path, OpenFlags::SQLITE_OPEN_READ_WRITE)?)?;
-    if let Some(id) = still_to_own(workspace, &conn)? {
-        let own = "INSERT OR IGNORE INTO meta(key, value) VALUES('workspace_id', ?1)";
-        conn.execute(own, [id])?;
+    if workspace.configured() {
+        let id = workspace.id().map_err(fail)?;
+        let owner = conn.row("SELECT value FROM meta WHERE key = 'workspace_id'", [])?;
+        match owner {
+            Some((owner,)) if owner == id => {}
+            Some::<(String,)>(_) => {
+                return Err(fail(
+                    "workspace_mismatch: this record belongs to another study folder",
+                )
+                .into());
+            }
+            None => {
+                let own = "INSERT OR IGNORE INTO meta(key, value) VALUES('workspace_id', ?1)";
+                conn.execute(own, [id])?;
+            }
+        }
     }
     Ok(Record {
         conn: Some(conn),
         path,
     })
-}
-
-fn still_to_own(workspace: &Workspace, conn: &Connection) -> Done<Option<String>> {
-    if !workspace.configured() {
-        return Ok(None);
-    }
-    let id = workspace.id().map_err(fail)?;
-    let owner = conn.row("SELECT value FROM meta WHERE key = 'workspace_id'", [])?;
-    match owner as Option<(String,)> {
-        Some((owner,)) if owner != id => {
-            Err(fail("workspace_mismatch: this record belongs to another study folder").into())
-        }
-        owner => Ok(owner.is_none().then_some(id)),
-    }
 }
 
 pub(crate) fn version(conn: &Connection) -> Done<i64> {
@@ -248,39 +247,10 @@ pub(crate) fn version(conn: &Connection) -> Done<i64> {
 }
 
 pub(crate) fn open_read(workspace: &Workspace) -> Done<Option<Record>> {
-    let path = path(workspace);
-    if let Some(record) = Record::kept_open(&path) {
-        return record.reading_only(true).map(Some);
-    }
-    unlinked(workspace, &path)?;
-    if !path.try_exists().map_err(fail)? {
+    if !path(workspace).try_exists().map_err(fail)? {
         return Ok(None);
     }
-    if KEPT_OPEN.with_borrow(Option::is_some) {
-        return open(workspace)?.reading_only(true).map(Some);
-    }
-    let read = || {
-        let conn = connect(&path, OpenFlags::SQLITE_OPEN_READ_WRITE)
-            .or_else(|_| connect(&path, OpenFlags::SQLITE_OPEN_READ_ONLY))?;
-        crate::locks::wait(&conn, WAIT)?;
-        Ok::<_, rusqlite::Error>(conn)
-    };
-    let mut conn = read()?;
-    if version(&conn)? == VERSION {
-        still_to_own(workspace, &conn)?;
-    } else {
-        drop(conn);
-        drop(open(workspace)?);
-        conn = read()?;
-    }
-    conn.execute_batch("PRAGMA temp_store=MEMORY;")?;
-    super::strikes::leave_out(&conn)?;
-    Record {
-        conn: Some(conn),
-        path,
-    }
-    .reading_only(true)
-    .map(Some)
+    open(workspace)?.reading_only(true).map(Some)
 }
 
 pub(crate) fn in_memory() -> Done<Connection> {

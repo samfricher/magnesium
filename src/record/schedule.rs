@@ -81,7 +81,7 @@ fn carriers(view: &RecordView, item: &str) -> Vec<(String, u8)> {
 
 fn credit_of(book: &Book, item: &str, memory: &Memory) -> i64 {
     let days = |(by, links): (String, u8)| {
-        let passed = book.items.get(&by)?.state.answer_passed?;
+        let passed = book.items().get(&by)?.state.answer_passed?;
         let since = (passed - memory.day).num_days() as f64;
         Some((since * CARRY_SHARE.powi(i32::from(links))).floor() as i64)
     };
@@ -394,7 +394,7 @@ pub(crate) fn current_target(book: &Book, thread: Option<&str>) -> Option<String
 
 pub(crate) fn pass_days<'a>(book: &'a Book) -> BTreeMap<(i64, &'a str), usize> {
     let mut out = BTreeMap::new();
-    for (item, history) in &book.items {
+    for (item, history) in book.items() {
         let mut days = BTreeSet::new();
         for event in &history.events {
             match event.kind {
@@ -469,7 +469,7 @@ impl<'a> Schedule<'a> {
                 schedule.plan(item, &history.state, chosen, minutes)?,
             ))
         };
-        schedule.items = book.items.iter().filter_map(plan).collect();
+        schedule.items = book.items().iter().filter_map(plan).collect();
         if let Some(target) = target {
             let cut = chosen
                 .iter()

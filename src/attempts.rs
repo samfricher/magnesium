@@ -96,11 +96,7 @@ fn attempts_here() -> Result<Option<Vec<Value>>, String> {
     let Some(workspace) = Workspace::discover(&cwd).map_err(|e| e.to_string())? else {
         return Ok(None);
     };
-    let mut rows =
-        crate::record::answer_rows(&workspace, crate::sittings::now_ms())?.unwrap_or_default();
-    rows.extend(crate::record::struck_rows(&workspace)?);
-    rows.sort_by(|a, b| a["answered_at"].as_str().cmp(&b["answered_at"].as_str()));
-    Ok(Some(rows))
+    Ok(Some(crate::record::attempts(&workspace)?))
 }
 
 pub(crate) fn print_attempts(as_json: bool) -> ExitCode {

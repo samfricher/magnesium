@@ -56,7 +56,7 @@ fn count(entry: &mut ItemEvidence, answer: &Answer, part: &Part) {
     }
 }
 
-pub(crate) fn read(book: &Book, viewed: Option<&str>) -> rusqlite::Result<Evidence> {
+pub(crate) fn read(book: &Book, viewed: Option<&str>) -> Evidence {
     let mut evidence = Evidence::default();
     let marked: BTreeSet<&String> = book.marks().map(|(_, part)| &part.home).collect();
     for home in marked {
@@ -89,9 +89,9 @@ pub(crate) fn read(book: &Book, viewed: Option<&str>) -> rusqlite::Result<Eviden
     let practice = book.answers.iter().filter(|answer| !answer.is_test());
     evidence.practice_at = practice.map(|answer| answer.at).collect();
     evidence.practice_at.sort_unstable();
-    let mut forms = noticed::forms(book)?;
+    let mut forms = noticed::forms(book);
     let seen = book
-        .items
+        .items()
         .iter()
         .filter(|(_, history)| !history.seen.is_empty());
     let told: BTreeSet<String> = seen
@@ -101,7 +101,7 @@ pub(crate) fn read(book: &Book, viewed: Option<&str>) -> rusqlite::Result<Eviden
         .collect();
     let nothing = Default::default();
     for item in told {
-        let history = book.items.get(&item).unwrap_or(&nothing);
+        let history = book.items().get(&item).unwrap_or(&nothing);
         let forms = forms.remove(&item).unwrap_or_default();
         let entry = evidence.items.entry(item).or_default();
         entry.steps = history.events.iter().filter(|event| event.step).count();
@@ -118,7 +118,7 @@ pub(crate) fn read(book: &Book, viewed: Option<&str>) -> rusqlite::Result<Eviden
             .is_some_and(|plan| plan.due_on(book.today));
         entry.facts = facts::phrase(book, item);
     }
-    Ok(evidence)
+    evidence
 }
 
 struct Errors<'a> {

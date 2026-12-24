@@ -8,7 +8,7 @@ use crate::record::check::Prepared;
 use crate::record::commit::{Committed, Sent, write};
 use crate::record::said::Said;
 use crate::record::schedule::Schedule;
-use crate::record::{adapt, evidence, facts, noticed, state, store};
+use crate::record::{adapt, evidence, facts, noticed, store};
 use crate::sql::Sql;
 
 const MINUTE: i64 = 60_000;
@@ -215,12 +215,12 @@ fn derived(conn: &Connection, now: i64) -> Vec<String> {
                FROM tasks k JOIN (SELECT * FROM task_items ORDER BY task_no, item) i ON i.task_no = k.task_no",
         ),
     ];
-    let book = Book::open(conn, &NO_MAP, now).unwrap();
+    let book = Book::read(conn, "", &NO_MAP, now).unwrap();
     let schedule = Schedule::of(&book, None);
     out.push(schedule.to_json().to_string());
     out.push(evidence::errors(&book).to_string());
     out.push(format!("{:?}", adapt::read(&book, None)));
-    out.push(format!("{:?}", noticed::forms(&book).unwrap()));
+    out.push(format!("{:?}", noticed::forms(&book)));
     for thread in THREADS {
         out.extend(facts::state_lines(&schedule, thread, Some(false)));
     }
@@ -270,9 +270,8 @@ fn an_answer_struck_beside_another_leaves_what_the_other_showed() {
         if struck {
             strike(&mut conn, &made.answers[1].answer.id, true, NOON + DAY).unwrap();
         }
-        let book = Book::open(&conn, &NO_MAP, NOON + DAY).unwrap();
-        let kept = state::histories(&book, noticed::rows(&book).unwrap()).unwrap();
-        kept["b"].state.clone()
+        let book = Book::read(&conn, "", &NO_MAP, NOON + DAY).unwrap();
+        book.items()["b"].state.clone()
     };
     assert_eq!(plan(true).passes.len(), 1);
     assert_eq!(plan(true), plan(false));

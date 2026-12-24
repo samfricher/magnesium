@@ -268,14 +268,12 @@ fn fold(list: &[Event], seen: &[Row]) -> ItemState {
     state
 }
 
-pub(super) fn histories(
-    book: &Book,
-    seen: BTreeMap<String, Vec<Row>>,
-) -> rusqlite::Result<BTreeMap<String, History>> {
+pub(super) fn histories(book: &Book) -> BTreeMap<String, History> {
+    let seen = noticed::rows(book);
     let mut items: BTreeMap<String, History> = BTreeMap::new();
     let marks = book.marks().filter(|(answer, _)| !answer.guess);
     let marks = marks.map(|(answer, part)| (part.home.clone(), Event::of(book, answer, part)));
-    for (home, event) in marks.chain(noticed::steps(book, &seen)?) {
+    for (home, event) in marks.chain(noticed::steps(book, &seen)) {
         items.entry(home).or_default().events.push(event);
     }
     for (home, rows) in seen {
@@ -285,5 +283,5 @@ pub(super) fn histories(
         history.events = arranged(std::mem::take(&mut history.events));
         history.state = fold(&history.events, &history.seen);
     }
-    Ok(items)
+    items
 }

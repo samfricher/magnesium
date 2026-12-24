@@ -3,7 +3,6 @@ use std::collections::BTreeMap;
 use super::book::{Answer, Book};
 use super::turn::{AnswerKind, ErrorKind, Help, Mark, Posed, SourceState, day_in, wire};
 use crate::attempts::local_time;
-use crate::sql::Sql;
 use crate::study_day::{PassWait, Rollover, earliest_pass_ms, pass_wait};
 
 pub(crate) const SOURCE_NOT_SAID: &str = "nobody said whether it was from memory";
@@ -90,7 +89,7 @@ pub(super) struct Past {
     marks: BTreeMap<String, BTreeMap<(i64, i64), Marked>>,
 }
 
-const ASKED: &str = "SELECT i.item, i.task_no, coalesce(
+pub(super) const ASKED: &str = "SELECT i.item, i.task_no, coalesce(
     (SELECT n.turn_no FROM turns n
       WHERE n.thread = k.thread AND n.turn_no BETWEEN k.turn_no AND coalesce(k.closed_turn, n.turn_no)
         AND EXISTS(SELECT 1 FROM (SELECT n.record_json AS sent UNION ALL
@@ -100,13 +99,13 @@ const ASKED: &str = "SELECT i.item, i.task_no, coalesce(
   FROM task_items i JOIN tasks k ON k.task_no = i.task_no JOIN turns t ON t.turn_no = k.turn_no";
 
 impl Past {
-    pub(super) fn of(book: &Book) -> rusqlite::Result<Self> {
+    pub(super) fn of(book: &Book) -> Self {
         let mut past = Self {
             own_ids: book.view.has_no_map(),
             ..Self::taught(book)
         };
-        for (item, task, turn, at_ms) in book.conn.rows::<(String, _, _, _)>(ASKED, [])? {
-            past.meet(&item, turn, at_ms, Met::Asked(task));
+        for (item, task, turn, at_ms) in &book.asked {
+            past.meet(item, *turn, *at_ms, Met::Asked(*task));
         }
         for (answer, part) in book.marks() {
             past.meet(&part.item, answer.turn, answer.at, Met::by(answer.kind));
@@ -124,7 +123,7 @@ impl Past {
             .iter()
             .map(|answer| (answer.no, answer.clone()))
             .collect();
-        Ok(past)
+        past
     }
 
     pub(super) fn taught(book: &Book) -> Self {

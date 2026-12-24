@@ -4,6 +4,8 @@ use serde_json::{Value, json};
 
 use super::book::{Answer, Book, Part, Task};
 use super::schedule::{Schedule, current_target, pass_days};
+use super::store::Done;
+use super::strikes;
 use super::turn::Mark;
 use crate::attempts::local_time;
 use crate::course_map::RecordView;
@@ -27,7 +29,7 @@ fn paper(answer: &Answer) -> Option<&String> {
     answer.test.as_ref().filter(|_| answer.is_test())
 }
 
-pub(super) fn row(view: &RecordView, answer: &Answer, part: &Part, task: Option<&Task>) -> Value {
+fn row(view: &RecordView, answer: &Answer, part: &Part, task: Option<&Task>) -> Value {
     let title = title(view, part);
     let on_test = answer.is_test();
     let reference = answer.reference.as_ref();
@@ -41,15 +43,10 @@ pub(super) fn row(view: &RecordView, answer: &Answer, part: &Part, task: Option<
         "paper": paper(answer),
         "paper_question": reference.filter(|_| on_test),
         "mark": mark_of(part),
-        "marks": null,
-        "out_of": null,
         "help": answer.help,
         "confidence": answer.sure,
         "cold": false,
-        "seconds": null,
         "label": title,
-        "kind": null,
-        "no_start": false,
         "from": "record",
         "item": part.item,
         "source": answer.source,
@@ -57,7 +54,7 @@ pub(super) fn row(view: &RecordView, answer: &Answer, part: &Part, task: Option<
     })
 }
 
-pub(super) fn rows(book: &Book) -> Vec<Value> {
+pub(super) fn rows(book: &Book) -> Done<Vec<Value>> {
     let view = book.view;
     let pass_day = pass_days(book);
     let mut before: BTreeMap<&str, Vec<Miss>> = BTreeMap::new();
@@ -116,5 +113,13 @@ pub(super) fn rows(book: &Book) -> Vec<Value> {
         last["settled"] = json!(plan.settled);
         last["new_setting"] = json!(plan.new_setting_needed);
     }
-    rows
+    for answer in &strikes::struck(book.conn)? {
+        for part in &answer.parts {
+            let mut row = row(view, answer, part, None);
+            row["struck"] = json!(true);
+            rows.push(row);
+        }
+    }
+    rows.sort_by(|a, b| a["answered_at"].as_str().cmp(&b["answered_at"].as_str()));
+    Ok(rows)
 }

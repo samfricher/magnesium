@@ -1,10 +1,12 @@
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::LazyLock;
 
 use chrono::NaiveDate;
 use rusqlite::{Connection, Result};
 
-use super::noticed::{self, Row};
+use super::noticed::{self, Form, Row};
+use super::rules;
 use super::state::{self, History, ItemState, Moves};
 use super::turn::{AnswerKind, Choice, ErrorKind, Help, Mark, Posed, SourceState, Sureness};
 use crate::course_map::{RecordTarget, RecordView};
@@ -101,7 +103,10 @@ pub(crate) struct Book<'a> {
     pub(crate) tasks: Vec<Task>,
     pub(crate) answers: Vec<Answer>,
     pub(crate) choices: Vec<Chosen>,
-    pub(crate) items: BTreeMap<String, History>,
+    pub(super) asked: Vec<(String, i64, i64, i64)>,
+    pub(super) remarks: Vec<Row>,
+    pub(super) told: Vec<Form>,
+    histories: OnceCell<BTreeMap<String, History>>,
 }
 
 impl Answer {
@@ -142,13 +147,6 @@ pub(crate) struct Unsure<'a> {
 }
 
 impl<'a> Book<'a> {
-    pub(crate) fn open(conn: &'a Connection, view: &'a RecordView, now: i64) -> Result<Self> {
-        let mut book = Self::read(conn, "", view, now)?;
-        let seen: BTreeMap<String, Vec<Row>> = noticed::rows(&book)?;
-        book.items = state::histories(&book, seen)?;
-        Ok(book)
-    }
-
     pub(super) fn read(
         conn: &'a Connection,
         of: &str,
@@ -182,7 +180,10 @@ impl<'a> Book<'a> {
                 "SELECT item, target, choice, holds, at_ms AS at FROM choices WHERE at_ms <= ?1 ORDER BY choice_no",
                 [now],
             )?,
-            items: BTreeMap::new(),
+            asked: conn.rows(rules::ASKED, [])?,
+            remarks: noticed::remarks(conn, now)?,
+            told: noticed::told(conn, now)?,
+            histories: OnceCell::new(),
             moves,
             turns,
         };
@@ -205,6 +206,10 @@ impl<'a> Book<'a> {
             chosen.home = book.moves.home(&chosen.item);
         }
         Ok(book)
+    }
+
+    pub(crate) fn items(&self) -> &BTreeMap<String, History> {
+        self.histories.get_or_init(|| state::histories(self))
     }
 
     pub(crate) fn when(&self, ms: i64) -> String {
@@ -299,7 +304,7 @@ impl<'a> Book<'a> {
                     missed_since,
                     gap_since,
                     ..
-                } = self.items.get(used)?.state;
+                } = self.items().get(used)?.state;
                 (missed_since || gap_since).then_some(Unsure {
                     item: used,
                     missed: missed_since,

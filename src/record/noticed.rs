@@ -75,19 +75,33 @@ fn barred(answer: &Answer) -> Option<&'static str> {
     }
 }
 
-pub(super) fn rows(book: &Book) -> rusqlite::Result<BTreeMap<String, Vec<Row>>> {
-    let marks = book.marks();
-    let marked: BTreeSet<(i64, &str)> = marks.map(|(a, part)| (a.turn, &*part.home)).collect();
-    let found = book.conn.rows::<Row>(
+pub(super) fn remarks(conn: &Connection, now: i64) -> rusqlite::Result<Vec<Row>> {
+    conn.rows(
         &format!(
             "SELECT o.observation_no AS no, o.turn_no AS turn, o.answer_no AS answer, o.item, o.kind AS saw,
                     o.text AS words, o.at_ms AS at, {STRUCK} AS struck
                FROM observations o JOIN turns t ON t.turn_no = o.turn_no WHERE t.at_ms <= ?1 ORDER BY o.turn_no, o.observation_no"
         ),
-        [book.now],
-    )?;
+        [now],
+    )
+}
+
+pub(super) fn told(conn: &Connection, now: i64) -> rusqlite::Result<Vec<Form>> {
+    conn.rows(
+        &format!(
+            "SELECT x.turn_no AS turn, x.item, x.form, {FORM_STRUCK} AS struck
+               FROM explained_as x JOIN turns t ON t.turn_no = x.turn_no
+              WHERE t.at_ms <= ?1 ORDER BY x.turn_no"
+        ),
+        [now],
+    )
+}
+
+pub(super) fn rows(book: &Book) -> BTreeMap<String, Vec<Row>> {
+    let marks = book.marks();
+    let marked: BTreeSet<(i64, &str)> = marks.map(|(a, part)| (a.turn, &*part.home)).collect();
     let mut out: BTreeMap<String, Vec<Row>> = BTreeMap::new();
-    for mut row in found {
+    for mut row in book.remarks.iter().cloned() {
         let home = book.moves.home(&row.item);
         let answer = row.answer.and_then(|no| book.answer(no));
         if marked.contains(&(row.turn, &*home)) || answer.is_some() != row.answer.is_some() {
@@ -99,13 +113,10 @@ pub(super) fn rows(book: &Book) -> rusqlite::Result<BTreeMap<String, Vec<Row>>> 
         }
         out.entry(home).or_default().push(row);
     }
-    Ok(out)
+    out
 }
 
-pub(super) fn steps(
-    book: &Book,
-    rows: &BTreeMap<String, Vec<Row>>,
-) -> rusqlite::Result<Vec<(String, Event)>> {
+pub(super) fn steps(book: &Book, rows: &BTreeMap<String, Vec<Row>>) -> Vec<(String, Event)> {
     let mut used: Vec<(&String, &Row, &Answer)> = Vec::new();
     for (home, rows) in rows {
         let kept = rows
@@ -114,15 +125,15 @@ pub(super) fn steps(
         used.extend(kept.filter_map(|row| Some((home, row, book.answer(row.answer?)?))));
     }
     if used.is_empty() {
-        return Ok(Vec::new());
+        return Vec::new();
     }
-    let mut past = Past::of(book)?;
+    let mut past = Past::of(book);
     used.retain(|(_, row, answer)| {
         past.own_ids = book.mapped_from.is_none_or(|from| row.turn < from);
         past.step_passes(answer.no, &row.item)
     });
     let step = |(home, _, answer): (&String, _, _)| (home.clone(), Event::step(book, answer));
-    Ok(used.into_iter().map(step).collect())
+    used.into_iter().map(step).collect()
 }
 
 pub(super) fn gaps(rows: &[Row], events: &[Event], state: &mut ItemState) {
@@ -229,20 +240,12 @@ pub(crate) fn strike_form(
     Ok(item.to_owned())
 }
 
-pub(crate) fn forms(book: &Book) -> rusqlite::Result<BTreeMap<String, Vec<Form>>> {
-    let found = book.conn.rows::<Form>(
-        &format!(
-            "SELECT x.turn_no AS turn, x.item, x.form, {FORM_STRUCK} AS struck
-               FROM explained_as x JOIN turns t ON t.turn_no = x.turn_no
-              WHERE t.at_ms <= ?1 ORDER BY x.turn_no"
-        ),
-        [book.now],
-    )?;
+pub(crate) fn forms(book: &Book) -> BTreeMap<String, Vec<Form>> {
     let mut out: BTreeMap<String, Vec<Form>> = BTreeMap::new();
-    for form in found {
+    for form in &book.told {
         out.entry(book.moves.home(&form.item))
             .or_default()
-            .push(form);
+            .push(form.clone());
     }
     for (item, list) in &mut out {
         let marks = book
@@ -252,7 +255,7 @@ pub(crate) fn forms(book: &Book) -> rusqlite::Result<BTreeMap<String, Vec<Form>>
             .map(|(answer, part)| (answer.turn, answer.recalled(part)))
             .collect();
         let seen = book
-            .items
+            .items()
             .get(item)
             .map_or(&[][..], |history| &history.seen);
         let counts = |row: &&Row| !row.struck && (row.saw == Saw::Gap || row.own_work());
@@ -275,7 +278,7 @@ pub(crate) fn forms(book: &Book) -> rusqlite::Result<BTreeMap<String, Vec<Form>>
             };
         }
     }
-    Ok(out)
+    out
 }
 
 pub(crate) fn to_json(book: &Book, history: &History, forms: &[Form]) -> Value {

@@ -79,6 +79,8 @@ fn a_wish_for_no_review_checks_drops_what_was_right_and_never_a_miss() {
     l.answers(marked("b", "wrong"));
     l.days(9);
     assert_eq!(l.line(), ["again b"]);
+    let due = |item: &str| l.plan(item)["due_now"] == true;
+    assert_eq!((due("a"), due("b")), (false, true));
 }
 
 #[test]
@@ -138,6 +140,14 @@ fn a_cut_leaves_the_plan_a_set_aside_waits_for_the_next_sitting_and_either_can_c
     let line = l.line();
     assert!(line.contains(&"again outline.a1".into()), "{line:?}");
     assert!(!line.iter().any(|entry| entry.contains(".b1")), "{line:?}");
+    let scope = json!([{"ref": "outline.b1", "state": "in"}]);
+    let later = format!("{} 09:00", first_day() + Days::new(60));
+    l.tool("course_map", json!({"action": "write", "target": "n", "facts": {"label": "Final", "at": later}, "scope": scope}));
+    let other = l.read(&["schedule", "--target", "n"])["ranked"].to_string();
+    assert!(
+        other.contains("outline.b1"),
+        "cut from one test only: {other}"
+    );
 }
 
 #[test]
@@ -199,12 +209,16 @@ fn an_idea_is_asked_in_the_form_never_tried_and_two_look_alikes_come_back_to_bac
 fn an_item_that_becomes_another_takes_its_marks_along_and_a_removed_one_leaves_the_list() {
     let l = course(
         30,
-        &[("idea", "a"), ("idea", "b"), ("idea", "c")],
+        &[("idea", "a"), ("idea", "b"), ("idea", "c"), ("idea", "d")],
         json!({}),
     );
     l.answers_alone("outline.a", "right");
     l.answers_alone("outline.b", "wrong");
-    l.tool("course_map", json!({"action": "write", "target": "m", "move_items": {"outline.a": "outline.c"}, "remove_items": ["outline.a", "outline.b"]}));
+    let becomes = |from: &str, to: &str, gone: &[&str]| {
+        l.tool("course_map", json!({"action": "write", "target": "m", "move_items": {from: to}, "remove_items": gone}))
+    };
+    becomes("outline.a", "outline.d", &["outline.a", "outline.b"]);
+    becomes("outline.d", "outline.c", &["outline.d"]);
     assert_eq!(
         l.plan("outline.c")["pass_days"].as_array().unwrap().len(),
         1
@@ -234,4 +248,28 @@ fn an_opening_task_is_written_with_its_key_before_it_is_posed_and_given_back_the
     );
     let refused = l.refused(json!({"message": "talk", "end_sitting": true, "opening": [opening]}));
     assert!(refused.contains("end_sitting takes none"), "{refused}");
+}
+
+#[test]
+fn a_paper_in_the_plan_is_set_whole_and_leaves_the_line_when_it_is_answered() {
+    let block = json!({"title": "Mock A", "tasks": ["outline.a1", "outline.b1"], "minutes": 60, "opens_with": "paper"});
+    let l = course(20, &TWO_TOPICS, json!({"blocks": [block]}));
+    let papers = || {
+        let queue = l.read(&["schedule"])["sitting"]["queue"].clone();
+        let papers = queue.as_array().unwrap().iter();
+        let papers = papers.map(|entry| entry["paper"].clone());
+        papers
+            .filter(|paper| *paper != json!([]))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(papers(), [json!(["outline.a1", "outline.b1"])]);
+    l.asks(&["outline.a1", "outline.b1"]);
+    l.wait(50);
+    let parts = [
+        json!({"item": "outline.a1", "mark": "right"}),
+        json!({"item": "outline.b1", "mark": "right"}),
+    ];
+    l.answers(json!({"items": parts, "help": "none", "source": "closed"}));
+    assert_eq!(papers(), Vec::<Value>::new());
+    assert!(!l.line().concat().contains("new outline.a1"));
 }
