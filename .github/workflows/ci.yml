@@ -38,16 +38,12 @@ jobs:
 
   core:
     name: "Core (${{ matrix.label }})"
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ matrix.label == 'macOS ARM64' && 'macos-26' || 'ubuntu-24.04' }}
     timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: ubuntu-24.04
-            label: Linux x64
-          - os: macos-26
-            label: macOS ARM64
+        label: ${{ fromJSON((github.event_name != 'pull_request' || github.head_ref == 'rebuild') && '["Linux x64", "macOS ARM64"]' || '["Linux x64"]') }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -98,16 +94,12 @@ jobs:
 
   window-rust:
     name: "Window Rust (${{ matrix.label }})"
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ matrix.label == 'macOS ARM64' && 'macos-26' || 'ubuntu-24.04' }}
     timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: macos-26
-            label: macOS ARM64
-          - os: ubuntu-24.04
-            label: Linux x64
+        label: ${{ fromJSON((github.event_name != 'pull_request' || github.head_ref == 'rebuild') && '["Linux x64", "macOS ARM64"]' || '["Linux x64"]') }}
     steps:
       - uses: actions/checkout@v7
         with:
