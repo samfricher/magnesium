@@ -19,7 +19,6 @@ const DOCUMENTS: [&str; 11] = [
     "pdf", "png", "jpg", "jpeg", "gif", "webp", "md", "tex", "txt", "csv", "html",
 ];
 const MAX_BYTES: u64 = 200 * 1024 * 1024;
-const MOST_COPIES: u32 = 10_000;
 const A_KEY: &str = "That looks like an answer key, so the window leaves it closed.";
 
 static PASTED: AtomicU64 = AtomicU64::new(0);
@@ -43,16 +42,16 @@ fn safe_name(text: &OsStr) -> String {
 }
 
 fn claim(dir: &Path, stem: &str, ext: &str) -> Result<PathBuf, String> {
-    let candidates = std::iter::once(dir.join(format!("{stem}.{ext}")))
-        .chain((2..MOST_COPIES).map(|n| dir.join(format!("{stem}-{n}.{ext}"))));
-    for candidate in candidates {
+    let mut candidate = dir.join(format!("{stem}.{ext}"));
+    let mut n = 1;
+    loop {
         match File::create_new(&candidate) {
             Ok(_) => return Ok(candidate),
-            Err(e) if e.kind() == ErrorKind::AlreadyExists => continue,
+            Err(e) if e.kind() == ErrorKind::AlreadyExists => n += 1,
             Err(e) => return Err(format!("This space could not be written to: {e}.")),
         }
+        candidate = dir.join(format!("{stem}-{n}.{ext}"));
     }
-    Err("This space already holds too many files of that name.".into())
 }
 
 fn copy_to(source: &Path, dir: &Path, stem: &str, ext: &str) -> Result<PathBuf, String> {

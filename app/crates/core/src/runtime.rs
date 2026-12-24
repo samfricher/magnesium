@@ -306,8 +306,9 @@ pub fn teaching(program: &Path, folder: &Path) -> Option<String> {
     text(&serde_json::from_str::<Value>(served).ok()?["text"])
 }
 
-pub fn searchable(folder: &Path, paths: &[&str]) -> Option<Vec<Value>> {
-    let args = [&["searchable", "--json", "--"], paths].concat();
+pub fn searchable(folder: &Path, paths: &[String]) -> Option<Vec<Value>> {
+    let mut args = vec!["searchable", "--json", "--"];
+    args.extend(paths.iter().map(String::as_str));
     let out = run(folder, &args, 90).ok()?;
     let mut value: Value = serde_json::from_str(&out).ok()?;
     serde_json::from_value(value["files"].take()).ok()

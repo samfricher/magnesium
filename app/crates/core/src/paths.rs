@@ -1,6 +1,6 @@
 use std::env;
 use std::ffi::OsString;
-use std::io::{ErrorKind, Read, Write};
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
 use std::sync::OnceLock;
@@ -40,7 +40,7 @@ fn shell_path() -> Option<String> {
         .args(["-c", "exec \"$0\" -ilc \"$1\" 2>/dev/null"])
         .arg(shell)
         .arg("printf '\\n__MG_PATH__%s__MG_PATH__\\n' \"$PATH\"");
-    let (_, said, _) = run_to_end(command, Duration::from_secs(4)).ok()?;
+    let said = run_with(command, "", Duration::from_secs(4)).ok()?;
     let found = said.split("__MG_PATH__").nth(1)?.trim();
     (!found.is_empty()).then(|| found.to_owned())
 }
@@ -89,10 +89,6 @@ pub fn warm_up() {
 }
 
 pub fn find_program(name: &str) -> Option<PathBuf> {
-    let direct = Path::new(name);
-    if direct.components().count() > 1 {
-        return direct.is_file().then(|| direct.to_path_buf());
-    }
     let search = |path: &OsString| {
         env::split_paths(path)
             .map(|folder| folder.join(name))
@@ -117,7 +113,7 @@ pub fn light_command(program: &Path) -> Command {
 }
 
 pub fn run(command: Command, limit: Duration) -> Result<String, String> {
-    let (status, out, err) = run_to_end(command, limit)?;
+    let (status, out, err) = run_to_end(command, "", limit)?;
     if status.success() {
         Ok(out)
     } else {
@@ -130,18 +126,11 @@ pub fn run(command: Command, limit: Duration) -> Result<String, String> {
     }
 }
 
-pub fn run_to_end(
-    command: Command,
-    limit: Duration,
-) -> Result<(ExitStatus, String, String), String> {
-    run_told(command, "", limit)
-}
-
 pub fn run_with(command: Command, told: &str, limit: Duration) -> Result<String, String> {
-    run_told(command, told, limit).map(|(_, out, _)| out)
+    run_to_end(command, told, limit).map(|(_, out, _)| out)
 }
 
-fn run_told(
+pub fn run_to_end(
     mut command: Command,
     told: &str,
     limit: Duration,
@@ -151,16 +140,7 @@ fn run_told(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     let started = Instant::now();
-    let mut child = loop {
-        match command.spawn() {
-            Err(error)
-                if error.kind() == ErrorKind::ExecutableFileBusy && started.elapsed() < limit =>
-            {
-                thread::sleep(Duration::from_millis(10));
-            }
-            spawned => break spawned.map_err(|e| e.to_string())?,
-        }
-    };
+    let mut child = command.spawn().map_err(|e| e.to_string())?;
     let told = told.to_owned();
     let stdin = child.stdin.take();
     thread::spawn(move || stdin.map(|mut stdin| stdin.write_all(told.as_bytes())));

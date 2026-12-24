@@ -145,8 +145,9 @@ fn every_turn_keeps_its_own_marks_and_task_through_a_torn_file_and_a_restart() {
 
     let session = manager.store().folder(&course.folder).session_id.unwrap();
     let file = manager.store().transcript_file(&course.folder);
-    let torn = format!("{{\"session\":\"{session}\",\"ms\":1,\"learner\":\"cut sh");
-    fs::write(&file, fs::read_to_string(&file).unwrap() + &torn).unwrap();
+    let torn = format!("{{\"session\":\"{session}\",\"ms\":1,\"learner\":\"caf\u{e9}");
+    let torn = &torn.as_bytes()[..torn.len() - 1];
+    fs::write(&file, [&fs::read(&file).unwrap(), torn].concat()).unwrap();
     let (manager, events) = course.manager();
     manager.send("fourth").unwrap();
     course.marks(&["a-1", "a-2", "a-3", "a-4"].map(row));

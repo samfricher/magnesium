@@ -352,7 +352,8 @@ impl Store {
     }
 
     fn saved_lines(&self, folder: &Path) -> String {
-        fs::read_to_string(self.transcript_file(folder)).unwrap_or_default()
+        let saved = fs::read(self.transcript_file(folder)).unwrap_or_default();
+        String::from_utf8_lossy(&saved).into_owned()
     }
 
     fn append(&self, folder: &Path, said: &impl Serialize) -> std::io::Result<()> {

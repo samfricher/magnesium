@@ -103,7 +103,7 @@ impl ClaudeCode {
         apply_payment(&mut command, payment);
         command.args(["auth", "status", "--json"]);
         let answer =
-            paths::run_to_end(command, Duration::from_secs(20)).and_then(|(_, out, err)| {
+            paths::run_to_end(command, "", Duration::from_secs(20)).and_then(|(_, out, err)| {
                 serde_json::from_str(out.trim()).map_err(|_| {
                     let said = err.lines().rfind(|line| !line.trim().is_empty());
                     clip(said.unwrap_or("it gave no answer"), 200)
