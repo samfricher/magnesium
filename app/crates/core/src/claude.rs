@@ -257,11 +257,10 @@ impl Harness for ClaudeCode {
 
     fn start(&self, options: StartOptions, sink: EventSink) -> AgentResult<Box<dyn Conversation>> {
         let program = self.locate()?;
-        let runtime = crate::runtime::program()
-            .and_then(|runtime| Some((crate::runtime::version_of(&runtime)?, runtime)));
-        let guidance = runtime.as_ref().and_then(|(version, runtime)| {
-            crate::runtime::teaching(runtime, version, &options.folder)
-        });
+        let runtime = crate::runtime::program();
+        let guidance = runtime
+            .as_ref()
+            .and_then(|runtime| crate::runtime::teaching(runtime, &options.folder));
         let mut command = paths::command(&program);
         apply_payment(&mut command, options.payment);
         command
@@ -314,7 +313,7 @@ impl Harness for ClaudeCode {
         let stderr = child.stderr.take();
         let started = Instant::now();
         let trace_path = env::var_os(TRACE_ENV).filter(|path| !path.is_empty());
-        let helpers = runtime.map(|(version, runtime)| {
+        let helpers = runtime.map(|runtime| {
             let note = trace_path.clone().and_then(|path| {
                 std::fs::OpenOptions::new()
                     .create(true)
@@ -326,7 +325,6 @@ impl Harness for ClaudeCode {
             crate::helpers::Helpers {
                 claude: program.clone(),
                 runtime,
-                version,
                 folder: options.folder.clone(),
                 root: crate::study::enclosing_root(&options.folder),
                 payment: options.payment,

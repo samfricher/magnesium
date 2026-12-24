@@ -87,7 +87,6 @@ pub type Trace = Arc<dyn Fn(&str) + Send + Sync>;
 pub struct Helpers {
     pub claude: PathBuf,
     pub runtime: PathBuf,
-    pub version: String,
     pub folder: PathBuf,
     pub root: PathBuf,
     pub payment: Payment,
@@ -161,7 +160,7 @@ pub fn helper_args(
     let agents = agents.to_string();
     let server = json!({"mcpServers": {"magnesium": {
         "command": helpers.runtime,
-        "args": crate::runtime::tool_server_args(&helpers.version),
+        "args": crate::runtime::TOOL_SERVER,
         "env": {
             crate::runtime::SESSION_ON_ENV: crate::runtime::SESSION_ON,
             claude::SURFACE_ENV: claude::SURFACE,
@@ -729,7 +728,6 @@ mod tests {
         Helpers {
             claude: PathBuf::from("/bin/claude"),
             runtime: PathBuf::from("/bin/magnesium"),
-            version: "0.2.0".into(),
             folder: PathBuf::from(folder),
             root: PathBuf::from(root),
             payment: Payment::Plan,

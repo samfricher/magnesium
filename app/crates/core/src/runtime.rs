@@ -10,6 +10,7 @@ use crate::paths;
 
 pub const PROGRAM_ENV: &str = "MAGNESIUM_APP_RUNTIME";
 pub const EMBEDDED_ENV: &str = "MAGNESIUM_APP_BUNDLED";
+pub const TOOL_SERVER: [&str; 2] = ["_internal", "mcp-server"];
 pub const SESSION_ON_ENV: &str = "MAGNESIUM_SESSION";
 pub const SESSION_ON: &str = "on";
 
@@ -450,25 +451,7 @@ pub fn version() -> Option<String> {
     version_of(&program()?)
 }
 
-fn release(version: &str) -> &str {
-    version.split('+').next().unwrap_or(version)
-}
-
-pub fn tool_server_args(version: &str) -> [String; 8] {
-    [
-        "_internal",
-        "mcp-server",
-        "--plugin-version",
-        release(version),
-        "--adapter-protocol-version",
-        "2",
-        "--host-kind",
-        "claude",
-    ]
-    .map(str::to_owned)
-}
-
-pub fn teaching(program: &Path, version: &str, folder: &Path) -> Option<String> {
+pub fn teaching(program: &Path, folder: &Path) -> Option<String> {
     let asked = [
         json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
             "protocolVersion": "2025-06-18",
@@ -487,7 +470,7 @@ pub fn teaching(program: &Path, version: &str, folder: &Path) -> Option<String> 
     command
         .current_dir(folder)
         .env(crate::claude::SURFACE_ENV, crate::claude::SURFACE)
-        .args(tool_server_args(version));
+        .args(TOOL_SERVER);
     let out = paths::run_with(command, &asked, Duration::from_secs(8)).ok()?;
     let answer = out
         .lines()

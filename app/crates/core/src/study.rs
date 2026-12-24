@@ -6,7 +6,7 @@ use chrono::{Local, NaiveDate};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::gaplog::{self, GapLog};
+use crate::gaplog;
 use crate::runtime;
 use crate::store::{PaperSitting, Store};
 
@@ -299,7 +299,7 @@ pub fn looks_like_a_key(path: &Path) -> bool {
         })
 }
 
-fn papers(root: &Path, target: &str, log: &GapLog) -> Vec<Paper> {
+fn papers(root: &Path, target: &str) -> Vec<Paper> {
     let plan =
         fs::read_to_string(root.join("Study").join(target).join("plan.md")).unwrap_or_default();
     let facts = gaplog::read_plan(&plan);
@@ -326,7 +326,7 @@ fn papers(root: &Path, target: &str, log: &GapLog) -> Vec<Paper> {
                     .find(|(paper, _)| same(paper))
                     .map(|(_, minutes)| *minutes)
                     .or(facts.minutes),
-                sat: log.scores.iter().any(|score| same(&score.paper)),
+                sat: false,
                 path: format!(
                     "Study/{target}/papers/{}",
                     path.file_name()?.to_string_lossy()
@@ -337,12 +337,6 @@ fn papers(root: &Path, target: &str, log: &GapLog) -> Vec<Paper> {
         .collect();
     papers.sort_by(|a, b| a.sat.cmp(&b.sat).then_with(|| a.name.cmp(&b.name)));
     papers
-}
-
-fn gap_log(root: &Path, target: &str) -> GapLog {
-    fs::read_to_string(root.join("Study").join(target).join("gap-log.md"))
-        .map(|text| gaplog::read_gap_log(&text))
-        .unwrap_or_default()
 }
 
 pub fn home(folder: &Path, store: &Store) -> Home {
@@ -467,7 +461,7 @@ fn fill_home(home: &mut Home, folder: &Path, store: &Store) {
         }),
     };
     if let Some(exam) = &home.exam {
-        home.papers = papers(&root, &exam.target, &gap_log(&root, &exam.target));
+        home.papers = papers(&root, &exam.target);
         if home.papers.iter().any(|paper| !paper.sat) {
             let answered: BTreeSet<String> = runtime::marks(folder)
                 .into_iter()
