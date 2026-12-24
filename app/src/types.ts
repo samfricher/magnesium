@@ -272,10 +272,6 @@ export type MapItem = {
   used_by: string[];
 };
 
-export type MapTarget = { target: string; label: string | null; at: string | null; days_left: number | null };
-
-export type MapFile = { file?: string; group?: string; title?: string; items: number; never_asked: number; no_blank_page_pass: number; due: number; read_by_eye?: boolean };
-
 export type NotTriedItem = {
   item: string;
   title: string;
@@ -293,13 +289,11 @@ export type CourseMap = {
   map?: "none";
   target: string;
   label: string | null;
-  at: string | null;
-  days_left: number | null;
   items: MapItem[];
   cuts: { ref: string; title: string | null; reason: string | null; agreed: boolean }[];
-  files: MapFile[];
+  files: { file?: string }[];
   beside_scope?: { count: number; files: string[] };
-  targets: MapTarget[];
+  targets: { target: string; label: string | null }[];
   sureness?: Sureness[];
   sure_later?: SureLater | null;
   carrying?: Carrying[];
@@ -308,9 +302,7 @@ export type CourseMap = {
   errors?: Errors | null;
 };
 
-export type SlipRow = { item: string; title: string | null; note: string | null; day: string };
-
-export type Errors = { slips: number; gaps: number; unsaid: number; latest_slips: SlipRow[] };
+export type Errors = { slips: number; gaps: number; unsaid: number; latest_slips: { item: string; title: string | null; note: string | null; day: string }[] };
 
 export type SureLater = { asked: number; held: number };
 export type Carrying = { task: string; title: string; carries: { item: string; title: string }[] };
