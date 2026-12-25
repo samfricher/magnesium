@@ -65,7 +65,7 @@ Each new version needs step 4 once, because the app is signed ad hoc and not by 
 
 The first screen shows what the app sets up:
 
-- **The `magnesium` program.** The app puts its own copy in `~/.local/bin`, and asks before it replaces another version. A program too old for the window has to be replaced before a lesson can start.
+- **The `magnesium` program.** The app puts its own copy in `~/.local/bin`, and replaces any other version there without asking.
 - **Claude Code.** The app checks that it is installed and signed in, and offers Claude Code's own sign-in. It never installs Claude Code, and never reads or stores a credential.
 - **How lessons are paid for.** Choose your Claude plan, the default, or an API key. With the plan chosen, the app starts Claude Code without the `ANTHROPIC_API_KEY` and `ANTHROPIC_AUTH_TOKEN` variables. It cannot hold back a key that Claude Code keeps in its own settings, and says so when a lesson is not paid with the plan.
 - **Your study folders,** which the window calls spaces. Open a folder, make a new one, or let the app look through your home folder for ones you set up in a terminal. It looks only when you press the button, and reads only folder names.
