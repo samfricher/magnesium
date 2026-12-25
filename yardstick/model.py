@@ -26,10 +26,6 @@ QUIET, QUIET_AFTER_RESULT = 180, 10
 ONCE_LEFT = 'read _; sleep 5; kill -9 -- "-$0"'
 
 
-class SignedOut(RuntimeError):
-    pass
-
-
 class Unanswered(RuntimeError):
     pass
 
@@ -77,7 +73,7 @@ def answer_in(out: subprocess.CompletedProcess) -> tuple[dict | None, float, str
         return None, 0.0, f"no JSON in the reply: {str(value.get('result'))[:300]}"
     said = str(value.get("result") or "").strip() or out.stdout.strip() or out.stderr.strip()
     if signed_out(out.stdout + out.stderr):
-        raise SignedOut(said[:300])
+        raise RuntimeError(f"Claude Code is signed out: {said[:300]}")
     why = f"exit code {out.returncode}: {said[:300]}"
     if SPENT_UP.search(out.stdout + out.stderr):
         raise Unanswered(why)
@@ -189,7 +185,7 @@ class Conversation:
             if value.get("type") == "result" and quiet is None:
                 said = str(value.get("result") or "")
                 if value.get("is_error") and (signed_out(said) or signed_out(reply.text)):
-                    raise SignedOut((said or reply.text)[:500])
+                    raise RuntimeError(f"Claude Code is signed out: {(said or reply.text)[:500]}")
                 reply.error = said or str(value.get("subtype")) if value.get("is_error") else ""
                 return reply
             if value.get("type") == "result" and not self.background:
@@ -220,10 +216,7 @@ class Conversation:
         try:
             self.proc.wait(timeout=20)
         except subprocess.TimeoutExpired:
-            try:
-                os.killpg(self.proc.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
+            os.killpg(self.proc.pid, signal.SIGKILL)
             self.proc.wait()
         self.guard.kill()
         self.guard.communicate()

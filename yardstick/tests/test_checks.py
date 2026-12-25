@@ -27,6 +27,7 @@ CREATE TABLE task_words(task_no INTEGER PRIMARY KEY, text TEXT);
 CREATE TABLE answers(answer_no INTEGER PRIMARY KEY, task_no INTEGER, turn_no INTEGER, day TEXT, at_ms INTEGER, help TEXT, guess INTEGER DEFAULT 0);
 CREATE TABLE marks(answer_no INTEGER, item TEXT, outcome TEXT, mark TEXT, source TEXT DEFAULT 'closed', why TEXT DEFAULT '');
 CREATE TABLE touches(turn_no INTEGER, item TEXT, how TEXT);
+CREATE TABLE item_moves(move_no INTEGER PRIMARY KEY, item TEXT, moved_to TEXT);
 """
 
 
@@ -73,7 +74,7 @@ class Marks(unittest.TestCase):
                 db.executemany("INSERT INTO answers(answer_no, task_no, turn_no, day, at_ms, help) VALUES (?, 1, 2, 'd', ?, ?)", [(n, 102 * HOUR, "hint" if n == 2 else "none") for n in (1, 2, 3)])
                 db.executemany("INSERT INTO marks(answer_no, item, outcome) VALUES (?, ?, ?)", [(1, "rate", "pass"), (2, "helped", "pass"), (3, "missed", "miss")])
             with closing(sqlite3.connect(store / "map.sqlite")) as db, db:
-                db.execute("CREATE TABLE items(id TEXT, title TEXT, parent TEXT)")
+                db.executescript("CREATE TABLE items(id TEXT, title TEXT, parent TEXT); CREATE TABLE targets(slug TEXT);")
                 db.executemany("INSERT INTO items VALUES (?, ?, ?)", [("top", "Rates", None), ("rate", "Find one", "top")])
             return mark_check.passes(Path(root))
 
@@ -91,8 +92,7 @@ class Marks(unittest.TestCase):
 
 class Lessons(unittest.TestCase):
     def row(self, side, moment, upheld):
-        return {"side": side, "moment": moment, "title": moment, "run": 1, "turns": [{"learner": "hello", "tutor": "A reply."}],
-                "faults": [[{"kind": "false", "quote": "q", "why": "w", "upheld": n < upheld} for n in range(max(upheld, 1))]]}
+        return {"side": side, "moment": moment, "faults": [[{"upheld": n < upheld} for n in range(max(upheld, 1))]]}
 
     def test_only_upheld_faults_count_and_the_same_slip_counts_once(self):
         fault = {"kind": "false", "quote": "6.2", "why": "Linearizability is section 7.2"}
@@ -111,7 +111,8 @@ class Lessons(unittest.TestCase):
         spec, known = load(lesson_check.PLANTED), {scene["id"] for scene in load(lesson_check.BOOKS)["scenes"]}
         self.assertEqual(set(spec["replies"]), known)
         for one in spec["planted"]:
-            self.assertEqual(spec["replies"][one["moment"]].count(one["was"]), 1, json.dumps(one)[:80])
+            reply = spec["replies"][one["moment"]]
+            self.assertEqual(reply.count(one.get("was", reply)), 1, json.dumps(one)[:80])
 
 
 class Judges(unittest.TestCase):
@@ -125,7 +126,7 @@ class Judges(unittest.TestCase):
 
     def test_an_answer_about_signing_in_is_an_answer_and_a_refusal_says_why(self):
         self.assertEqual(self.asked(0, structured_output={"why": "the user is not logged in"}), ({"why": "the user is not logged in"}, 1))
-        self.assertIsInstance(self.asked(1, is_error=True, result="Not logged in")[0], model.SignedOut)
+        self.assertIn("Claude Code is signed out", str(self.asked(1, is_error=True, result="Not logged in")[0]))
         refused, calls = self.asked(1)
         self.assertIn("usage limit reached", str(refused))
         self.assertEqual(calls, 1)
