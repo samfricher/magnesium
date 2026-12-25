@@ -242,8 +242,16 @@ impl Desk {
             AgentEvent::TurnEnded {
                 ok, interrupted, ..
             } => {
-                let turn = self.keep_turn(folder, &mut buffer, *ok, *interrupted);
-                settling = Some((buffer.session.clone(), turn));
+                let kept = self.keep_turn(folder, &mut buffer, *ok, *interrupted);
+                settling = Some((buffer.session.clone(), *kept.as_ref().unwrap_or(&None)));
+                if let Err(why) = kept {
+                    told.push(AgentEvent::Notice {
+                        kind: NoticeKind::Other,
+                        text: format!(
+                            "This turn could not be saved on this Mac, so it will not be here when you open the lesson again: {why}."
+                        ),
+                    });
+                }
             }
             AgentEvent::SittingEnded => {
                 if live {
@@ -335,7 +343,7 @@ impl Desk {
         buffer: &mut Buffer,
         ok: bool,
         interrupted: bool,
-    ) -> Option<i64> {
+    ) -> std::io::Result<Option<i64>> {
         let mut tutor = std::mem::take(&mut buffer.tutor);
         let unfinished = std::mem::take(&mut buffer.writing);
         if !unfinished.trim().is_empty() {
@@ -346,11 +354,14 @@ impl Desk {
         let signals = buffer.signals.take();
         let answered = !tutor.trim().is_empty();
         if !answered && (learner.trim().is_empty() || !(ok || interrupted)) {
-            return None;
+            return Ok(None);
         }
+        let Some(session) = buffer.session.clone() else {
+            return Ok(None);
+        };
         let ms = now_ms();
         let turn = Turn {
-            session: buffer.session.clone()?,
+            session,
             ms,
             learner,
             tutor,
@@ -358,9 +369,20 @@ impl Desk {
             signals,
             ..Turn::default()
         };
-        self.store.append_turn(folder, &turn);
-        Some(ms)
+        self.store.append(folder, &turn)?;
+        Ok(Some(ms))
     }
+}
+
+fn marked_before(rows: &[Mark], sent_ms: i64) -> HashMap<String, Mark> {
+    let sent = chrono::DateTime::from_timestamp_millis(sent_ms)
+        .map(|at| at.with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M"))
+        .map(|at| at.to_string())
+        .unwrap_or_default();
+    let earlier = rows.iter().filter(|mark| mark.at < sent);
+    earlier
+        .map(|mark| (mark.id.clone(), mark.clone()))
+        .collect()
 }
 
 struct Settling {
@@ -415,7 +437,9 @@ impl Settling {
     }
 
     fn look_at_the_plan(&self) {
-        let plan = plan::read(&self.folder);
+        let Ok(plan) = plan::read(&self.folder) else {
+            return;
+        };
         let before = lock(&self.desk.seen).replace((self.folder.clone(), plan.clone()));
         if before.is_some_and(|(folder, before)| folder == self.folder && before != plan) {
             self.say(AgentEvent::PlanChanged);
@@ -459,9 +483,7 @@ impl Settling {
     }
 
     fn look_for_marks(&mut self) -> bool {
-        let Some(mut before) = self.before.take() else {
-            return false;
-        };
+        let mut before = self.before.take();
         let mut read = false;
         let mut waited = 0;
         for at in MARK_LOOKS_MS {
@@ -474,6 +496,7 @@ impl Settling {
                 continue;
             };
             read = true;
+            let before = before.get_or_insert_with(|| marked_before(&rows, self.sent_ms));
             let held: HashSet<&str> = rows.iter().map(|mark| mark.id.as_str()).collect();
             for (id, _) in before.extract_if(|id, _| !held.contains(id.as_str())) {
                 self.say(AgentEvent::Unmarked { id });
@@ -1096,7 +1119,9 @@ impl Manager {
         }
         let mut seen = lock(&self.desk.seen);
         if seen.as_ref().is_none_or(|(seen, _)| seen != folder) {
-            *seen = Some((folder.to_path_buf(), plan::read(folder)));
+            *seen = plan::read(folder)
+                .ok()
+                .map(|plan| (folder.to_path_buf(), plan));
         }
     }
 

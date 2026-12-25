@@ -14,7 +14,6 @@ use crate::models::{self, ModelOption, Pick};
 use crate::paths;
 
 const MOST_SPACES: usize = 24;
-const MOST_TURNS: usize = 400;
 
 pub const HOME_ENV: &str = "MAGNESIUM_APP_HOME";
 
@@ -253,6 +252,9 @@ impl Store {
 
     pub fn add_folders(&self, folders: &[PathBuf]) -> usize {
         self.change(|data| {
+            if data.recent.len() + folders.len() > MOST_SPACES {
+                data.recent.retain(|folder| Path::new(folder).is_dir());
+            }
             let before = data.recent.len();
             for key in folders.iter().map(|folder| key(folder)) {
                 if data.recent.len() < MOST_SPACES && !data.recent.contains(&key) {
@@ -341,7 +343,7 @@ impl Store {
         String::from_utf8_lossy(&saved).into_owned()
     }
 
-    fn append(&self, folder: &Path, said: &impl Serialize) -> std::io::Result<()> {
+    pub fn append(&self, folder: &Path, said: &impl Serialize) -> std::io::Result<()> {
         fs::create_dir_all(self.root.join("transcripts"))?;
         let mut file = fs::OpenOptions::new()
             .create(true)
@@ -355,12 +357,6 @@ impl Store {
         let cut_short = if last == [b'\n'] { "" } else { "\n" };
         let line = serde_json::to_string(said)?;
         file.write_all(format!("{cut_short}{line}\n").as_bytes())
-    }
-
-    pub fn append_turn(&self, folder: &Path, turn: &Turn) {
-        if let Err(error) = self.append(folder, turn) {
-            eprintln!("a turn was not saved: {error}");
-        }
     }
 
     pub fn note_turn(&self, folder: &Path, session: &str, ms: i64, mut found: Value) {
@@ -404,7 +400,6 @@ impl Store {
                 turn.add(said);
             }
         }
-        turns.drain(..turns.len().saturating_sub(MOST_TURNS));
         turns
     }
 

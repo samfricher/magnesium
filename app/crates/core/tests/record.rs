@@ -179,6 +179,18 @@ fn every_turn_keeps_its_own_marks_and_task_through_a_torn_file_and_a_restart() {
 }
 
 #[test]
+fn a_mark_is_shown_though_the_marks_could_not_be_read_when_the_message_was_sent() {
+    let course = Course::new();
+    let (manager, events) = course.manager();
+    fs::remove_file(course.dir.path().join("attempts.json")).unwrap();
+    manager.send("first").unwrap();
+    let mut new = row("a-2");
+    new["answered_at"] = json!("2999-01-01 09:00");
+    course.marks(&[row("a-1"), new]);
+    assert_eq!(events.marked(), ["a-2"]);
+}
+
+#[test]
 fn a_mark_put_right_later_is_shown_again_and_announced_only_when_the_answer_changed() {
     let course = Course::new();
     let mut mark = row("a-1");

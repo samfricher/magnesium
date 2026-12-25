@@ -25,6 +25,9 @@ static SURROUNDINGS: LazyLock<()> = LazyLock::new(|| {
     let name = format!("magnesium-{}", std::process::id());
     let program = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
     executable(&program, RUNTIME);
+    for left in ["prepared", "version"] {
+        let _ = fs::remove_file(format!("{}-{left}", program.display()));
+    }
     unsafe {
         std::env::set_var(runtime::PROGRAM_ENV, program);
         std::env::set_var("ANTHROPIC_API_KEY", "sk-ant-not-a-real-key");
@@ -237,9 +240,10 @@ fn making_a_new_space_leaves_the_lesson_in_another_one_running() {
 fn a_tutor_without_its_plugin_or_its_record_is_said() {
     let mut bench = Bench::new("STAND_IN_NO_PLUGIN=1", HOUR);
     bench.open(false);
-    bench.say("UNOPENED");
+    bench.say("DROPPED");
     let missing = |event: &AgentEvent| matches!(event, AgentEvent::Ready { plugin_missing: true, problems, .. } if problems[0].contains("plugin did not load"));
     assert!(bench.seen.iter().any(missing), "{:#?}", bench.seen);
+    bench.say("UNOPENED");
     bench.until("the notice", |e| {
         matches!(e, AgentEvent::Notice { kind: NoticeKind::RecordUnopened, text } if text.ends_with("It ran on Opus 5.5 at Claude Code’s usual effort."))
     });
@@ -427,4 +431,74 @@ fn a_planning_run_follows_the_lessons_model_and_reports_to_the_tutor() {
     assert_eq!(flag(planner, "--agent"), Some("planner"));
     assert_eq!(flag(planner, "--effort"), Some("low"));
     assert!(flag(planner, "--model").unwrap().contains("haiku"));
+}
+
+#[test]
+fn only_the_turn_tool_starts_a_planning_run() {
+    let mut bench = Bench::new("", HOUR);
+    bench.open(false);
+    bench.say("PRINTED PLANNING");
+    std::thread::sleep(Duration::from_secs(1));
+    assert_eq!(bench.say("next"), "You said: next");
+    assert_eq!(bench.starts().len(), 1);
+}
+
+#[test]
+fn a_planning_report_whose_lesson_closed_reaches_the_next_one_there_and_no_second_run_starts() {
+    let mut bench = Bench::new("STAND_IN_PLANNER_WAITS=1", HOUR);
+    bench.open(false);
+    bench.say("PLANNING");
+    bench.manager.stop(None).unwrap();
+    bench.open(false);
+    bench.say("PLANNING");
+    assert!(bench.reply().contains("is still going"));
+    bench.manager.stop(None).unwrap();
+    fs::write(bench.dir.path().join("planner-goes"), "").unwrap();
+    std::thread::sleep(Duration::from_secs(1));
+    bench.open(false);
+    assert_eq!(bench.say("hello"), "You said: hello");
+    assert!(bench.reply().contains("Plan built."));
+    let planners = bench.logged("start").into_iter();
+    let planners = planners.filter(|start| flag(start, "--agent").is_some());
+    assert_eq!(planners.count(), 1);
+}
+
+#[test]
+fn a_usage_limit_is_said_as_one_however_it_is_worded_and_not_as_a_terminals_business() {
+    let mut bench = Bench::new("", HOUR);
+    bench.open(false);
+    for (sent, last) in [
+        (
+            "LIMIT",
+            "You've hit your limit \u{b7} resets 3pm. Send your message again once it resets.",
+        ),
+        (
+            "WEEKLY",
+            "You've hit your weekly limit \u{b7} resets Dec 29 at 10am. Send your message again once it resets.",
+        ),
+    ] {
+        bench.say(sent);
+        let ended = bench.seen.last();
+        assert!(matches!(
+            ended,
+            Some(AgentEvent::TurnEnded { error: None, .. })
+        ));
+        assert_eq!(
+            bench.notices().last(),
+            Some(&(NoticeKind::UsageLimit, last))
+        );
+    }
+}
+
+#[test]
+fn a_turn_that_could_not_be_saved_is_said() {
+    let mut bench = Bench::new("", HOUR);
+    fs::create_dir_all(bench.dir.path().join("window")).unwrap();
+    fs::write(bench.dir.path().join("window/transcripts"), "").unwrap();
+    bench.open(false);
+    bench.say("first");
+    bench.until(
+        "the notice",
+        |e| matches!(e, AgentEvent::Notice { text, .. } if text.contains("could not be saved")),
+    );
 }
