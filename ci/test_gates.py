@@ -111,6 +111,15 @@ class Gates(unittest.TestCase):
             self.assertIn("moved since the gate", said)
         self.assertNotIn("Title 1 (#1)", self.landed())
 
+    def test_the_headless_window_never_gets_pages_left_over_in_the_shell(self):
+        self.write({"app/scripts/check.sh": '[ "$1" != --headless ] || [ -z "${MAGNESIUM_HEADLESS_DIST:-}" ]\n'})
+        self.git("push", "-q", "origin", "HEAD")
+        (self.repo / "app/node_modules").mkdir()
+        self.write({"app/crates/x.rs": "x\n"})
+        code, said = self.script("gate", MAGNESIUM_HEADLESS_DIST="/old/pages")
+        self.assertEqual(code, 0, said)
+        self.assertIn("headless passed", said)
+
     def test_a_pull_request_that_conflicts_is_named_and_leaves_nothing_behind(self):
         self.pull("1", "rebuild", {"docs/a.md": "one\n"})
         self.pull("2", "rebuild", {"docs/a.md": "two\n"})
