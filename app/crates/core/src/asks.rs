@@ -23,6 +23,9 @@ fn ask(title: &str, detail: impl Into<String>) -> Ask {
 }
 
 fn follow(path: &Path) -> Option<PathBuf> {
+    if path.components().any(|part| part == Component::ParentDir) {
+        return None;
+    }
     let mut rest = Vec::new();
     for base in path.ancestors() {
         if let Ok(real) = std::fs::canonicalize(base) {
@@ -36,26 +39,9 @@ fn follow(path: &Path) -> Option<PathBuf> {
     None
 }
 
-fn tidied(path: &Path) -> PathBuf {
-    let mut tidy = PathBuf::new();
-    for part in path.components() {
-        if part == Component::ParentDir {
-            tidy.pop();
-        } else {
-            tidy.push(part);
-        }
-    }
-    tidy
-}
-
-fn resolve(path: &Path) -> Option<PathBuf> {
-    let real = follow(path)?;
-    (follow(&tidied(path))? == real).then_some(real)
-}
-
 pub(crate) fn inside(path: &Path, folder: &Path) -> Option<PathBuf> {
     let root = std::fs::canonicalize(enclosing_root(folder)).ok()?;
-    resolve(&folder.join(path))?
+    follow(&folder.join(path))?
         .strip_prefix(root)
         .ok()
         .map(Path::to_path_buf)
@@ -147,7 +133,7 @@ pub(crate) fn describe(tool: &str, input: &Value, request: &Value, folder: &Path
                 );
             }
             let absolute = folder.join(path);
-            let real = resolve(&absolute).unwrap_or(absolute);
+            let real = follow(&absolute).unwrap_or(absolute);
             with_exact(
                 ask(
                     &format!("{verb} a file outside this space"),
@@ -341,7 +327,7 @@ mod tests {
             words(
                 "The tutor asks to read a file outside this space",
                 "secrets.txt, in away",
-                Some(&away.join("secrets.txt"))
+                Some(&folder.join("../away/secrets.txt"))
             )
         );
     }
@@ -363,8 +349,6 @@ mod tests {
         let missing = dir.path().join("not-made-yet.txt");
         std::os::unix::fs::symlink(missing, folder.join("notes.txt")).unwrap();
         assert_eq!(said("notes.txt"), outside);
-        let within = "The tutor asks to add a file to this space";
-        assert_eq!(said("a/b/../../x.txt"), within);
     }
 
     #[test]

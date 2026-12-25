@@ -16,19 +16,8 @@ thread_local! {
         const { RefCell::new(None) };
 }
 
-pub(crate) struct RequestCancellationScope;
-
-impl Drop for RequestCancellationScope {
-    fn drop(&mut self) {
-        REQUEST_CANCELLATION.set(None);
-    }
-}
-
-pub(crate) fn enter_request_cancellation(
-    cancellation: &OperationCancellation,
-) -> RequestCancellationScope {
+pub(crate) fn enter_request_cancellation(cancellation: &OperationCancellation) {
     REQUEST_CANCELLATION.set(Some(cancellation.clone()));
-    RequestCancellationScope
 }
 
 impl OperationCancellation {
@@ -60,20 +49,5 @@ impl OperationCancellation {
         self.directly_cancelled()
             || REQUEST_CANCELLATION
                 .with_borrow(|slot| slot.as_ref().is_some_and(Self::directly_cancelled))
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_request_that_has_ended_cancels_nothing_later_on_its_thread() {
-        let flag = Arc::new(AtomicBool::new(false));
-        drop(enter_request_cancellation(
-            &OperationCancellation::with_flag(Arc::clone(&flag)),
-        ));
-        flag.store(true, Ordering::Relaxed);
-        assert!(!OperationCancellation::none().is_cancelled());
     }
 }

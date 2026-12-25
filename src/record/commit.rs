@@ -617,8 +617,7 @@ pub(crate) fn write(
         }));
     }
     let by_window = said.disputes.iter().filter(|chosen| {
-        let home = |sent: &Dispute| book.moves.home(sent.item.trim());
-        let named = |sent: &Dispute| home(sent) == home(chosen);
+        let named = |sent: &Dispute| sent.item.trim() == chosen.item.trim();
         sent.adds_to.is_none() && !request.dispute.iter().any(named)
     });
     let mut disputed = Vec::new();

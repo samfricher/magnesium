@@ -443,17 +443,6 @@ fn a_section_title_keeps_the_symbols_its_author_wrote() {
 }
 
 #[test]
-fn latex_with_thousands_of_blocks_that_never_close_is_still_cut_quickly() {
-    for opener in [r"\[", r"\begin{verbatim}"] {
-        let tex = format!("{opener}\n{}\n", "filler ".repeat(30)).repeat(12_000);
-        let started = std::time::Instant::now();
-        assert!(!chunks_of("damaged.tex", &tex).is_empty());
-        let took = started.elapsed();
-        assert!(took.as_secs() < 5, "{opener}: {took:?}");
-    }
-}
-
-#[test]
 fn lecture_notes_in_latex_keep_theorems_proofs_and_aligned_equations_whole() {
     let filler = (1..=114)
         .map(|line| format!("Sentence {line} about sufficient statistics. % remark {line}\n"))

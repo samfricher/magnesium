@@ -24,13 +24,10 @@ pub(super) struct Stamp {
 impl Stamp {
     pub(super) fn of(metadata: &Metadata) -> Self {
         let modified = metadata.modified().unwrap_or(UNIX_EPOCH);
-        let nanos = match modified.duration_since(UNIX_EPOCH) {
-            Ok(after) => i64::try_from(after.as_nanos()),
-            Err(before) => i64::try_from(before.duration().as_nanos()).map(|nanos| -nanos),
-        };
+        let since = modified.duration_since(UNIX_EPOCH).unwrap_or_default();
         Self {
             size: i64::try_from(metadata.len()).unwrap_or(i64::MAX),
-            modified: nanos.unwrap_or(i64::MAX),
+            modified: i64::try_from(since.as_nanos()).unwrap_or(i64::MAX),
         }
     }
 

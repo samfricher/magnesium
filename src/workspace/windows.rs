@@ -8,12 +8,6 @@ use windows_permissions::wrappers::{GetNamedSecurityInfo, SetNamedSecurityInfo};
 use windows_permissions::{LocalBox, SecurityDescriptor};
 
 pub(super) fn allow_only_this_user(directory: &Path) -> io::Result<()> {
-    if std::fs::symlink_metadata(directory)?.is_symlink() {
-        return Err(io::Error::new(
-            io::ErrorKind::PermissionDenied,
-            "private Windows path cannot be a symbolic link or reparse point",
-        ));
-    }
     let only_owner: LocalBox<SecurityDescriptor> =
         format!("D:P(A;OICI;FA;;;{})", current_process_sid()?).parse()?;
     set_access(
