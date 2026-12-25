@@ -819,13 +819,6 @@ impl Manager {
         self.store().forget(&folder);
     }
 
-    pub fn open_folder(&self, path: &Path) -> AgentResult<Home> {
-        let folder = self.at(Some(path))?;
-        self.leave_for(&mut self.inner(), Some(folder.clone()));
-        self.store().opened(&folder);
-        Ok(study::home(&folder, self.store()))
-    }
-
     pub fn new_folder(&self, path: &Path) -> AgentResult<Home> {
         if path.exists() {
             return Err(AgentError(
@@ -834,7 +827,7 @@ impl Manager {
         }
         std::fs::create_dir_all(path)
             .map_err(|e| AgentError(format!("The folder could not be made: {e}.")))?;
-        self.open_folder(path)
+        self.visit_folder(path)
     }
 
     pub fn setup(&self) -> Setup {
@@ -869,10 +862,6 @@ impl Manager {
 
     pub fn sign_in(&self) -> AgentResult<()> {
         self.harness.sign_in(self.payment())
-    }
-
-    pub fn open_session(&self, resume: bool) -> AgentResult<()> {
-        self.open_session_at(None, resume, None, None)
     }
 
     pub fn open_session_at(

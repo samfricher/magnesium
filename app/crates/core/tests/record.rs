@@ -75,8 +75,9 @@ impl Course {
                 let _ = sender.lock().unwrap().send(event);
             }),
         );
-        manager.open_folder(&self.folder).unwrap();
-        manager.open_session(true).unwrap();
+        manager
+            .open_session_at(Some(&self.folder), true, None, None)
+            .unwrap();
         (manager, Events(receiver))
     }
 }
