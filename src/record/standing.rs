@@ -53,9 +53,8 @@ struct Line {
 }
 
 fn shared_folder() -> Option<PathBuf> {
-    let paths = crate::workspace::GlobalPaths::resolve().ok();
-    let paths = paths.filter(|_| !cfg!(test));
-    paths.map(|paths| paths.root().to_owned())
+    let folder = crate::workspace::shared_folder().ok();
+    folder.filter(|_| !cfg!(test))
 }
 
 fn unread(error: impl std::fmt::Display) -> String {

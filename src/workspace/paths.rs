@@ -4,32 +4,15 @@ use std::path::{Component, Path, PathBuf};
 
 use directories::BaseDirs;
 
-#[derive(Clone, Debug)]
-pub(crate) struct GlobalPaths {
-    root: PathBuf,
-}
-
-impl GlobalPaths {
-    pub(crate) fn resolve() -> io::Result<Self> {
-        std::env::var_os("LOCALAPPDATA")
-            .filter(|folder| cfg!(windows) && !folder.is_empty())
-            .map(PathBuf::from)
-            .or_else(|| BaseDirs::new().map(|base| base.data_local_dir().to_path_buf()))
-            .map(|data| Self {
-                root: data.join("magnesium"),
-            })
-            .ok_or_else(|| {
-                io::Error::other("the operating system did not provide a per-user data directory")
-            })
-    }
-
-    pub(crate) fn root(&self) -> &Path {
-        &self.root
-    }
-
-    pub(crate) fn claude_plugin(&self) -> PathBuf {
-        self.root.join("claude-plugin")
-    }
+pub(crate) fn shared_folder() -> io::Result<PathBuf> {
+    std::env::var_os("LOCALAPPDATA")
+        .filter(|folder| cfg!(windows) && !folder.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| BaseDirs::new().map(|base| base.data_local_dir().to_path_buf()))
+        .map(|data| data.join("magnesium"))
+        .ok_or_else(|| {
+            io::Error::other("the operating system did not provide a per-user data directory")
+        })
 }
 
 pub(crate) fn reject_symlink_components(path: &Path, boundary: &Path) -> io::Result<()> {

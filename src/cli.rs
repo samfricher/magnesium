@@ -149,9 +149,7 @@ fn command() -> Command {
 
 pub fn run() -> ExitCode {
     let matches = command().get_matches();
-    let Some((name, given)) = matches.subcommand() else {
-        return ExitCode::SUCCESS;
-    };
+    let (name, given) = matches.subcommand().expect("clap requires it");
     let text = |name: &str| given.get_one::<String>(name).map(String::as_str);
     let json = || given.get_flag("json");
     match name {

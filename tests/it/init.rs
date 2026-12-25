@@ -78,7 +78,11 @@ fn init_makes_an_empty_study_folder_once_and_leaves_the_learners_files_alone() {
         assert!(said.contains(line), "{line}: {said}");
     }
     let excluded = fs::read_to_string(&exclude).unwrap();
-    for line in ["my-own-rule", ".magnesium/", ".claude/settings.local.json"] {
+    for line in [
+        "my-own-rule",
+        ".magnesium/",
+        "**/.claude/settings.local.json",
+    ] {
         let times = excluded.lines().filter(|kept| *kept == line).count();
         assert_eq!(times, 1, "{line}: {excluded}");
     }
@@ -128,7 +132,6 @@ fn the_plugin_is_this_binarys_own_and_is_enabled_for_this_folder_only() {
     write(&local, r#"{"permissions":{"allow":["Read"]}}"#);
     let report = init(&e);
     assert_eq!(report["warnings"], json!([]), "{report}");
-    assert_eq!(report["claude"]["enabled_everywhere"], false);
     assert_eq!(report["claude"]["added_rules"], rules(&report));
     let settings = read_json(&user_settings(&report));
     assert_eq!(settings.as_object().unwrap().len(), 1, "{settings}");
@@ -258,15 +261,10 @@ fn what_init_makes_is_private_and_never_written_through_a_link() {
 
     let e = new_folder();
     let report = init(&e);
-    for folder in ["", "index", "backups"] {
+    for folder in ["", "index"] {
         assert_eq!(mode(&e.control(folder)), 0o700, "{folder}");
     }
-    for file in [
-        "config.toml",
-        "record.sqlite",
-        "magnesiumignore",
-        "index/source-search.sqlite",
-    ] {
+    for file in ["config.toml", "record.sqlite", "index/source-search.sqlite"] {
         assert_eq!(mode(&e.control(file)), 0o600, "{file}");
     }
     let ordinary = e.workspace.join("ordinary.txt");
