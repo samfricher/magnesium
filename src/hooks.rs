@@ -14,7 +14,7 @@ use crate::workspace::Workspace;
 mod notices;
 
 const MAX_INPUT_BYTES: u64 = 4 * 1024 * 1024;
-const FROM_CLAUDE_CODE: &str = "Magnesium: Claude Code sent this prompt, not the learner. It is not a learner message, and Magnesium recorded nothing for it. If it is plainly the learner's own answer, such as an HTML element they were asked to write, call turn with learner_text set to it exactly.";
+const FROM_CLAUDE_CODE: &str = "Magnesium: Claude Code sent this prompt, not the learner. It is not a learner message, and Magnesium recorded nothing for it.";
 
 #[derive(Deserialize)]
 struct Input {
