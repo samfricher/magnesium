@@ -460,10 +460,10 @@ fn correct(
             params![answer.no],
         )?;
         let moved = |item: &&String| book.moves.home(item) == sent_as;
-        let named: Vec<&String> = match used.iter().find(|item| *item == sent_as) {
-            Some(item) => vec![item],
-            None => used.iter().filter(moved).collect(),
-        };
+        let mut named: Vec<&String> = used.iter().filter(moved).collect();
+        if named.is_empty() {
+            named.extend(used.iter().find(|item| *item == sent_as));
+        }
         if named.is_empty() {
             return Err(format!(
                 "turn: answer {} did not use {sent_as}; it used {}",

@@ -379,24 +379,22 @@ fn an_item_that_moved_keeps_what_was_shown_put_aside_and_marked_under_its_old_id
 
 #[test]
 fn a_mark_corrected_under_the_id_two_items_became_is_corrected_on_both() {
-    let l = course(
-        30,
-        &[("idea", "a"), ("idea", "b"), ("idea", "c")],
-        json!({}),
-    );
-    l.asks(&["outline.a", "outline.b"]);
-    let wrong = |item: &str| json!({"item": item, "mark": "wrong"});
-    let both = json!({"items": [wrong("outline.a"), wrong("outline.b")], "help": "none", "source": "closed"});
-    let marked = l.answers(both);
-    for from in ["outline.a", "outline.b"] {
-        l.tool("course_map", json!({"action": "write", "target": "m", "move_items": {from: "outline.c"}, "remove_items": [from]}));
+    for (used, into) in [
+        (["outline.a", "outline.b"], "outline.c"),
+        (["outline.a", "outline.c"], "outline.c"),
+    ] {
+        let ideas = [("idea", "a"), ("idea", "b"), ("idea", "c")];
+        let l = course(30, &ideas, json!({}));
+        l.asks(&used);
+        let wrong = used.map(|item| json!({"item": item, "mark": "wrong"}));
+        let marked = l.answers(json!({"items": wrong, "help": "none", "source": "closed"}));
+        for from in used.iter().filter(|item| **item != into) {
+            l.tool("course_map", json!({"action": "write", "target": "m", "move_items": {*from: into}, "remove_items": [from]}));
+        }
+        let fix = json!({"answer": marked["answer"], "item": into, "mark": "right"});
+        l.turn(json!({"message": "talk", "correct": [fix]}));
+        assert_eq!(used.map(|item| l.outcome(item)), ["pass", "pass"]);
     }
-    let fix = json!({"answer": marked["answer"], "item": "outline.c", "mark": "right"});
-    l.turn(json!({"message": "talk", "correct": [fix]}));
-    assert_eq!(
-        [l.outcome("outline.a"), l.outcome("outline.b")],
-        ["pass", "pass"]
-    );
 }
 
 #[test]
