@@ -12,6 +12,8 @@ fn it_prints_exact_results_and_tells_each_right_typed_answer_from_a_wrong_one() 
     assert_eq!(result["stdout"], "1/2 True False\n", "{result}");
     assert_eq!(result["ok"], true, "{result}");
     if !available_libraries().contains(&"sympy".to_owned()) {
+        let pinned = env::var_os(PYTHON_ENV_OVERRIDE);
+        assert!(pinned.is_none(), "{pinned:?} has no sympy");
         return;
     }
     for (typed, key, wrong) in [
