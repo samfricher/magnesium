@@ -107,7 +107,7 @@ pub(crate) fn found_on_the_map(
         .filter(|file| !kept_private(file.exclusion_reason.as_deref()))
         .map(|file| file.path)
         .collect();
-    let prefix = path_prefix.unwrap_or("").trim_end_matches('/');
+    let prefix = path_prefix.unwrap_or("");
     let inside = |path: &str| {
         let rest = path.strip_prefix(prefix);
         prefix.is_empty() || rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))

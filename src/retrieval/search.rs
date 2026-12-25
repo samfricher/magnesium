@@ -16,6 +16,7 @@ use crate::workspace::{decode_native_path, source_index_path};
 
 const MAX_QUERY_CHARS: usize = 1_024;
 const MAX_QUERY_TERMS: usize = 32;
+const SHORTEST_PREFIX: usize = 3;
 pub(crate) const MAX_RESULTS: usize = 64;
 const DEFINITIONS_FIRST: usize = 3;
 
@@ -582,7 +583,7 @@ pub(crate) fn query_words(query: &str) -> Vec<String> {
     words
 }
 
-fn plain_plan(query: &str) -> Option<QueryPlan> {
+fn words_and_operators(query: &str) -> (Vec<String>, Vec<usize>, Vec<String>) {
     let (all, mut asked) = words_asked(query);
     let operators = operator_words(query);
     if !operators.is_empty()
@@ -592,14 +593,19 @@ fn plain_plan(query: &str) -> Option<QueryPlan> {
     {
         asked.clear();
     }
-    let mut words = Vec::new();
-    let mut pairs = Vec::new();
+    let mut terms = Vec::new();
     for &place in &asked {
-        push_new(&mut words, quoted(&all[place]));
+        push_new(&mut terms, quoted(&all[place]));
     }
     for operator in operators {
-        push_new(&mut words, quoted(&operator));
+        push_new(&mut terms, quoted(&operator));
     }
+    (all, asked, terms)
+}
+
+fn plain_plan(query: &str) -> Option<QueryPlan> {
+    let (all, asked, mut words) = words_and_operators(query);
+    let mut pairs = Vec::new();
     for pair in asked.windows(2) {
         if pair[1] - pair[0] <= 2 {
             push_new(&mut pairs, quoted(&all[pair[0]..=pair[1]].join(" ")));
@@ -620,6 +626,13 @@ fn plain_plan(query: &str) -> Option<QueryPlan> {
     })
 }
 
+fn is_a_prefix(token: &str) -> bool {
+    token.ends_with('*')
+        && words_of(token)
+            .last()
+            .is_some_and(|word| word.chars().count() >= SHORTEST_PREFIX)
+}
+
 fn compile_query_plan(query: &str) -> Result<QueryPlan, SourceError> {
     let none = || {
         SourceError::Invalid(format!(
@@ -628,40 +641,41 @@ fn compile_query_plan(query: &str) -> Result<QueryPlan, SourceError> {
     };
     let query = plain_letters(query);
     let query = query.as_ref();
-    if !query.contains(['"', '*']) {
+    if !query.contains('"') && !query.split_whitespace().any(is_a_prefix) {
         return plain_plan(query).ok_or_else(none);
     }
-    let mut phrases = Vec::new();
-    let mut others = Vec::new();
-    for (place, part) in query.split('"').enumerate() {
-        if place % 2 == 1 {
-            if words_of(part).next().is_some() {
-                push_new(&mut phrases, quoted(part.trim()));
-            }
-            continue;
-        }
-        let (prefixes, plain): (Vec<_>, Vec<_>) = part
-            .split_whitespace()
-            .partition(|token| token.ends_with('*') && words_of(token).next().is_some());
-        for token in prefixes {
-            push_new(
-                &mut others,
-                format!("{}*", quoted(token.trim_end_matches('*'))),
-            );
-        }
-        let (all, asked) = words_asked(&plain.join(" "));
-        for place in asked {
-            push_new(&mut others, quoted(&all[place]));
-        }
-    }
-    if query.matches('"').count() % 2 == 1 {
+    if !query.matches('"').count().is_multiple_of(2) {
         return Err(SourceError::Invalid(
             "source search query contains an unterminated phrase".to_owned(),
         ));
     }
-    if phrases.len() + others.len() > MAX_QUERY_TERMS || phrases.is_empty() && others.is_empty() {
+    let mut phrases = Vec::new();
+    let mut others = Vec::new();
+    let mut plain = Vec::new();
+    for (place, part) in query.split('"').enumerate() {
+        if place % 2 == 1 {
+            if words_of(part).next().is_some() {
+                push_new(&mut phrases, quoted(part.trim()));
+            } else {
+                plain.push(part);
+            }
+            continue;
+        }
+        for token in part.split_whitespace() {
+            if is_a_prefix(token) {
+                let start = quoted(token.trim_end_matches('*'));
+                push_new(&mut others, format!("{start}*"));
+            } else {
+                plain.push(token);
+            }
+        }
+    }
+    let (_, _, words) = words_and_operators(&plain.join(" "));
+    others.extend(words);
+    if phrases.len() > MAX_QUERY_TERMS || phrases.is_empty() && others.is_empty() {
         return Err(none());
     }
+    others.truncate(MAX_QUERY_TERMS - phrases.len());
     let any = phrases
         .iter()
         .chain(&others)

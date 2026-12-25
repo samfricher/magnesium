@@ -311,7 +311,7 @@ fn the_passage_that_answers_the_question_comes_first() {
         ),
         (
             "code/ops.hs",
-            "apply f x = f <$> x\ncompose = (>>=)\n".to_owned(),
+            "apply f x = f <$> x\nboth f x = f <*> x\ncompose = (>>=)\n".to_owned(),
         ),
         (
             "Lectures/office.md",
@@ -350,6 +350,9 @@ fn the_passage_that_answers_the_question_comes_first() {
         ("insert_sorted", "code/tree.py"),
         ("insert sorted", "code/tree.py"),
         ("<$>", "code/ops.hs"),
+        ("<*>", "code/ops.hs"),
+        ("\"<*>\"", "code/ops.hs"),
+        ("what does <*> do", "code/ops.hs"),
         ("first difference efficiency", "Lectures/office.md"),
         ("losing marks", "Assignments/a1.md"),
         ("plucki*", "Lectures/ice.md"),
@@ -368,6 +371,14 @@ fn the_passage_that_answers_the_question_comes_first() {
     assert_eq!(course.found("glaciers").last().unwrap(), "Books/index.txt");
     let scoped = course.search(json!({"query": "glacier", "path_prefix": "Books"}));
     assert_eq!(paths(&scoped), ["Books/index.txt"]);
+    let scoped = course.search(json!({"query": "glacier", "path_prefix": "Books/"}));
+    assert_eq!(paths(&scoped), ["Books/index.txt"]);
+    assert!(course.found("z*").is_empty());
+    let long = (0..40).map(|at| format!("word{at} ")).collect::<String>();
+    assert_eq!(
+        course.found(&format!("\"cuts a V\" {long}")),
+        ["Lectures/rivers.md"]
+    );
     assert!(course.found("zeppelin").is_empty());
 
     let hit = &course.search(json!({"query": "glacier erosion", "limit": 1}))["hits"][0];

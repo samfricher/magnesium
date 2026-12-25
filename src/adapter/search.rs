@@ -18,9 +18,13 @@ pub(crate) fn handle_search(cwd: &Path, request: &SearchRequest) -> Result<Value
     let resolved = resolve_workspace(cwd)?.ok_or("workspace_not_initialized")?;
     let root = resolved.workspace().root();
     let workspace_id = resolved.workspace_id();
+    let path_prefix: Option<PathBuf> = request
+        .path_prefix
+        .as_ref()
+        .map(|prefix| Path::new(prefix).components().collect());
     let lexical = SourceSearchRequest {
         query: request.query.clone(),
-        path_prefix: request.path_prefix.as_deref().map(PathBuf::from),
+        path_prefix: path_prefix.clone(),
         limit,
     };
     let report = search_sources(root, &lexical).map_err(|error| error.to_string())?;
@@ -47,7 +51,7 @@ pub(crate) fn handle_search(cwd: &Path, request: &SearchRequest) -> Result<Value
     let on_the_map = crate::course_map::found_on_the_map(
         resolved.workspace(),
         &request.query,
-        request.path_prefix.as_deref(),
+        path_prefix.as_deref().and_then(Path::to_str),
     );
     let mut found = json!({
         "workspace_id": workspace_id,
