@@ -260,6 +260,8 @@ class Study:
                 minutes = min(minutes, (world.test_at - timedelta(minutes=10) - when).total_seconds() / 60)
                 if minutes < 10 or (when - self.at_hour(day, hour)).total_seconds() > 3 * 3600 and scenario.days > 0.1:
                     continue
+                if scenario.days <= 0.1 and self.sitting_no:
+                    continue
                 world.set(when)
                 self.stop_soon = stop and not self.stopped
                 self.sitting(minutes)

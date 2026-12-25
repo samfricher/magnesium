@@ -50,6 +50,19 @@ class Forecasts(unittest.TestCase):
         self.assertEqual(self.found([first, (100, "2027-01-02", "right", "hint"), (101, "2027-01-02", "right", "none")]), [])
         self.assertEqual(self.found([first, morning], touches=[(99, "2027-01-02")]), [])
 
+    def test_an_answer_kept_in_the_old_tables_is_a_first_meeting(self):
+        with tempfile.TemporaryDirectory() as root:
+            store, later = Path(root), int(datetime(2027, 1, 5, 12).timestamp() * 1000)
+            with closing(sqlite3.connect(store / "record.sqlite")) as db, db:
+                db.executescript(SCHEMA + "CREATE TABLE earlier_answers(answer TEXT, answered_ms INTEGER);")
+                db.execute("INSERT INTO earlier_answers VALUES ('old', ?)", (later - 48 * HOUR,))
+                db.execute("INSERT INTO answers VALUES (1, 1, 1, '2027-01-05', ?, 'none', 0)", (later,))
+                db.execute("INSERT INTO marks(answer_no, item, mark) VALUES (1, 'rate', 'right')")
+            with closing(sqlite3.connect(store / "map.sqlite")) as db, db:
+                db.execute("CREATE TABLE earlier_placements(answer TEXT, item TEXT)")
+                db.execute("INSERT INTO earlier_placements VALUES ('old', 'rate')")
+            self.assertEqual([a["day"] for a in forecast_check.later_day_answers(store)], ["2027-01-05"])
+
     def test_the_closer_scheduler_is_named_and_two_mornings_settle_nothing(self):
         def said(days):
             rows = [{"course": "c", "item": f"i{d}", "day": f"2027-01-{d + 1:02}", "at_ms": d, "right": d % 3 == 0, "new": 0.2 + 0.6 * (d % 3 == 0), "old": 0.5} for d in range(days)]
@@ -112,7 +125,7 @@ class Lessons(unittest.TestCase):
         self.assertEqual(set(spec["replies"]), known)
         for one in spec["planted"]:
             reply = spec["replies"][one["moment"]]
-            self.assertEqual(reply.count(one.get("was", reply)), 1, json.dumps(one)[:80])
+            self.assertNotEqual(reply.replace(one.get("was", reply), one["now"]), reply, json.dumps(one)[:80])
 
 
 class Judges(unittest.TestCase):

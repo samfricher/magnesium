@@ -106,7 +106,7 @@ def leaked(place: Folder, fixture: Fixture, web: Path | None) -> list[str]:
 
 def frozen(place: Folder, fixture: Fixture) -> Path | None:
     names = fixture.data.get("web")
-    if not names:
+    if names is None:
         return None
     corpora = [PRIVATE / "plans/web" / name for name in names]
     missing = [str(corpus) for corpus in corpora if not (corpus / "pages.json").is_file()]
@@ -116,8 +116,10 @@ def frozen(place: Folder, fixture: Fixture) -> Path | None:
     value = load(path) if path.is_file() else {}
     rules = value.setdefault("permissions", {})
     rules["deny"] = sorted({*rules.get("deny", []), "WebSearch", "WebFetch"})
-    rules["allow"] = sorted({*rules.get("allow", []), *frozen_web.NAMES})
+    rules["allow"] = sorted({*rules.get("allow", []), *(frozen_web.NAMES if corpora else ())})
     save(path, value)
+    if not corpora:
+        return None
     log = place.root / "web.jsonl"
     log.touch()
     frozen_web.put_in(place.home / PLUGIN, corpora, log)

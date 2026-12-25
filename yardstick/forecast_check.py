@@ -13,10 +13,11 @@ import time
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
+from datetime import datetime
 from pathlib import Path
 
 from common import RESULTS, luck, save, table
-from earlier import complete
+from earlier import complete, study_day
 
 STORE = ("record.sqlite", "record.sqlite-wal", "map.sqlite", "map.sqlite-wal", "config.toml")
 MARKS = ("right", "partly", "wrong", "blank")
@@ -44,6 +45,10 @@ def later_day_answers(store: Path) -> list[dict]:
                 "SELECT a.at_ms, a.day, m.item, m.mark, a.help, m.source, a.guess FROM answers a JOIN marks m USING(answer_no) WHERE m.why <> 'taken out: it was no answer'"):
             alone = helped == "none" and source not in ("open", "peeked") and mark in MARKS
             events.append((at, 0, day, item, mark == "right" and not guess if alone else None))
+        old = dict(db.execute("SELECT answer, answered_ms FROM earlier_answers")) if has(db, "earlier_answers") else {}
+    with closing(sqlite3.connect(store / "map.sqlite")) as db:
+        placed = db.execute("SELECT DISTINCT answer, item FROM earlier_placements WHERE item IS NOT NULL").fetchall() if has(db, "earlier_placements") else []
+    events += [(old[a], 1, study_day(datetime.fromtimestamp(old[a] / 1000).astimezone()).isoformat(), item, None) for a, item in placed if a in old]
     first_met, seen, found = {}, set(), []
     for at, _, day, item, right in sorted(events, key=lambda e: e[:2]):
         item = home(moves, item)
@@ -52,6 +57,10 @@ def later_day_answers(store: Path) -> list[dict]:
         seen.add((item, day))
         first_met.setdefault(item, day)
     return found
+
+
+def has(db: sqlite3.Connection, name: str) -> bool:
+    return bool(db.execute("SELECT 1 FROM sqlite_master WHERE name = ?", [name]).fetchone())
 
 
 def home(moves: dict[str, str], item: str) -> str:

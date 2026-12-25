@@ -123,7 +123,7 @@ class Folder:
         if resume:
             args.append(f"--resume={self.conversation}")
         rules = {"deny": [f"{tool}(/{self.store}/**)" for tool in ("Write", "Edit")],
-                 "allow": [f"{tool}(/{self.folder}/Study/*/{name})" for name in (("plan.md",) if self.window else ("drills.md", "drills-key.md", "papers/**")) for tool in ("Edit", "Write")]}
+                 "allow": [f"{tool}(/{self.folder}/Study/*/{name})" for name in (() if self.window else ("drills.md", "drills-key.md", "papers/**")) for tool in ("Edit", "Write")]}
         sandbox = {"enabled": True, "autoAllowBashIfSandboxed": False, "allowUnsandboxedCommands": False}
         args += ["--settings", json.dumps({"sandbox": sandbox, "permissions": rules, "enableAllProjectMcpServers": False})]
         return model.Conversation(self.folder, env, args, self.root / "stream.jsonl")
