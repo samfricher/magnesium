@@ -297,9 +297,11 @@ pub(super) fn text(book: &Book, thread: &str, room: usize) -> String {
     let conn = book.conn;
     let mut turns = book.on_thread(thread).rev();
     let marked = turns.find_map(|turn| turn.learner_event.as_deref());
-    let after = marked
-        .map(|event| said(conn, thread, Some(event)))
-        .unwrap_or_default();
+    let mut after = said(conn, thread, marked);
+    if marked.is_none() {
+        let last_reply = after.iter().rposition(|spoken| spoken.tutor);
+        after.drain(..last_reply.unwrap_or(0));
+    }
     let new = after.iter().filter(|spoken| !spoken.tutor);
     let unmarked: Vec<String> = new.map(|spoken| spoken.event.clone()).collect();
     let task = book.left_open(thread);

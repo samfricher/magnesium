@@ -18,7 +18,7 @@ use crate::agent::{
     Permissions, Question, StartOptions, clip, lock,
 };
 use crate::asks;
-use crate::helpers::{Helpers, Picked};
+use crate::helpers::{Helpers, Picked, Planning};
 use crate::models::{self, ModelOption};
 use crate::paths;
 use crate::runtime;
@@ -172,6 +172,7 @@ fn is_session_id(id: &str) -> bool {
 #[derive(Default)]
 pub struct ClaudeCode {
     program: Option<PathBuf>,
+    planning: Mutex<HashMap<PathBuf, Arc<Planning>>>,
 }
 
 impl ClaudeCode {
@@ -182,6 +183,7 @@ impl ClaudeCode {
     pub fn with_program(program: PathBuf) -> Self {
         Self {
             program: Some(program),
+            ..Self::default()
         }
     }
 
@@ -232,17 +234,18 @@ impl ClaudeCode {
         let (Some(stdout), Some(stderr)) = (child.stdout.take(), child.stderr.take()) else {
             return Err(AgentError("Claude Code gave no output pipe.".into()));
         };
+        let root = enclosing_root(&options.folder);
         let helpers = runtime.map(|runtime| Helpers {
             claude: program,
             runtime,
-            root: enclosing_root(&options.folder),
+            course: Arc::clone(lock(&self.planning).entry(root.clone()).or_default()),
+            root,
             folder: options.folder.clone(),
             payment: options.payment,
             pick: Arc::new(Mutex::new(Picked {
                 model: options.model,
                 effort: options.effort.clone(),
             })),
-            going: Arc::default(),
         });
         let shared = Arc::new(Shared {
             sink,
@@ -317,6 +320,7 @@ struct State {
     closing: bool,
     ready: bool,
     unopened: bool,
+    turn_calls: HashSet<String>,
     pending: HashMap<String, Pending>,
     carried: HashSet<String>,
     granted: HashSet<String>,
@@ -665,7 +669,13 @@ impl Shared {
                         .as_str()
                         .and_then(|name| name.strip_prefix(OWN_TOOL));
                     if matches!(own, Some("turn" | "context")) {
-                        self.state().unopened = false;
+                        let mut state = self.state();
+                        state.unopened = false;
+                        if own == Some("turn")
+                            && let Some(id) = block["id"].as_str()
+                        {
+                            state.turn_calls.insert(id.to_owned());
+                        }
                     }
                     self.working(doing(block, &self.folder));
                 }
@@ -676,13 +686,19 @@ impl Shared {
     }
 
     fn on_tool_results(self: &Arc<Self>, value: &Value) {
-        let results: Vec<Value> = value["message"]["content"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter(|part| part["type"] == "tool_result")
-            .flat_map(|part| tool_values(&part["content"]))
-            .collect();
+        let parts = value["message"]["content"].as_array().into_iter().flatten();
+        let results: Vec<Value> = {
+            let calls = &mut self.state().turn_calls;
+            parts
+                .filter(|part| part["type"] == "tool_result")
+                .filter(|part| {
+                    part["tool_use_id"]
+                        .as_str()
+                        .is_some_and(|id| calls.remove(id))
+                })
+                .flat_map(|part| tool_values(&part["content"]))
+                .collect()
+        };
         if results
             .iter()
             .any(|result| result["sitting_ended"].is_string())
@@ -693,9 +709,15 @@ impl Shared {
             for result in &results {
                 let lesson = Arc::clone(self);
                 helpers.after_turn(result, move |report| {
-                    let _ = lesson.say(&report);
+                    lesson.say(&report).map_err(|_| report)
                 });
             }
+        }
+    }
+
+    fn tell_what_was_unheard(&self) {
+        if let Some(helpers) = &self.helpers {
+            lock(&helpers.course.unheard).retain(|report| self.say(report).is_err());
         }
     }
 
@@ -703,13 +725,16 @@ impl Shared {
         let (interrupted, waiting, trouble, unopened) = {
             let mut state = self.state();
             state.turn = Turn::Idle;
+            state.turn_calls.clear();
             let code = state.failed_code.take().unwrap_or_default();
             let failed = result["is_error"] == true || result["subtype"] != "success";
+            let interrupted = std::mem::take(&mut state.interrupting);
+            let unopened = !failed && !interrupted && std::mem::take(&mut state.unopened);
             (
-                std::mem::take(&mut state.interrupting),
+                interrupted,
                 std::mem::take(&mut state.pending),
                 failed.then(|| trouble(result, &code, &state.models)),
-                std::mem::take(&mut state.unopened).then(|| unopened_notice(&state)),
+                unopened.then(|| unopened_notice(&state)),
             )
         };
         for id in waiting.into_keys() {
@@ -724,7 +749,6 @@ impl Shared {
             Some(Trouble::Error(text)) => Some(text),
             None => None,
         };
-        let unopened = unopened.filter(|_| ok && !interrupted);
         self.emit(AgentEvent::TurnEnded {
             ok,
             interrupted,
@@ -732,6 +756,9 @@ impl Shared {
         });
         if let Some((kind, text)) = unopened {
             self.notice(kind, text);
+        }
+        if ok && !interrupted {
+            self.tell_what_was_unheard();
         }
     }
 
@@ -906,7 +933,7 @@ fn trouble(result: &Value, code: &str, models: &[ModelOption]) -> Trouble {
     let said = what_went_wrong(result);
     let (kind, text) = if result["api_error_status"] == 401 || looks_signed_out(&said) {
         (NoticeKind::SignIn, SIGN_IN.to_owned())
-    } else if looks_like_a_limit(&said) {
+    } else if code == "rate_limit" || looks_like_a_limit(&said) {
         (NoticeKind::UsageLimit, limit_words(&said))
     } else {
         match code {
@@ -976,13 +1003,24 @@ fn looks_like_a_limit(text: &str) -> bool {
 }
 
 fn limit_words(said: &str) -> String {
-    let said = clip(said, 200);
+    let lower = said.to_ascii_lowercase();
+    let next = if lower.contains("credit balance") {
+        "Fix it in a terminal, then send your message again."
+    } else if lower.contains("reset") {
+        "Send your message again once it resets."
+    } else {
+        "Send your message again later."
+    };
+    let said = match said {
+        "" => "You reached your Claude usage limit.".to_owned(),
+        said => clip(said, 200),
+    };
     let stop = if said.ends_with(['.', '!', '?']) {
         ""
     } else {
         "."
     };
-    format!("{said}{stop} Fix it in a terminal, then send your message again.")
+    format!("{said}{stop} {next}")
 }
 
 pub(crate) fn what_went_wrong(result: &Value) -> String {

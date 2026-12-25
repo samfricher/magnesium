@@ -29,6 +29,12 @@ type Props = {
   onKey: (event: KeyboardEvent, empty: boolean) => void;
 };
 
+function focusOn(el: MathfieldElement): boolean {
+  el.focus();
+  if (document.activeElement !== el) el.shadowRoot?.querySelector<HTMLElement>("[part=keyboard-sink]")?.focus({ preventScroll: true });
+  return document.activeElement === el;
+}
+
 export const MathsField = forwardRef<MathsFieldHandle, Props>(function MathsField(props, ref) {
   const [ready, setReady] = useState(loaded);
   const field = useRef<MathfieldElement | null>(null);
@@ -61,9 +67,7 @@ export const MathsField = forwardRef<MathsFieldHandle, Props>(function MathsFiel
     let tries = takes ? 40 : 0;
     const take = () => {
       if (over.signal.aborted || tries-- <= 0 || document.activeElement === el) return;
-      el.focus();
-      if (document.activeElement !== el) el.shadowRoot?.querySelector<HTMLElement>("[part=keyboard-sink]")?.focus({ preventScroll: true });
-      if (document.activeElement !== el) requestAnimationFrame(take);
+      if (!focusOn(el)) requestAnimationFrame(take);
     };
     el.addEventListener("input", () => latest.current.onChange(el.getValue("latex")), { signal: over.signal });
     el.addEventListener("keydown", (event) => latest.current.onKey(event, el.getValue("latex").trim() === ""), { capture: true, signal: over.signal });
@@ -73,7 +77,7 @@ export const MathsField = forwardRef<MathsFieldHandle, Props>(function MathsFiel
   }, [ready]);
 
   useImperativeHandle(ref, () => ({
-    focus: () => field.current?.focus(),
+    focus: () => void (field.current && focusOn(field.current)),
     latex: () => field.current?.getValue("latex") ?? null,
     toPlaceholder: (back) => {
       const el = field.current;

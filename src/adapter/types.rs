@@ -32,8 +32,8 @@ impl SourceAction {
 pub(crate) struct SourcesRequest {
     pub(crate) action: SourceAction,
     pub(crate) schema_version: Option<u64>,
-    #[schemars(length(min = 1, max = 256))]
-    pub(crate) path: Option<String>,
+    #[schemars(length(min = 1))]
+    pub(crate) path: String,
     #[schemars(length(min = 64, max = 64))]
     pub(crate) content_sha256: Option<String>,
     #[schemars(length(min = 1, max = 16))]

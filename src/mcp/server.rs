@@ -76,11 +76,8 @@ impl ServerHandler for MagnesiumServer {
                 answer.await
             }
         };
-        Ok(answered.unwrap_or_else(|_| {
-            failed(
-                "Magnesium could not join blocking tool call: blocking tool worker was cancelled",
-            )
-        }))
+        Ok(answered
+            .unwrap_or_else(|error| failed(format!("Magnesium crashed in this call: {error}"))))
     }
 
     async fn list_tools(

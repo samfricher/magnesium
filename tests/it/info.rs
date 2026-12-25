@@ -43,14 +43,16 @@ fn the_study_day_begins_at_the_hour_the_folders_config_names() {
     let config = fs::read_to_string(l.e.control("config.toml")).unwrap();
     let set =
         |line: &str| fs::write(l.e.control("config.toml"), format!("{config}{line}")).unwrap();
-    assert_eq!(l.read(&["closing"])["today"], "2027-01-11");
+    let digest = || serde_json::from_str::<Value>(&l.prints(&["digest"])).unwrap();
+    let today = || [&l.read(&["closing"]), &digest()].map(|shown| shown["today"].clone());
+    assert_eq!(today(), ["2027-01-11", "2027-01-11"]);
     set("rollover_hour = 12\n");
-    assert_eq!(l.read(&["closing"])["today"], "2027-01-10");
+    assert_eq!(today(), ["2027-01-10", "2027-01-10"]);
     set("rollover_hour = 13\n");
-    assert!(
-        l.e.refused(&["info"])
-            .contains("`rollover_hour` is the hour")
-    );
+    for refused in ["info", "closing", "map"] {
+        let said = l.e.refused(&[refused]);
+        assert!(said.contains("`rollover_hour` is the hour"), "{said}");
+    }
 }
 
 #[test]

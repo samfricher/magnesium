@@ -13,7 +13,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 import model
-from common import load, opened, save
+from common import json_lines, load, opened, save
 from course_world import World, courses, outside_instructions
 
 APP = Path(__file__).resolve().parents[1] / "app"
@@ -122,7 +122,8 @@ class Play:
         self.world.set(to)
         self.must(self.ask("open"))
         left = datetime.fromisoformat(self.told["test_at"]) - to
-        return f"It is now {to:%A %-d %B %Y, %H:%M}. The test is in {left.days} days and {left.seconds // 3600} hours."
+        far = f"{abs(left).days} days and {abs(left).seconds // 3600} hours"
+        return f"It is now {to:%A %-d %B %Y, %H:%M}. The test {f'is in {far}' if left > timedelta() else f'was {far} ago'}."
 
     def rows(self) -> list[dict]:
         found: dict[int, dict] = {}
@@ -140,8 +141,8 @@ class Play:
     def ran_on(self) -> dict[str, int]:
         found: dict[str, set] = {}
         for path in (self.world.home / ".claude/projects").rglob("*.jsonl"):
-            for line in path.read_text(encoding="utf-8").splitlines():
-                message = json.loads(line).get("message") or {}
+            for row in json_lines(path):
+                message = row.get("message") or {}
                 if message.get("role") == "assistant" and message.get("model"):
                     found.setdefault(message["model"], set()).add(message.get("id"))
         return {model: len(ids) for model, ids in found.items()}

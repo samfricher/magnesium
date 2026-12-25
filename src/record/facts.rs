@@ -16,7 +16,6 @@ const LISTED: usize = 6;
 const MISSES: usize = 20;
 const WATCHED: usize = 3;
 const OPEN_TASK_CHARS: usize = 200;
-const FACTS_BYTES: usize = 1_150;
 const WRAPPER: [&str; 3] = [
     "1. Ask how they prepared: what they did, for how long, and how much of it was answering from a blank page.",
     "2. Go through each lost mark with them and sort it: a gap (could not do it), recognised but not recalled (knew it on sight, could not produce it), or a slip (could do it, did it wrong).",
@@ -226,7 +225,10 @@ rows_of! {
 pub(crate) fn written_openings(book: &Book) -> Vec<Written> {
     let found = book.conn.rows::<Written>(
         "SELECT max(o.opening_no), o.ref AS reference, o.items_json, o.text, o.key,
-                EXISTS(SELECT 1 FROM tasks k WHERE k.ref = o.ref AND k.turn_no >= o.turn_no) AS posed
+                EXISTS(SELECT 1 FROM tasks k WHERE k.ref = o.ref AND k.turn_no >= o.turn_no)
+                  OR EXISTS(SELECT 1 FROM task_openings l JOIN task_items i ON i.task_no = l.task_no
+                              JOIN json_each(o.items_json) asked ON asked.value = i.item
+                             WHERE l.opening_no = o.opening_no) AS posed
            FROM openings o WHERE o.at_ms >= ?1 GROUP BY o.ref ORDER BY 1",
         [book.since],
     );
@@ -285,9 +287,10 @@ fn unwritten_checks(schedule: &Schedule) -> Option<String> {
 pub(crate) fn requests_fact(
     conn: Option<&Connection>,
     others: &[(&'static str, String)],
+    room: usize,
 ) -> Option<(&'static str, String)> {
     let taken: usize = others.iter().map(|(_, fact)| fact.len()).sum();
-    let room = FACTS_BYTES.saturating_sub(taken + 1);
+    let room = room.saturating_sub(taken + 1);
     standing::line(conn, room.min(standing::MESSAGE_BYTES))
         .map(|line| ("standing requests", format!(" {line}")))
 }
@@ -299,7 +302,11 @@ pub(crate) fn with_standing(conn: Option<&Connection>, brief: &str) -> String {
     }
 }
 
-pub(crate) fn turn_facts(schedule: &Schedule, thread: &str) -> Vec<(&'static str, String)> {
+pub(crate) fn turn_facts(
+    schedule: &Schedule,
+    thread: &str,
+    room: usize,
+) -> Vec<(&'static str, String)> {
     let book = schedule.book;
     let task = book.open_task(thread);
     let mut open: Vec<&str> = Vec::new();
@@ -325,7 +332,7 @@ pub(crate) fn turn_facts(schedule: &Schedule, thread: &str) -> Vec<(&'static str
         facts.push(("the open task", line));
         facts.extend(steps_to_watch(book, task).map(|line| ("the steps to watch", line)));
     }
-    facts.splice(0..0, requests_fact(Some(book.conn), &facts));
+    facts.splice(0..0, requests_fact(Some(book.conn), &facts, room));
     facts
 }
 
@@ -373,13 +380,13 @@ pub(crate) fn state_lines(schedule: &Schedule, thread: &str) -> Vec<String> {
     let choices = latest_choices(book);
     let answered_since = |chosen: &Chosen| {
         let mut marks = book.marks();
-        marks.any(|(a, part)| part.item == chosen.item && a.at > chosen.at && !a.guess)
+        marks.any(|(a, part)| part.home == chosen.home && a.at > chosen.at && !a.guess)
     };
     let aside = choices
         .iter()
         .filter(|chosen| chosen.choice == Choice::SetAside);
     let aside = aside.filter(|chosen| !answered_since(chosen));
-    let aside: Vec<&str> = aside.map(|chosen| &*chosen.item).take(LISTED).collect();
+    let aside: Vec<&str> = aside.map(|chosen| &*chosen.home).take(LISTED).collect();
     if !aside.is_empty() {
         lines.push(format!("Set aside, to come back to: {}.", aside.join(", ")));
     }
@@ -391,7 +398,7 @@ pub(crate) fn state_lines(schedule: &Schedule, thread: &str) -> Vec<String> {
 fn latest_choices<'a>(book: &'a Book) -> Vec<&'a Chosen> {
     let mut seen = BTreeSet::new();
     let newest = book.choices.iter().rev();
-    newest.filter(|chosen| seen.insert(&chosen.item)).collect()
+    newest.filter(|chosen| seen.insert(&chosen.home)).collect()
 }
 
 fn cut_with_no_test_named(schedule: &Schedule, choices: &[&Chosen]) -> Vec<String> {
@@ -405,9 +412,9 @@ fn cut_with_no_test_named(schedule: &Schedule, choices: &[&Chosen]) -> Vec<Strin
     let mut lines: Vec<String> = choices
         .iter()
         .filter(|chosen| chosen.choice == Choice::Cut && chosen.target.is_none())
-        .filter(|chosen| !target.cut.contains(&chosen.item) && in_scope(&chosen.item))
+        .filter(|chosen| !target.cut.contains(&chosen.home) && in_scope(&chosen.home))
         .take(LISTED)
-        .map(|chosen| format!("- {}: {}", view.named(&chosen.item), cut_words(chosen)))
+        .map(|chosen| format!("- {}: {}", view.named(&chosen.home), cut_words(chosen)))
         .collect();
     if !lines.is_empty() {
         lines.insert(0, format!(
@@ -581,6 +588,18 @@ fn written_for(book: &Book, committed: &Committed, request: &TurnRequest) -> Opt
     }))
 }
 
+pub(super) fn answer_ids<'a>(answers: impl Iterator<Item = &'a Answer>) -> Option<(String, Value)> {
+    let answers: Vec<&Answer> = answers.collect();
+    match &answers[..] {
+        [] => None,
+        [only] => Some(("answer".to_owned(), json!(only.id))),
+        several => {
+            let id = |answer: &&Answer| json!({"ref": answer.reference, "answer": answer.id});
+            Some(("answers".to_owned(), several.iter().map(id).collect()))
+        }
+    }
+}
+
 pub(crate) fn result(schedule: &Schedule, committed: &Committed, request: &TurnRequest) -> Value {
     let book = schedule.book;
     let mut out = Map::new();
@@ -590,13 +609,8 @@ pub(crate) fn result(schedule: &Schedule, committed: &Committed, request: &TurnR
     let some = |list: Vec<String>| (!list.is_empty()).then(|| json!(list));
     say("turn", Some(json!(committed.turn_id)));
     say("recorded", some(recorded(committed)));
-    match &committed.answers[..] {
-        [] => {}
-        [only] => say("answer", Some(json!(only.answer.id))),
-        several => {
-            let id = |a: &Answered| json!({"ref": a.answer.reference, "answer": a.answer.id});
-            say("answers", Some(several.iter().map(id).collect()));
-        }
+    if let Some((name, ids)) = answer_ids(committed.answers.iter().map(|one| &one.answer)) {
+        say(&name, Some(ids));
     }
     let fixes = committed.corrected.iter().map(|(answer, fix)| {
         if fix.verdict.why == NO_ANSWER {

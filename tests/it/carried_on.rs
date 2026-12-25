@@ -230,3 +230,21 @@ fn a_compaction_gives_a_conversation_its_open_task_back() {
         "{told}"
     );
 }
+
+#[test]
+fn an_answer_in_a_lesson_with_nothing_recorded_is_handed_over_as_unrecorded() {
+    let l = drills();
+    l.says("/magnesium:learn the drills");
+    l.replies("Q1. Solve 2x + 1 = 7.");
+    l.says("x = 3, I halved\n\n(Study window)");
+    l.moves_to("second");
+    let handed = l.says("did you get it?\n\n(Study window)");
+    in_order(
+        &handed,
+        &[
+            "Solve 2x + 1 = 7",
+            "NOT ON THE RECORD YET]",
+            "x = 3, I halved",
+        ],
+    );
+}

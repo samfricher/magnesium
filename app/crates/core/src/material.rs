@@ -108,7 +108,10 @@ fn copy_file(root: &Path, dir: &Path, source: &Path) -> Result<String, String> {
         ));
     }
     let target = dir.join(free_name(dir, &clean_name(&name)));
-    fs::copy(source, &target).map_err(|e| format!("\"{name}\" could not be copied: {e}."))?;
+    fs::copy(source, &target).map_err(|e| {
+        let _ = fs::remove_file(&target);
+        format!("\"{name}\" could not be copied: {e}.")
+    })?;
     Ok(saved_at(root, &target))
 }
 
@@ -198,7 +201,7 @@ fn report(root: &Path, copied: Vec<Result<String, String>>, pasted: bool) -> Add
     let (mut shown, mut problems, mut keys) = (Vec::new(), Vec::new(), 0);
     for one in copied {
         match one {
-            Ok(saved) if looks_like_a_key(Path::new(&name(&saved))) => keys += 1,
+            Ok(saved) if looks_like_a_key(Path::new(&saved)) => keys += 1,
             Ok(saved) => shown.push(saved),
             Err(problem) => problems.push(problem),
         }
@@ -346,8 +349,13 @@ mod tests {
             let copied = fs::read_to_string(root.path().join(&added.saved[1])).unwrap();
             assert_eq!(copied, "week1/a.pdf");
         }
+        let solutions = outside.path().join("Solutions");
+        fs::create_dir(&solutions).unwrap();
+        fs::write(solutions.join("ps1.pdf"), "x").unwrap();
+        let added = add(root.path(), &[solutions]);
+        assert_eq!((added.saved.len(), added.keys), (0, 1));
         let listed = list(root.path());
-        assert_eq!((listed.files, listed.keys), (4, 2));
+        assert_eq!((listed.files, listed.keys), (4, 3));
         assert!(!listed.names.concat().contains("key"));
     }
 

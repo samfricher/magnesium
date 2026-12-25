@@ -26,17 +26,12 @@ fn key_words(source: Option<&str>) -> String {
 
 pub(crate) fn payment_notice(payment: Payment, init: &Value) -> Option<String> {
     let source = init["apiKeySource"].as_str()?;
-    match (payment, source == "none") {
-        (Payment::Plan, false) => Some(format!(
+    (payment == Payment::Plan && source != "none").then(|| {
+        format!(
             "This lesson is paid with {}, not your Claude plan. To use the plan, sign in with your Claude account.",
             key_words(Some(source))
-        )),
-        (Payment::ApiKey, true) => Some(
-            "This lesson uses your Claude plan, because Claude Code found no API key. To pay per use, sign in with an Anthropic Console account."
-                .into(),
-        ),
-        _ => None,
-    }
+        )
+    })
 }
 
 fn read_account(status: &Value, payment: Payment) -> Account {

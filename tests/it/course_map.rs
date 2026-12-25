@@ -260,6 +260,126 @@ fn a_file_the_learner_keeps_out_never_reaches_the_map_or_its_search() {
     );
 }
 
+#[test]
+fn a_folder_in_scope_brings_its_course_files_and_nothing_else() {
+    let _one = source_test_guard();
+    let study = Study::new();
+    let words = "# Notes\n\n## Bias\n\nSome words.\n";
+    for path in [
+        "loose.md",
+        "Week 1/notes.md",
+        "Week 10/notes.md",
+        "site/static/page.md",
+    ] {
+        study.file(path, words);
+    }
+    let on_disk = |path: &str| {
+        let at = study.e.workspace.join(path);
+        std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+        std::fs::write(at, "words").unwrap();
+    };
+    for path in [
+        "Week 1/.DS_Store",
+        "Week 1/figure.svg",
+        "site/static/hw1.docx",
+    ] {
+        on_disk(path);
+    }
+    study.file("Week 1/more.md", words);
+    study.call(json!({"action": "write", "target": "m", "scope": [{"ref": "Week 1/notes.md", "state": "in"}]}));
+    assert!(study.e.run(&["_internal", "index"]).status.success());
+
+    let listed = |folder: &str| {
+        let inventory = study.call(json!({"action": "inventory", "path_prefix": folder}));
+        let files = each(&inventory["listing"], "path");
+        files.into_iter().map(str::to_owned).collect::<Vec<_>>()
+    };
+    let week = ["Week 1/figure.svg", "Week 1/more.md", "Week 1/notes.md"];
+    assert_eq!(listed("Week 1"), week);
+    assert!(listed(".").contains(&"loose.md".to_owned()));
+    let beside = study.read()["beside_scope"]["files"].clone();
+    assert_eq!(beside, json!(["Week 1/figure.svg", "Week 1/more.md"]));
+
+    let added = |scope: &str| {
+        let written = study.write(json!({"scope": [{"ref": scope, "state": "in"}]}));
+        let files = each(&written["files_added"], "path");
+        files.into_iter().map(str::to_owned).collect::<Vec<_>>()
+    };
+    assert_eq!(added("Week 1/"), ["Week 1/figure.svg", "Week 1/more.md"]);
+    assert_eq!(added("site/"), ["site/static/hw1.docx"]);
+    let all = added("./");
+    assert!(all.contains(&"loose.md".to_owned()), "{all:?}");
+    assert!(
+        !all.iter()
+            .any(|path| path.starts_with("Study/m/") || path.starts_with(".claude/")),
+        "{all:?}"
+    );
+}
+
+#[test]
+fn a_file_that_is_gone_stays_off_the_map_and_a_changed_one_is_read_again_by_its_code() {
+    let _one = source_test_guard();
+    let study = Study::new();
+    let index = || assert!(study.e.run(&["_internal", "index"]).status.success());
+    study.file("Old/gone.md", "# Gone\n");
+    study.file("Old/kept-out.md", "# Kept out\n");
+    study.file("lec08.md", "# Lecture 8\n\n## Bias\n\nWords.\n");
+    study.call(json!({"action": "add_files", "files": [{"path": "lec08.md"}]}));
+    study.file("lec08.md", "# Lecture 8\n\n## Variance\n\nOther words.\n");
+    std::fs::remove_file(study.e.workspace.join("Old/gone.md")).unwrap();
+    index();
+    let gone = study.refused(json!({"files": [{"path": "Old/gone.md"}]}));
+    assert!(gone.contains("no file"), "{gone}");
+    let ignore = study.e.workspace.join(".magnesium/magnesiumignore");
+    std::fs::write(ignore, "Old/\n").unwrap();
+    index();
+    let kept_out = study.refused(json!({"files": [{"path": "Old/kept-out.md"}]}));
+    assert!(kept_out.contains("left out of reading"), "{kept_out}");
+    study.call(json!({"action": "add_files", "files": [{"path": "lec08"}]}));
+    let found = study.on_file("lec08.md");
+    assert!(
+        found.iter().any(|(.., title)| title == "Variance"),
+        "{found:?}"
+    );
+}
+
+#[test]
+fn an_item_can_be_put_in_its_file_later_but_not_given_another_id() {
+    let _one = source_test_guard();
+    let study = Study::estimators(30, &["task.d1"]);
+    study.file("mock.md", "# Mock\n\nFind the MSE.\n");
+    study.write(json!({"items": [{"id": "task.d1", "file": "mock.md", "anchor_start": 3}]}));
+    let found = study.on_file("mock.md");
+    assert!(found.iter().any(|(id, ..)| id == "task.d1"), "{found:?}");
+    assert_eq!(study.item("task.d1")["anchor_start"], 3);
+    for (change, why) in [
+        (json!({"id": "task.d1", "ref": "d9"}), "part of the id"),
+        (
+            json!({"id": "task.d1", "origin": "outline"}),
+            "origin is set when",
+        ),
+    ] {
+        let said = study.refused(json!({"items": [change]}));
+        assert!(said.contains(why), "{said}");
+    }
+    study.write(json!({"items": [{"id": "task.d1", "ref": "d1", "origin": "written"}]}));
+}
+
+#[test]
+fn no_plan_is_written_or_shown_from_a_record_that_cannot_be_read() {
+    let study = Study::estimators(30, &["task.d1", "task.d2"]);
+    study.answer("task.d1", &[("outline.bias", "right")]);
+    let newer = "UPDATE meta SET value = '999' WHERE key = 'version'";
+    v2::record(&study.e).execute_batch(newer).unwrap();
+    let before = study.page("plan.md");
+    let said = study.refused(json!({"blocks_done": [{"n": 1, "done": "2026-12-01"}]}));
+    assert!(said.contains("a newer Magnesium"), "{said}");
+    assert_eq!(study.page("plan.md"), before);
+    let read = json!({"action": "read", "target": "m"});
+    let read = v2::tool_output(&study.e, "map", "course_map", read);
+    assert!(!read.status.success(), "{read:?}");
+}
+
 #[cfg(unix)]
 #[test]
 fn nothing_is_read_or_written_through_a_link_out_of_the_folder() {
@@ -381,6 +501,10 @@ fn an_answer_stays_with_the_meaning_it_was_given_for() {
     assert_eq!(told[0]["moved_to"], "outline.mse", "{told}");
     assert_eq!(told[1]["left_the_schedule"], true, "{told}");
     assert!(study.item("outline.mse")["record"] != "never asked");
+
+    let renamed = json!({"items": [{"id": "outline.mse", "title": "Median squared error"}]});
+    let said = study.refused(renamed);
+    assert!(said.contains("already has answers recorded"), "{said}");
 
     let again = json!({"items": [{"kind": "idea", "title": "Bias in a survey", "ref": "bias"}]});
     let said = study.refused(again);
@@ -663,6 +787,12 @@ fn parts_set_from_a_question_stand_on_its_page_and_add_nothing_to_its_sections_s
         "links": [
             {"item": part, "uses": ["outline.bias"]},
             {"item": "outline.q2.a", "uses": ["outline.variance"]}]}));
+    assert_eq!(shares(&study.read()), whole);
+    study.write(json!({
+        "items": [
+            {"parent": "outline.q1", "kind": "question", "title": "Last year's question 1, part (a)", "ref": "a"},
+            {"parent": "outline.q1.a", "kind": "question", "title": "Last year's question 1, part (a)(i)", "ref": "i", "marks": 2}],
+        "links": [{"item": "outline.q1.a.i", "uses": ["outline.bias"]}]}));
     assert_eq!(shares(&study.read()), whole);
     let page = study.item(&one)["anchor_start"].clone();
     assert!(page.is_number(), "{page}");

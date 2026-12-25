@@ -378,3 +378,17 @@ fn a_pass_after_a_miss_on_an_earlier_day_says_what_it_answers_and_how_long_it_he
         "{receipts:?}"
     );
 }
+
+#[test]
+fn a_mark_lands_on_its_map_item_or_the_turn_is_refused() {
+    let l = Lesson::mapped(
+        json!({"target": "m", "facts": {"label": "Midterm", "at": "2027-03-01 09:00"},
+        "items": [{"kind": "idea", "title": "one", "ref": "a"}]}),
+    );
+    l.asks(&["outline.a"]);
+    l.answers(marked(" outline.a ", "right"));
+    assert_eq!(l.outcome("outline.a"), "pass");
+    let opening = json!({"ref": "o1", "items": ["outline.typo"], "text": "Find it.", "key": "3"});
+    let refused = l.refused(json!({"message": "talk", "opening": [opening]}));
+    assert!(refused.contains("outline.typo"), "{refused}");
+}
