@@ -226,7 +226,10 @@ rows_of! {
 pub(crate) fn written_openings(book: &Book) -> Vec<Written> {
     let found = book.conn.rows::<Written>(
         "SELECT max(o.opening_no), o.ref AS reference, o.items_json, o.text, o.key,
-                EXISTS(SELECT 1 FROM tasks k WHERE k.ref = o.ref AND k.turn_no >= o.turn_no) AS posed
+                EXISTS(SELECT 1 FROM tasks k WHERE k.ref = o.ref AND k.turn_no >= o.turn_no)
+                  OR EXISTS(SELECT 1 FROM task_openings l JOIN task_items i ON i.task_no = l.task_no
+                              JOIN json_each(o.items_json) asked ON asked.value = i.item
+                             WHERE l.opening_no = o.opening_no) AS posed
            FROM openings o WHERE o.at_ms >= ?1 GROUP BY o.ref ORDER BY 1",
         [book.since],
     );
