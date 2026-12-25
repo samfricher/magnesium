@@ -24,7 +24,8 @@ impl Writing<'_> {
     }
 
     pub(crate) fn add_file(&mut self, path: &str, code: Option<&str>) -> Result<String, String> {
-        let path = &shown_path(Path::new(path.trim().trim_start_matches("./")));
+        let path = shown_path(Path::new(path.trim()));
+        let path = path.trim_start_matches("./");
         if let Some(file) = self.map.file_by_ref(path) {
             let File {
                 code,

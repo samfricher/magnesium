@@ -393,7 +393,8 @@ impl Map {
     }
 
     pub(crate) fn file_by_ref(&self, reference: &str) -> Option<&File> {
-        let reference = shown_path(Path::new(reference.trim().trim_start_matches("./")));
+        let reference = shown_path(Path::new(reference.trim()));
+        let reference = reference.trim_start_matches("./");
         let code = reference.to_lowercase();
         self.files
             .iter()
