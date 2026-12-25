@@ -9,6 +9,7 @@ const START_ROOM: usize = 4096;
 const PROMPT_ROOM: usize = 1024;
 
 const TURN_GUIDANCE: &str = "Magnesium. A lesson is active: call turn once for this learner message, before you reply, and read what it returns.";
+const FACTS_ROOM: usize = PROMPT_ROOM - TURN_GUIDANCE.len();
 const TURN_GUIDANCE_AT_START: &str = "Magnesium. A lesson is active: call turn once for each learner message, before you reply, and read what it returns.";
 const LESSON_RELOAD: &str = " If the lesson's guidance, which the first turn result of this conversation returned, is no longer in the conversation, as after a compaction, load it with context(action:\"instructions\", host:\"claude\", stage:\"lesson\") before you reply.";
 const NO_LESSON_AT_START: &str = "Magnesium. Magnesium is on in this session and no lesson is open here, so nothing typed is kept yet: when the learner wants to study, your first turn call opens the lesson. For practice papers for an exam, the learner types /magnesium:papers.";
@@ -159,7 +160,8 @@ fn prompt_notice(
     }
     host::unmark(workspace, &context.host_thread_id, host::TICKET)?;
     crate::record::keep_prompt(workspace, context, &message, now_ms)?;
-    let mut clauses = crate::record::turn_facts(workspace, context, now_ms);
+    let room = FACTS_ROOM.saturating_sub(map.as_ref().map_or(0, String::len));
+    let mut clauses = crate::record::turn_facts(workspace, context, now_ms, room);
     clauses.extend(map.map(|clause| ("the course map's counts", clause)));
     Ok(turn_notice(&clauses))
 }
@@ -180,7 +182,7 @@ fn turn_notice(clauses: &[(&'static str, String)]) -> String {
         }
         notice
     };
-    let mut room = PROMPT_ROOM - TURN_GUIDANCE.len();
+    let mut room = FACTS_ROOM;
     let mut kept = Vec::new();
     for (_, clause) in clauses {
         let fits = clause.len() <= room;

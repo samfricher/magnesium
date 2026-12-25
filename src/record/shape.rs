@@ -222,17 +222,16 @@ fn place(book: &Book, id: &str) -> Place {
 pub(super) fn place_items(book: &Book, request: &mut TurnRequest) -> Result<Vec<String>, String> {
     let on_map = |id: &str| book.view.items.contains_key(id);
     let follow = |id: &mut String| {
+        if id.trim().len() < id.len() {
+            *id = id.trim().to_owned();
+        }
         if let Some(to) = book.moves.moved_to(id).filter(|_| !on_map(id)) {
             *id = to;
         }
     };
     request.each_item(follow);
-    let openings = request
-        .opening
-        .iter_mut()
-        .flat_map(|opening| &mut opening.items);
     let noticed = request.noticed.iter_mut().map(|noticed| &mut noticed.item);
-    openings.chain(noticed).for_each(follow);
+    noticed.for_each(follow);
     let mut told = Vec::new();
     request.noticed.retain(|one| {
         let why = match ItemId::parse(&one.item).map(|id| place(book, &id)) {

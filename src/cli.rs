@@ -75,8 +75,7 @@ fn public() -> [Command; 9] {
             .arg(option("as-of", "TIME", AS_OF).long_help(
                 "Print the test date, hours, cuts and other facts as the map held them at this time (RFC 3339, such as 2026-11-21T14:00:00-05:00), instead of the map as it is now",
             ))
-            .arg(json("Print the map as JSON, with every item in scope, instead of text"))
-            .arg(flag("write-pages", "Write map.md and plan.md again from the map before printing")),
+            .arg(json("Print the map as JSON, with every item in scope, instead of text")),
         Command::new("schedule")
             .about("Show the ask-again list for a test or goal: what is due, each item's passes and last result, and the order they are asked in")
             .arg(target())
@@ -116,7 +115,8 @@ fn internal() -> Command {
                         .long("move")
                         .conflicts_with_all(["add", "end"]),
                 )
-                .arg(flag("every-course", "")),
+                .arg(flag("every-course", ""))
+                .arg(flag("no-checks", "")),
             Command::new("hook").allow_external_subcommands(true),
         ])
 }
@@ -161,12 +161,7 @@ pub fn run() -> ExitCode {
         "digest" => digest::print_digest(),
         "attempts" => attempts::print_attempts(json()),
         "lesson" => lesson::print_lesson(text("conversation"), json()),
-        "map" => course_map::print_map(
-            text("target"),
-            text("as-of"),
-            json(),
-            given.get_flag("write-pages"),
-        ),
+        "map" => course_map::print_map(text("target"), text("as-of"), json()),
         "schedule" => record::print_schedule(text("target"), text("as-of"), json()),
         "closing" => closing::print_closing(json()),
         "searchable" => {
@@ -203,6 +198,7 @@ fn run_internal(name: &str, given: &ArgMatches) -> ExitCode {
                 text("end"),
                 text("move"),
                 given.get_flag("every-course"),
+                given.get_flag("no-checks"),
                 now_ms,
             )
         }),

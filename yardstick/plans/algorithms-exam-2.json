@@ -1,7 +1,7 @@
 {
   "name": "algorithms-exam-2",
   "label": "Introduction to Algorithms 6.006, final, Fall 2011",
-  "holdout": false,
+  "holdout": true,
   "basis": "read from 6-006-introduction-to-algorithms-fall-2011__MIT6_006F11_final.pdf",
   "leaks": [
     "MIT6_006F11_final"

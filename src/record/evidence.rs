@@ -18,7 +18,6 @@ pub(crate) struct ItemEvidence {
     pub(crate) missed: usize,
     pub(crate) shown: usize,
     pub(crate) tests: Vec<(String, String, i64)>,
-    pub(crate) first_ms: Option<i64>,
     pub(crate) last_ms: Option<i64>,
     pub(crate) last_shown_ms: Option<i64>,
     pub(crate) choice: Option<String>,
@@ -36,12 +35,7 @@ pub(crate) struct Evidence {
     pub(crate) marks: PlanEvidence,
 }
 
-fn earlier(was: Option<i64>, at: i64) -> Option<i64> {
-    Some(was.map_or(at, |was| was.min(at)))
-}
-
 fn count(entry: &mut ItemEvidence, answer: &Answer, part: &Part) {
-    entry.first_ms = earlier(entry.first_ms, answer.at);
     entry.last_ms = entry.last_ms.max(Some(answer.at));
     if answer.is_test() {
         let test = answer.test.clone().unwrap_or_default();
@@ -75,17 +69,10 @@ pub(crate) fn read(book: &Book, viewed: Option<&str>) -> Evidence {
         let noted = noted.rfind(|(answer, part)| part.note.is_some() && !answer.recalled(part));
         entry.note = noted.and_then(|(_, part)| part.note.clone());
     }
-    let mut shown: BTreeMap<&str, (usize, i64)> = BTreeMap::new();
     for touch in &book.touches {
-        let (count, last) = shown.entry(&touch.item).or_default();
-        *count += 1;
-        *last = book.turn(touch.turn).at.max(*last);
-    }
-    for (item, (count, last)) in shown {
-        let entry = evidence.items.entry(book.moves.home(item)).or_default();
-        entry.shown += count;
-        entry.last_shown_ms = entry.last_shown_ms.max(Some(last));
-        entry.first_ms = earlier(entry.first_ms, last);
+        let entry = evidence.items.entry(touch.home.clone()).or_default();
+        entry.shown += 1;
+        entry.last_shown_ms = entry.last_shown_ms.max(Some(book.turn(touch.turn).at));
     }
     for chosen in &book.choices {
         let entry = evidence.items.entry(chosen.home.clone()).or_default();

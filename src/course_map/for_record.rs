@@ -4,11 +4,11 @@ use rusqlite::Connection;
 use serde_json::json;
 
 use super::evidence::Evidence;
-use super::map::{Block, Item, Links, Map, Target};
+use super::map::{Block, Links, Map, Target};
 use super::plan::{Standing, TaskState, words};
 use super::request::CourseMapRequest;
 use super::scope::{Scoped, Slot};
-use super::{A_GUESS_WITH_REPAIR, cuts_not_agreed, days_left, store, today};
+use super::{A_GUESS_WITH_REPAIR, cuts_not_agreed, days_left, store};
 use crate::record::PlanEvidence;
 use crate::workspace::Workspace;
 
@@ -107,7 +107,7 @@ impl RecordView {
             view.kinds
                 .extend(known.map(|known| (id(), known.to_owned())));
             let place = Place {
-                title: titled_once(map, item),
+                title: map.title(&item.id),
                 reference: item.r#ref.clone(),
                 parent: item.parent.clone(),
                 file: map.file_of(item).map(|file| file.path.clone()),
@@ -183,18 +183,6 @@ impl RecordView {
         }
         self
     }
-}
-
-fn titled_once(map: &Map, item: &Item) -> String {
-    let run_together = |text: &str| -> String {
-        let kept = text.chars().filter(|c| c.is_alphanumeric());
-        kept.flat_map(char::to_lowercase).collect()
-    };
-    let reference = item.r#ref.as_deref().map(run_together);
-    if reference.is_some_and(|reference| run_together(&item.title).contains(&reference)) {
-        return item.title.clone();
-    }
-    map.title(&item.id)
 }
 
 fn course_order(scoped: &Scoped<'_>) -> Vec<String> {
@@ -298,6 +286,7 @@ impl Plan {
         let skipped = ahead.skipped.iter().map(|(_, task)| *task);
         let written = target.schedule.as_ref();
         let titles = map.items.iter().map(|item| &item.id);
+        let calendar_day = crate::study_day::now().date_naive();
         Some(PlanFacts {
             blocks: open.clone().map(block).collect(),
             next: ahead.next.map(|block| block.n),
@@ -309,7 +298,7 @@ impl Plan {
             not_agreed: not_agreed.map(|(reason, _)| reason.to_owned()).collect(),
             written_ms: written.map(|written| written.written_ms),
             replan_asked_ms: written.and_then(|written| written.replan_asked_ms),
-            past: days_left(target.at.as_deref(), today()).is_some_and(|days| days < 0),
+            past: days_left(target.at.as_deref(), calendar_day).is_some_and(|days| days < 0),
             titles: titles.map(|id| (id.clone(), map.title(id))).collect(),
         })
     }

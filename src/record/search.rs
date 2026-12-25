@@ -156,7 +156,7 @@ fn search(workspace: &Workspace, conn: &Connection, request: &RecordRequest) -> 
 
 fn read(conn: &Connection, request: &RecordRequest) -> Done<Value> {
     let count = request.count.unwrap_or(8).clamp(1, 20);
-    let said = if let Some(from) = &request.from {
+    let mut said = if let Some(from) = &request.from {
         let number = super::log::number_of(conn, from)?;
         let number = number.ok_or_else(|| format!("record: no event {from}"))?;
         conn.rows::<Said>(
@@ -168,25 +168,27 @@ fn read(conn: &Connection, request: &RecordRequest) -> Done<Value> {
         )?
     } else {
         let latest = format!("{SAID} ORDER BY message_no DESC LIMIT ?1");
-        let mut said = conn.rows::<Said>(&latest, [count])?;
-        said.reverse();
-        said
+        conn.rows::<Said>(&latest, [count])?
     };
+    let clipped = |said: &Said| said.text.chars().take(TEXT_CHARS).collect::<String>();
     let mut used = 0;
+    let fits = said.iter().take_while(|said| {
+        used += clipped(said).len();
+        used <= BYTES_BACK
+    });
+    let fits = fits.count().max(1);
+    let more = said.len() > fits;
+    said.truncate(fits);
+    if request.from.is_none() {
+        said.reverse();
+    }
     let mut turns = Vec::new();
-    for Said {
-        event,
-        speaker,
-        at,
-        text,
-    } in said
-    {
-        let length = text.chars().count();
-        let text: String = text.chars().take(TEXT_CHARS).collect();
-        used += text.len();
-        if used > BYTES_BACK && !turns.is_empty() {
-            break;
-        }
+    for one in said {
+        let text = clipped(&one);
+        let length = one.text.chars().count();
+        let Said {
+            event, speaker, at, ..
+        } = one;
         let mut row =
             json!({"event": event, "speaker": speaker, "at": local_time(at), "text": text});
         if length > TEXT_CHARS {
@@ -197,7 +199,11 @@ fn read(conn: &Connection, request: &RecordRequest) -> Done<Value> {
         }
         turns.push(row);
     }
-    Ok(json!({"messages": turns}))
+    let mut value = json!({"messages": turns});
+    if more {
+        value["more"] = json!(true);
+    }
+    Ok(value)
 }
 
 pub(super) fn authorize(context: AuthContext<'_>) -> Authorization {

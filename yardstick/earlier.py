@@ -11,9 +11,11 @@ from pathlib import Path
 
 DAY_TURNS_AT = timedelta(hours=4)
 ISO_DAY = re.compile(r"\b20\d\d-\d\d-\d\d\b")
-NAMED_DAY = re.compile(r"\b(?:(Mon|Tue|Wed|Thu|Fri|Sat|Sun)([a-z]*)(,? ))?(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)([a-z]*) (\d{1,2})\b")
+NAMED_DAY = re.compile(r"\b(?:(Mon|Tue|Wed|Thu|Fri|Sat|Sun)([a-z]*)(,? ))?(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)"
+                       r"((?<=Jan)uary|(?<=Feb)ruary|(?<=Mar)ch|(?<=Apr)il|(?<=Jun)e|(?<=Jul)y|(?<=Aug)ust|(?<=Sep)t(?:ember)?|(?<=Oct)ober|(?<=Nov)ember|(?<=Dec)ember|) (\d{1,2})\b")
 NEWER_TABLES = {"rolled": "target, task, from_block, closed, at_ms", "left_out": "target, item, what, from_block, at_ms", "takes": "task, minutes"}
-DATED_TEXT = {"targets": ("at", "words", "sessions"), "blocks": ("title", "opens_with", "note", "done")}
+DATED_TEXT = {"targets": ("at", "words", "sessions"), "blocks": ("title", "opens_with", "note", "done"),
+              "rolled": ("from_block", "closed"), "left_out": ("from_block",)}
 
 
 def study_day(moment: datetime) -> date:

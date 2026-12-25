@@ -181,9 +181,11 @@ impl<'a> Scoped<'a> {
             }
         }
         let questions = map.items.iter().filter(|item| item.kind == "question");
-        for question in
-            questions.filter(|item| whole(item).is_none_or(|whole| whole.marks.is_none()))
-        {
+        let marked = |id: &str| {
+            let above = map.item(id).filter(|above| above.kind == "question");
+            above.is_some_and(|above| above.marks.is_some())
+        };
+        for question in questions.filter(|item| !map.above(&item.id).into_iter().any(marked)) {
             let traces = map.traces.iter();
             let traced = traces.filter(|trace| trace.question == question.id);
             let from = std::iter::once(&question.id).chain(traced.map(|trace| &trace.source));

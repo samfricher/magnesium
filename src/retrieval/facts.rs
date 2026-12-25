@@ -258,14 +258,15 @@ pub(crate) struct UnreadableGroup {
     pub(crate) examples: Vec<String>,
 }
 
-const IMAGE_EXTENSIONS: &[&str] = &[
+pub(crate) const IMAGE_EXTENSIONS: &[&str] = &[
     "png", "jpg", "jpeg", "gif", "webp", "heic", "heif", "tif", "tiff", "bmp", "svg", "eps",
 ];
-const DOCUMENT_EXTENSIONS: &[&str] = &[
+pub(crate) const DOCUMENT_EXTENSIONS: &[&str] = &[
     "doc", "docx", "ppt", "pptx", "key", "pages", "xls", "xlsx", "numbers", "odt", "odp", "ods",
     "rtf", "epub", "djvu",
 ];
-const PAGE_CODE_EXTENSIONS: &[&str] = &["css", "scss", "less", "js", "mjs", "cjs", "map"];
+pub(crate) const PAGE_CODE_EXTENSIONS: &[&str] =
+    &["css", "scss", "less", "js", "mjs", "cjs", "map"];
 const PAGE_CODE_FOLDERS: &[&str] = &["_assets", "site_libs", "libs", "assets", "static", "vendor"];
 const PRIVATE_GROUPS: &[&str] = &["name_word", "password_like"];
 const LISTED_FOLDERS: usize = 3;

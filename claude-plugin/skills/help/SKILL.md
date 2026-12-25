@@ -10,7 +10,7 @@ Read-only skill: do not turn Magnesium on, call Magnesium tools, or write files.
 
 ## Routing
 
-- Empty / "what should I do next": run `magnesium digest` once and build the next-steps screen (if it is unreadable, say in three sentences what Magnesium does and how to start).
+- Empty / "what should I do next": run `magnesium digest` once and build the next-steps screen.
 - `papers` / `privacy` / `setup` / `trouble` (or obvious synonyms): answer from that part of `<base>/user-guide.md` in at most 180 words, each step with its exact command, and end with one `Next:` line.
 - Specific question: answer in 2–5 plain sentences from `<base>/user-guide.md`; point to `/magnesium:help <topic>` or `/magnesium:learn`.
 
@@ -21,7 +21,7 @@ Trust `magnesium digest` JSON (`today`, `files`, `plans`, `unreadable`, `record.
 Inspect only what digest omits: classify folder (Empty / Course / Code); check syllabus dates after `today`; put non-empty `planned_sessions_today` first under `## In this folder`.
 
 Pick 2–4 actions (most urgent first), each ending with an exact command in backticks:
-1. Plan `unreadable` entries: name first `file`, `line`, `reason`, count, prefix plan counts `"at least"`, offer `/magnesium:papers fix my plan files`.
+1. Plan `unreadable` entries: name first `file`, `line`, `reason`, count, offer `/magnesium:papers fix my plan files`.
 2. Active/undated plan with `checks_due > 0` (smallest `days_left` first): name `first_check.title` and `first_check.more_due`, offer `/magnesium:learn Ask me what is due`.
 3. Saved non-plan session in `record.sessions[0]`: offer `/magnesium:learn Continue my last lesson`.
 4. `record.checks.due > 0` and no plan has a check due: name `record.checks.first.title`, offer `/magnesium:learn Ask me what is due`.

@@ -59,16 +59,23 @@ fn the_study_day_begins_at_the_hour_the_folders_config_names() {
     let mut days = Vec::new();
     for line in ["", "rollover_hour = 12\n", "rollover_hour = 13\n"] {
         fs::write(e.control("config.toml"), format!("{config}{line}")).unwrap();
-        let mut command = e.command();
-        command.env("MAGNESIUM_TEST_AHEAD", &clock);
-        let shown = command.args(["closing", "--json"]).output().unwrap();
-        let shown: Value = serde_json::from_slice(&shown.stdout).unwrap_or_default();
-        days.push(shown["today"].as_str().unwrap_or("refused").to_owned());
+        let day = |arguments: &[&str]| {
+            let mut command = e.command();
+            command.env("MAGNESIUM_TEST_AHEAD", &clock);
+            let shown = command.args(arguments).output().unwrap();
+            let shown: Value = serde_json::from_slice(&shown.stdout).unwrap_or_default();
+            shown["today"].as_str().unwrap_or("refused").to_owned()
+        };
+        days.push((day(&["closing", "--json"]), day(&["digest"])));
     }
     let today = now.date_naive();
-    assert_eq!(days[0], today.to_string());
-    assert_eq!(days[1], today.pred_opt().unwrap().to_string());
-    assert!(e.refused(&["info"]).contains("`rollover_hour` is the hour"));
+    let yesterday = today.pred_opt().unwrap();
+    assert_eq!(days[0], (today.to_string(), today.to_string()));
+    assert_eq!(days[1], (yesterday.to_string(), yesterday.to_string()));
+    for refused in ["info", "closing", "map"] {
+        let said = e.refused(&[refused]);
+        assert!(said.contains("`rollover_hour` is the hour"), "{said}");
+    }
 }
 
 #[test]
