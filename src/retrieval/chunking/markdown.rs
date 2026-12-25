@@ -1,4 +1,4 @@
-use pulldown_cmark::{Event, HeadingLevel, Options, Parser, Tag};
+use pulldown_cmark::{Event, Options, Parser, Tag};
 
 use super::{LineRange, Outline, kept_lines, line_at};
 
@@ -7,12 +7,7 @@ pub(super) fn outline(text: &str, lines: &[LineRange]) -> Outline {
         headings: vec![None; lines.len()],
         keep: Vec::new(),
     };
-    let options = Options::ENABLE_TABLES
-        | Options::ENABLE_FOOTNOTES
-        | Options::ENABLE_STRIKETHROUGH
-        | Options::ENABLE_TASKLISTS
-        | Options::ENABLE_HEADING_ATTRIBUTES
-        | Options::ENABLE_MATH;
+    let options = Options::ENABLE_TABLES | Options::ENABLE_FOOTNOTES | Options::ENABLE_MATH;
     let body = front_matter(text);
     if body > 0 {
         outline.keep.push(kept_lines(lines, 0, body));
@@ -27,7 +22,7 @@ pub(super) fn outline(text: &str, lines: &[LineRange]) -> Outline {
                         let line = line_at(lines, range.start);
                         if outline.headings[line].is_none() {
                             outline.headings[line] =
-                                title(&text[range.clone()]).map(|title| (rank(level), title));
+                                title(&text[range.clone()]).map(|title| (level as usize, title));
                         }
                     }
                     Tag::CodeBlock(_) | Tag::Table(_) => {
@@ -66,17 +61,6 @@ fn front_matter(text: &str) -> usize {
         }
     }
     0
-}
-
-fn rank(level: HeadingLevel) -> usize {
-    match level {
-        HeadingLevel::H1 => 1,
-        HeadingLevel::H2 => 2,
-        HeadingLevel::H3 => 3,
-        HeadingLevel::H4 => 4,
-        HeadingLevel::H5 => 5,
-        HeadingLevel::H6 => 6,
-    }
 }
 
 fn are_attributes(braced: &str) -> bool {

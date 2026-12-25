@@ -35,51 +35,25 @@ pub(super) struct ChunkDraft {
     pub(super) defines: Vec<String>,
 }
 
-#[derive(Clone, Copy, Eq, PartialEq)]
-enum Format {
-    Markdown,
-    Html,
-    Latex,
-    Notebook,
-    Code,
-    Plain,
-}
-
-fn format(path: &Path) -> Format {
-    let extension = path
-        .extension()
-        .and_then(|value| value.to_str())
-        .map(str::to_ascii_lowercase);
-    match extension.as_deref() {
-        Some("md" | "markdown" | "mdx" | "qmd" | "rmd") => Format::Markdown,
-        Some("html" | "htm") => Format::Html,
-        Some("tex") => Format::Latex,
-        Some("ipynb") => Format::Notebook,
-        _ if code::is_code(path) => Format::Code,
-        _ => Format::Plain,
-    }
+fn extension(path: &Path) -> Option<String> {
+    Some(path.extension()?.to_str()?.to_ascii_lowercase())
 }
 
 pub(super) fn chunk_text(path: &Path, text: &str) -> Vec<ChunkDraft> {
-    match format(path) {
-        Format::Markdown => chunk_outlined(text, markdown::outline),
-        Format::Html => chunk_outlined(text, |text, lines| Outline {
+    match extension(path).as_deref() {
+        Some("md" | "markdown" | "mdx" | "qmd" | "rmd") => chunk_outlined(text, markdown::outline),
+        Some("html" | "htm") => chunk_outlined(text, |text, lines| Outline {
             headings: html::headings(text, lines),
             keep: Vec::new(),
         }),
-        Format::Latex => chunk_outlined(text, latex::outline),
-        Format::Notebook => notebook::chunks(text).unwrap_or_else(|| plain_chunks(text)),
-        Format::Code => code::chunks(path, text),
-        Format::Plain => plain_chunks(text),
+        Some("tex") => chunk_outlined(text, latex::outline),
+        Some("ipynb") => notebook::chunks(text).unwrap_or_else(|| plain_chunks(text)),
+        _ => code::chunks(path, text).unwrap_or_else(|| plain_chunks(text)),
     }
 }
 
 pub(super) fn plain_text(path: &Path, text: &str) -> Option<String> {
-    let extension = path
-        .extension()
-        .and_then(|value| value.to_str())
-        .map(str::to_ascii_lowercase);
-    match extension.as_deref() {
+    match extension(path).as_deref() {
         Some("html" | "htm") => Some(html::plain_text(text)),
         Some("ipynb") => {
             let notebook: serde_json::Value = serde_json::from_str(text).ok()?;
@@ -134,9 +108,6 @@ fn chunk_outlined(
     outline: impl FnOnce(&str, &[LineRange]) -> Outline,
 ) -> Vec<ChunkDraft> {
     let lines = line_ranges(text);
-    if lines.is_empty() {
-        return plain_chunks(text);
-    }
     let outline = outline(text, &lines);
     let mut stack = Vec::new();
     let mut chunks = Vec::new();
@@ -151,12 +122,12 @@ fn emit_sections(
     stack: &mut Vec<(usize, String)>,
     chunks: &mut Vec<ChunkDraft>,
 ) {
-    let keep = disjoint(&outline.keep, lines.len());
+    let keep = disjoint(&outline.keep);
     let mut sections = Vec::new();
     let mut start = 0;
     let mut current_path = heading_path(stack);
     let mut opens = false;
-    for (index, heading) in outline.headings.iter().enumerate().take(lines.len()) {
+    for (index, heading) in outline.headings.iter().enumerate() {
         let Some((level, title)) = heading else {
             continue;
         };
@@ -171,11 +142,9 @@ fn emit_sections(
         current_path = heading_path(stack);
         start = index;
     }
-    if start < lines.len() {
-        sections.push((start, lines.len(), current_path, opens));
-    }
+    sections.push((start, lines.len(), current_path, opens));
     for (start, end, path, opens) in sections {
-        let kind = if path.is_some() && opens {
+        let kind = if opens {
             ChunkKind::Heading
         } else {
             ChunkKind::Fallback
@@ -193,12 +162,8 @@ fn emit_sections(
     }
 }
 
-fn disjoint(ranges: &[(usize, usize)], limit: usize) -> Vec<(usize, usize)> {
-    let mut sorted = ranges
-        .iter()
-        .map(|(from, to)| (*from, (*to).min(limit)))
-        .filter(|(from, to)| to.saturating_sub(*from) > 1)
-        .collect::<Vec<_>>();
+fn disjoint(ranges: &[(usize, usize)]) -> Vec<(usize, usize)> {
+    let mut sorted = ranges.to_vec();
     sorted.sort_unstable();
     let mut merged: Vec<(usize, usize)> = Vec::with_capacity(sorted.len());
     for (from, to) in sorted {
@@ -257,8 +222,6 @@ fn bounded_lines(
             let mut byte = first.start;
             while byte < first.end {
                 let end = text.floor_char_boundary((byte + MAX_CHUNK_BYTES).min(first.end));
-                let end =
-                    end.max(byte + text[byte..].chars().next().map(char::len_utf8).unwrap_or(1));
                 chunks.push(draft(
                     kind,
                     first.number,

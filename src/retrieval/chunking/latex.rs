@@ -58,9 +58,6 @@ pub(super) fn outline(text: &str, lines: &[LineRange]) -> Outline {
             keep: Vec::new(),
         },
         open: Vec::new(),
-        unclosed: Vec::new(),
-        brackets_close: true,
-        dollars_close: true,
     };
     let bytes = text.as_bytes();
     let mut at = 0;
@@ -80,9 +77,6 @@ struct Scan<'a> {
     lines: &'a [LineRange],
     outline: Outline,
     open: Vec<(&'a str, usize)>,
-    unclosed: Vec<&'a str>,
-    brackets_close: bool,
-    dollars_close: bool,
 }
 
 impl<'a> Scan<'a> {
@@ -113,25 +107,11 @@ impl<'a> Scan<'a> {
     }
 
     fn display(&mut self, at: usize, dollars: bool) -> usize {
-        let closes = if dollars {
-            &mut self.dollars_close
-        } else {
-            &mut self.brackets_close
-        };
-        if !*closes {
+        let Some(end) = display_end(self.text.as_bytes(), at + 2, dollars) else {
             return at + 2;
-        }
-        match display_end(self.text.as_bytes(), at + 2, dollars) {
-            DisplayEnd::Closed(end) => {
-                self.keep(at, end);
-                end
-            }
-            DisplayEnd::Paragraph => at + 2,
-            DisplayEnd::Never => {
-                *closes = false;
-                at + 2
-            }
-        }
+        };
+        self.keep(at, end);
+        end
     }
 
     fn begin(&mut self, at: usize, end: usize) -> usize {
@@ -140,21 +120,13 @@ impl<'a> Scan<'a> {
         };
         let family = name.trim_end_matches('*');
         if VERBATIM.contains(&family) {
-            if self.unclosed.contains(&name) {
-                return after;
-            }
             let closer = format!("\\end{{{name}}}");
-            return match self.text[after..].find(&closer) {
-                Some(found) => {
-                    let close = after + found + closer.len();
-                    self.keep(at, close);
-                    close
-                }
-                None => {
-                    self.unclosed.push(name);
-                    after
-                }
+            let Some(found) = self.text[after..].find(&closer) else {
+                return after;
             };
+            let close = after + found + closer.len();
+            self.keep(at, close);
+            return close;
         }
         if family == "frame" {
             let bytes = self.text.as_bytes();
@@ -212,28 +184,22 @@ impl<'a> Scan<'a> {
     }
 }
 
-enum DisplayEnd {
-    Closed(usize),
-    Paragraph,
-    Never,
-}
-
-fn display_end(bytes: &[u8], mut at: usize, dollars: bool) -> DisplayEnd {
+fn display_end(bytes: &[u8], mut at: usize, dollars: bool) -> Option<usize> {
     while at < bytes.len() {
         match bytes[at] {
             b'%' => at = line_end(bytes, at),
             b'\\' if !dollars && bytes.get(at + 1) == Some(&b']') => {
-                return DisplayEnd::Closed(at + 2);
+                return Some(at + 2);
             }
             b'\\' => at += 2,
             b'$' if dollars && bytes.get(at + 1) == Some(&b'$') => {
-                return DisplayEnd::Closed(at + 2);
+                return Some(at + 2);
             }
-            b'\n' if ends_paragraph(bytes, at) => return DisplayEnd::Paragraph,
+            b'\n' if ends_paragraph(bytes, at) => return None,
             _ => at += 1,
         }
     }
-    DisplayEnd::Never
+    None
 }
 
 fn ends_paragraph(bytes: &[u8], newline: usize) -> bool {

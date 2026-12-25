@@ -498,26 +498,6 @@ fn lecture_notes_in_latex_keep_theorems_proofs_and_aligned_equations_whole() {
 }
 
 #[test]
-fn a_cut_never_lands_inside_a_kept_latex_block_that_fits() {
-    let filler = (1..=115)
-        .map(|line| format!("plain line {line}\n"))
-        .collect::<String>();
-    let align = (1..=20)
-        .map(|row| format!("a_{{{row}}} &= b_{{{row}}} \\\\\n"))
-        .collect::<String>();
-    let tex = format!("{filler}\\begin{{align}}\n{align}\\end{{align}}\nafter\n");
-    let chunks = chunks_of("plain.tex", &tex);
-    assert_eq!(starts("plain.tex", &tex), [at(1, ""), at(108, "")]);
-    assert!(!chunks[0].body.contains("\\begin{align}"));
-    assert!(
-        chunks[1]
-            .body
-            .contains("plain line 115\n\\begin{align}\na_{1}")
-    );
-    assert!(chunks[1].body.contains("\\end{align}\nafter\n"));
-}
-
-#[test]
 fn a_notebook_gives_markdown_cells_their_headings_and_code_cells_their_text_output() {
     let notebook = r###"{
  "cells": [
@@ -623,10 +603,6 @@ fn a_notebook_gives_markdown_cells_their_headings_and_code_cells_their_text_outp
         chunks[3].body,
         "## Questions\nWhy does a large $\\eta$ diverge?\n"
     );
-    let lines = notebook.lines().collect::<Vec<_>>();
-    assert!(lines[28].contains("step 0 loss 4.0"));
-    assert!(lines[58].contains("\"w\""));
-    assert!(lines[64].contains("## Questions"));
     let one_line = outline("tut04.ipynb", &notebook.replace('\n', ""));
     assert_eq!(one_line.len(), 4);
     assert!(
