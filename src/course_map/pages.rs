@@ -149,6 +149,11 @@ fn map_page(standing: &Standing<'_>) -> String {
         standing.with_no_task().len(),
         forms_line(map, &forms),
     );
+    let today = today();
+    if let Some(days) = days_left(target.at.as_deref(), today) {
+        let (label, when) = (&target.label, when(target));
+        text += &format!("{label} on {when}: {days} days from {today}.\n\n");
+    }
     let mut current = None;
     let mut shown = Vec::new();
     for id in &standing.scoped.items {

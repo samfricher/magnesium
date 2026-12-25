@@ -840,6 +840,9 @@ fn the_date_a_test_had_is_kept_with_the_time_it_changed() {
     study.write(json!({"facts": {"at": "2999-01-09 09:00"}}));
     let (was, now) = ("2999-01-02 09:00", "2999-01-09 09:00");
     assert_eq!(study.read()["earlier_values"][0]["was"], was);
+    let page = study.page("map.md");
+    assert!(page.contains("on 2999-01-09 (Wed) 09:00: "), "{page}");
+    assert!(page.contains(" days from "), "{page}");
 
     let search = json!({"action": "search", "words": "midterm second January"});
     let found = v2::tool(&study.e, "claude", lessons::THREAD, "record", search);
