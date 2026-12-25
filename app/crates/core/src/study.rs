@@ -17,7 +17,7 @@ pub struct Last {
 pub struct Paper {
     pub name: String,
     pub path: String,
-    pub minutes: Option<u32>,
+    pub minutes: Option<u64>,
     pub sat: bool,
 }
 
@@ -86,8 +86,10 @@ pub fn home(folder: &Path) -> Home {
     let plans = digest["plans"].as_array().cloned().unwrap_or_default();
     home.checks = runtime::checks(folder);
     home.last = last(folder, &plans);
-    if let Some(target) = plan::nearest(&plans).and_then(|plan| text(&plan["target"])) {
-        home.papers = papers(folder, &target);
+    if let Some(plan) = plan::nearest(&plans)
+        && let Some(target) = text(&plan["target"])
+    {
+        home.papers = papers(folder, &target, plan["length_minutes"].as_u64());
     }
     home
 }
@@ -110,7 +112,7 @@ fn plain(name: &str) -> String {
         .to_ascii_lowercase()
 }
 
-fn papers(folder: &Path, target: &str) -> Vec<Paper> {
+fn papers(folder: &Path, target: &str, minutes: Option<u64>) -> Vec<Paper> {
     let root = enclosing_root(folder);
     let place = format!("Study/{target}/papers");
     let files = fs::read_dir(root.join(&place)).into_iter().flatten();
@@ -125,7 +127,6 @@ fn papers(folder: &Path, target: &str) -> Vec<Paper> {
     if pdfs.is_empty() {
         return Vec::new();
     }
-    let minutes = plan::page(&root, target).and_then(|page| plan::length_minutes(&page));
     let answered: BTreeSet<String> = runtime::marks(folder)
         .into_iter()
         .flatten()

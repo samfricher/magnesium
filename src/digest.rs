@@ -47,7 +47,11 @@ fn digest_here() -> Result<Value, String> {
             "when": crate::course_map::when(target),
             "date": days_left.and(target.at.as_deref()).and_then(|at| at.get(..10)),
             "days_left": days_left,
-            "blocks": target.blocks.iter().map(|block| block.label()).collect::<Vec<_>>(),
+            "length_minutes": target.length_minutes,
+            "blocks": target.blocks.iter().map(|block| json!({
+                "title": block.label(),
+                "done": block.done.is_some(),
+            })).collect::<Vec<_>>(),
             "planned_sessions_today": planned.today,
             "session": sessions.iter().find(|session| session["target"] == target.slug.as_str()),
             "unreadable": planned.unreadable.iter().map(|(session, reason)| json!({

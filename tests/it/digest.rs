@@ -62,7 +62,7 @@ fn the_digest_tells_of_each_target_what_is_planned_today_and_what_is_due() {
         ("target", json!("final")),
         ("title", json!("Final exam")),
         ("date", json!("2999-01-02")),
-        ("blocks", json!(["Section A"])),
+        ("blocks", json!([{"title": "Section A", "done": false}])),
         ("planned_sessions_today", json!(["07:30", "18:00", "20:15"])),
         ("checks_due", json!(1)),
         ("first_check", first),

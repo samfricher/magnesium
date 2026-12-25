@@ -261,12 +261,7 @@ fn a_course_opened_at_an_inner_folder_offers_its_papers_unsat_first_and_no_key()
     for name in ["Mock A.pdf", "Mock B.pdf", "Mock B key.pdf"] {
         fs::write(papers.join(name), b"%PDF-1.4").unwrap();
     }
-    fs::write(
-        course.folder.join("Study/exam/plan.md"),
-        "# Exam\n\n## Facts\n\n| Item | Value |\n|---|---|\n| Length | 110 minutes |\n",
-    )
-    .unwrap();
-    let plans = json!([{"target": "exam", "title": "Exam", "days_left": 5}]);
+    let plans = json!([{"target": "exam", "title": "Exam", "days_left": 5, "length_minutes": 110}]);
     course.says("digest", json!({"active": true, "plans": plans}));
     let mut sat = row("a-1:t1");
     sat["paper"] = json!("mock-a");
