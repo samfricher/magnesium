@@ -7,7 +7,7 @@ const BREAKS = "br, p, li, ul, ol, div, h1, h2, h3, h4, h5, h6, blockquote, pre,
 
 function pieces(node: Node): Piece[] {
   if (node instanceof Text) return [{ node, words: node.data, formula: false }];
-  if (!(node instanceof HTMLElement) || node.matches(".earlier, .visual")) return [];
+  if (!(node instanceof HTMLElement) || node.matches(".visual")) return [];
   if (node.matches(".formula")) return [{ node, words: node.dataset.tex ?? node.textContent ?? "", formula: true }];
   const inside = Array.from(node.childNodes).flatMap(pieces);
   return node.matches(BREAKS) ? [{ node: null, words: " ", formula: false }, ...inside] : inside;

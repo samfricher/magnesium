@@ -27,10 +27,5 @@ export function openTaskOf(session: SessionState, turns: LessonTurn[]): OpenTask
   }
   const at = leftAt(turns, task !== undefined);
   const known = !session.taskUntold || (task === undefined && !busy(session));
-  return at >= 0 ? { text: taskText(turns[at].tutor), at, check: false, known } : null;
-}
-
-export function taskText(reply: string): string {
-  const found = [...reply.matchAll(/\*\*(?:task|check|quick check|question|your turn|try it|try this|redo|paper redo|now you)\b/gi)].at(-1);
-  return found ? reply.slice(found.index) : reply;
+  return at >= 0 ? { text: turns[at].tutor, at, check: false, known } : null;
 }

@@ -42,15 +42,9 @@ const reciprocals = [
   turn("demo-0", ago(5), "Let's work on taking reciprocals of the rate equation.", `Start from $v = \\frac{V_{max}[S]}{K_m + [S]}$. ${RECIPROCAL}`, RECIPROCAL),
   turn("demo-0", ago(5, 1), "1/v = (K_m + [S]) / (V_max [S])", "Right. Split the fraction and you have a straight line in $\\frac{1}{[S]}$.", null, true),
 ];
-const plot = (days) => [
-  turn("demo", ago(days), "I'm back. Let's continue.", `Last time ended at the rate equation. Take reciprocals of both sides and see what kind of line it gives.\n\n${FORM}`, FORM),
-  turn("demo", ago(days, 1), "1/v = (K_m/V_max)(1/[S]) + 1/V_max", "Right, and that is the whole of the Lineweaver–Burk form: a straight line, slope $\\frac{K_m}{V_{max}}$, intercept $\\frac{1}{V_{max}}$.", null, true),
-];
-const longer = [
-  ...plot(7),
-  turn("demo", ago(7, 2), "I'm back. Let's continue. I stopped at: step 3, what the y-intercept gives", OPENING, VMAX),
-  turn("demo", ago(7, 3), "V_max = 4 µM/s", RIGHT, KM, true),
-  turn("demo", ago(7, 4), "I skipped three days and the midterm moved, change the plan", CHANGED, KM),
+const plot = [
+  turn("demo", ago(2), "I'm back. Let's continue.", `Last time ended at the rate equation. Take reciprocals of both sides and see what kind of line it gives.\n\n${FORM}`, FORM),
+  turn("demo", ago(2, 1), "1/v = (K_m/V_max)(1/[S]) + 1/V_max", "Right, and that is the whole of the Lineweaver–Burk form: a straight line, slope $\\frac{K_m}{V_{max}}$, intercept $\\frac{1}{V_{max}}$.", null, true),
 ];
 const page = (turns) => {
   const { task } = turns.at(-1) ?? { task: null };
@@ -103,11 +97,11 @@ export const pdf = (lines) => {
   return `%PDF-1.4\n1 0 obj <</Type/Catalog/Pages 2 0 R>> endobj\n2 0 obj <</Type/Pages/Kids[${kids}]/Count ${lines.length}>> endobj\n3 0 obj <</Type/Font/Subtype/Type1/BaseFont/Helvetica>> endobj\n${pages.join("")}trailer <</Root 1 0 R>>\n%%EOF`;
 };
 
-const info = (session, title, opening, opened_ms) => ({ session, opening, current: session !== "demo-0", title, opened_ms });
+const info = (session, title, opened_ms) => ({ session, title, opened_ms });
 const space = (name, opened_ms, latest = null) => ({ folder: `/Users/you/Study/${name}`, name, opened_ms, latest });
-const spaces = (days) => [
-  space("Biochemistry", ago(days), info("demo", "Reading $V_{max}$ and $K_m$ from a Lineweaver–Burk plot", "I'm back. Let's continue.", ago(days))),
-  space("Linear-Algebra", ago(days === 7 ? 9 : 3), info("la-1", "Diagonalising a matrix with a repeated eigenvalue", "Teach me diagonalising", ago(days === 7 ? 9 : 3))),
+const spaces = [
+  space("Biochemistry", ago(2), info("demo", "Reading $V_{max}$ and $K_m$ from a Lineweaver–Burk plot", ago(2))),
+  space("Linear-Algebra", ago(3), info("la-1", "Diagonalising a matrix with a repeated eigenvalue", ago(3))),
   space("Statistics", ago(12)),
 ];
 const HOME = {
@@ -121,7 +115,7 @@ const HOME = {
   papers: [paper("Paper B", false), paper("Paper A", true)],
 };
 const ACCOUNT = { installed: true, signed_in: true, problem: null };
-const SETUP = { runtime: { state: "ready", version: "0.3.0+4f1c2ad9e0b7", message: null }, account: ACCOUNT, payment: "plan", permissions: "auto" };
+const SETUP = { runtime: { state: "ready", version: "0.3.0+4f1c2ad9e0b7" }, account: ACCOUNT, payment: "plan", permissions: "auto" };
 
 const KINETICS = "Study/materials/enzyme-kinetics-notes.md";
 const mapItem = (id, parent, title, evidence, more = {}) => ({
@@ -162,7 +156,7 @@ const MAP = {
 };
 const RECORD = {
   course_map: () => MAP,
-  marks: () => [1, 2, 3, 4, 5].map((n) => markOf({ ms: ago(n), session: "demo" }, { id: `e${n}:recip`, mark: ["right", "partly", "wrong", "declined", "right"][n - 1] })),
+  marks: () => [1, 2, 3, 4, 5].map((n) => markOf({ ms: ago(n), session: "demo" }, { id: `e${n}:recip`, mark: ["right", "partly", "wrong", "partly", "right"][n - 1] })),
   standing: () => [{ id: "r1", words: "Show me where a formula comes from before we use it", every_course: true, at_ms: ago(3) }, { id: "r2", words: "Units every time", every_course: false, at_ms: ago(1) }],
   logged_message: () => ({ speaker: "learner", text: "why divide by V_max?" }),
 };
@@ -176,15 +170,14 @@ const inLesson = windowOf(homeTab(), sessionTab("demo", "Reading $V_{max}$ and $
 const inEarlier = windowOf(homeTab(), sessionTab("demo-0", "Taking reciprocals of the rate equation"));
 
 const COURSE = {
-  workspaces: () => spaces(2),
+  workspaces: () => spaces,
   home: ({ folder }) => (folder === FOLDER ? HOME : { ...HOME, folder, name: folder.split("/").pop(), last: null, papers: [] }),
   setup: () => SETUP,
   account: () => ACCOUNT,
   about: () => ({ version: "0.3.0", commit: "4f1c2ad9e0b7" }),
-  lessons: () => [spaces(2)[0].latest, info("demo-0", null, "Let's work on taking reciprocals of the rate equation.", ago(5))],
-  lesson_page: ({ session }) => page(session === "demo-0" ? reciprocals : plot(2)),
-  open_session: () => null,
-  marks: () => [plot(2)[1], reciprocals[1]].map((each) => markOf(each)),
+  lessons: () => [spaces[0].latest, info("demo-0", "Taking reciprocals of the rate equation", ago(5))],
+  lesson_page: ({ session }) => page(session === "demo-0" ? reciprocals : plot),
+  marks: () => [plot[1], reciprocals[1]].map((each) => markOf(each)),
   plan: () => PLANNED,
   material_list: () => ({ names: ["Week 4 slides.pdf", "enzyme-kinetics-notes.md", "Problem set 3.pdf"], files: 7, keys: 1 }),
   standing: () => [],
@@ -193,13 +186,6 @@ const COURSE = {
   attach: ({ path, group }) => `Study/handed-in/${group}/2026-11-12/${path.split("/").pop()}`,
   "plugin:dialog|open": () => ["/Users/you/Desktop/working.jpg"],
   ...runningOn(fable),
-};
-const LAST_WEEK = {
-  ...inLesson,
-  workspaces: () => spaces(7),
-  lesson_page: () => page(longer),
-  marks: () => [longer[1], longer[3]].map((each) => markOf(each)),
-  plan: () => MOVED,
 };
 
 const menu = (command) => (on) => on.tell({ event: "menu", payload: { command, arg: null } });
@@ -251,10 +237,7 @@ const SCENES = {
   "s2-answer": answered(),
   "s3-before": answered(writes("I skipped three days and the midterm moved, change the plan", CHANGED, { cut: 120 })),
   "s3-after": answered(changes),
-  "s4-offplan": answered(changes, asksAside),
   "s4-return": answered(changes, asksAside, writes("OK, back to the task", BACK, { task: BACK.slice(BACK.indexOf("The line")) })),
-  "s5-week": { ...LAST_WEEK, ...atHome },
-  "s5-week-next": LAST_WEEK,
   workspace: inCourse,
   "course-record": { ...inCourse, ...RECORD, steps: [click("your-work"), click("requests-part"), click("map-item-recip"), click("noticed-open-n1"), (on) => on.page.setViewportSize({ width: 1040, height: 3000 })] },
   "course-record-end": { ...inCourse, ...RECORD, steps: [click("your-work"), click("map-item-slope"), click("map-beside-steady-state"), click("map-test-Paper A"), (on) => on.page.setViewportSize({ width: 1040, height: 3000 })] },
@@ -308,7 +291,7 @@ const SCENES = {
     ...inCourse,
     home: () => ({ ...HOME, state: "not_set_up", message: "This space isn’t set up for Magnesium yet. Setting it up adds a hidden folder for the record of your answers and leaves your own files as they are." }),
   },
-  "setup-signed-out": without({}),
+  "setup-signed-out": without({ problem: "Claude Code is not signed in. Sign in with your Claude account." }),
   "setup-no-claude": without({ installed: false, problem: "Claude Code is not on this Mac, or the window cannot find it." }),
 };
 
@@ -320,16 +303,12 @@ export function sceneOf(name) {
 
 const WIDE = { width: 1040, height: 720 };
 const NARROW = { width: 720, height: 560 };
-const CHOSEN = { large: { size: 25 } };
-const view = (scene, { size = WIDE, as = null } = {}) => ({
-  name: [scene, size === NARROW && "narrow", as].filter(Boolean).join("-"),
-  scene,
-  size,
-  prefs: CHOSEN[as],
-});
 
 export const VIEWS = [
-  ...Object.keys(SCENES).flatMap((scene) => [view(scene), view(scene, { as: "large" })]),
-  ...["s2-answer", "panel", "model-lesson"].map((scene) => view(scene, { size: NARROW })),
+  ...Object.keys(SCENES).flatMap((scene) => [
+    { name: scene, scene, size: WIDE },
+    { name: `${scene}-large`, scene, size: WIDE, prefs: { size: 25 } },
+  ]),
+  ...["s2-answer", "panel", "model-lesson"].map((scene) => ({ name: `${scene}-narrow`, scene, size: NARROW })),
 ];
 export const SMOKE = ["s1-cold", "s2-answer", "s2-answer-large", "s2-answer-narrow", "workspace", "new-session", "panel-large", "panel-narrow", "settings", "symbols"];

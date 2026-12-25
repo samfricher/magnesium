@@ -3,9 +3,8 @@ import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from
 import { readAheadTurns } from "../ahead";
 import { api } from "../bridge";
 import { fileStatus } from "../courseMap";
-import { fitPanelWidth, tellLooked, withClosed } from "../docs";
+import { fitPanelWidth, isPaper, tellLooked, withClosed } from "../docs";
 import { loadSide, useKit } from "../later";
-import { namedSessions } from "../next";
 import { addMaterial, folderName, forgetFolder, goWorkspace, newSession, openSession, spacePanel } from "../shell";
 import { docsBeside, keepKnown, knownOf, onPanelWidth, openBeside, readHome, readMap, readMaterials, readSessions, setDocsBeside, widenPanel } from "../space";
 import { attempt, change, note, useShell } from "../state";
@@ -19,14 +18,13 @@ import { Requests } from "./Requests";
 
 const SESSIONS_SHOWN = 8;
 const MATERIAL = "Study/materials/";
-const isPaper = (path: string) => /(^|\/)papers?\//i.test(path);
 
 function Sessions({ folder, blocked }: { folder: string; blocked: boolean }) {
   const { tabs, busy } = useShell();
-  const { sessions = [], home } = knownOf(folder);
+  const { sessions = [] } = knownOf(folder);
   const places = usePlacesFocus();
   const [chosen, setChosen] = useState("new");
-  const { shown, long, ...more } = useFirst(namedSessions(sessions, home?.last?.goal ?? null), SESSIONS_SHOWN, 0);
+  const { shown, long, ...more } = useFirst(sessions, SESSIONS_SHOWN, 0);
   return (
     <Part head="Sessions" className="mg-sessions">
       <div role="list" {...places}>
@@ -45,7 +43,7 @@ function Sessions({ folder, blocked }: { folder: string; blocked: boolean }) {
             </span>
           </button>
         </div>
-        {shown.map(({ info: { session, opened_ms }, title }) => {
+        {shown.map(({ session, opened_ms, title }) => {
           const open = tabs.find((tab) => tab.kind === "session" && tab.folder === folder && tab.session === session);
           const live = open !== undefined && open.key === busy;
           const readAhead = () => readAheadTurns(folder, session);
@@ -62,7 +60,7 @@ function Sessions({ folder, blocked }: { folder: string; blocked: boolean }) {
               >
                 {open && <span className={`open-dot${live ? " live" : ""}`} aria-hidden="true" />}
                 <span className="place-name">
-                  <Line text={title} />
+                  <Line text={title ?? "A session"} />
                 </span>
                 {open && <span className="visually-hidden">{live ? ", the tutor is writing" : ", open"}</span>}
                 <span className="place-end">{openedDay(opened_ms)}</span>
@@ -233,7 +231,7 @@ export function WorkspacePage({ folder, front, focus }: { folder: string; front:
     if (front) read(true);
   }, [front, state.readAgain]);
   const reading = front && withDocs ? (docs.shown ?? docs.open[0]?.path ?? null) : null;
-  const readingNotes = reading !== null && !isPaper(reading) && !papers.some((paper) => paper.path === reading);
+  const readingNotes = reading !== null && !isPaper(reading);
   useEffect(() => {
     if (readingNotes) tellLooked(folder);
   }, [readingNotes, reading, folder]);

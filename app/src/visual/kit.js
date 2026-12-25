@@ -209,7 +209,6 @@
     point: layer("point", "x", "y"),
     vline: layer("vline", "x"),
     hline: layer("hline", "y"),
-    note: (x, y, text, more) => ({ layer: "note", x, y, label: String(text), ...look(more) }),
   };
 
   const call = (f, x) => {
@@ -225,18 +224,15 @@
     const [x0, x1] = (options.x ?? [0, 1]).map(Number);
     if (!(finite(x0) && finite(x1) && x0 < x1)) throw new Error("plot needs x: [from, to]");
     const curves = shown.filter((each) => each.layer === "curve");
-    const pointsOf = ({ layer: kind, f, of, from, to, tone, points }) => {
+    const pointsOf = ({ layer: kind, f, of, from, to, points }) => {
       const low = clamp(finite(from) ? from : x0, x0, x1);
       const high = clamp(finite(to) ? to : x1, x0, x1);
       const along = (count) => Array.from({ length: count + 1 }, (_, n) => low + ((high - low) * n) / count);
       if (kind === "curve") return along(240).map((x) => [x, call(f, x)]);
-      if (kind === "area") {
-        const [under, over] = isArray(f) ? f : [0, f];
-        return high > low ? along(160).map((x) => [x, call(over, x), call(under, x)]) : [];
-      }
+      if (kind === "area") return high > low ? along(160).map((x) => [x, call(f, x), 0]) : [];
       if (kind === "bars") {
         const pairs = typeof of === "function" ? range(Math.ceil(x0), Math.floor(x1)).map((x) => [x, of(x)]) : of.map((one, at) => (isArray(one) ? one : [at, one]));
-        return pairs.map(([x, y]) => [x, finite(y) ? y : 0, ...(typeof tone === "function" ? [tone(x, y)] : [])]);
+        return pairs.map(([x, y]) => [x, finite(y) ? y : 0]);
       }
       return kind === "path" ? points.map(([x, y]) => [x, finite(y) ? y : null]) : undefined;
     };

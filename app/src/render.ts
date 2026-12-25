@@ -200,7 +200,6 @@ function formatHtml({ kind, body, closed }: FormatBlock): string {
 }
 
 const TASK = /<p>(<strong>(?:task|check|quick check|question|your turn|try it|try this|redo|paper redo|now you)\b[^<]{0,40}?)(?:\s*[.:]\s*)?<\/strong>/gi;
-const EARLIER = /(<p[^>]*>|<li>)\s*(?:<strong>)?(?:Quick check|Paper redo|Repair)\s+\d+(?:\s+of\s+\d+)?\s*[:.]?\s*(?:<\/strong>)?\s*[:.]?/g;
 
 function setTaskApart(html: string): string {
   if (!html.includes('<p class="task">')) return html;
@@ -225,7 +224,7 @@ const wholeReply = remembered(200, (src) => {
   const html = renderPart(text + src.slice(from))
     .replace(/<p>MGFORMAT(\d+)ENDMG<\/p>/g, (whole, index) => formats[Number(index)] ?? whole)
     .replace(TASK, '<p class="task">$1</strong>');
-  return setTaskApart(html).replace(EARLIER, '$1<span class="earlier">From earlier</span> ');
+  return setTaskApart(html);
 });
 
 export const renderMarkdown = (src: string, keep = false): string => wholeReply(src, keep);

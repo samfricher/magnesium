@@ -1,24 +1,7 @@
-import { enclosed, typeOnto } from "./maths";
+import { enclosed, inSpan, typeOnto } from "./maths";
 
 export type Caret = { from: number; to: number };
 export type Edit = { head: string; tail: string };
-
-function inMath(before: string): boolean {
-  let display = false;
-  let inline = false;
-  for (let i = 0; i < before.length; i++) {
-    const c = before[i];
-    if (c === "\n") inline = false;
-    else if (c === "\\") i += 1;
-    else if (c === "$" && before[i + 1] === "$" && !inline) {
-      display = !display;
-      i += 1;
-    } else if (c === "$" && !display) inline = !inline;
-  }
-  return display || inline;
-}
-
-const inCode = (before: string): boolean => before.slice(before.lastIndexOf("\n") + 1).split("`").length % 2 === 0;
 
 type Press = { key: string; shiftKey: boolean };
 
@@ -26,7 +9,7 @@ export function mathsKey({ key, shiftKey }: Press, line: string, { from, to }: C
   const before = line.slice(0, from);
   const after = line.slice(to);
   const edit = (head: string, tail: string, pairsNow = pairs) => ({ head, tail, pairs: pairsNow });
-  if (inMath(before) || inCode(before)) return null;
+  if (inSpan(before)) return null;
   if (key === "\\" && !shiftKey) return "find";
   if (from !== to) {
     const picked = line.slice(from, to);

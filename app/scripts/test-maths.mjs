@@ -123,6 +123,7 @@ for (const [keys, line] of [
   ["x^2-4!=0", "x²-4≠0"],
   ["5!=120 so 6!=720", "5!=120 so 6!=720"],
   ["$a <= b$ and b != c", "$a <= b$ and b ≠ c"],
+  ["$$\nx <= 2", "$$\nx <= 2"],
 ]) assert.equal(typedOut(keys), line, keys);
 
 for (const [latex, line] of [

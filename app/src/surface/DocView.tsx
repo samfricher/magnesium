@@ -58,17 +58,15 @@ function FlowDoc({ source, doc, folder, find, onPlace }: { source: Source; doc: 
       onPlace({ scroll: most > 0 ? Math.min(1, Math.max(0, el.scrollTop / most)) : 0 });
     }, SAVE_MS);
   return (
-    <div className="doc-holder">
-      <div className="doc-scroll doc-flow" ref={box} tabIndex={0} onScroll={onScroll} data-role="doc-flow" data-drive="doc-flow">
-        {source.kind === "image" && source.image ? (
-          <img className="doc-image" src={source.image} alt="" onLoad={toPlace} />
-        ) : page !== null ? (
-          <div className="prose doc-prose" onClick={onLink} dangerouslySetInnerHTML={{ __html: page }} />
-        ) : (
-          <pre className="doc-text">{source.text}</pre>
-        )}
-        {source.truncated && <p className="doc-note">Only the start of this file is shown.</p>}
-      </div>
+    <div className="doc-scroll doc-flow" ref={box} tabIndex={0} onScroll={onScroll} data-role="doc-flow" data-drive="doc-flow">
+      {source.kind === "image" && source.image ? (
+        <img className="doc-image" src={source.image} alt="" onLoad={toPlace} />
+      ) : page !== null ? (
+        <div className="prose doc-prose" onClick={onLink} dangerouslySetInnerHTML={{ __html: page }} />
+      ) : (
+        <pre className="doc-text">{source.text}</pre>
+      )}
+      {source.truncated && <p className="doc-note">Only the start of this file is shown.</p>}
     </div>
   );
 }
@@ -117,10 +115,8 @@ export function DocView({ doc, folder, goTo, find, onPlace, onNote, onState, onR
     if (ready) onReady();
   }, [ready]);
 
-  const onZoom = useMemo(() => (zoom: number) => onState({ zoom, refused: false }), [onState]);
-
   if (failed !== undefined) return <p className="doc-note">{failed}</p>;
-  if (pdf) return <PdfDoc pdf={pdf} doc={doc} goTo={goTo} find={cited} onPlace={onPlace} onNote={onNote} onZoom={onZoom} />;
+  if (pdf) return <PdfDoc pdf={pdf} doc={doc} goTo={goTo} find={cited} onPlace={onPlace} onNote={onNote} onZoom={(zoom) => onState({ zoom, refused: false })} />;
   if (source) return <FlowDoc source={source} doc={doc} folder={folder} find={cited} onPlace={onPlace} />;
   return <p className="doc-note">Opening…</p>;
 }

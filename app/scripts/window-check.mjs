@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { copyFileSync, createWriteStream, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
-import { scratchCourse } from "./headless-host.mjs";
+import { scratchCourse, until } from "./headless-host.mjs";
 
 const { MAGNESIUM_WINDOW: window, MAGNESIUM_TEST_BINARY: program } = process.env;
 if (!window || !program) throw new Error("run sh scripts/check.sh --window, or set MAGNESIUM_WINDOW and MAGNESIUM_TEST_BINARY to ready-built parts");
@@ -23,24 +23,15 @@ for (const side of ["in", "out"]) mkdirSync(join(drive, side), { recursive: true
 const name = `magnesium-check-${process.pid}`;
 const copy = join(work, name);
 copyFileSync(window, copy);
-const log = createWriteStream(join(work, "window.log"));
+const log = openSync(join(work, "window.log"), "a");
 
 let asked = 0;
 let child = null;
 let exited = null;
 
-async function until(what, test, limit = 20_000) {
-  for (const began = Date.now(); Date.now() - began < limit; await sleep(50)) {
-    const found = await test();
-    if (found) return found;
-  }
-  throw new Error(`never happened: ${what}`);
-}
 async function ask(op) {
   const n = ++asked;
-  const whole = join(drive, `in/${n}.json`);
-  writeFileSync(`${whole}.part`, JSON.stringify(op));
-  renameSync(`${whole}.part`, whole);
+  writeFileSync(join(drive, `in/${n}.json`), JSON.stringify(op));
   const answer = join(drive, `out/${n}.json`);
   await until(`an answer to ${JSON.stringify(op)}`, () => existsSync(answer));
   const { ok, value, error } = JSON.parse(readFileSync(answer, "utf8"));
@@ -56,9 +47,7 @@ const send = async (words) => {
   await run(`document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })) || true`);
 };
 function open(...folder) {
-  child = spawn(copy, folder, { env: { ...env, CFFIXED_USER_HOME: env.HOME, MAGNESIUM_APP_DRIVE: drive } });
-  child.stdout.pipe(log, { end: false });
-  child.stderr.pipe(log, { end: false });
+  child = spawn(copy, folder, { env: { ...env, CFFIXED_USER_HOME: env.HOME, MAGNESIUM_APP_DRIVE: drive }, stdio: ["ignore", log, log] });
   exited = new Promise((done) => child.on("exit", () => done(true)));
 }
 async function quit() {
@@ -83,8 +72,6 @@ try {
   await shows("the slope is 3");
   console.log("  a lesson runs in the real window, with its formulas and its drawing");
 
-  const menu = await ask({ op: "menu" });
-  assert.deepEqual(menu.slice(1).map(({ title }) => title), ["File", "Edit", "View", "Go", "Session", "Window", "Help"]);
   await ask({ op: "menu_click", path: ["View", "Show Plan"] });
   await until("the plan opens", () => run(`document.querySelector('.app').dataset.panel === "shown"`));
   await until("the menu follows the page", async () => (await ask({ op: "menu" })).some(({ title, items }) => title === "View" && items.some((item) => item.title === "Hide Plan")));

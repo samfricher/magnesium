@@ -68,7 +68,6 @@ jobs:
       - name: Build, sign and check the disk image
         env:
           TAG: ${{ inputs.tag }}
-          MAGNESIUM_BUILD_COMMIT: ${{ github.sha }}
         run: app/scripts/package.sh "${TAG#v}"
 
       - name: Hand the disk image to the upload job

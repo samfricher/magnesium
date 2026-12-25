@@ -1,11 +1,25 @@
-import { useId, useState, type FocusEvent, type HTMLAttributes, type KeyboardEvent, type ReactNode, type RefObject } from "react";
-
-import { useHangs } from "../hangs";
+import { useId, useLayoutEffect, useState, type FocusEvent, type HTMLAttributes, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 
 const MARGIN_REM = 9.4;
 
-export function useMargin(column: RefObject<HTMLElement | null>, scroller: string, again: unknown[] = []): boolean {
-  return useHangs(column, scroller, () => MARGIN_REM * parseFloat(getComputedStyle(document.documentElement).fontSize), again);
+export function useMargin(column: RefObject<HTMLElement | null>, scroller: string, again: unknown[]): boolean {
+  const [hangs, setHangs] = useState(true);
+  useLayoutEffect(() => {
+    const element = column.current;
+    const page = element?.closest<HTMLElement>(scroller);
+    if (!element || !page) return;
+    const measure = () => {
+      if (page.clientWidth === 0) return;
+      const room = element.getBoundingClientRect().left - page.getBoundingClientRect().left;
+      setHangs(room >= MARGIN_REM * parseFloat(getComputedStyle(document.documentElement).fontSize) + 8);
+    };
+    measure();
+    const watch = new ResizeObserver(measure);
+    watch.observe(page);
+    watch.observe(element);
+    return () => watch.disconnect();
+  }, again);
+  return hangs;
 }
 
 export function usePlacesFocus() {
@@ -19,10 +33,10 @@ export function usePlacesFocus() {
   };
 }
 
-export function stepRows(event: KeyboardEvent, rows: HTMLElement[], fromOutside = false): void {
+export function stepRows(event: KeyboardEvent, rows: HTMLElement[], fromOutside = false, from = document.activeElement): void {
   if (event.metaKey || event.ctrlKey || event.altKey) return;
   if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
-  const at = rows.indexOf(document.activeElement as HTMLElement);
+  const at = rows.indexOf(from as HTMLElement);
   if (rows.length === 0 || (at === -1 && !fromOutside)) return;
   event.preventDefault();
   rows[at === -1 ? 0 : Math.min(rows.length - 1, Math.max(0, at + (event.key === "ArrowDown" ? 1 : -1)))].focus();

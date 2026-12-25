@@ -21,7 +21,6 @@ export type Signals = {
 };
 
 export type Turn = {
-  session: string;
   ms: number;
   learner: string;
   tutor: string;
@@ -30,7 +29,6 @@ export type Turn = {
   task?: string | null;
   posed?: boolean;
   noted?: boolean;
-  check?: boolean;
   mark_ids?: string[] | null;
   closing?: string[] | null;
 };
@@ -45,8 +43,6 @@ export type LessonPage = {
 
 export type LessonInfo = {
   session: string;
-  opening: string;
-  current: boolean;
   title: string | null;
   opened_ms: number;
 };
@@ -119,7 +115,7 @@ export type Mark = {
   id: string;
   at: string;
   label: string;
-  mark: "right" | "partly" | "wrong" | "declined" | string;
+  mark: "right" | "partly" | "wrong";
   help: "none" | "hint" | "step" | "solution" | string;
   cold: boolean;
   paper: string | null;
@@ -129,7 +125,6 @@ export type Mark = {
   settled?: boolean;
   new_setting?: boolean;
   error?: "slip" | "gap" | string | null;
-  source?: "closed" | "open" | "peeked" | string | null;
   receipt?: string | null;
   corrected?: boolean;
 };
@@ -154,7 +149,6 @@ export type Account = {
 export type RuntimeSetup = {
   state: "ready" | "missing" | "failed";
   version: string | null;
-  message: string | null;
 };
 
 export type Permissions = "auto" | "ask";

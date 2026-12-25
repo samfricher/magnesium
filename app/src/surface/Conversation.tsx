@@ -1,18 +1,17 @@
+import { EditorView } from "@codemirror/view";
 import { memo, useEffect, useRef, useState, type ComponentProps } from "react";
 
 import { splitAttached, splitQuote, type Card, type LessonTurn, type Live, type Notice } from "../lesson";
-import { boxOf } from "../lineBox";
 import { largeTex } from "../maths";
 import { renderPlain } from "../render";
 import { askInShort } from "../taskLine";
 import type { Answer, Decision, Mark } from "../types";
 import { firstWords, markWords, withoutPaths } from "../words";
+import { keepKeys } from "./AnswerRow";
 import { Line, Rich } from "./Rich";
 
 const TYPING_MS = 2000;
 const ONE_FORMULA = /^\$([^$]+)\$$/;
-
-const keepKeys = (event: React.MouseEvent) => event.preventDefault();
 
 function MarginMark({ marks, onMark }: { marks: Mark[]; onMark: (mark: Mark) => void }) {
   const mark = marks[marks.length - 1];
@@ -22,7 +21,6 @@ function MarginMark({ marks, onMark }: { marks: Mark[]; onMark: (mark: Mark) => 
       type="button"
       className="margin-mark"
       data-mark={mark.mark}
-      data-role="margin-mark"
       data-drive="margin-mark"
       aria-label={`${words} Open this session’s record`}
       title={`${words}  Open this session’s record`}
@@ -77,7 +75,6 @@ function Learner({ turn, showQuestion, onMark }: LearnerProps) {
 }
 
 type TurnProps = LearnerProps & {
-  first: boolean;
   last: boolean;
   open: boolean;
   writing: boolean;
@@ -85,9 +82,9 @@ type TurnProps = LearnerProps & {
   task?: string;
 } & Pick<ComponentProps<typeof Rich>, "folder" | "linksOpen" | "opensNow" | "onSource" | "onNote" | "place">;
 
-export const Turn = memo(function Turn({ turn, first, last, open, writing, divider, task, showQuestion, onMark, ...reply }: TurnProps) {
+export const Turn = memo(function Turn({ turn, last, open, writing, divider, task, showQuestion, onMark, ...reply }: TurnProps) {
   return (
-    <article className={`turn${open ? " open" : ""}${first ? " first" : ""}${last ? " last" : ""}`} data-ms={turn.ms}>
+    <article className={`turn${open ? " open" : ""}${last ? " last" : ""}`} data-ms={turn.ms}>
       {divider && <hr className="sitting-rule" />}
       <Learner turn={turn} showQuestion={showQuestion} onMark={onMark} />
       {turn.tutor.trim() !== "" && (
@@ -173,7 +170,8 @@ function mayTakeKeys(): boolean {
   if (performance.now() - lastKeyAt < TYPING_MS) return false;
   const at = document.activeElement;
   if (!at || at === document.body) return true;
-  return boxOf(at)?.value().trim() === "" && !at.closest(".line")?.querySelector(".attached .file");
+  const line = at.matches(".cm-content") ? EditorView.findFromDOM(at as HTMLElement) : null;
+  return line?.state.doc.toString().trim() === "" && !at.closest(".line")?.querySelector(".attached .file");
 }
 
 function useFirstChoice() {

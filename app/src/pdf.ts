@@ -127,19 +127,14 @@ export function paintPages(root: HTMLElement, pdf: Pdf, scale: number, onPainted
       page.replaceChildren();
     }),
   ];
-  const drawNear = () => near.forEach((page) => void draw(page));
-  document.addEventListener("visibilitychange", drawNear);
-  window.addEventListener("focus", drawNear);
 
   return {
     at: (to: number) => {
       scale = to;
-      drawNear();
+      near.forEach((page) => void draw(page));
     },
     stop: () => {
       observers.forEach((observer) => observer.disconnect());
-      document.removeEventListener("visibilitychange", drawNear);
-      window.removeEventListener("focus", drawNear);
       drawings.forEach((drawing) => drawing.cancel());
       drawings.clear();
     },

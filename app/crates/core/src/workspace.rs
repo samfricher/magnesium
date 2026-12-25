@@ -9,8 +9,6 @@ use crate::study;
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct LessonInfo {
     pub session: String,
-    pub opening: String,
-    pub current: bool,
     pub title: Option<String>,
     pub opened_ms: i64,
 }
@@ -19,8 +17,6 @@ pub fn lessons(store: &Store, folder: &Path) -> Vec<LessonInfo> {
     let state = store.folder(folder);
     let blank = |session: &str| LessonInfo {
         session: session.to_owned(),
-        opening: String::new(),
-        current: state.session_id.as_deref() == Some(session),
         title: None,
         opened_ms: 0,
     };
@@ -30,9 +26,6 @@ pub fn lessons(store: &Store, folder: &Path) -> Vec<LessonInfo> {
             .entry(turn.session)
             .or_insert_with_key(|session| blank(session));
         info.opened_ms = info.opened_ms.max(turn.ms);
-        if info.opening.is_empty() {
-            info.opening = one_line(&turn.learner);
-        }
     }
     for (session, note) in &state.sessions {
         let info = found
@@ -44,15 +37,6 @@ pub fn lessons(store: &Store, folder: &Path) -> Vec<LessonInfo> {
     let mut out: Vec<LessonInfo> = found.into_values().collect();
     out.sort_by_key(|lesson| std::cmp::Reverse(lesson.opened_ms));
     out
-}
-
-fn one_line(text: &str) -> String {
-    let line = text.trim_start().lines().next().unwrap_or("").trim_end();
-    if line.chars().count() <= 120 {
-        return line.to_owned();
-    }
-    let cut: String = line.chars().take(117).collect();
-    format!("{}…", cut.trim_end())
 }
 
 #[derive(Clone, Debug, Serialize)]

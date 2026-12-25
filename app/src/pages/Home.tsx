@@ -7,7 +7,6 @@ import { useShell } from "../state";
 import type { Setup } from "../types";
 import { displayName } from "../words";
 import { Act, Part, stepRows, useMargin, usePlacesFocus } from "./Margin";
-import { PageNotes } from "./PageNotes";
 
 const GUIDE = "https://github.com/samfricher/magnesium/blob/main/docs/install.md";
 const INSTALL_PAGE = "https://code.claude.com/docs/en/setup";
@@ -31,8 +30,7 @@ function setupStep(setup: Setup | null, signingIn: boolean): Step | null {
       choices: [["Open Anthropic’s install page", () => api.openUrl(INSTALL_PAGE)], again],
     };
   if (account.signed_in) return null;
-  const how = account.problem ?? "Claude Code’s own sign-in opens Anthropic’s page in your browser. This window never sees your password.";
-  return { next: "Sign in to Claude Code", where: signingIn ? "Waiting for the sign-in to finish in your browser." : how, choices: [["Sign in", signIn], again] };
+  return { next: "Sign in to Claude Code", where: signingIn ? "Waiting for the sign-in to finish in your browser." : account.problem!, choices: [["Sign in", signIn], again] };
 }
 
 function SetupPart({ step, focus }: { step: Step; focus: boolean }) {
@@ -156,7 +154,6 @@ export function HomePage({ focus }: { focus: boolean }) {
           )}
           {!step && <AddSpace key={spaces.length === 0 ? "first" : "more"} first={spaces.length === 0} />}
         </Part>
-        <PageNotes className="home-notices" />
       </div>
     </div>
   );

@@ -1,10 +1,10 @@
 import { change, useShell } from "../state";
 
-export function PageNotes({ className }: { className: string }) {
+export function PageNotes() {
   const { notes } = useShell();
   if (notes.length === 0) return null;
   return (
-    <div className={`${className} notices`}>
+    <div className="page-notes notices">
       {notes.map((text) => (
         <p key={text} className="record note">
           {text}{" "}

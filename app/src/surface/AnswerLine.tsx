@@ -4,11 +4,21 @@ import { Annotation, Compartment, EditorState, Facet, Prec, StateField, findClus
 import { Decoration, type DecorationSet, EditorView, type KeyBinding, WidgetType, drawSelection, keymap, placeholder } from "@codemirror/view";
 import { history, historyKeymap, insertNewline, standardKeymap } from "@codemirror/commands";
 
-import { keepBox, type LineBox } from "../lineBox";
 import { largeTex, readLine, texSpans, typeOnto } from "../maths";
 import { actionOf } from "../prefs";
 import { renderPlain } from "../render";
 import { useLatest } from "../stable";
+
+export type LineBox = {
+  el: HTMLElement;
+  value: () => string;
+  from: () => number;
+  to: () => number;
+  select: (from: number, to?: number) => void;
+  focus: () => void;
+  focused: () => boolean;
+  blur: () => void;
+};
 
 type Props = {
   value: string;
@@ -29,10 +39,7 @@ const readsOn = Facet.define<boolean, boolean>({ combine: (values) => values.som
 const fromOutside = Annotation.define<boolean>();
 
 class Drawn extends WidgetType {
-  constructor(
-    readonly tex: string,
-    readonly src: string,
-  ) {
+  constructor(readonly tex: string) {
     super();
   }
   eq(other: Drawn): boolean {
@@ -41,7 +48,6 @@ class Drawn extends WidgetType {
   toDOM(): HTMLElement {
     const span = document.createElement("span");
     span.className = "line-maths";
-    span.dataset.src = this.src;
     span.innerHTML = renderPlain(`$${largeTex(this.tex)}$`);
     for (const each of span.querySelectorAll("mi, mo, mn")) if (each.textContent === "\u25a1") each.classList.add("hole");
     return span;
@@ -66,7 +72,7 @@ function draw(state: EditorState): DecorationSet {
   const given = texSpans(doc.toString());
   for (const span of given) {
     const open = picked.empty ? picked.head > span.from && picked.head < span.to : picked.from < span.to && picked.to > span.from;
-    if (!open) marks.push(Decoration.replace({ widget: new Drawn(span.tex, doc.sliceString(span.from, span.to)) }).range(span.from, span.to));
+    if (!open) marks.push(Decoration.replace({ widget: new Drawn(span.tex) }).range(span.from, span.to));
   }
   for (let n = 1; n <= doc.lines; n++) {
     const line = doc.line(n);
@@ -79,7 +85,7 @@ function draw(state: EditorState): DecorationSet {
       const closing = within && typing && /^[)\]]+$/.test(doc.sliceString(picked.head, to));
       const open = picked.empty ? within && !closing : picked.from < to && picked.to > at;
       if (open) continue;
-      marks.push(Decoration.replace({ widget: new Drawn(part.tex, part.src) }).range(at, closing ? picked.head : to));
+      marks.push(Decoration.replace({ widget: new Drawn(part.tex) }).range(at, closing ? picked.head : to));
       if (closing) marks.push(Decoration.replace({}).range(picked.head, to));
     }
   }
@@ -114,20 +120,21 @@ export const AnswerLine = forwardRef<LineBox, Props>(function AnswerLine(props, 
   };
   const built = useRef<{ after: string; raw: string; caret: number; at: number } | null>(null);
   const taken = useRef(false);
-  const parts = useRef({ reads: new Compartment(), hint: new Compartment(), named: new Compartment() });
-
-  const named = (given: Props) =>
+  const part = useRef(new Compartment()).current;
+  const given = ({ reads, placeholder: hint, drive, label }: Props) => [
+    readsOn.of(reads),
+    placeholder(hint),
     EditorView.contentAttributes.of({
-      "data-drive": given.drive,
-      "aria-label": given.label,
+      "data-drive": drive,
+      "aria-label": label,
       "aria-multiline": "true",
       spellcheck: "true",
       autocapitalize: "sentences",
       writingsuggestions: "false",
-    });
+    }),
+  ];
 
   useLayoutEffect(() => {
-    const { reads, hint, named: name } = parts.current;
     kept.current = EditorState.create({
       doc: latest.current.value,
       extensions: [
@@ -202,9 +209,7 @@ export const AnswerLine = forwardRef<LineBox, Props>(function AnswerLine(props, 
         drawSelection(),
         walked,
         drawing,
-        reads.of(readsOn.of(latest.current.reads)),
-        hint.of(placeholder(latest.current.placeholder)),
-        name.of(named(latest.current)),
+        part.of(given(latest.current)),
         EditorView.updateListener.of((update) => {
           if (!update.docChanged || update.transactions.some((tr) => tr.annotation(fromOutside))) return;
           const value = update.state.doc.toString();
@@ -241,24 +246,17 @@ export const AnswerLine = forwardRef<LineBox, Props>(function AnswerLine(props, 
       },
       focused: () => view.current !== null && document.activeElement === view.current.contentDOM,
       blur: () => view.current?.contentDOM.blur(),
-      put: (value) => {
-        built.current = null;
-        change({ changes: { from: 0, to: now().doc.length, insert: value }, selection: { anchor: value.length }, userEvent: "input.type" });
-        if (!view.current) latest.current.onChange(value);
-      },
     };
   }, []);
   useImperativeHandle(ref, () => box.current!, []);
 
   useLayoutEffect(() => {
     const parent = host.current;
-    if (!parent || !shown || !kept.current || !box.current) return;
+    if (!parent || !shown || !kept.current) return;
     const made = new EditorView({ parent, state: kept.current });
     view.current = made;
-    const forget = keepBox(box.current);
     return () => {
       kept.current = made.state;
-      forget();
       made.destroy();
       view.current = null;
     };
@@ -279,14 +277,8 @@ export const AnswerLine = forwardRef<LineBox, Props>(function AnswerLine(props, 
   }, [props.value]);
 
   useEffect(() => {
-    change({ effects: parts.current.reads.reconfigure(readsOn.of(props.reads)) });
-  }, [props.reads]);
-  useEffect(() => {
-    change({ effects: parts.current.hint.reconfigure(placeholder(props.placeholder)) });
-  }, [props.placeholder]);
-  useEffect(() => {
-    change({ effects: parts.current.named.reconfigure(named(props)) });
-  }, [props.drive, props.label]);
+    change({ effects: part.reconfigure(given(props)) });
+  }, [props.reads, props.placeholder, props.drive, props.label]);
 
   return <div ref={host} className="field" hidden={props.hidden} />;
 });

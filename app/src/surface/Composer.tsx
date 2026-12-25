@@ -1,19 +1,18 @@
 import { forwardRef, memo, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 
-import { holdsWords, NO_DRAFT, type Draft } from "../draft";
+import { holdsWords, NO_DRAFT, onTheLine, type Draft } from "../draft";
 import { bareLine, sentWords, type Role, type SourceState } from "../lesson";
-import type { LineBox } from "../lineBox";
 import { takeWords } from "../lineWords";
-import { drawsMaths, fieldFromLine, fieldMaths, lineFromTex, mathsAmongWords, putFor, sentMaths, typeOnto, wordsFor } from "../maths";
+import { drawsMaths, fieldFromLine, lineFromTex, mathsAmongWords, putFor, sentMaths, typeOnto, wordsFor } from "../maths";
 import { mathsKey, type Caret, type Edit } from "../mathsKeys";
 import { flushPlaces, keepPlace, keyFor } from "../prefs";
 import { renderPlain } from "../render";
 import { selecting } from "../selection";
 import { useStable } from "../stable";
 import type { Signals } from "../types";
-import { AnswerLine } from "./AnswerLine";
-import { AnswerRow, type MemoryControl } from "./AnswerRow";
+import { AnswerLine, type LineBox } from "./AnswerLine";
+import { AnswerRow, keepKeys, type MemoryControl } from "./AnswerRow";
 import { LineMenu, type LineRow } from "./LineMenu";
 import { MathsField, type MathsFieldHandle } from "./MathsField";
 import { MathsFinder, MathsWords } from "./MathsHelp";
@@ -44,7 +43,6 @@ type Props = {
   besideTask?: boolean;
   memory?: MemoryControl | null;
   source?: SourceState | null;
-  label?: string | null;
   taskMaths?: string[];
   placeholder?: string;
   begins?: boolean;
@@ -76,7 +74,6 @@ const KEEPS_KEYS =
   ".card, .line-tools, .line-menu, .model-list, .attached, .panel.side, .maths-field, .maths-words, .answer-row, .vis";
 const MARGIN = { plus: 49, menus: 35, edge: 12 };
 
-const keepKeys = (event: React.MouseEvent) => event.preventDefault();
 const isPlain = (event: KeyboardEvent) => !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey;
 const fileName = (path: string) => path.split("/").pop() ?? path;
 
@@ -185,12 +182,9 @@ export const Composer = memo(
         return toWords();
       }
       wait(false);
-      let given = draft;
-      let said = reads && !command ? sentMaths(text) : text;
-      if (inField) {
-        given = { ...draft, field: mathsField.current?.latex() ?? draft.field };
-        said = `${said.trim()} $${fieldMaths(given.field ?? "")}$`.trim();
-      }
+      const given = inField ? { ...draft, field: mathsField.current?.latex() ?? draft.field } : draft;
+      const whole = onTheLine(given).text;
+      const said = reads && !command ? sentMaths(whole) : whole;
       props.onSend({ ...sentWords({ role, text: said, files, quote, source, besideTask }), role, draft: given });
       set(NO_DRAFT);
       flushPlaces();
@@ -396,7 +390,6 @@ export const Composer = memo(
     };
 
     const onKeyDown = (event: KeyboardEvent, line: LineBox) => {
-      if (event.isComposing || event.keyCode === 229) return;
       const { key } = event;
       const plain = isPlain(event);
       const commanded = event.metaKey || event.ctrlKey || event.altKey;
@@ -476,9 +469,8 @@ export const Composer = memo(
         {!field && (asTyped || amongWords) && (
           <button
             {...act}
-            className="quiet-act maths-as-typed"
+            className="quiet-act"
             data-drive={asTyped ? "as-maths" : "as-typed"}
-            data-role={asTyped ? "maths-as-typed" : undefined}
             title={asTyped ? "Draw the maths on the line again" : "Send the line as you typed it, with no maths drawn"}
             onClick={flipTyped}
           >
@@ -528,7 +520,6 @@ export const Composer = memo(
       <MathsField
         key={field.made}
         ref={mathsField}
-        label="Your answer in maths"
         initial={field.start}
         takes={field.takes}
         onChange={(latex) => set({ field: latex.trim() === "" ? null : latex })}
@@ -545,10 +536,7 @@ export const Composer = memo(
           : "Say something to the tutor";
 
     return (
-      <div
-        className={`line lesson for-${role}${rest ? " first" : ""}${props.active ? " on" : ""}${typed ? " typed" : ""}${cramped && menu === "more" ? " cramped" : ""}`}
-        data-line={role}
-      >
+      <div className={`line lesson for-${role}${rest ? " first" : ""}${cramped && menu === "more" ? " cramped" : ""}`}>
         {quote !== null && <p className="quote" title="⌫ on an empty line takes it off" dangerouslySetInnerHTML={{ __html: `“${renderPlain(quote)}”` }} />}
         <div className="field-row">
           <span className="attached" role="group" aria-label="Files that go with the next message" aria-live="polite">
@@ -576,7 +564,7 @@ export const Composer = memo(
             drive={card ? "answer" : "composer"}
             label={lineLabel}
             value={text}
-            placeholder={props.label || (props.placeholder ?? "")}
+            placeholder={props.placeholder ?? ""}
             shown={props.shown}
             onChange={change}
             onKey={onKeyDown}
@@ -589,7 +577,7 @@ export const Composer = memo(
         </div>
         {field?.below && <div className="maths-row">{maths}</div>}
         {veiled && createPortal(<div className="plus-veil" aria-hidden="true" onMouseDown={(event) => (keepKeys(event), closeMenu(true))} />, veiled)}
-        {menu === "more" && <LineMenu label="More" rows={moreRows()} opener={moreButton} onClose={closeMenu} plus />}
+        {menu === "more" && <LineMenu rows={moreRows()} opener={moreButton} onClose={closeMenu} />}
         {props.modelList}
         {(queued || goesOnceSaved) && (
           <p className="with">

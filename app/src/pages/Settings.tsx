@@ -1,6 +1,5 @@
 import { useEffect, useId, useRef, type ReactNode } from "react";
 
-import { FIXED_KEYS } from "../fixedKeys";
 import { DEFAULTS, keyName, KEYS, type Prefs } from "../prefs";
 import { checkAgain, choosePayment, choosePermissions, prefer, signIn } from "../shell";
 import { useShell } from "../state";
@@ -45,29 +44,6 @@ function PrefSlider({ pref, least, most, ...named }: { pref: "size" | "measure";
   return <input type="range" min={least} max={most} step={1} value={prefs[pref]} {...named} onChange={(event) => prefer({ [pref]: Number(event.target.value) })} />;
 }
 
-function FixedKeys() {
-  return (
-    <div className="fixed-keys" data-role="fixed-keys">
-      {FIXED_KEYS.map((line, at) => (
-        <p key={at}>
-          {line.map(([keys, what], n) => (
-            <span key={n}>
-              {n > 0 && " · "}
-              {keys.map((key, k) => (
-                <span key={key}>
-                  {k > 0 && " to "}
-                  <span className="key-cap">{key}</span>
-                </span>
-              ))}{" "}
-              {what}
-            </span>
-          ))}
-        </p>
-      ))}
-    </div>
-  );
-}
-
 function Lessons() {
   const { setup } = useShell();
   return (
@@ -86,24 +62,22 @@ function Lessons() {
           </span>
         </Choice>
       )}
-      {setup ? (
+      {setup && (
         <Choice name="Paid with" options={{ plan: "Your Claude plan", api_key: "An API key" }} value={setup.payment} onPick={(payment) => void choosePayment(payment as Payment)}>
           <span className="setting-note">
-            {setup.account.problem ?? `Claude Code is ${setup.account.signed_in ? "" : "not "}signed in.`}
+            {setup.account.problem ?? "Claude Code is signed in."}
             {!setup.account.signed_in && (
               <button className="plain" onClick={() => void signIn()}>
                 Sign in
               </button>
             )}
-            {(!setup.account.signed_in || setup.account.problem) && (
+            {setup.account.problem && (
               <button className="plain" onClick={() => void checkAgain()}>
                 Check again
               </button>
             )}
           </span>
         </Choice>
-      ) : (
-        <Setting name="Paid with">{null}</Setting>
       )}
     </Section>
   );
@@ -179,7 +153,12 @@ export function SettingsPage() {
               <span className="key-cap">{keyName(combo)}</span>
             </Setting>
           ))}
-          <FixedKeys />
+          <div className="fixed-keys">
+            <p>↩ send · ⇧↩ a new line · esc stop the reply, or leave the line</p>
+            <p>⇥ from your answer, to the buttons under it · Space from memory, or not</p>
+            <p>↓ from the end of your answer, to the line · ↑ from the start of the line, to your answer</p>
+            <p>⌘2 to ⌘9 a tab · ⇧⌘[ to ⇧⌘] the tab before or after</p>
+          </div>
         </Section>
 
         <Lessons />

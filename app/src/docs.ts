@@ -1,5 +1,4 @@
 import { keptUnder } from "./kept";
-import { byFolder } from "./tell";
 import { materialTitle } from "./words";
 
 export type OpenDoc = { path: string; page: number; zoom: "fit" | number; scroll: number };
@@ -22,10 +21,12 @@ export function stepZoom(now: number, by: 1 | -1): number {
 
 export const isVisual = (path: string): boolean => path.startsWith("visual:");
 
+export const isPaper = (path: string): boolean => /(^|\/)papers?\//i.test(path);
+
 export function docTitle(path: string): string {
   if (isVisual(path)) return decodeURIComponent(path.split(":")[1]) || "Picture";
   const file = path.split("/").pop()!;
-  return /(^|\/)papers?\//i.test(path) ? file.replace(/(?!^)\.[a-z0-9]{1,5}$/i, "") : materialTitle(file);
+  return isPaper(path) ? file.replace(/(?!^)\.[a-z0-9]{1,5}$/i, "") : materialTitle(file);
 }
 
 export function docCommandsOff(docs: Docs | null, at: { session: boolean; panel: boolean; covered: boolean }): string[] {
@@ -62,7 +63,12 @@ export function docsOf(key: string): Docs {
 export const keepDocs = (key: string, docs: Docs): void => kept.put(key, docs.open.length > 0 || docs.expanded ? docs : null);
 export const moveDocs = kept.move;
 
-export const { on: onLooked, tell: tellLooked } = byFolder();
+const lookers = new Set<(folder: string) => void>();
+export const tellLooked = (folder: string): void => lookers.forEach((looked) => looked(folder));
+export function onLooked(looked: (folder: string) => void): () => void {
+  lookers.add(looked);
+  return () => void lookers.delete(looked);
+}
 
 export function withOpened(docs: Docs, path: string, page: number | null): Docs {
   const open = docs.open.some((doc) => doc.path === path)

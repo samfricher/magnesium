@@ -29,7 +29,6 @@
 .prose strong { font-weight: 600; }
 .prose a { color: inherit; text-decoration: underline; text-decoration-color: var(--faint); text-underline-offset: 3px; }
 .prose a:hover { text-decoration-color: var(--ink); }
-.prose a.source,
 .prose code.path { cursor: pointer; }
 .prose blockquote { margin: 0 0 0.85em; padding-left: 1em; border-left: 1px solid var(--faint); color: var(--quiet); }
 .prose hr { border: 0; border-top: 1px solid var(--faint); margin: 1.4em 0; }
@@ -112,8 +111,6 @@ math .tml-tag { padding-left: 2em; }
 }
 
 .turn.open .tutor { margin-bottom: 0; }
-
-.prose .earlier { font: 400 0.765rem/1 var(--app); color: var(--quiet); margin-right: 0.35em; }
 
 .now > article.turn:not(.open, .last) > .tutor { margin-bottom: 0.85rem; }
 .now > article.turn > .tutor > .prose { contain-intrinsic-block-size: auto 300px; }
