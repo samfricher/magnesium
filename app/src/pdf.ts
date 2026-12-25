@@ -1,10 +1,8 @@
 type Reader = typeof import("pdfjs-dist/legacy/build/pdf.mjs");
 export type Pdf = import("pdfjs-dist/legacy/build/pdf.mjs").PDFDocumentProxy;
-type PdfPage = Awaited<ReturnType<Pdf["getPage"]>>;
 export type PageSize = { width: number; height: number };
 export type Across = { left: number; right: number };
 
-const INK_PAGES = 60;
 const INK_SCALE = 0.5;
 const INK_BELOW = 235;
 
@@ -37,7 +35,8 @@ export async function wordsOn(pdf: Pdf, n: number): Promise<string[]> {
   return content?.items.map((item) => ("str" in item ? item.str : "")) ?? [];
 }
 
-async function inkAcross(page: PdfPage): Promise<Across | null> {
+export async function inkAcross(pdf: Pdf, n: number): Promise<Across | null> {
+  const page = await pdf.getPage(n);
   const viewport = page.getViewport({ scale: INK_SCALE });
   const canvas = document.createElement("canvas");
   const width = (canvas.width = Math.max(1, Math.ceil(viewport.width)));
@@ -60,23 +59,6 @@ async function inkAcross(page: PdfPage): Promise<Across | null> {
     canvas.width = 0;
     canvas.height = 0;
   }
-}
-
-async function wordsAcross(page: PdfPage): Promise<Across | null> {
-  const content = await page.getTextContent().catch(() => null);
-  const words = (content?.items ?? []).flatMap((item) => ("str" in item && item.str.trim() !== "" ? [{ left: item.transform[4] - page.view[0], width: item.width }] : []));
-  if (words.length === 0) return null;
-  return { left: Math.min(...words.map((word) => word.left)), right: Math.max(...words.map((word) => word.left + word.width)) };
-}
-
-export async function widen(across: Across, pdf: Pdf, from: number, to: number, stopped: () => boolean): Promise<Across> {
-  let { left, right } = across;
-  for (let n = from; n <= Math.min(to, pdf.numPages) && !stopped(); n++) {
-    const page = await pdf.getPage(n);
-    const seen = n <= INK_PAGES ? await inkAcross(page).catch(() => wordsAcross(page)) : await wordsAcross(page);
-    if (seen) [left, right] = [Math.min(left, seen.left), Math.max(right, seen.right)];
-  }
-  return { left, right };
 }
 
 type Drawing = { scale: number; cancel: () => void };
