@@ -125,6 +125,7 @@ class Lessons(unittest.TestCase):
         self.assertEqual(set(spec["replies"]), known)
         for one in spec["planted"]:
             reply = spec["replies"][one["moment"]]
+            self.assertEqual(reply.count(one.get("was", reply)), 1, json.dumps(one)[:80])
             self.assertNotEqual(reply.replace(one.get("was", reply), one["now"]), reply, json.dumps(one)[:80])
 
 

@@ -5,7 +5,7 @@ import json
 import re
 import subprocess
 import tempfile
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import lru_cache
 from pathlib import Path
 
@@ -125,6 +125,12 @@ def book_pages(path: Path) -> list[str]:
 
 
 def read(tasks: list[Task], folder: Path, own: Path | None, kept: Path, name: str = model.SONNET) -> dict[str, dict]:
+    found = first_look(tasks, folder, own, kept, name)
+    named = [replace(t, kind="question") for t in tasks if t.kind == "task" and t.path and not found[t.id]["found"]]
+    return found | {k: v for k, v in first_look(named, folder, own, kept, name).items() if v["found"]}
+
+
+def first_look(tasks: list[Task], folder: Path, own: Path | None, kept: Path, name: str) -> dict[str, dict]:
     out: dict[str, dict] = {}
     with tempfile.TemporaryDirectory(prefix="yardstick-pages-") as scratch:
         todo: dict[str, list] = {}

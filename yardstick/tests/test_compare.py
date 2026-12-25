@@ -12,6 +12,7 @@ from unittest import mock
 import compare
 import model
 import planning
+import reader
 import reviewer
 import situation
 import story
@@ -188,6 +189,16 @@ class Plans(unittest.TestCase):
                 told = planning.counts_of(map_file, Path(root), SimpleNamespace(folder=Path(root), hours=2), None)
         self.assertEqual(told["facts"], {"tasks": 3, "exercises from the course": 1, "questions from past tests": 1, "percent that are the course's own or linked to one": 67})
         self.assertEqual((told["estimates"]["hours by the plan's own count"], told["estimates"]["hours by a reader's guess"]), (1.5, 1.4))
+
+    def test_a_task_that_the_drills_do_not_hold_is_read_in_the_course_file_it_names(self):
+        with tempfile.TemporaryDirectory() as root:
+            course, own = self.folder(root, "course", []), self.folder(root, "plan", ["drills.md"])
+            course.mkdir()
+            (course / "pset1.txt").write_text("Q1. Solve the recurrence T(n) = 2T(n/2) + n.")
+            ask = lambda prompt, *_: {"questions": [{"id": "t1", "found": "Solve the recurrence" in prompt, "does": "d", "minutes": 5}]}
+            with mock.patch.object(model, "ask", side_effect=ask):
+                read = reader.read([reader.Task("t1", "Pset 1 Q1", "task", "pset1.txt", "", None, None)], course, own, Path(root) / "kept")
+        self.assertTrue(read["t1"]["found"])
 
     def test_saved_plans_are_compared_without_building(self):
         with tempfile.TemporaryDirectory() as root:
