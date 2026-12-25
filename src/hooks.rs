@@ -14,7 +14,6 @@ use crate::workspace::Workspace;
 mod notices;
 
 const MAX_INPUT_BYTES: u64 = 4 * 1024 * 1024;
-const NOT_KEPT: &str = "Magnesium. This message could not be kept. If a lesson is active or it is about studying, call turn before you reply, with learner_text set to the learner's exact words.";
 const FROM_CLAUDE_CODE: &str = "Magnesium: Claude Code sent this prompt, not the learner. It is not a learner message, and Magnesium recorded nothing for it.";
 
 #[derive(Deserialize)]
@@ -25,6 +24,8 @@ struct Input {
     #[serde(flatten)]
     event: Event,
 }
+
+const NOT_KEPT: &str = "Magnesium. This message could not be kept. If a lesson is active or it is about studying, call turn before you reply, with learner_text set to the learner's exact words.";
 
 #[derive(Deserialize)]
 #[serde(tag = "hook_event_name")]
