@@ -9,6 +9,7 @@ import { displayName } from "../words";
 import { Act, Part, stepRows, useMargin, usePlacesFocus } from "./Margin";
 
 const GUIDE = "https://github.com/samfricher/magnesium/blob/main/docs/install.md";
+const INSTALL_PAGE = "https://code.claude.com/docs/en/setup";
 
 type Step = { next: string; where: string; choices: [label: string, run: () => unknown][] };
 
@@ -24,12 +25,12 @@ function setupStep(setup: Setup | null, signingIn: boolean): Step | null {
     };
   if (!account.installed)
     return {
-      next: `Install ${account.name}`,
-      where: `Magnesium teaches through ${account.name}, which this window cannot find on this Mac. It needs a paid Claude plan or an Anthropic Console account.`,
-      choices: [["Open Anthropic’s install page", () => api.openUrl(account.install_page!)], again],
+      next: "Install Claude Code",
+      where: "Magnesium teaches through Claude Code, which this window cannot find on this Mac. It needs a paid Claude plan or an Anthropic Console account.",
+      choices: [["Open Anthropic’s install page", () => api.openUrl(INSTALL_PAGE)], again],
     };
   if (account.signed_in) return null;
-  return { next: `Sign in to ${account.name}`, where: signingIn ? "Waiting for the sign-in to finish in your browser." : account.problem!, choices: [["Sign in", signIn], again] };
+  return { next: "Sign in to Claude Code", where: signingIn ? "Waiting for the sign-in to finish in your browser." : account.problem!, choices: [["Sign in", signIn], again] };
 }
 
 function SetupPart({ step, focus }: { step: Step; focus: boolean }) {

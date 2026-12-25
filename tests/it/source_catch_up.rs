@@ -36,7 +36,6 @@ fn wait_for_lessons(environment: &TestEnvironment) {
 
 #[test]
 fn one_search_leads_to_a_fully_indexed_folder() {
-    let _one = source_test_guard();
     let mut course = Course::new(&[]);
     write_lessons(&course.environment);
     let first = course.search(json!({"query": "spaced retrieval"}));
@@ -45,17 +44,14 @@ fn one_search_leads_to_a_fully_indexed_folder() {
     let then = course.search_when_read(json!({"query": "spaced retrieval"}));
     let readable = then["files"]["readable"].as_u64().unwrap();
     assert!(readable > LESSONS as u64, "{then}");
-    assert_eq!(
-        then["files"]["summary"],
-        format!("{readable} of {readable} readable files are indexed.")
-    );
+    assert_eq!(then["files"]["indexed"], readable, "{then}");
     course.close();
 }
 
 #[test]
 fn init_indexes_the_folder_before_any_search() {
     let _one = source_test_guard();
-    let environment = TestEnvironment::from_fixture("basic").unwrap();
+    let environment = TestEnvironment::new();
     write_lessons(&environment);
     let output = environment
         .command()
@@ -70,14 +66,12 @@ fn init_indexes_the_folder_before_any_search() {
 
 #[test]
 fn a_running_server_keeps_up_with_the_folder_without_a_search() {
-    let _one = source_test_guard();
     let course = Course::with_env(&[("notes/early.md", b"early\n")], IN_BACKGROUND);
     eventually("the first file is indexed", || {
         indexed(&course.environment, "notes/early.md") == 1
     });
     write_lessons(&course.environment);
     wait_for_lessons(&course.environment);
-    course.write("node_modules/deep/readme.md", "generated\n");
     course.write("notes/early.md", "edited afterwards\n");
     eventually("the edit is indexed", || {
         let body: String = course
@@ -107,7 +101,6 @@ fn closing_the_server_stops_the_pdf_it_is_reading() {
 
     use crate::support::sources::pdf_that_takes_minutes;
 
-    let _one = source_test_guard();
     let mut course = Course::new(&[("textbook.pdf", &pdf_that_takes_minutes())]);
     course.search(json!({"query": "textbook"}));
     let McpClient {

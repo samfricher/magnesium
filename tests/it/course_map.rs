@@ -1,12 +1,15 @@
 use crate::support::{
-    TestEnvironment, clock, lessons,
-    sources::{prepare_text_fixture_separately, source_test_guard},
+    TestEnvironment, lessons,
+    sources::{prepare_text_fixture, source_test_guard, write_source},
     v2,
 };
 use serde_json::{Value, json};
 use std::cell::Cell;
 
-const MINUTE_MS: i64 = 60 * 1000;
+fn id_of(found: &[(String, String, String)], title: &str) -> String {
+    let found = found.iter().find(|(.., known)| known == title);
+    found.map(|(id, ..)| id.clone()).unwrap_or_default()
+}
 
 struct Study {
     e: TestEnvironment,
@@ -15,8 +18,7 @@ struct Study {
 
 impl Study {
     fn new() -> Self {
-        let e = TestEnvironment::from_fixture("basic").unwrap();
-        v2::init(&e);
+        let e = TestEnvironment::study();
         let said = Cell::new(0);
         Self { e, said }
     }
@@ -51,7 +53,7 @@ impl Study {
     }
 
     fn call(&self, request: Value) -> Value {
-        v2::tool(&self.e, "claude", "map", "course_map", request)
+        v2::tool(&self.e, "map", "course_map", request)
     }
 
     fn write(&self, mut request: Value) -> Value {
@@ -63,7 +65,7 @@ impl Study {
     fn refused(&self, mut request: Value) -> String {
         request["action"] = json!("write");
         request["target"] = json!("m");
-        let output = v2::tool_output(&self.e, "claude", "map", "course_map", request);
+        let output = v2::tool_output(&self.e, "map", "course_map", request);
         let said = [output.stdout, output.stderr].concat();
         let said = String::from_utf8(said).unwrap();
         let ok = output.status.success() && !said.contains("\"error\"");
@@ -84,10 +86,8 @@ impl Study {
     }
 
     fn file(&self, path: &str, text: &str) {
-        let at = self.e.workspace.join(path);
-        std::fs::create_dir_all(at.parent().unwrap()).unwrap();
-        std::fs::write(at, text).unwrap();
-        prepare_text_fixture_separately(&self.e, path, text);
+        write_source(&self.e.workspace, path, text);
+        prepare_text_fixture(&self.e, path, text);
     }
 
     fn on_file(&self, path: &str) -> Vec<(String, String, String)> {
@@ -108,14 +108,7 @@ impl Study {
             "/magnesium:learn my midterm is on the second of January",
         );
         let surface = [("MAGNESIUM_SURFACE", surface)];
-        let output = v2::tool_output_with(
-            &self.e,
-            "claude",
-            lessons::THREAD,
-            "turn",
-            request,
-            &surface,
-        );
+        let output = v2::tool_output_with(&self.e, lessons::THREAD, "turn", request, &surface);
         assert!(output.status.success(), "{output:?}");
         let value: Value = serde_json::from_slice(&output.stdout).unwrap();
         assert!(value.get("error").is_none(), "{value}");
@@ -203,13 +196,9 @@ fn a_changed_file_keeps_the_id_of_every_heading_it_still_has() {
     );
     study.write(json!({"scope": [{"ref": path, "state": "in"}]}));
     let (gated, sampling) = ("lecture-08.2", "lecture-08.3");
-    let ids = |found: &[(String, String, String)], title: &str| {
-        let found = found.iter().find(|(.., known)| known == title);
-        found.map(|(id, ..)| id.clone()).unwrap_or_default()
-    };
     let before = study.on_file(path);
-    assert_eq!(ids(&before, "Gated units"), gated, "{before:?}");
-    assert_eq!(ids(&before, "Sampling"), sampling, "{before:?}");
+    assert_eq!(id_of(&before, "Gated units"), gated, "{before:?}");
+    assert_eq!(id_of(&before, "Sampling"), sampling, "{before:?}");
     study.write(json!({
         "items": [{"id": gated, "knowledge_type": "causal"},
                   {"kind": "idea", "title": "The reset gate", "parent": gated, "ref": "reset"}],
@@ -222,9 +211,9 @@ fn a_changed_file_keeps_the_id_of_every_heading_it_still_has() {
     assert_eq!(read["changed_since_mapped"], true, "{read}");
     study.call(json!({"action": "add_files", "files": [{"path": path}]}));
     let after = study.on_file(path);
-    assert_eq!(ids(&after, "Gated units"), gated, "{after:?}");
-    assert_eq!(ids(&after, "Sampling"), sampling, "{after:?}");
-    assert_eq!(ids(&after, "Attention"), "lecture-08.4", "{after:?}");
+    assert_eq!(id_of(&after, "Gated units"), gated, "{after:?}");
+    assert_eq!(id_of(&after, "Sampling"), sampling, "{after:?}");
+    assert_eq!(id_of(&after, "Attention"), "lecture-08.4", "{after:?}");
     let kept = study.item(gated);
     assert_eq!(kept["knowledge_type"], "causal", "{kept}");
     assert_eq!(kept["anchor_start"], 7, "{kept}");
@@ -246,7 +235,7 @@ fn a_file_the_learner_keeps_out_never_reaches_the_map_or_its_search() {
                    "note": "why the sample variance divides by n − 1 rather than n"}]}));
     let search = |prefix: &str| {
         let query = json!({"query": "why divide sample variance by n-1", "path_prefix": prefix});
-        v2::tool(&study.e, "claude", "map", "search_sources", query)
+        v2::tool(&study.e, "map", "search_sources", query)
     };
     let found = search("Materials");
     assert_eq!(found["on_the_map"][0]["item"], "spread.b", "{found}");
@@ -269,6 +258,118 @@ fn a_file_the_learner_keeps_out_never_reaches_the_map_or_its_search() {
         outside.contains("not a path inside this study folder"),
         "{outside}"
     );
+}
+
+#[test]
+fn a_folder_in_scope_brings_its_course_files_and_nothing_else() {
+    let _one = source_test_guard();
+    let study = Study::new();
+    let words = "# Notes\n\n## Bias\n\nSome words.\n";
+    for path in [
+        "loose.md",
+        "Week 1/notes.md",
+        "Week 10/notes.md",
+        "site/static/page.md",
+    ] {
+        study.file(path, words);
+    }
+    let on_disk = |path: &str| {
+        let at = study.e.workspace.join(path);
+        std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+        std::fs::write(at, "words").unwrap();
+    };
+    for path in [
+        "Week 1/.DS_Store",
+        "Week 1/figure.svg",
+        "site/static/hw1.docx",
+    ] {
+        on_disk(path);
+    }
+    study.file("Week 1/more.md", words);
+    study.call(json!({"action": "write", "target": "m", "scope": [{"ref": "Week 1/notes.md", "state": "in"}]}));
+    assert!(study.e.run(&["_internal", "index"]).status.success());
+
+    let listed = |folder: &str| {
+        let inventory = study.call(json!({"action": "inventory", "path_prefix": folder}));
+        let files = each(&inventory["listing"], "path");
+        files.into_iter().map(str::to_owned).collect::<Vec<_>>()
+    };
+    let week = ["Week 1/figure.svg", "Week 1/more.md", "Week 1/notes.md"];
+    assert_eq!(listed("Week 1"), week);
+    assert!(listed(".").contains(&"loose.md".to_owned()));
+    let beside = study.read()["beside_scope"]["files"].clone();
+    assert_eq!(beside, json!(["Week 1/figure.svg", "Week 1/more.md"]));
+
+    let added = |scope: &str| {
+        let written = study.write(json!({"scope": [{"ref": scope, "state": "in"}]}));
+        let files = each(&written["files_added"], "path");
+        files.into_iter().map(str::to_owned).collect::<Vec<_>>()
+    };
+    assert_eq!(added("Week 1/"), ["Week 1/figure.svg", "Week 1/more.md"]);
+    assert_eq!(added("site/"), ["site/static/hw1.docx"]);
+    let all = added("./");
+    assert!(all.contains(&"loose.md".to_owned()), "{all:?}");
+    assert!(
+        !all.iter()
+            .any(|path| path.starts_with("Study/m/") || path.starts_with(".claude/")),
+        "{all:?}"
+    );
+}
+
+#[test]
+fn a_file_that_is_gone_stays_off_the_map_and_a_changed_one_is_read_again_by_its_code() {
+    let _one = source_test_guard();
+    let study = Study::new();
+    let index = || assert!(study.e.run(&["_internal", "index"]).status.success());
+    study.file("Old/gone.md", "# Gone\n");
+    study.file("Old/kept-out.md", "# Kept out\n");
+    study.file("lec08.md", "# Lecture 8\n\n## Bias\n\nWords.\n");
+    study.call(json!({"action": "add_files", "files": [{"path": "lec08.md"}]}));
+    study.file("lec08.md", "# Lecture 8\n\n## Variance\n\nOther words.\n");
+    std::fs::remove_file(study.e.workspace.join("Old/gone.md")).unwrap();
+    index();
+    let gone = study.refused(json!({"files": [{"path": "Old/gone.md"}]}));
+    assert!(gone.contains("no file"), "{gone}");
+    let ignore = study.e.workspace.join(".magnesium/magnesiumignore");
+    std::fs::write(ignore, "Old/\n").unwrap();
+    index();
+    let kept_out = study.refused(json!({"files": [{"path": "Old/kept-out.md"}]}));
+    assert!(kept_out.contains("left out of reading"), "{kept_out}");
+    study.call(json!({"action": "add_files", "files": [{"path": "lec08"}]}));
+    let found = study.on_file("lec08.md");
+    assert!(
+        found.iter().any(|(.., title)| title == "Variance"),
+        "{found:?}"
+    );
+}
+
+#[test]
+fn an_item_can_be_put_in_its_file_later_but_not_given_another_id() {
+    let _one = source_test_guard();
+    let study = Study::estimators(30, &["task.d1"]);
+    study.file("mock.md", "# Mock\n\nFind the MSE.\n");
+    study.write(json!({"items": [{"id": "task.d1", "file": "mock.md", "anchor_start": 3}]}));
+    let found = study.on_file("mock.md");
+    assert!(found.iter().any(|(id, ..)| id == "task.d1"), "{found:?}");
+    assert_eq!(study.item("task.d1")["anchor_start"], 3);
+    let said = study.refused(json!({"items": [{"id": "task.d1", "ref": "d9"}]}));
+    assert!(said.contains("part of the id"), "{said}");
+    study.write(json!({"items": [{"id": "task.d1", "ref": "d1"}]}));
+}
+
+#[test]
+fn no_plan_is_written_or_shown_from_a_record_that_cannot_be_read() {
+    let study = Study::estimators(30, &["task.d1", "task.d2"]);
+    study.answer("task.d1", &[("outline.bias", "right")]);
+    let newer = "UPDATE meta SET value = '999' WHERE key = 'version'";
+    v2::record(&study.e).execute_batch(newer).unwrap();
+    let before = study.page("plan.md");
+    let said = study.refused(json!({"blocks_done": [{"n": 1, "done": "2026-12-01"}]}));
+    assert!(said.contains("a newer Magnesium"), "{said}");
+    assert_eq!(study.page("plan.md"), before);
+    let read = json!({"action": "read", "target": "m"});
+    let read = v2::tool_output(&study.e, "map", "course_map", read);
+    assert!(!read.status.success(), "{read:?}");
 }
 
 #[cfg(unix)]
@@ -392,6 +493,10 @@ fn an_answer_stays_with_the_meaning_it_was_given_for() {
     assert_eq!(told[0]["moved_to"], "outline.mse", "{told}");
     assert_eq!(told[1]["left_the_schedule"], true, "{told}");
     assert!(study.item("outline.mse")["record"] != "never asked");
+
+    let renamed = json!({"items": [{"id": "outline.mse", "title": "Median squared error"}]});
+    let said = study.refused(renamed);
+    assert!(said.contains("already has answers recorded"), "{said}");
 
     let again = json!({"items": [{"kind": "idea", "title": "Bias in a survey", "ref": "bias"}]});
     let said = study.refused(again);
@@ -561,7 +666,6 @@ fn a_block_that_closes_hands_on_only_what_was_never_done() {
 #[test]
 fn a_planned_task_is_skipped_while_everything_it_asks_has_a_later_pass() {
     let study = Study::estimators(40, &["task.d1", "task.d2", "task.d3", "task.d4"]);
-    lessons::record(&study.e);
     lessons::answered_before(&study.e, "outline.consistency", 9, "right", "pass");
     let all = [
         ("outline.bias", "right"),
@@ -655,11 +759,7 @@ fn parts_set_from_a_question_stand_on_its_page_and_add_nothing_to_its_sections_s
     );
     study.call(json!({"action": "add_files", "files": [{"path": path}]}));
     let found = study.on_file(path);
-    let exercise = |title: &str| {
-        let found = found.iter().find(|(.., known)| known == title);
-        found.map(|(id, ..)| id.clone()).unwrap()
-    };
-    let (one, two) = (exercise("Exercise 1"), exercise("Exercise 2"));
+    let (one, two) = (id_of(&found, "Exercise 1"), id_of(&found, "Exercise 2"));
     study.write(json!({
         "scope": [{"ref": path, "state": "in"}],
         "items": [
@@ -679,6 +779,12 @@ fn parts_set_from_a_question_stand_on_its_page_and_add_nothing_to_its_sections_s
         "links": [
             {"item": part, "uses": ["outline.bias"]},
             {"item": "outline.q2.a", "uses": ["outline.variance"]}]}));
+    assert_eq!(shares(&study.read()), whole);
+    study.write(json!({
+        "items": [
+            {"parent": "outline.q1", "kind": "question", "title": "Last year's question 1, part (a)", "ref": "a"},
+            {"parent": "outline.q1.a", "kind": "question", "title": "Last year's question 1, part (a)(i)", "ref": "i", "marks": 2}],
+        "links": [{"item": "outline.q1.a.i", "uses": ["outline.bias"]}]}));
     assert_eq!(shares(&study.read()), whole);
     let page = study.item(&one)["anchor_start"].clone();
     assert!(page.is_number(), "{page}");
@@ -719,9 +825,12 @@ fn the_date_a_test_had_is_kept_with_the_time_it_changed() {
     study.write(json!({"facts": {"at": "2999-01-09 09:00"}}));
     let (was, now) = ("2999-01-02 09:00", "2999-01-09 09:00");
     assert_eq!(study.read()["earlier_values"][0]["was"], was);
+    let page = study.page("map.md");
+    assert!(page.contains("on 2999-01-09 (Wed) 09:00: "), "{page}");
+    assert!(page.contains(" days from "), "{page}");
 
     let search = json!({"action": "search", "words": "midterm second January"});
-    let found = v2::tool(&study.e, "claude", lessons::THREAD, "record", search);
+    let found = v2::tool(&study.e, lessons::THREAD, "record", search);
     let changed = &found["changed_since_the_oldest_hit"][0];
     assert_eq!(
         (&changed["was"], &changed["now"]),
@@ -745,23 +854,13 @@ fn the_date_a_test_had_is_kept_with_the_time_it_changed() {
 
 fn past_twice_its_minutes() -> Study {
     let study = Study::estimators(10, &["task.d1", "task.d2", "task.d3", "task.d4"]);
-    let path = study.e.workspace.join(".magnesium/map.sqlite");
-    let conn = rusqlite::Connection::open(path).unwrap();
-    let earlier = "UPDATE schedules SET written_ms = written_ms - ?1";
-    conn.execute(earlier, [60 * MINUTE_MS]).unwrap();
-    study.turn(json!({"message": "talk", "target": "m"}));
-    let started = chrono::Local::now().timestamp_millis() - 25 * MINUTE_MS;
-    let day = clock::study_day_of(started);
-    let set_earlier = format!(
-        "INSERT INTO turns(turn_id, thread, target, at_ms, day, message, record_json)
-         SELECT 'set-earlier', thread, target, {started}, '{day}', 'talk', '{{}}' FROM turns;
-         INSERT INTO tasks(turn_no, thread, ref, posed)
-         SELECT turn_no, thread, 'task.d1', 'as_source' FROM turns WHERE turn_id = 'set-earlier';
-         INSERT INTO task_items(task_no, item) SELECT task_no, 'outline.variance' FROM tasks;"
+    study.turn(
+        json!({"message": "talk", "target": "m", "reply": {"explained": [], "task":
+        {"ref": "task.d1", "items": ["outline.variance"], "posed": "as_source"}}}),
     );
-    lessons::record(&study.e)
-        .execute_batch(&set_earlier)
-        .unwrap();
+    let later = (25 * 60_000).to_string();
+    std::fs::write(study.e.root.join("ahead"), later).unwrap();
+    study.turn(json!({"message": "talk"}));
     study
 }
 
@@ -773,7 +872,7 @@ fn closes_the_task() -> Value {
 #[test]
 fn a_long_block_is_planned_again_once_and_never_in_the_middle_of_a_task() {
     let study = past_twice_its_minutes();
-    let asked = json!({"message": "question", "reply": {"explained": ["outline.variance"]}});
+    let asked = json!({"message": "question", "reply": {"explained": [{"item": "outline.variance", "form": ""}]}});
     let stuck = study.turn_in("window", asked);
     assert!(stuck.get("planning").is_none(), "a task is open: {stuck}");
     let closed = study.turn_in("window", closes_the_task());
@@ -834,7 +933,7 @@ fn a_map_this_version_cannot_read_stops_the_lesson_and_is_left_as_it_is() {
         drop(conn);
         let before = std::fs::read(&map).unwrap();
         let talk = json!({"message": "talk", "target": "m"});
-        let refused = v2::tool_output(&study.e, "claude", lessons::THREAD, "turn", talk);
+        let refused = v2::tool_output(&study.e, lessons::THREAD, "turn", talk);
         let said = String::from_utf8_lossy(&refused.stderr);
         assert!(
             said.contains("course map cannot be read by this Magnesium"),

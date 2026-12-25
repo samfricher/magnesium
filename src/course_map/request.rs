@@ -15,7 +15,6 @@ pub(crate) enum MapAction {
     AddFiles,
     Write,
     Read,
-    Reach,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, JsonSchema, PartialEq, Serialize)]
@@ -89,9 +88,6 @@ pub(crate) struct CourseMapRequest {
     pub(crate) file: Option<String>,
     #[schemars(description = "read: single item id.")]
     pub(crate) item: Option<String>,
-    #[serde(default)]
-    #[schemars(description = "reach: item ids (default: sections/tasks in scope).")]
-    pub(crate) candidates: Vec<String>,
     #[schemars(
         description = "One line when Magnesium or the folder failed you. Hidden from the learner."
     )]
@@ -131,8 +127,6 @@ pub(crate) struct ItemWrite {
     pub(crate) marks: Option<f64>,
     pub(crate) anchor_start: Option<u32>,
     pub(crate) anchor_end: Option<u32>,
-    #[schemars(description = "foundation, outline, or lesson; omit for source/task items.")]
-    pub(crate) origin: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, JsonSchema)]
@@ -214,9 +208,7 @@ pub(crate) struct BlockWrite {
     #[serde(default)]
     pub(crate) takes: Vec<u32>,
     pub(crate) minutes: Option<u32>,
-    #[schemars(
-        description = "worked (guided steps), test (problem first), question, teach or paper."
-    )]
+    #[schemars(description = "worked (guided steps), test (problem first) or paper.")]
     pub(crate) opens_with: Option<String>,
     pub(crate) note: Option<String>,
     #[schemars(description = "YYYY-MM-DD.")]

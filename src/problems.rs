@@ -8,13 +8,6 @@ use crate::workspace::Workspace;
 
 const FILE: &str = "problems.jsonl";
 const MAX_CHARS: usize = 600;
-const MAX_FILE_BYTES: usize = 256 * 1024;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Sender {
-    Tutor,
-    Planner,
-}
 
 fn read(workspace: &Workspace) -> std::io::Result<(PathBuf, String)> {
     let path = workspace.private_file(FILE)?;
@@ -27,7 +20,7 @@ fn read(workspace: &Workspace) -> std::io::Result<(PathBuf, String)> {
 
 pub(crate) fn note(
     workspace: &Workspace,
-    from: Sender,
+    from: &str,
     text: Option<&str>,
     now_ms: i64,
 ) -> Result<(), String> {
@@ -38,16 +31,6 @@ pub(crate) fn note(
     }
     let fail = |error: std::io::Error| format!("the problems file was not written: {error}");
     let (path, kept) = read(workspace).map_err(fail)?;
-    if kept.len() >= MAX_FILE_BYTES {
-        return Err(format!(
-            "the problems file is full ({} KiB); nothing more is added until it is cleared",
-            MAX_FILE_BYTES / 1024
-        ));
-    }
-    let from = match from {
-        Sender::Tutor => "tutor",
-        Sender::Planner => "planner",
-    };
     let last: Value = kept
         .lines()
         .last()

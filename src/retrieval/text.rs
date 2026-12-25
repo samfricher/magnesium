@@ -27,7 +27,11 @@ pub(crate) fn decode_text(bytes: Vec<u8>) -> Option<String> {
         let text = char::decode_utf16(units).collect::<Result<_, _>>().ok();
         return text.filter(|_| bytes.len().is_multiple_of(2));
     }
-    String::from_utf8(bytes).ok()
+    let text = String::from_utf8(bytes).ok()?;
+    Some(match text.strip_prefix('\u{feff}') {
+        Some(rest) => rest.to_owned(),
+        None => text,
+    })
 }
 
 fn utf16_units(bytes: &[u8]) -> Option<impl Iterator<Item = u16>> {

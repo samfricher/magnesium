@@ -12,10 +12,11 @@ use super::ranking::{operator_words, plain_letters};
 use super::refresh::{Stamp, read_pending, refresh_folder};
 use crate::request::OperationCancellation;
 use crate::sql::Sql;
-use crate::workspace::{decode_native_path, source_index_path};
+use crate::workspace::{decode_native_path, shown_path, source_index_path};
 
 const MAX_QUERY_CHARS: usize = 1_024;
 const MAX_QUERY_TERMS: usize = 32;
+const SHORTEST_PREFIX: usize = 3;
 pub(crate) const MAX_RESULTS: usize = 64;
 const DEFINITIONS_FIRST: usize = 3;
 
@@ -94,7 +95,6 @@ pub(crate) struct SourceSearchHit {
 }
 
 pub(crate) struct SourceSearchReport {
-    pub(crate) generation: i64,
     pub(crate) coverage: &'static str,
     pub(crate) deferred: Option<&'static str>,
     pub(crate) walked: bool,
@@ -110,7 +110,7 @@ pub(crate) fn search_sources(
     let path = source_index_path(&policy.root);
     let prepared = prepare(&policy, &path, &wanted_paths(&policy.root, request))?;
     let caller = OperationCancellation::none();
-    let within = caller.with_earlier_deadline(Instant::now() + QUERY_LIMIT);
+    let within = OperationCancellation::until(Instant::now() + QUERY_LIMIT);
     let answered = Index::open(&path, &within).and_then(|index| {
         let _snapshot = index.unchecked_transaction()?;
         let (hits, all_current) = answer(&policy, &index, request, &plan)?;
@@ -120,7 +120,6 @@ pub(crate) fn search_sources(
             [],
         )?;
         Ok(SourceSearchReport {
-            generation: index.generation()?,
             coverage: if prepared.deferred.is_some() || !all_current {
                 "partial"
             } else if prepared.read > 0 {
@@ -150,9 +149,8 @@ struct Prepared {
 
 fn prepare(policy: &Policy, path: &Path, wanted: &[PathBuf]) -> Result<Prepared, SourceError> {
     let started = Instant::now();
-    let caller = OperationCancellation::none();
-    let walking = caller.with_earlier_deadline(started + WALK_LIMIT);
-    let within = caller.with_earlier_deadline(started + PREPARE_LIMIT);
+    let walking = OperationCancellation::until(started + WALK_LIMIT);
+    let within = OperationCancellation::until(started + PREPARE_LIMIT);
     let mut prepared = Prepared::default();
     let done = Index::open(path, &within).and_then(|index| {
         prepared.walked = refresh_folder(policy, &index, &walking)?;
@@ -221,7 +219,7 @@ fn sources_under(
     index: &Index,
     prefix: Option<&Path>,
 ) -> Result<HashMap<i64, IndexedSource>, SourceError> {
-    let prefix = prefix.map(Path::to_string_lossy).unwrap_or_default();
+    let prefix = prefix.map(shown_path).unwrap_or_default();
     let rows: Vec<(i64, Vec<u8>, String, String, i64, i64)> =
         index.rows(FILES_SQL, params![prefix, descendant_pattern(&prefix)])?;
     rows.into_iter()
@@ -520,7 +518,7 @@ fn is_word_character(character: char) -> bool {
     character.is_alphanumeric() || character == '_'
 }
 
-fn words_of(text: &str) -> impl Iterator<Item = String> + '_ {
+pub(crate) fn words_of(text: &str) -> impl Iterator<Item = String> + '_ {
     text.split(|character| !is_word_character(character))
         .filter(|word| !word.is_empty())
         .map(str::to_lowercase)
@@ -582,7 +580,7 @@ pub(crate) fn query_words(query: &str) -> Vec<String> {
     words
 }
 
-fn plain_plan(query: &str) -> Option<QueryPlan> {
+fn words_and_operators(query: &str) -> (Vec<String>, Vec<usize>, Vec<String>) {
     let (all, mut asked) = words_asked(query);
     let operators = operator_words(query);
     if !operators.is_empty()
@@ -592,14 +590,19 @@ fn plain_plan(query: &str) -> Option<QueryPlan> {
     {
         asked.clear();
     }
-    let mut words = Vec::new();
-    let mut pairs = Vec::new();
+    let mut terms = Vec::new();
     for &place in &asked {
-        push_new(&mut words, quoted(&all[place]));
+        push_new(&mut terms, quoted(&all[place]));
     }
     for operator in operators {
-        push_new(&mut words, quoted(&operator));
+        push_new(&mut terms, quoted(&operator));
     }
+    (all, asked, terms)
+}
+
+fn plain_plan(query: &str) -> Option<QueryPlan> {
+    let (all, asked, mut words) = words_and_operators(query);
+    let mut pairs = Vec::new();
     for pair in asked.windows(2) {
         if pair[1] - pair[0] <= 2 {
             push_new(&mut pairs, quoted(&all[pair[0]..=pair[1]].join(" ")));
@@ -620,6 +623,13 @@ fn plain_plan(query: &str) -> Option<QueryPlan> {
     })
 }
 
+fn is_a_prefix(token: &str) -> bool {
+    token.ends_with('*')
+        && words_of(token)
+            .last()
+            .is_some_and(|word| word.chars().count() >= SHORTEST_PREFIX)
+}
+
 fn compile_query_plan(query: &str) -> Result<QueryPlan, SourceError> {
     let none = || {
         SourceError::Invalid(format!(
@@ -628,40 +638,41 @@ fn compile_query_plan(query: &str) -> Result<QueryPlan, SourceError> {
     };
     let query = plain_letters(query);
     let query = query.as_ref();
-    if !query.contains(['"', '*']) {
+    if !query.contains('"') && !query.split_whitespace().any(is_a_prefix) {
         return plain_plan(query).ok_or_else(none);
     }
-    let mut phrases = Vec::new();
-    let mut others = Vec::new();
-    for (place, part) in query.split('"').enumerate() {
-        if place % 2 == 1 {
-            if words_of(part).next().is_some() {
-                push_new(&mut phrases, quoted(part.trim()));
-            }
-            continue;
-        }
-        let (prefixes, plain): (Vec<_>, Vec<_>) = part
-            .split_whitespace()
-            .partition(|token| token.ends_with('*') && words_of(token).next().is_some());
-        for token in prefixes {
-            push_new(
-                &mut others,
-                format!("{}*", quoted(token.trim_end_matches('*'))),
-            );
-        }
-        let (all, asked) = words_asked(&plain.join(" "));
-        for place in asked {
-            push_new(&mut others, quoted(&all[place]));
-        }
-    }
-    if query.matches('"').count() % 2 == 1 {
+    if !query.matches('"').count().is_multiple_of(2) {
         return Err(SourceError::Invalid(
             "source search query contains an unterminated phrase".to_owned(),
         ));
     }
-    if phrases.len() + others.len() > MAX_QUERY_TERMS || phrases.is_empty() && others.is_empty() {
+    let mut phrases = Vec::new();
+    let mut others = Vec::new();
+    let mut plain = Vec::new();
+    for (place, part) in query.split('"').enumerate() {
+        if place % 2 == 1 {
+            if words_of(part).next().is_some() {
+                push_new(&mut phrases, quoted(part.trim()));
+            } else {
+                plain.push(part);
+            }
+            continue;
+        }
+        for token in part.split_whitespace() {
+            if is_a_prefix(token) {
+                let start = quoted(token.trim_end_matches('*'));
+                push_new(&mut others, format!("{start}*"));
+            } else {
+                plain.push(token);
+            }
+        }
+    }
+    let (_, _, words) = words_and_operators(&plain.join(" "));
+    others.extend(words);
+    if phrases.len() > MAX_QUERY_TERMS || phrases.is_empty() && others.is_empty() {
         return Err(none());
     }
+    others.truncate(MAX_QUERY_TERMS - phrases.len());
     let any = phrases
         .iter()
         .chain(&others)
@@ -687,8 +698,7 @@ fn descendant_pattern(prefix: &str) -> String {
         .replace('\\', "\\\\")
         .replace('%', "\\%")
         .replace('_', "\\_");
-    let separator = std::path::MAIN_SEPARATOR_STR.replace('\\', "\\\\");
-    format!("{escaped}{separator}%")
+    format!("{escaped}/%")
 }
 
 #[cfg(test)]

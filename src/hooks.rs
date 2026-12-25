@@ -1,4 +1,4 @@
-use std::io::{Read, Write, stdin, stdout};
+use std::io::{Write, stdin, stdout};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Duration;
@@ -13,7 +13,6 @@ use crate::workspace::Workspace;
 
 mod notices;
 
-const MAX_INPUT_BYTES: u64 = 4 * 1024 * 1024;
 const FROM_CLAUDE_CODE: &str = "Magnesium: Claude Code sent this prompt, not the learner. It is not a learner message, and Magnesium recorded nothing for it.";
 
 #[derive(Deserialize)]
@@ -24,6 +23,8 @@ struct Input {
     #[serde(flatten)]
     event: Event,
 }
+
+const NOT_KEPT: &str = "Magnesium. This message could not be kept. If a lesson is active or it is about studying, call turn before you reply, with learner_text set to the learner's exact words.";
 
 #[derive(Deserialize)]
 #[serde(tag = "hook_event_name")]
@@ -37,9 +38,7 @@ enum Event {
         prompt_id: String,
         last_assistant_message: Option<String>,
     },
-    SessionEnd {
-        reason: String,
-    },
+    SessionEnd,
 }
 
 impl Event {
@@ -48,20 +47,20 @@ impl Event {
             Self::SessionStart => "SessionStart",
             Self::UserPromptSubmit { .. } => "UserPromptSubmit",
             Self::Stop { .. } => "Stop",
-            Self::SessionEnd { .. } => "SessionEnd",
+            Self::SessionEnd => "SessionEnd",
         }
     }
 
     const fn waits_for_locks(&self) -> Duration {
         match self {
-            Self::SessionEnd { .. } => Duration::from_secs(1),
+            Self::SessionEnd => Duration::from_secs(1),
             _ => Duration::from_secs(5),
         }
     }
 }
 
 pub(crate) fn run() -> ExitCode {
-    let Some(input) = read_input() else {
+    let Ok(input) = serde_json::from_reader::<_, Input>(stdin().lock()) else {
         if let Ok(Some(workspace)) = Workspace::here() {
             record_hook_error(&workspace, "hook", "InputReadDecode");
         }
@@ -74,40 +73,30 @@ pub(crate) fn run() -> ExitCode {
                 let _ = write!(stdout(), "{output}");
             }
             Ok(None) => {}
-            Err(_) => record_hook_error(&workspace, input.event.name(), "HookProcessing"),
+            Err(error) => record_hook_error(
+                &workspace,
+                input.event.name(),
+                &format!("HookProcessing: {error}"),
+            ),
         },
         Ok(None) => {}
-        Err(_) => {
+        Err(error) => {
             if let Ok(Some(workspace)) = Workspace::here() {
-                record_hook_error(&workspace, input.event.name(), "WorkspaceDiscovery");
+                let failure = format!("WorkspaceDiscovery: {error}");
+                record_hook_error(&workspace, input.event.name(), &failure);
             }
         }
     }
     ExitCode::SUCCESS
 }
 
-fn read_input() -> Option<Input> {
-    let mut bytes = Vec::new();
-    stdin()
-        .take(MAX_INPUT_BYTES + 1)
-        .read_to_end(&mut bytes)
-        .ok()?;
-    if bytes.len() as u64 > MAX_INPUT_BYTES {
-        return None;
-    }
-    serde_json::from_slice(&bytes).ok()
-}
-
 fn handle(input: &Input, workspace: &Workspace) -> Result<Option<Value>, String> {
-    let _once = crate::record::OpenedOnce::begin();
     let host = HostIdentity::new(&input.session_id)?.in_this_process();
     let session = host.stored_session_id();
     match &input.event {
         Event::SessionStart => host::unmark(workspace, &session, host::ENDED)?,
-        Event::SessionEnd { reason } => {
-            if matches!(reason.as_str(), "clear" | "resume") {
-                host::mark(workspace, &session, host::ENDED, "")?;
-            }
+        Event::SessionEnd => {
+            host::mark(workspace, &session, host::ENDED, "")?;
             return Ok(None);
         }
         _ => {}
@@ -124,13 +113,17 @@ fn handle(input: &Input, workspace: &Workspace) -> Result<Option<Value>, String>
     let notice = match &input.event {
         Event::SessionStart => notices::session_start(workspace, &host)?,
         Event::UserPromptSubmit { prompt, prompt_id } => {
-            prompted(workspace, &host, transcript, prompt, prompt_id.as_deref())?
+            let told = prompted(workspace, &host, transcript, prompt, prompt_id.as_deref());
+            told.unwrap_or_else(|_| {
+                record_hook_error(workspace, input.event.name(), "PromptNotKept");
+                NOT_KEPT.to_owned()
+            })
         }
         Event::Stop {
             prompt_id,
             last_assistant_message: last,
         } => return stopped(workspace, &host, transcript, prompt_id, last.as_deref()).map(Some),
-        Event::SessionEnd { .. } => return Ok(None),
+        Event::SessionEnd => return Ok(None),
     };
     Ok(Some(json!({
         "hookSpecificOutput": {

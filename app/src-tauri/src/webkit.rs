@@ -17,6 +17,10 @@ pub fn prepare(window: &WebviewWindow) {
 #[cfg(not(any(target_os = "macos", target_os = "linux")))]
 pub fn prepare(_window: &WebviewWindow) {}
 
+#[cfg(not(target_os = "macos"))]
+#[tauri::command]
+pub fn visual_memory() {}
+
 #[cfg(target_os = "macos")]
 mod mac {
     use std::sync::mpsc;
@@ -45,13 +49,13 @@ mod mac {
     pub fn ask_view<T: Send + 'static>(
         window: &WebviewWindow,
         work: impl FnOnce(&NSView) -> T + Send + 'static,
-    ) -> Result<T, String> {
+    ) -> Option<T> {
         let (tell, told) = mpsc::channel();
         on_view(window, move |view, _| {
             let _ = tell.send(work(view));
-        })?;
-        told.recv()
-            .map_err(|_| "The window could not be reached.".to_owned())
+        })
+        .ok()?;
+        told.recv().ok()
     }
 
     pub fn draw_unseen(view: &NSView, on: bool) {
@@ -103,7 +107,6 @@ mod mac {
                 0
             }
         })
-        .ok()
         .filter(|process| *process > 0)?;
         let mut used = std::mem::MaybeUninit::<libc::rusage_info_v4>::zeroed();
         let read = unsafe {

@@ -2,25 +2,22 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use chrono::{Local, NaiveDate};
 use serde::Serialize;
 use serde_json::Value;
 
 use crate::runtime::{self, text};
-use crate::store::Store;
 use crate::{keys, plan};
 
 #[derive(Debug, Serialize)]
 pub struct Last {
     pub goal: String,
-    pub stopped_at: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize)]
 pub struct Paper {
     pub name: String,
     pub path: String,
-    pub minutes: Option<u32>,
+    pub minutes: Option<u64>,
     pub sat: bool,
 }
 
@@ -28,9 +25,7 @@ pub struct Paper {
 #[serde(rename_all = "snake_case")]
 pub enum HomeState {
     Ready,
-    Empty,
     NotSetUp,
-    NoRuntime,
     Unreadable,
 }
 
@@ -62,11 +57,7 @@ pub fn named(folder: &Path) -> String {
         .into_owned()
 }
 
-fn day(text: &str) -> Option<NaiveDate> {
-    NaiveDate::parse_from_str(text, "%Y-%m-%d").ok()
-}
-
-pub fn home(folder: &Path, store: &Store) -> Home {
+pub fn home(folder: &Path) -> Home {
     let mut home = Home {
         folder: folder.to_string_lossy().into_owned(),
         name: named(folder),
@@ -81,10 +72,6 @@ pub fn home(folder: &Path, store: &Store) -> Home {
         message: Some(message),
         ..home
     };
-    if runtime::program().is_none() {
-        let why = "The magnesium program is not installed, or the window cannot find it. Install Magnesium, then open the window again.";
-        return closed(home, HomeState::NoRuntime, why.into());
-    }
     let digest = match runtime::digest(folder) {
         Ok(digest) => digest,
         Err(error) => {
@@ -98,32 +85,23 @@ pub fn home(folder: &Path, store: &Store) -> Home {
     }
     let plans = digest["plans"].as_array().cloned().unwrap_or_default();
     home.checks = runtime::checks(folder);
-    home.last = last(folder, store, &plans);
-    if let Some(target) = plan::nearest(&plans).and_then(|plan| text(&plan["target"])) {
-        home.papers = papers(folder, &target);
-    }
-    if plans.is_empty() && home.last.is_none() {
-        home.state = HomeState::Empty;
+    home.last = last(folder, &plans);
+    if let Some(plan) = plan::nearest(&plans)
+        && let Some(target) = text(&plan["target"])
+    {
+        home.papers = papers(folder, &target, plan["length_minutes"].as_u64());
     }
     home
 }
 
-fn last(folder: &Path, store: &Store, plans: &[Value]) -> Option<Last> {
+fn last(folder: &Path, plans: &[Value]) -> Option<Last> {
     let lesson = runtime::lesson(folder, None)?;
-    let remembered = store.folder(folder);
-    let stopped = remembered
-        .stopped_ms
-        .and_then(chrono::DateTime::from_timestamp_millis)
-        .map(|at| at.with_timezone(&Local).date_naive());
-    let studied = lesson.last_day.as_deref().and_then(day);
-    let studied_since = stopped.is_some_and(|stopped| studied.is_some_and(|day| day > stopped));
     let title = plans
         .iter()
         .find(|plan| plan["target"] == lesson.goal.as_str())
         .and_then(|plan| text(&plan["title"]));
     Some(Last {
         goal: title.unwrap_or(lesson.goal),
-        stopped_at: remembered.stopped_at.filter(|_| !studied_since),
     })
 }
 
@@ -134,7 +112,7 @@ fn plain(name: &str) -> String {
         .to_ascii_lowercase()
 }
 
-fn papers(folder: &Path, target: &str) -> Vec<Paper> {
+fn papers(folder: &Path, target: &str, minutes: Option<u64>) -> Vec<Paper> {
     let root = enclosing_root(folder);
     let place = format!("Study/{target}/papers");
     let files = fs::read_dir(root.join(&place)).into_iter().flatten();
@@ -143,13 +121,12 @@ fn papers(folder: &Path, target: &str) -> Vec<Paper> {
         .filter(|path| {
             path.extension()
                 .is_some_and(|ext| ext.eq_ignore_ascii_case("pdf"))
-                && !keys::looks_like_a_key(path)
+                && !keys::looks_like_a_key(path.strip_prefix(&root).unwrap_or(path))
         })
         .collect();
     if pdfs.is_empty() {
         return Vec::new();
     }
-    let minutes = plan::page(&root, target).and_then(|page| plan::length_minutes(&page));
     let answered: BTreeSet<String> = runtime::marks(folder)
         .into_iter()
         .flatten()

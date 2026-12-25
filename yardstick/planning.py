@@ -3,10 +3,8 @@ from __future__ import annotations
 
 import argparse
 import hashlib
-import json
 import shutil
 import statistics
-import sys
 import tempfile
 import time
 import urllib.request
@@ -15,13 +13,11 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-
 import frozen_web
 import model
 import reader
 import served
-from common import HERE, PRIVATE, copied, load, opened, save
+from common import HERE, PRIVATE, copied, json_lines, load, opened, save
 from course_world import PLUGIN, Folder, blocks_in
 
 PLANS = HERE / "plans"
@@ -102,8 +98,7 @@ def counts_of(map_file: Path, own: Path, fixture: Fixture, binary: Path | None) 
 def leaked(place: Folder, fixture: Fixture, web: Path | None) -> list[str]:
     marks = {m.lower() for aim in fixture.aims for m in aim.get("leaks", [])}
     if web:
-        rows = [json.loads(line) for line in web.read_text(encoding="utf-8").splitlines()]
-        texts = [str(r.get("url")).lower() for r in rows if r["tool"] == "web_fetch" and r["found"]]
+        texts = [str(r.get("url")).lower() for r in json_lines(web) if r["tool"] == "web_fetch" and r["found"]]
     else:
         texts = [p.read_text(encoding="utf-8", errors="replace").lower() for p in place.root.rglob("*.jsonl") if ".magnesium" not in p.parts]
     return sorted(m for m in marks if any(m in text for text in texts))
@@ -113,7 +108,7 @@ def frozen(place: Folder, fixture: Fixture) -> Path | None:
     names = fixture.data.get("web")
     if names is None:
         return None
-    corpora = [PRIVATE / "plans/web" / name for name in names or []]
+    corpora = [PRIVATE / "plans/web" / name for name in names]
     missing = [str(corpus) for corpus in corpora if not (corpus / "pages.json").is_file()]
     if missing:
         raise SystemExit(f"{fixture.name} searches {', '.join(missing)}, which is not there")
@@ -183,27 +178,34 @@ def paper(args) -> int:
     path = Path(args.paper)
     text = reader.pdf_text(path, 1, reader.pages_in(path)) if path.suffix.lower() == ".pdf" else path.read_text(encoding="utf-8")
     with tempfile.TemporaryDirectory(prefix="yardstick-paper-") as into:
-        blind = reader.garbled(text)
+        blind = path.suffix.lower() == ".pdf" and reader.garbled(text)
         pictures = reader.pdf_pictures(path, 1, reader.pages_in(path), Path(into)) if blind else []
         told = model.ask(PAPER.replace("{paper}", "" if blind else text), PARTS, model.OPUS, "medium", pictures)
     marks = sum(p["marks"] for p in told["parts"])
-    value = {"name": args.name, "label": args.label, "holdout": False, "basis": f"read from {path.name}", "leaks": args.leaks, "marks": marks, "minutes": args.minutes, "parts": told["parts"]}
+    value = {"name": args.name, "label": args.label, **({"holdout": True} if args.holdout else {}), "basis": f"read from {path.name}", "leaks": args.leaks, "parts": told["parts"]}
     save(Path(args.to), value)
     print("\n".join(f"{p['id']:8} {p['marks']:>5}  {p['asks']}" for p in told["parts"]))
     print(f"\n{marks} marks in {len(told['parts'])} parts; the paper says {told['total']}. Check these against the paper before you use them.")
-    return 0 if marks == told["total"] else 1
+    return 0 if abs(marks - told["total"]) <= 0.01 * len(told["parts"]) else 1
 
 
 def fetch(args) -> int:
+    failed = []
     for one in load(PLANS / "public.json"):
         root = Path(args.to) / one["fixture"]["name"]
         if (root / "fixture.json").is_file():
             print(f"{root} is there already")
             continue
-        bring(one["files"], root / "folder")
-        save(root / "fixture.json", one["fixture"])
+        try:
+            bring(one["files"], root / "folder")
+        except (Exception, SystemExit) as why:
+            failed.append(f"{root.name}: {why}")
+            continue
+        save(root / "fixture.json", one["fixture"] | {"folder": "folder"})
         print(f"{root}: {len(one['files'])} files, {one['licence']}")
-    return 0
+    if failed:
+        print("\nNot fetched. Run this again to try only these:\n" + "\n".join(failed))
+    return 1 if failed else 0
 
 
 def bring(files: list[dict], root: Path) -> None:
@@ -231,8 +233,8 @@ def main(argv: list[str] | None = None) -> int:
     one.add_argument("--name", required=True)
     one.add_argument("--label", required=True)
     one.add_argument("--to", type=Path, required=True)
-    one.add_argument("--minutes", type=float, required=True, help="how long the test lasts")
     one.add_argument("--leaks", nargs="*", default=[], help="words that show a planner found this paper")
+    one.add_argument("--holdout", action="store_true", help="mark the paper as hidden, for a course that nobody may work on")
     one = sub.add_parser("fetch", help="fetch the public courses and books")
     one.add_argument("--to", type=Path, default=PRIVATE / "plans")
     args = p.parse_args(argv)

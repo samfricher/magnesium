@@ -37,14 +37,14 @@ impl<'a> Evidence<'a> {
         map: &'a Map,
         view: Option<&RecordView>,
         target: Option<&str>,
-    ) -> Self {
-        let record = crate::record::evidence(workspace, view, target, now_ms());
+    ) -> Result<Self, String> {
+        let record = crate::record::evidence(workspace, view, target, now_ms())?;
         let mut record = record.unwrap_or_default();
-        Self {
+        Ok(Self {
             map,
             marks: Cow::Owned(std::mem::take(&mut record.marks)),
             record,
-        }
+        })
     }
 
     fn of(&self, id: &str) -> Option<&ItemEvidence> {
@@ -124,7 +124,6 @@ impl<'a> Evidence<'a> {
             "missed": d.missed,
             "shown": d.shown,
             "tests": d.tests.iter().map(|(test, mark, at)| json!({"test": test, "mark": mark, "day": day(*at)})).collect::<Vec<_>>(),
-            "first_day": d.first_ms.map(day),
             "last_day": d.last_ms.map(day),
             "last_shown_day": d.last_shown_ms.map(day),
             "choice": d.choice,
@@ -135,8 +134,7 @@ impl<'a> Evidence<'a> {
     }
 
     pub(crate) fn pace(&self) -> Option<(f64, usize)> {
-        let mut times = self.record.practice_at.clone();
-        times.sort_unstable();
+        let times = &self.record.practice_at;
         let mut gaps = times
             .windows(2)
             .map(|pair| (pair[1] - pair[0]) as f64 / 60_000.0)

@@ -23,20 +23,9 @@ pub(crate) use types::*;
 pub(crate) const OFF: &str = "Magnesium is off in this session, so nothing here is kept. Tell the user: to study with Magnesium, type /magnesium:learn or /magnesium:papers.";
 const CHANGED: &str = "conversation_changed: this Claude Code conversation was cleared or switched after Magnesium's tool connection started, so Magnesium will not read or record learner state for it. Start a new Claude Code session, or resume this conversation, to continue the lesson.";
 
-#[derive(Default, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
-pub(crate) enum InstructionAction {
-    #[default]
-    #[serde(rename = "instructions")]
-    Instructions,
-}
-
 #[derive(serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
-#[serde(deny_unknown_fields)]
 pub(crate) struct InstructionRequest {
-    #[serde(default)]
-    pub action: InstructionAction,
     pub stage: instructions::InstructionStage,
-    pub host: Option<String>,
 }
 
 pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
@@ -88,7 +77,7 @@ pub(crate) fn dispatch(
         "context" => {
             let request: InstructionRequest = read(
                 request,
-                r#". context loads instructions: {"action":"instructions","host":"claude","stage":"lesson"|"window"|"planning"}"#,
+                r#". context loads instructions: {"stage":"lesson"|"window"|"planning"}"#,
             )?;
             Ok(match Workspace::discover(cwd).map_err(|e| e.to_string())? {
                 Some(_) => instructions::load(request.stage),
@@ -103,7 +92,7 @@ pub(crate) fn dispatch(
             cwd,
             read(
                 request,
-                r#". course_map takes {"action": "inventory" | "add_files" | "write" | "read" | "reach", ...}"#,
+                r#". course_map takes {"action": "inventory" | "add_files" | "write" | "read", ...}"#,
             )?,
         ),
         "turn" => crate::record::handle_turn(
@@ -147,7 +136,7 @@ pub(crate) fn start_with_ticket(
     text: &str,
     now_ms: i64,
 ) -> Result<String, String> {
-    let message = native_capture::verify(workspace, host, ticket, text, now_ms)?;
+    let message = native_capture::verify(workspace, host, ticket, text)?;
     let event =
         crate::record::log::capture_opening(conn, host, &message, Origin::HostObserved, now_ms)?;
     let _ = host::unmark(workspace, &host.host_thread_id, host::TICKET);

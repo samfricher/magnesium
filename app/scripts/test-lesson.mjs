@@ -83,9 +83,9 @@ const ended = { type: "turn_ended", ok: true, interrupted: false, error: null };
   const check = told("Find b.", { check: true });
   assert.deepEqual(openIn(check), { text: "Find b.", at: 0, check: true, known: true });
   assert.deepEqual([linksOpenBeside(check, true), linksOpenBeside(check, false)], [false, true]);
-  assert.equal(openIn(told(null)), null, "a task the record has closed is not opened again from its words");
+  assert.equal(openIn(reduce(asks, { type: "shown", turns: turnsOf(asks), task: { task: null } })), null, "a task the record has closed is not opened again from its words");
 
-  const unrecorded = told(null, { fallback: true, posed: false });
+  const unrecorded = told(null, { posed: false });
   const answered = (turn) => openIn({ ...unrecorded, earlier: [{ ...unrecorded.live, posed: undefined }], live: { ms: 2, learner: "10", tutor: "", interrupted: false, ...turn } })?.at;
   const mark = { id: "7:0", mark: "right" };
   assert.equal(answered({}), 0, "words on the line close nothing until the tutor has marked them");
@@ -94,7 +94,7 @@ const ended = { type: "turn_ended", ok: true, interrupted: false, error: null };
 }
 
 {
-  const mark = (id, more = {}) => ({ id, label: id, mark: "wrong", record: true, ...more });
+  const mark = (id, more = {}) => ({ id, label: id, mark: "wrong", ...more });
   const drawn = { ms: 1, learner: "x = 3", tutor: "Not quite.", interrupted: false, marks: [mark("a1:b"), mark("a2:c")] };
   const talking = send({ ...emptySession, earlier: [drawn] }, { learner: "look again", ms: 5 });
   const marked = (id, more, quiet) => heard(talking, { type: "marked", mark: mark(id, more), quiet });
@@ -122,10 +122,10 @@ const ended = { type: "turn_ended", ok: true, interrupted: false, error: null };
   const sent = { role: "answer", learner: "x = 2", ms: at, draft: draft({ text: "x = 2" }), marks: ["a1:t"] };
   const kept = [["x = 2", -1], ["x = 2 ", 4000], ["why?", 4000]].map(([learner, later]) => keptAmong(sent, [{ learner, ms: at + later }]));
   assert.deepEqual(kept, [false, true, false], "a message is in the lesson only if its own words were kept after it was sent");
-  const mark = (id, minute, record = true) => ({ id, at: `2026-12-15 09:${minute}`, record });
+  const mark = (id, minute) => ({ id, at: `2026-12-15 09:${minute}` });
   assert.deepEqual(marksSoFar([mark("a0:t", 38), mark("a1:t", 41)], at), ["a1:t"]);
-  const already = [mark("a1:t", 41), mark("a2:t", 41), mark("a2:t", 40), mark("a2:t", 42, false)].map((each) => markedSince(sent, [each]));
-  assert.deepEqual(already, [false, true, false, false], "only a new mark of this answer keeps it from coming back");
+  const already = [mark("a1:t", 41), mark("a2:t", 41), mark("a2:t", 40)].map((each) => markedSince(sent, [each]));
+  assert.deepEqual(already, [false, true, false], "only a new mark of this answer keeps it from coming back");
   const outcomes = [[false, false, false], [false, false, true], [false, true, false], [true, false, false]].map(([ok, interrupted, words]) => unanswered({ ok, interrupted }, words));
   assert.deepEqual(outcomes, [true, false, false, false], "only a message nothing answered comes back");
 

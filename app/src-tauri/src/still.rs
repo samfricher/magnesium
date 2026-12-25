@@ -6,6 +6,7 @@ use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use block2::RcBlock;
+use mg_core::Manager;
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2::{msg_send, MainThreadMarker, MainThreadOnly, Message};
@@ -19,7 +20,7 @@ use objc2_foundation::{NSContainsRect, NSData, NSInsetRect, NSPoint, NSRect, NSS
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager as _, WebviewWindow};
 
-use crate::{webkit, Shell};
+use crate::webkit;
 
 const IMAGE: &str = "still.tiff";
 const FACTS: &str = "still.json";
@@ -71,14 +72,14 @@ fn stamp(path: &Path) -> Option<Stamp> {
 
 fn drawn(window: &WebviewWindow) -> Option<Drawn> {
     let mtm = MainThreadMarker::new()?;
-    let shell = window.state::<Shell>();
-    let state = shell.manager.window_state()?;
+    let manager = window.state::<Manager>();
+    let state = manager.store().settings().window?;
     let active = state["active"].as_u64().unwrap_or(0) as usize;
     let folder = state["tabs"][active]["folder"].as_str();
     let look = NSApplication::sharedApplication(mtm).effectiveAppearance();
     Some(Drawn {
         app: stamp(&std::env::current_exe().ok()?),
-        lesson: folder.and_then(|at| stamp(&shell.manager.transcript_file(Path::new(at)))),
+        lesson: folder.and_then(|at| stamp(&manager.store().transcript_file(Path::new(at)))),
         seen_ms: state["seen_ms"].as_u64()?,
         size: window.inner_size().ok()?.into(),
         scale: window.scale_factor().ok()?,

@@ -1,22 +1,11 @@
-use std::fs::OpenOptions;
-use std::io::Write;
-
 use mg_core::commands::{Handler, Reply, json, named};
 use mg_core::{Manager, commands};
 use serde_json::{Value, json};
 
-fn note(what: Value) {
-    let noted = std::env::var("MAGNESIUM_HEADLESS_NOTED").ok();
-    let file = noted.and_then(|path| OpenOptions::new().create(true).append(true).open(path).ok());
-    if let Some(mut file) = file {
-        let _ = writeln!(file, "{what}");
-    }
-}
-
 static STAND_INS: &[(&str, Handler)] = commands![manager;
     initial_folder() => json(std::env::var("MAGNESIUM_APP_FOLDER").ok());
     share_file(folder: Option<String>, path: String) => {
-        note(json!({"shared": manager.shareable_at(named(&folder), &path)?}));
+        manager.shareable_at(named(&folder), &path)?;
         json(())
     };
     close_window() => {
@@ -28,10 +17,7 @@ static STAND_INS: &[(&str, Handler)] = commands![manager;
     show_window() => json(());
     visual_memory() => json(());
     first_frame() => json(());
-    open_url(url: String) => {
-        note(json!({"opened_url": url}));
-        json(())
-    };
+    open_url() => json(());
 ];
 
 pub fn call(manager: &Manager, cmd: &str, args: &Value) -> Reply {

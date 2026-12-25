@@ -4,11 +4,11 @@ use rusqlite::Connection;
 use serde_json::json;
 
 use super::evidence::Evidence;
-use super::map::{Block, Item, Links, Map, Target};
+use super::map::{Block, Links, Map, Target};
 use super::plan::{Standing, TaskState, words};
 use super::request::CourseMapRequest;
 use super::scope::{Scoped, Slot};
-use super::{A_GUESS_WITH_REPAIR, cuts_not_agreed, days_left, store, today};
+use super::{A_GUESS_WITH_REPAIR, cuts_not_agreed, days_left, store};
 use crate::record::PlanEvidence;
 use crate::workspace::Workspace;
 
@@ -25,7 +25,7 @@ pub(crate) struct RecordView {
     pub(crate) item_kinds: BTreeMap<String, String>,
     pub(crate) places: BTreeMap<String, Place>,
     pub(crate) course: BTreeMap<String, Vec<String>>,
-    pub(crate) ahead: BTreeMap<String, Vec<BlockAhead>>,
+    pub(crate) ahead: BTreeMap<String, Vec<Block>>,
     pub(crate) takes: BTreeMap<String, f64>,
 }
 
@@ -54,31 +54,17 @@ pub(crate) struct Place {
     pub(crate) end: Option<u32>,
 }
 
-#[derive(Clone, Debug, Default)]
-pub(crate) struct BlockAhead {
-    pub(crate) n: i64,
-    pub(crate) title: String,
-    pub(crate) tasks: Vec<String>,
-    pub(crate) sections: Vec<String>,
-    pub(crate) minutes: Option<i64>,
-    pub(crate) paper: bool,
-}
-
-pub(crate) fn knowledge_words(knowledge_type: &str) -> &'static str {
-    match knowledge_type {
-        "fact" => "fact",
-        "skill" => "skill",
-        _ => "causal model",
-    }
-}
-
 fn owned<T: FromIterator<String>>(ids: &[&str]) -> T {
     ids.iter().map(|id| (*id).to_owned()).collect()
 }
 
 impl RecordView {
     pub(crate) fn knowledge(&self, item: &str) -> Option<&'static str> {
-        self.kinds.get(item).map(|known| knowledge_words(known))
+        Some(match self.kinds.get(item)?.as_str() {
+            "fact" => "fact",
+            "skill" => "skill",
+            _ => "causal model",
+        })
     }
 
     pub(crate) fn of(map: &Map) -> Self {
@@ -107,7 +93,7 @@ impl RecordView {
             view.kinds
                 .extend(known.map(|known| (id(), known.to_owned())));
             let place = Place {
-                title: titled_once(map, item),
+                title: map.title(&item.id),
                 reference: item.r#ref.clone(),
                 parent: item.parent.clone(),
                 file: map.file_of(item).map(|file| file.path.clone()),
@@ -133,13 +119,14 @@ impl RecordView {
                 .map(|(id, topic)| ((*id).to_owned(), part(topic.share, topic.beyond)))
                 .collect()
         };
-        let open = target.blocks.iter().filter(|block| block.done.is_none());
+        let mut open = target.blocks.iter().filter(|block| block.done.is_none());
+        let ahead = open.clone().cloned().collect();
         let rules = map.rules.iter().filter(|rule| rule.target == *slug);
         self.targets.push(RecordTarget {
             slug: slug.clone(),
             label: target.label.clone(),
             at: target.at.clone(),
-            next_minutes: open.clone().next().and_then(|block| block.minutes),
+            next_minutes: open.next().and_then(|block| block.minutes),
             hours: target.hours,
             cut: owned(&scoped.cut),
             scope: owned(&scoped.items),
@@ -153,17 +140,7 @@ impl RecordView {
             rule_at: rules.map(|rule| rule.at_ms).max(),
         });
         self.course.insert(slug.clone(), course_order(&scoped));
-        if !target.blocks.is_empty() {
-            let ahead = open.map(|block| BlockAhead {
-                n: block.n,
-                title: block.title.clone(),
-                tasks: block.tasks.0.clone(),
-                sections: block.sections.0.clone(),
-                minutes: block.minutes,
-                paper: block.opens_with.as_deref() == Some("paper"),
-            });
-            self.ahead.insert(slug.clone(), ahead.collect());
-        }
+        self.ahead.insert(slug.clone(), ahead);
     }
 
     pub(crate) fn after_answers(mut self, map: &Map, marks: &PlanEvidence) -> Self {
@@ -185,18 +162,6 @@ impl RecordView {
     }
 }
 
-fn titled_once(map: &Map, item: &Item) -> String {
-    let run_together = |text: &str| -> String {
-        let kept = text.chars().filter(|c| c.is_alphanumeric());
-        kept.flat_map(char::to_lowercase).collect()
-    };
-    let reference = item.r#ref.as_deref().map(run_together);
-    if reference.is_some_and(|reference| run_together(&item.title).contains(&reference)) {
-        return item.title.clone();
-    }
-    map.title(&item.id)
-}
-
 fn course_order(scoped: &Scoped<'_>) -> Vec<String> {
     let map = scoped.map;
     let mut seen: BTreeSet<&str> = scoped.items.iter().chain(&scoped.cut).copied().collect();
@@ -209,16 +174,9 @@ fn course_order(scoped: &Scoped<'_>) -> Vec<String> {
     owned(&order)
 }
 
-pub(crate) fn record_view(
-    workspace: &Workspace,
-    marks: Option<&PlanEvidence>,
-) -> Option<RecordView> {
+pub(crate) fn record_view(workspace: &Workspace, marks: &PlanEvidence) -> Option<RecordView> {
     let map = Plan::load(workspace)?.map;
-    let view = RecordView::of(&map);
-    Some(match marks {
-        Some(marks) => view.after_answers(&map, marks),
-        None => view,
-    })
+    Some(RecordView::of(&map).after_answers(&map, marks))
 }
 
 pub(crate) struct PlanBlock {
@@ -241,16 +199,6 @@ pub(crate) struct PlanFacts {
     pub(crate) written_ms: Option<i64>,
     pub(crate) replan_asked_ms: Option<i64>,
     pub(crate) past: bool,
-    titles: BTreeMap<String, String>,
-}
-
-impl PlanFacts {
-    pub(crate) fn named(&self, id: &str) -> String {
-        match self.titles.get(id) {
-            Some(title) => format!("{id} ({title})"),
-            None => id.to_owned(),
-        }
-    }
 }
 
 pub(crate) struct Plan {
@@ -297,7 +245,7 @@ impl Plan {
         let not_agreed = cuts_not_agreed(&standing.scoped).into_iter();
         let skipped = ahead.skipped.iter().map(|(_, task)| *task);
         let written = target.schedule.as_ref();
-        let titles = map.items.iter().map(|item| &item.id);
+        let calendar_day = crate::study_day::now().date_naive();
         Some(PlanFacts {
             blocks: open.clone().map(block).collect(),
             next: ahead.next.map(|block| block.n),
@@ -309,8 +257,7 @@ impl Plan {
             not_agreed: not_agreed.map(|(reason, _)| reason.to_owned()).collect(),
             written_ms: written.map(|written| written.written_ms),
             replan_asked_ms: written.and_then(|written| written.replan_asked_ms),
-            past: days_left(target.at.as_deref(), today()).is_some_and(|days| days < 0),
-            titles: titles.map(|id| (id.clone(), map.title(id))).collect(),
+            past: days_left(target.at.as_deref(), calendar_day).is_some_and(|days| days < 0),
         })
     }
 

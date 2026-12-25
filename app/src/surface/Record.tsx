@@ -42,13 +42,11 @@ function MarkLine({ mark, asked, busy, onDispute }: MarkProps) {
           <Line text={mark.receipt} />
         </span>
       )}
-      {mark.record && (
-        <span className="mark-acts">
-          <button type="button" className="plain mark-act" data-drive="dispute" disabled={busy} title={busy ? "Wait until the tutor finishes" : "Ask the tutor to look at this mark again"} onClick={() => onDispute(mark)}>
-            Disagree
-          </button>
-        </span>
-      )}
+      <span className="mark-acts">
+        <button type="button" className="plain mark-act" data-drive="dispute" disabled={busy} title={busy ? "Wait until the tutor finishes" : "Ask the tutor to look at this mark again"} onClick={() => onDispute(mark)}>
+          Disagree
+        </button>
+      </span>
     </p>
   );
 }

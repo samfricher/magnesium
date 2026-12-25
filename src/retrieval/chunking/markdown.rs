@@ -79,6 +79,19 @@ fn rank(level: HeadingLevel) -> usize {
     }
 }
 
+fn are_attributes(braced: &str) -> bool {
+    !braced.trim().is_empty()
+        && braced.split_whitespace().all(|item| {
+            item == "-"
+                || item.starts_with(['#', '.'])
+                || item.split_once('=').is_some_and(|(name, value)| {
+                    let is_name =
+                        |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | ':');
+                    !name.is_empty() && name.chars().all(is_name) && !value.is_empty()
+                })
+        })
+}
+
 fn title(source: &str) -> Option<String> {
     let source = source.trim_end_matches(['\r', '\n']);
     let first = source.lines().next().unwrap_or("").trim_start();
@@ -104,6 +117,7 @@ fn title(source: &str) -> Option<String> {
     };
     if heading.ends_with('}')
         && let Some(open) = heading.rfind(" {")
+        && are_attributes(&heading[open + 2..heading.len() - 1])
     {
         heading.truncate(open);
         heading.truncate(heading.trim_end().len());

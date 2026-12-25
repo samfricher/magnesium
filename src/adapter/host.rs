@@ -74,6 +74,8 @@ pub(crate) fn process_host_identity() -> Option<HostIdentity> {
 pub(crate) const ENDED: &str = "ended";
 pub(crate) const ON: &str = "on";
 pub(crate) const TICKET: &str = "ticket";
+pub(crate) const HANDED: &str = "handed";
+pub(crate) const TAUGHT: &str = "taught";
 const TOLD: &str = "told";
 
 pub(crate) fn session_file(
@@ -134,35 +136,20 @@ pub(crate) fn turns_on(prompt: &str) -> bool {
     })
 }
 
-#[derive(Clone, Copy, Debug)]
-pub(crate) enum Carried {
-    Handed,
-    Taught,
-}
-
-impl Carried {
-    const fn kind(self) -> &'static str {
-        match self {
-            Self::Handed => "handed",
-            Self::Taught => "taught",
-        }
-    }
-}
-
 pub(crate) fn still_to_be(
     workspace: &Workspace,
     host: &HostIdentity,
-    step: Carried,
+    step: &str,
 ) -> Result<bool, String> {
-    Ok(host.lesson.is_some() && !marked(workspace, &stored(&host.native_session_id), step.kind())?)
+    Ok(host.lesson.is_some() && !marked(workspace, &stored(&host.native_session_id), step)?)
 }
 
 pub(crate) fn mark_carried(
     workspace: &Workspace,
     host: &HostIdentity,
-    step: Carried,
+    step: &str,
 ) -> Result<(), String> {
-    mark(workspace, &stored(&host.native_session_id), step.kind(), "")
+    mark(workspace, &stored(&host.native_session_id), step, "")
 }
 
 pub(crate) fn mark_told(

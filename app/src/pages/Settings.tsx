@@ -65,7 +65,7 @@ function Lessons() {
       {setup && (
         <Choice name="Paid with" options={{ plan: "Your Claude plan", api_key: "An API key" }} value={setup.payment} onPick={(payment) => void choosePayment(payment as Payment)}>
           <span className="setting-note">
-            {setup.account.problem ?? `${setup.account.name} is signed in.`}
+            {setup.account.problem ?? "Claude Code is signed in."}
             {!setup.account.signed_in && (
               <button className="plain" onClick={() => void signIn()}>
                 Sign in

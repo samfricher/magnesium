@@ -7,8 +7,8 @@ use std::process::{Command, ExitCode, Stdio};
 use serde_json::{Map, Value, json};
 
 use super::{
-    CONTROL_DIR, GlobalPaths, UNFINISHED_WRITE, Workspace, config, create_private_dir_all,
-    reject_symlink_components, sync_to_disk, write_private_atomic, write_user_owned_atomic,
+    CONTROL_DIR, UNFINISHED_WRITE, Workspace, config, reject_symlink_components, shared_folder,
+    sync_to_disk, write_private_atomic, write_user_owned_atomic,
 };
 
 const LOCAL_SETTINGS: &str = ".claude/settings.local.json";
@@ -21,14 +21,13 @@ macro_rules! plugin_files {
     };
 }
 
-const PLUGIN_FILES: [(&str, &str); 15] = plugin_files![
+const PLUGIN_FILES: [(&str, &str); 14] = plugin_files![
     ".claude-plugin/marketplace.json",
     ".claude-plugin/plugin.json",
     ".mcp.json",
     "hooks/hooks.json",
     "skills/learn/SKILL.md",
     "skills/papers/SKILL.md",
-    "skills/papers/templates/drills.md",
     "skills/papers/templates/past-papers-README.md",
     "skills/papers/templates/preamble.tex",
     "skills/papers/templates/build.sh",
@@ -74,44 +73,12 @@ pub(crate) fn run_init(path: Option<&PathBuf>, as_json: bool) -> ExitCode {
             if as_json {
                 println!("{}", json!({"ok": false, "error": error}));
             }
-            eprintln!("magnesium init failed: {error}");
+            eprintln!("magnesium: {error}");
             if !as_json {
                 eprintln!("Fix the reported path and rerun `magnesium init` to resume.");
             }
             ExitCode::FAILURE
         }
-    }
-}
-
-#[derive(Default)]
-struct Paths(Vec<(&'static str, PathBuf)>);
-
-impl Paths {
-    fn add(&mut self, change: &'static str, path: PathBuf) {
-        if !self.0.contains(&(change, path.clone())) {
-            self.0.push((change, path));
-        }
-    }
-
-    fn add_file(
-        &mut self,
-        path: io::Result<PathBuf>,
-        make: impl FnOnce(&Path, bool) -> Result<(), String>,
-    ) -> Result<bool, String> {
-        let path = path.map_err(|error| {
-            format!("{error}; replace it with a real file or directory and rerun initialization")
-        })?;
-        let existed = path.exists();
-        make(&path, existed)?;
-        self.add(if existed { "verified" } else { "created" }, path);
-        Ok(existed)
-    }
-
-    fn list(&self, change: &str) -> Vec<String> {
-        let changed = self.0.iter().filter(|(kind, _)| *kind == change);
-        changed
-            .map(|(_, path)| path.display().to_string())
-            .collect()
     }
 }
 
@@ -124,44 +91,30 @@ fn initialize(folder: &Path) -> Result<Value, String> {
         ));
     }
     let workspace = Workspace::at(root.clone());
-    let global = GlobalPaths::resolve().told("resolve platform data directory", &root)?;
-    let mut paths = Paths::default();
+    let shared = shared_folder().told("resolve platform data directory", &root)?;
     let mut warnings = Vec::new();
 
-    for folder in ["", "index", "backups"] {
-        paths.add_file(workspace.private_file(folder), |path, _| {
-            create_private_dir_all(path).told("create private directory", path)
-        })?;
+    let own = |name: &str| {
+        workspace.private_file(name).map_err(|error| {
+            format!("{error}; replace it with a real file or directory and rerun initialization")
+        })
+    };
+    let config = own("config.toml")?;
+    if config.exists() {
+        config::load(&config)?;
+    } else {
+        config::create(&config).told("create Magnesium config", &config)?;
     }
-    paths.add_file(workspace.private_file("config.toml"), |path, existed| {
-        if existed {
-            config::load(path).map(|_| ())
-        } else {
-            config::create(path).told("create Magnesium config", path)
-        }
-    })?;
-    let had_record = paths.add_file(workspace.private_file("record.sqlite"), |_, _| {
-        crate::record::any_lesson(&workspace).map(|_| ())
-    })?;
-    paths.add_file(
-        workspace.private_file("index/source-search.sqlite"),
-        |path, _| crate::retrieval::Index::initialize(path).map_err(|error| error.to_string()),
-    )?;
-    paths.add_file(
-        workspace.private_file("magnesiumignore"),
-        |path, existed| {
-            if existed {
-                return Ok(());
-            }
-            write_private_atomic(path, b"").told("create magnesiumignore", path)
-        },
-    )?;
+    let had_record = own("record.sqlite")?.exists();
+    crate::record::any_lesson(&workspace)?;
+    crate::retrieval::Index::initialize(&own("index/source-search.sqlite")?)
+        .map_err(|error| error.to_string())?;
 
-    exclude_from_git(&root, &format!("{CONTROL_DIR}/"), &mut paths)?;
-    let claude = set_up_plugin(&root, &global.claude_plugin(), &mut warnings)
+    exclude_from_git(&root, &format!("{CONTROL_DIR}/"))?;
+    let claude = set_up_plugin(&root, &shared.join("claude-plugin"), &mut warnings)
         .unwrap_or_else(|reason| json!({"status": "rejected", "reason": reason}));
     if claude["status"] == "enabled"
-        && let Err(error) = exclude_from_git(&root, LOCAL_SETTINGS, &mut paths)
+        && let Err(error) = exclude_from_git(&root, &format!("**/{LOCAL_SETTINGS}"))
     {
         warnings.push(format!(
             "warning: could not keep {LOCAL_SETTINGS} out of Git: {error}"
@@ -170,23 +123,14 @@ fn initialize(folder: &Path) -> Result<Value, String> {
     Ok(json!({
         "root": root.display().to_string(),
         "warnings": warnings,
-        "created": paths.list("created"),
-        "modified": paths.list("modified"),
-        "verified": paths.list("verified"),
-        "sessions": "off_until_a_study_command",
         "learner_state": if had_record { "preserved" } else { "empty" },
         "claude": claude,
     }))
 }
 
-fn exclude_from_git(root: &Path, managed: &str, paths: &mut Paths) -> Result<(), String> {
-    let Some((prefix, exclude)) = git_exclude_file(root)? else {
+fn exclude_from_git(root: &Path, pattern: &str) -> Result<(), String> {
+    let Some(exclude) = git_exclude_file(root)? else {
         return Ok(());
-    };
-    let pattern = if prefix.is_empty() {
-        managed.to_owned()
-    } else {
-        format!("/{}{managed}", escaped_for_git(&prefix))
     };
     if exclude.is_symlink() {
         return Err(format!(
@@ -194,16 +138,14 @@ fn exclude_from_git(root: &Path, managed: &str, paths: &mut Paths) -> Result<(),
             exclude.display()
         ));
     }
-    let existed = exclude.exists();
-    let current = match existed {
-        true => fs::read(&exclude).told("read Git private exclude", &exclude)?,
-        false => Vec::new(),
+    let current = match fs::read(&exclude) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Vec::new(),
+        current => current.told("read Git private exclude", &exclude)?,
     };
     if current
         .split(|byte| *byte == b'\n')
         .any(|line| line.trim_ascii_end() == pattern.as_bytes())
     {
-        paths.add("verified", exclude);
         return Ok(());
     }
     let separator = match current.last() {
@@ -219,12 +161,10 @@ fn exclude_from_git(root: &Path, managed: &str, paths: &mut Paths) -> Result<(),
             file.write_all(format!("{separator}{pattern}\n").as_bytes())?;
             sync_to_disk(&file)
         })
-        .told("write Git private exclude", &exclude)?;
-    paths.add(if existed { "modified" } else { "created" }, exclude);
-    Ok(())
+        .told("write Git private exclude", &exclude)
 }
 
-fn git_exclude_file(root: &Path) -> Result<Option<(String, PathBuf)>, String> {
+fn git_exclude_file(root: &Path) -> Result<Option<PathBuf>, String> {
     let may_be_in_a_repository = set_in_environment("GIT_DIR").is_some()
         || root
             .ancestors()
@@ -235,7 +175,7 @@ fn git_exclude_file(root: &Path) -> Result<Option<(String, PathBuf)>, String> {
     let output = match Command::new("git")
         .arg("-C")
         .arg(root)
-        .args(["rev-parse", "--show-prefix", "--git-path", "info/exclude"])
+        .args(["rev-parse", "--git-path", "info/exclude"])
         .stdin(Stdio::null())
         .stderr(Stdio::null())
         .output()
@@ -247,22 +187,7 @@ fn git_exclude_file(root: &Path) -> Result<Option<(String, PathBuf)>, String> {
         return Ok(None);
     }
     let text = String::from_utf8(output.stdout).map_err(|_| "Git returned a non-UTF-8 path")?;
-    let mut lines = text.lines();
-    match (lines.next(), lines.next()) {
-        (Some(prefix), Some(exclude)) => Ok(Some((prefix.to_owned(), root.join(exclude)))),
-        _ => Err("Git did not report an info/exclude path".to_owned()),
-    }
-}
-
-fn escaped_for_git(path: &str) -> String {
-    let mut escaped = String::new();
-    for letter in path.chars() {
-        if matches!(letter, '\\' | '[' | '*' | '?') {
-            escaped.push('\\');
-        }
-        escaped.push(letter);
-    }
-    escaped
+    Ok(Some(root.join(text.trim_end_matches(['\r', '\n']))))
 }
 
 fn set_in_environment(name: &str) -> Option<OsString> {
@@ -273,22 +198,28 @@ fn set_up_plugin(root: &Path, plugin: &Path, warnings: &mut Vec<String>) -> Resu
     write_plugin_files(plugin)?;
     let user_settings = set_in_environment("CLAUDE_CONFIG_DIR")
         .map(PathBuf::from)
-        .or_else(|| set_in_environment("HOME").map(|home| Path::new(&home).join(".claude")))
-        .ok_or("no Claude Code settings directory (set HOME or CLAUDE_CONFIG_DIR)")?
+        .or_else(|| {
+            let home = set_in_environment("HOME")
+                .or_else(|| set_in_environment("USERPROFILE").filter(|_| cfg!(windows)))?;
+            Some(Path::new(&home).join(".claude"))
+        })
+        .ok_or(if cfg!(windows) {
+            "no Claude Code settings directory (set HOME, USERPROFILE or CLAUDE_CONFIG_DIR)"
+        } else {
+            "no Claude Code settings directory (set HOME or CLAUDE_CONFIG_DIR)"
+        })?
         .join("settings.json");
-    let enabled_everywhere = declare_marketplace(&user_settings, plugin)?;
+    declare_marketplace(&user_settings, plugin)?;
     let local = root.join(LOCAL_SETTINGS);
     let added = enable_here(root, &local, &permission_rules(plugin), warnings)?;
     Ok(match added {
         Some(added_rules) => json!({
             "status": "enabled",
-            "plugin": PLUGIN_ID,
             "user_settings": user_settings,
             "folder_settings": local,
-            "enabled_everywhere": enabled_everywhere,
             "added_rules": added_rules,
         }),
-        None => json!({"status": "disabled", "plugin": PLUGIN_ID, "folder_settings": local}),
+        None => json!({"status": "disabled", "folder_settings": local}),
     })
 }
 
@@ -379,19 +310,15 @@ fn object_in<'a>(
         .ok_or_else(|| format!("{}: {key} is not an object", path.display()))
 }
 
-fn declare_marketplace(settings_path: &Path, plugin: &Path) -> Result<bool, String> {
+fn declare_marketplace(settings_path: &Path, plugin: &Path) -> Result<(), String> {
     let mut settings = read_settings(settings_path)?;
-    let enabled_everywhere = settings
-        .get("enabledPlugins")
-        .is_some_and(|plugins| plugins[PLUGIN_ID] == true);
     let marketplaces = object_in(&mut settings, "extraKnownMarketplaces", settings_path)?;
     let Some(declared) = marketplaces.get("magnesium") else {
         marketplaces.insert(
             "magnesium".to_owned(),
             json!({"source": {"source": "directory", "path": plugin}}),
         );
-        write_settings(settings_path, settings)?;
-        return Ok(enabled_everywhere);
+        return write_settings(settings_path, settings);
     };
     let source = &declared["source"];
     let ours = source["source"] == "directory"
@@ -400,7 +327,7 @@ fn declare_marketplace(settings_path: &Path, plugin: &Path) -> Result<bool, Stri
             real(Path::new(path)) == real(plugin)
         });
     if ours {
-        Ok(enabled_everywhere)
+        Ok(())
     } else {
         Err(format!(
             "{} already declares a different `magnesium` plugin source ({declared}); it was kept, so point it at {} to use this Magnesium",
@@ -485,11 +412,6 @@ fn print_report(report: &Value) {
         eprintln!("{warning}");
     }
     println!("Magnesium initialized at {}", text(&report["root"]));
-    for change in ["created", "modified", "verified"] {
-        for path in texts(&report[change]) {
-            println!("{change}: {path}");
-        }
-    }
     let claude = &report["claude"];
     let folder_settings = text(&claude["folder_settings"]);
     match claude["status"].as_str() {
@@ -500,11 +422,6 @@ fn print_report(report: &Value) {
             if !texts(&claude["added_rules"]).is_empty() {
                 println!(
                     "Claude Code plugin: allowed Magnesium's tools, plugin files and skills in {LOCAL_SETTINGS}"
-                );
-            }
-            if claude["enabled_everywhere"] == true {
-                println!(
-                    "Claude Code plugin: your user settings also enable Magnesium in every folder; remove enabledPlugins.\"{PLUGIN_ID}\" there to limit it to Magnesium folders"
                 );
             }
         }

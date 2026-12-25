@@ -9,11 +9,8 @@ use tauri::{AppHandle, Emitter, State, Wry};
 use crate::plain;
 
 const WINDOW: usize = 6;
-const MOST_SPACES: usize = 40;
-const MOST_TABS: usize = 20;
 
 #[derive(Default, Deserialize)]
-#[serde(default)]
 pub struct Spec {
     workspaces: Vec<Named>,
     tabs: Vec<Named>,
@@ -27,7 +24,6 @@ struct Named {
     title: String,
 }
 
-#[derive(PartialEq)]
 struct Choice {
     id: String,
     command: &'static str,
@@ -95,7 +91,7 @@ fn wanted(spec: &Spec) -> Menus {
             key,
         })
     };
-    let spaces = spec.workspaces.iter().take(MOST_SPACES).enumerate();
+    let spaces = spec.workspaces.iter().enumerate();
     let mut spaces: Vec<_> = spaces
         .map(|(n, space)| named(format!("go-{n}"), "go", space, String::new()))
         .collect();
@@ -196,7 +192,7 @@ fn wanted(spec: &Spec) -> Menus {
         ),
         ("Help", vec![command("keys-help", "Keys and Commands", "")]),
     ];
-    let tabs = spec.tabs.iter().take(MOST_TABS).enumerate();
+    let tabs = spec.tabs.iter().enumerate();
     let tabs: Vec<_> = tabs
         .map(|(n, tab)| {
             let key = (1..9).contains(&n).then(|| format!("cmd+{}", n + 1));

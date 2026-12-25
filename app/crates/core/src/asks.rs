@@ -5,7 +5,7 @@ use serde_json::Value;
 
 use crate::agent::clip;
 use crate::claude::OWN_TOOL;
-use crate::study::enclosing_root;
+use crate::study::{enclosing_root, named};
 
 #[derive(Debug)]
 pub(crate) struct Ask {
@@ -22,30 +22,40 @@ fn ask(title: &str, detail: impl Into<String>) -> Ask {
     }
 }
 
-enum Place {
-    Plan(String),
-    Course(String),
-    Outside(String, String),
-}
-
-fn resolve(path: &Path) -> Option<PathBuf> {
+fn follow(path: &Path) -> Option<PathBuf> {
     let mut rest = Vec::new();
     for base in path.ancestors() {
         if let Ok(real) = std::fs::canonicalize(base) {
             return Some(rest.iter().rev().fold(real, |at, part| at.join(part)));
+        }
+        if base.is_symlink() {
+            return None;
         }
         rest.push(base.file_name()?.to_os_string());
     }
     None
 }
 
-fn inside(path: &Path, folder: &Path) -> Option<PathBuf> {
-    let path = folder.join(path);
-    if path.components().any(|part| part == Component::ParentDir) {
-        return None;
+fn tidied(path: &Path) -> PathBuf {
+    let mut tidy = PathBuf::new();
+    for part in path.components() {
+        if part == Component::ParentDir {
+            tidy.pop();
+        } else {
+            tidy.push(part);
+        }
     }
+    tidy
+}
+
+fn resolve(path: &Path) -> Option<PathBuf> {
+    let real = follow(path)?;
+    (follow(&tidied(path))? == real).then_some(real)
+}
+
+pub(crate) fn inside(path: &Path, folder: &Path) -> Option<PathBuf> {
     let root = std::fs::canonicalize(enclosing_root(folder)).ok()?;
-    resolve(&path)?
+    resolve(&folder.join(path))?
         .strip_prefix(root)
         .ok()
         .map(Path::to_path_buf)
@@ -62,75 +72,24 @@ fn rule_folder(glob: &str, folder: &Path) -> Option<PathBuf> {
     })
 }
 
-fn name_of(path: &Path) -> String {
-    path.file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_else(|| path.display().to_string())
-}
-
 fn named_with_folder(path: &Path) -> String {
-    let name = name_of(path);
-    match path
-        .parent()
-        .map(name_of)
-        .filter(|folder| !folder.is_empty())
-    {
+    let name = named(path);
+    match path.parent().map(named) {
         Some(folder) => format!("{name}, in {folder}"),
         None => name,
     }
 }
 
-fn title_of_target(target: &str) -> String {
-    let words = target.replace(['-', '_'], " ");
-    let mut chars = words.chars();
-    chars
-        .next()
-        .map(|first| first.to_uppercase().chain(chars).collect())
-        .unwrap_or_default()
-}
-
-fn plan_of(relative: &Path, folder: &Path) -> Option<String> {
-    let target = relative
-        .strip_prefix("Study")
-        .ok()?
-        .to_str()?
-        .strip_suffix("/plan.md")
-        .filter(|target| !target.contains('/'))?;
-    let titled = crate::runtime::digest(folder).ok().and_then(|digest| {
-        let plan = digest["plans"].as_array()?.iter().find(|plan| {
-            let path = plan["path"].as_str().map(Path::new);
-            path.and_then(Path::parent) == relative.parent()
-        })?;
-        let title = plan["title"].as_str()?.trim();
-        (!title.is_empty()).then(|| title.to_owned())
-    });
-    Some(titled.unwrap_or_else(|| title_of_target(target)))
-}
-
-fn place(path: &str, folder: &Path) -> Place {
-    match inside(Path::new(path), folder) {
-        Some(relative) => match plan_of(&relative, folder) {
-            Some(plan) => Place::Plan(plan),
-            None => Place::Course(name_of(&relative)),
-        },
-        None => {
-            let absolute = folder.join(path);
-            let real = resolve(&absolute).unwrap_or(absolute);
-            Place::Outside(named_with_folder(&real), real.display().to_string())
-        }
-    }
-}
-
 fn with_exact(ask: Ask, exact: &str) -> Ask {
     Ask {
-        exact: Some(clip(exact, 400)).filter(|exact| !exact.is_empty()),
+        exact: Some(exact.to_owned()).filter(|exact| !exact.is_empty()),
         ..ask
     }
 }
 
 fn site(url: &str) -> String {
     let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
-    let host = rest.split(['/', '?', '#']).next().unwrap_or(rest);
+    let host = rest.split(['/', '\\', '?', '#']).next().unwrap_or(rest);
     let host = host.rsplit_once('@').map_or(host, |(_, host)| host);
     host.split(':').next().unwrap_or(host).to_owned()
 }
@@ -139,12 +98,14 @@ fn quoted(text: &str) -> String {
     format!("“{}”", clip(text, 200))
 }
 
-fn own_tool(tool: &str) -> Option<&'static str> {
+pub(crate) fn own_tool(tool: &str) -> Option<&'static str> {
     Some(match tool.strip_prefix(OWN_TOOL)? {
         "context" | "record" => "Reading your record",
         "turn" => "Saving your work",
         "search_sources" => "Searching your material",
         "sources" => "Reading your material",
+        "compute" => "Checking a calculation",
+        "course_map" => "Reading or changing your course map",
         _ => return None,
     })
 }
@@ -157,7 +118,7 @@ fn describe_unknown(tool: &str, input: &Value, request: &Value) -> Ask {
     let given = match input {
         Value::Null => String::new(),
         Value::Object(fields) if fields.is_empty() => String::new(),
-        _ => format!(" {}", clip(&input.to_string(), 300)),
+        _ => format!(" {input}"),
     };
     let said = request["description"]
         .as_str()
@@ -179,15 +140,21 @@ pub(crate) fn describe(tool: &str, input: &Value, request: &Value, folder: &Path
                 "Write" if !path.is_empty() && !folder.join(path).exists() => ("add", "to"),
                 _ => ("change", "in"),
             };
-            match place(path, folder) {
-                Place::Plan(plan) if tool == "Read" => ask("read your plan", plan),
-                Place::Plan(plan) => ask("change your plan", plan),
-                Place::Course(name) => ask(&format!("{verb} a file {within} this space"), name),
-                Place::Outside(name, path) => with_exact(
-                    ask(&format!("{verb} a file outside this space"), name),
-                    &path,
-                ),
+            if let Some(relative) = inside(Path::new(path), folder) {
+                return ask(
+                    &format!("{verb} a file {within} this space"),
+                    named(&relative),
+                );
             }
+            let absolute = folder.join(path);
+            let real = resolve(&absolute).unwrap_or(absolute);
+            with_exact(
+                ask(
+                    &format!("{verb} a file outside this space"),
+                    named_with_folder(&real),
+                ),
+                &real.display().to_string(),
+            )
         }
         "Grep" | "Glob" => {
             let looks = match tool {
@@ -199,7 +166,7 @@ pub(crate) fn describe(tool: &str, input: &Value, request: &Value, folder: &Path
             if path.is_empty() || inside(Path::new(path), folder).is_some() {
                 ask(&format!("{looks} your files"), pattern)
             } else {
-                let place = name_of(Path::new(path));
+                let place = named(Path::new(path));
                 with_exact(
                     ask(
                         &format!("{looks} files outside this space"),
@@ -237,7 +204,7 @@ fn rule_words(rule: &Value, folder: &Path) -> Option<String> {
         Some(if relative.as_os_str().is_empty() {
             "this space".to_owned()
         } else {
-            name_of(&relative)
+            named(&relative)
         })
     };
     match (tool, content) {
@@ -298,10 +265,7 @@ pub(crate) fn grant(request: &Value, folder: &Path) -> Option<Grant> {
         if !matches!(kept, Some("localSettings" | "session")) {
             continue;
         }
-        let Some(said) = suggestion_words(suggestion, folder) else {
-            continue;
-        };
-        for each in said {
+        for each in suggestion_words(suggestion, folder)? {
             if !words.contains(&each) {
                 words.push(each);
             }
@@ -350,7 +314,11 @@ mod tests {
         };
         assert_eq!(
             said("Edit", folder.join("Study/midterm-1/plan.md")),
-            words("The tutor asks to change your plan", "Midterm 1", None)
+            words(
+                "The tutor asks to change a file in this space",
+                "plan.md",
+                None
+            )
         );
         assert_eq!(
             said("Edit", folder.join("notes.md")),
@@ -375,6 +343,43 @@ mod tests {
                 "secrets.txt, in away",
                 Some(&away.join("secrets.txt"))
             )
+        );
+    }
+
+    #[test]
+    fn a_path_that_could_land_outside_is_never_said_to_be_in_the_space() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("course");
+        std::fs::create_dir_all(folder.join("a/b")).unwrap();
+        std::os::unix::fs::symlink(folder.join("a/b"), folder.join("link")).unwrap();
+        let said = |path: &str| {
+            let path = folder.join(path);
+            let ask = describe("Write", &json!({"file_path": path}), &json!({}), &folder);
+            assert!(ask.exact.is_none_or(|exact| Path::new(&exact) == path));
+            ask.title
+        };
+        let outside = "The tutor asks to add a file outside this space";
+        assert_eq!(said("link/../../x.txt"), outside);
+        let missing = dir.path().join("not-made-yet.txt");
+        std::os::unix::fs::symlink(missing, folder.join("notes.txt")).unwrap();
+        assert_eq!(said("notes.txt"), outside);
+        let within = "The tutor asks to add a file to this space";
+        assert_eq!(said("a/b/../../x.txt"), within);
+    }
+
+    #[test]
+    fn a_command_is_shown_whole_and_a_page_by_the_site_it_opens() {
+        let exact = |tool: &str, input: Value| {
+            describe(tool, &input, &json!({}), Path::new("/"))
+                .exact
+                .unwrap()
+        };
+        let command = format!("echo {}; rm -rf Study", "a".repeat(5000));
+        assert_eq!(exact("Bash", json!({"command": command})), command);
+        assert!(exact("Other", json!({"run": command})).contains(&command));
+        assert_eq!(
+            site("https://evil.example\\@en.wikipedia.org/x"),
+            "evil.example"
         );
     }
 
@@ -419,6 +424,10 @@ mod tests {
             rule("userSettings", "WebSearch", ""),
             json!([{"type": "addDirectories", "destination": "session", "directories": ["/Users/someone"]}]),
             json!([{"type": "setMode", "mode": "bypassPermissions", "destination": "session"}]),
+            json!([
+                {"type": "setMode", "mode": "acceptEdits", "destination": "session"},
+                {"type": "addDirectories", "destination": "session", "directories": ["/Users/someone"]},
+            ]),
         ] {
             assert_eq!(offered(suggestions), None);
         }

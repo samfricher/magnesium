@@ -5,10 +5,6 @@ edition = "2021"
 description = "Magnesium's own window: one window, made for studying, over the learner's own coding agent."
 license = "MIT OR Apache-2.0"
 
-[[bin]]
-name = "magnesium-window"
-path = "src/main.rs"
-
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 

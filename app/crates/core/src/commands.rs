@@ -4,7 +4,7 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::agent::{AgentError, Answer, Decision, Payment, Permissions, Signals};
+use crate::agent::{Answer, Decision, Payment, Permissions, Signals};
 use crate::runtime::{self, StandingChange};
 use crate::study;
 use crate::{Manager, files, find, material, paths, plan, workspace};
@@ -18,12 +18,6 @@ pub enum Out {
 pub type Reply = Result<Out, String>;
 pub type Handler<Host = Manager> = fn(&Host, &Value) -> Reply;
 
-impl From<AgentError> for String {
-    fn from(error: AgentError) -> Self {
-        error.0
-    }
-}
-
 pub fn json<T: Serialize>(value: T) -> Reply {
     serde_json::to_string(&value)
         .map(Out::Json)
@@ -35,7 +29,7 @@ pub fn named(folder: &Option<String>) -> Option<&Path> {
 }
 
 fn at(manager: &Manager, folder: Option<String>) -> Result<PathBuf, String> {
-    Ok(manager.at(named(&folder))?)
+    manager.at(named(&folder))
 }
 
 fn root(manager: &Manager, folder: Option<String>) -> Result<PathBuf, String> {
@@ -62,7 +56,6 @@ macro_rules! commands {
     };
 }
 
-#[allow(non_snake_case)]
 pub static SHARED: &[(&str, Handler)] = commands![manager;
     forget_folder(path: PathBuf) => {
         manager.forget_folder(&path);
@@ -73,7 +66,7 @@ pub static SHARED: &[(&str, Handler)] = commands![manager;
         json(manager.store().add_folders(&found))
     };
     home(folder: Option<String>) =>
-        json(study::home(&at(manager, folder)?, manager.store()));
+        json(study::home(&at(manager, folder)?));
     visit_folder(path: PathBuf) => json(manager.visit_folder(&path)?);
     workspaces() => json(workspace::workspaces(manager.store()));
     lessons(folder: Option<String>) =>
@@ -86,11 +79,7 @@ pub static SHARED: &[(&str, Handler)] = commands![manager;
         manager.touch_session(&at(manager, folder)?, &session);
         json(())
     };
-    rename_session(folder: Option<String>, session: String, title: String) => {
-        manager.rename_session(&at(manager, folder)?, &session, &title);
-        json(())
-    };
-    window_state() => json(manager.window_state());
+    window_state() => json(manager.store().settings().window);
     set_window_state(value: Value) => {
         manager.store().set(|all| all.window = Some(value));
         json(())
@@ -99,7 +88,7 @@ pub static SHARED: &[(&str, Handler)] = commands![manager;
         let folder = at(manager, folder)?;
         runtime::init(&folder)
             .map_err(|e| format!("Magnesium could not set this space up: {e}."))?;
-        json(study::home(&folder, manager.store()))
+        json(study::home(&folder))
     };
     new_folder(path: PathBuf) => json(manager.new_folder(&path)?);
     setup() => json(manager.setup());
@@ -107,10 +96,7 @@ pub static SHARED: &[(&str, Handler)] = commands![manager;
     set_payment(payment: Payment) => json(manager.set_payment(payment));
     set_permissions(permissions: Permissions) => json(manager.set_permissions(permissions)?);
     sign_in() => json(manager.sign_in()?);
-    models() => json(manager.models());
     ask_models() => json(manager.ask_models());
-    set_pick(model: String, effort: Option<String>) =>
-        json(manager.set_pick(&model, effort.as_deref())?);
     session_models(folder: Option<String>, session: Option<String>, live: bool) =>
         json(manager.models_at(named(&folder), session.as_deref(), live));
     set_session_model(
@@ -137,24 +123,27 @@ pub static SHARED: &[(&str, Handler)] = commands![manager;
         session.as_deref(),
         title.as_deref(),
     )?);
-    send(text: String, signals: Option<Signals>) => json(manager.send_beside(&text, signals)?);
+    send(text: String, signals: Option<Signals>) => json(manager.send(&text, signals)?);
     send_new_lesson(goal: String) => json(manager.send_new_lesson(&goal)?);
     interrupt() => json(manager.interrupt()?);
     decide(id: String, decision: Decision) => json(manager.decide(&id, decision)?);
     answer(id: String, answers: Vec<Answer>) => json(manager.answer(&id, &answers)?);
-    stop(stoppedAt: Option<String>) => json(manager.stop(stoppedAt.as_deref())?);
-    plan(folder: Option<String>) => json(plan::read(&at(manager, folder)?));
+    stop() => {
+        manager.shut_down();
+        json(())
+    };
+    plan(folder: Option<String>) => json(plan::read(&at(manager, folder)?)?);
     attach(folder: Option<String>, path: PathBuf, group: String) =>
         json(files::hand_in(&at(manager, folder)?, &group, &path)?);
     attach_bytes(folder: Option<String>, name: String, bytes: Vec<u8>, group: String) =>
-        json(manager.attach_bytes_at(named(&folder), &name, &bytes, &group)?);
+        json(files::hand_in_bytes(&at(manager, folder)?, &group, &name, &bytes)?);
     add_material(folder: Option<String>, paths: Vec<PathBuf>) =>
         json(material::add(&root(manager, folder)?, &paths));
     add_pasted_text(folder: Option<String>, text: String) =>
         json(material::add_text(&root(manager, folder)?, &text)?);
     marks(folder: Option<String>) => json(runtime::marks(&at(manager, folder)?));
     course_map(folder: Option<String>, target: Option<String>) =>
-        json(runtime::course_map(&at(manager, folder)?, target.as_deref()));
+        json(runtime::course_map(&at(manager, folder)?, target.as_deref())?);
     standing(folder: Option<String>, change: Option<StandingChange>) =>
         json(runtime::standing(&at(manager, folder)?, &change.unwrap_or_default())?);
     logged_message(folder: Option<String>, event: String) =>

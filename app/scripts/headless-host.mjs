@@ -34,8 +34,6 @@ export function scratchCourse(work, program, script = []) {
     ...clean(process.env),
     HOME: home,
     PATH: `${bin}:${process.env.PATH}`,
-    MAGNESIUM_APP_INSTALL_TO: join(root, "installed", "magnesium"),
-    MAGNESIUM_HEADLESS_NOTED: join(root, "noted.log"),
     MAGNESIUM_APP_HOME: join(root, "window"),
     MAGNESIUM_APP_RUNTIME: magnesium,
     MAGNESIUM_APP_AGENT: tutor,

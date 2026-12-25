@@ -13,7 +13,7 @@ type Before = { id: string; turns: Turn[]; start: PageStart };
 
 const heldFrom = (id: string | null, page: LessonPage): Held => ({ id, turns: page.turns, start: startOf(page), asking: false });
 const startOf = (page: LessonPage): PageStart => ({ open: page.open_task ?? null, beforeMs: page.before_ms ?? null });
-const NO_PAGE: LessonPage = { total: 0, from: 0, turns: [] };
+const NO_PAGE: LessonPage = { from: 0, turns: [] };
 
 const afterFrame = () => new Promise<void>((done) => requestAnimationFrame(() => setTimeout(done)));
 

@@ -358,6 +358,9 @@ fn named_by_keyword(line: &str, outermost: bool) -> Option<&str> {
                 function = starts_function;
             }
             rest = after.trim_start_matches('!').trim_start();
+            if function {
+                rest = rest.strip_prefix("self.").unwrap_or(rest);
+            }
             if next == "pub" && rest.starts_with('(') {
                 rest = rest.split_once(')')?.1.trim_start();
             }
@@ -377,7 +380,8 @@ fn named_by_keyword(line: &str, outermost: bool) -> Option<&str> {
 
 const STATEMENTS: &[&str] = &[
     "if", "else", "for", "while", "switch", "catch", "return", "new", "throw", "await", "yield",
-    "do", "try", "using", "lock", "delete", "typeof", "goto", "case", "define",
+    "do", "try", "using", "lock", "delete", "typeof", "goto", "case", "define", "foreach",
+    "elseif",
 ];
 
 fn named_before_parentheses(line: &str, outermost: bool) -> Option<&str> {

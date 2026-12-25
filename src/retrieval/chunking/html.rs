@@ -4,21 +4,31 @@ pub(super) fn plain_text(html: &str) -> String {
     decode_entities(&without_tags(html))
 }
 
-fn without_tags(html: &str) -> String {
+pub(crate) fn without_tags(html: &str) -> String {
     let mut text = String::with_capacity(html.len());
-    let mut in_tag = false;
-    for character in html.chars() {
-        match character {
-            '\n' => text.push('\n'),
-            '<' => in_tag = true,
-            '>' if in_tag => {
-                in_tag = false;
+    let mut rest = html;
+    while let Some(open) = rest.find('<') {
+        text.push_str(&rest[..open]);
+        let tag = &rest[open..];
+        let starts_a_tag = tag[1..]
+            .starts_with(|next: char| next.is_ascii_alphabetic() || matches!(next, '/' | '!'));
+        match starts_a_tag.then(|| tag.find('>')) {
+            Some(Some(close)) => {
+                text.extend(tag[..close].chars().filter(|next| *next == '\n'));
                 text.push(' ');
+                rest = &tag[close + 1..];
             }
-            _ if !in_tag => text.push(character),
-            _ => {}
+            Some(None) => {
+                rest = tag;
+                break;
+            }
+            None => {
+                text.push('<');
+                rest = &tag[1..];
+            }
         }
     }
+    text.push_str(rest);
     text
 }
 
@@ -112,6 +122,13 @@ fn decode_entities(text: &str) -> String {
             "quot" => Some('"'),
             "apos" => Some('\''),
             "nbsp" => Some(' '),
+            "lsquo" => Some('‘'),
+            "rsquo" => Some('’'),
+            "ldquo" => Some('“'),
+            "rdquo" => Some('”'),
+            "ndash" => Some('–'),
+            "mdash" => Some('—'),
+            "hellip" => Some('…'),
             _ => name
                 .strip_prefix("#x")
                 .or_else(|| name.strip_prefix("#X"))

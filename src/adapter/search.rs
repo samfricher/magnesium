@@ -2,25 +2,25 @@ use super::helpers::resolve_workspace;
 use super::types::SearchRequest;
 use crate::retrieval::{
     FolderFiles, MAX_SEARCH_RESULTS, SourceSearchRequest, folder_files, plain_letters, query_words,
-    search_sources,
+    search_sources, words_of,
 };
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 
 pub(crate) fn handle_search(cwd: &Path, request: &SearchRequest) -> Result<Value, String> {
     let limit = request.limit.unwrap_or(10);
-    if request.query.is_empty()
-        || request.query.len() > 4096
-        || !(1..=MAX_SEARCH_RESULTS).contains(&limit)
-    {
+    if !(1..=MAX_SEARCH_RESULTS).contains(&limit) {
         return Err("invalid source search bounds".into());
     }
-    let resolved = resolve_workspace(cwd)?.ok_or("workspace_not_initialized")?;
-    let root = resolved.workspace().root();
-    let workspace_id = resolved.workspace_id();
+    let workspace = resolve_workspace(cwd)?.ok_or("workspace_not_initialized")?;
+    let root = workspace.root();
+    let path_prefix: Option<PathBuf> = request
+        .path_prefix
+        .as_ref()
+        .map(|prefix| Path::new(prefix).components().collect());
     let lexical = SourceSearchRequest {
         query: request.query.clone(),
-        path_prefix: request.path_prefix.as_deref().map(PathBuf::from),
+        path_prefix: path_prefix.clone(),
         limit,
     };
     let report = search_sources(root, &lexical).map_err(|error| error.to_string())?;
@@ -36,8 +36,6 @@ pub(crate) fn handle_search(cwd: &Path, request: &SearchRequest) -> Result<Value
                 "anchor_start": hit.anchor_start,
                 "anchor_end": hit.anchor_end,
                 "snippet": source_snippet(&hit.body, &request.query),
-                "workspace_id": workspace_id,
-                "authority": "original_source",
             })
         })
         .collect::<Vec<_>>();
@@ -45,39 +43,20 @@ pub(crate) fn handle_search(cwd: &Path, request: &SearchRequest) -> Result<Value
         .ok()
         .map(|files| files_view(&files, !report.walked && files.first_scan_done));
     let on_the_map = crate::course_map::found_on_the_map(
-        resolved.workspace(),
+        &workspace,
         &request.query,
-        request.path_prefix.as_deref(),
+        path_prefix.as_deref().and_then(Path::to_str),
     );
     let mut found = json!({
-        "workspace_id": workspace_id,
-        "generation": report.generation,
         "coverage": report.coverage,
         "reconciliation": report.deferred,
         "hits": hits,
-        "coverage_meaning": "bounded source indexing, not semantic completeness",
         "files": files,
     });
     if !on_the_map.is_empty() {
         found["on_the_map"] = json!(on_the_map);
     }
     Ok(found)
-}
-
-fn count(value: usize) -> String {
-    let digits = value.to_string();
-    let mut out = String::new();
-    for (index, digit) in digits.chars().enumerate() {
-        if index > 0 && (digits.len() - index).is_multiple_of(3) {
-            out.push(',');
-        }
-        out.push(digit);
-    }
-    out
-}
-
-fn plural(value: usize, one: &str, many: &str) -> String {
-    format!("{} {}", count(value), if value == 1 { one } else { many })
 }
 
 fn kind_words(kind: &str) -> &'static str {
@@ -99,46 +78,8 @@ fn kind_words(kind: &str) -> &'static str {
     }
 }
 
-pub(super) fn indexed_summary(files: &FolderFiles, rechecking: bool) -> String {
-    let mut summary = if files.first_scan_done {
-        format!(
-            "{} of {} are indexed",
-            count(files.indexed),
-            plural(files.readable, "readable file", "readable files")
-        )
-    } else {
-        format!(
-            "The first look through this folder is still running: {} of the {} found so far are indexed",
-            count(files.indexed),
-            plural(files.readable, "readable file", "readable files")
-        )
-    };
-    if files.waiting > 0 {
-        summary.push_str(&format!("; {} waiting to be read", count(files.waiting)));
-    }
-    if rechecking {
-        summary.push_str("; the folder is being rechecked for changes");
-    }
-    summary.push('.');
-    summary
-}
-
 fn files_view(files: &FolderFiles, rechecking: bool) -> Value {
-    let cannot = files
-        .unreadable
-        .iter()
-        .filter(|group| !matches!(group.kind, "no_titles"))
-        .map(|group| group.count)
-        .sum::<usize>();
-    let mut summary = indexed_summary(files, rechecking);
-    if cannot > 0 {
-        summary.push_str(&format!(
-            " {} cannot be read as text.",
-            plural(cannot, "file", "files")
-        ));
-    }
     json!({
-        "summary": summary,
         "indexed": files.indexed,
         "readable": files.readable,
         "waiting": files.waiting,
@@ -205,11 +146,7 @@ fn source_snippet(body: &str, query: &str) -> String {
     let found = stretches
         .iter()
         .map(|(_, stretch)| {
-            let stretch = plain_letters(stretch).to_lowercase();
-            let words = stretch
-                .split(|character: char| !character.is_alphanumeric() && character != '_')
-                .filter(|word| !word.is_empty())
-                .collect::<Vec<_>>();
+            let words = words_of(&plain_letters(stretch)).collect::<Vec<_>>();
             (0..asked.len())
                 .filter(|ask| words.iter().any(|word| same_word(word, &asked[*ask])))
                 .collect::<Vec<_>>()

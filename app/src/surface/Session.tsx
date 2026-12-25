@@ -5,7 +5,7 @@ import { api } from "../bridge";
 import { fitPanelWidth, isPaper } from "../docs";
 import { keptAmong, markedSince, marksSoFar, NO_DRAFT, type Draft, type Sent } from "../draft";
 import { answerLabel } from "../formats";
-import { busy as isReplying, disputeWords, emptySession, joinDiffs, openingWords, pickedWords, reduce, unanswered, withMark, type LessonTurn, type Said, type SessionState } from "../lesson";
+import { busy as isReplying, disputeWords, emptySession, joinDiffs, pickedWords, reduce, unanswered, withMark, type LessonTurn, type Said, type SessionState } from "../lesson";
 import { openTaskOf, type OpenTask } from "../openTask";
 import { actionOf, keepChange, keepPlace, keyFor, movePlace, placeKey, placeOf } from "../prefs";
 import { AT_FOOT, fromFootOf, readingSpot } from "../reading";
@@ -51,7 +51,7 @@ export type SessionHandle = {
   release: () => void;
 };
 
-type Beginning = { resume: boolean; shown: string; said?: Said; title: string; sent?: Sent };
+type Beginning = { shown: string; said?: Said; title: string; sent?: Sent };
 type Saying = { said?: Said; question?: string; signals?: Signals; sent?: Sent };
 
 const CARD_SEEN = 64;
@@ -431,7 +431,7 @@ export function Session({ tab }: { tab: SessionTab }) {
     }
   });
 
-  const begin = async ({ resume, shown, said, title: name, sent }: Beginning): Promise<boolean> => {
+  const begin = async ({ shown, said, title: name, sent }: Beginning): Promise<boolean> => {
     const titleWas = tab.title;
     const mac = setup ?? (await setupWait.catch(() => null));
     if (mac?.runtime.state !== "ready" || !mac.account.installed || !mac.account.signed_in) {
@@ -445,15 +445,15 @@ export function Session({ tab }: { tab: SessionTab }) {
     setPhase("lesson");
     claim(tab.key);
     try {
-      await api.openSession(resume, { folder, session: resume ? tab.session : null, title: name });
-      if (!resume) kept.forget();
-      dispatch({ type: resume ? "reopened" : "opened" });
+      await api.openSession(false, { folder, session: null, title: name });
+      kept.forget();
+      dispatch({ type: "opened" });
       heard.current = false;
       dispatch({ type: "sent", turn: { ms: sent?.ms ?? Date.now(), learner: shown, said } });
       await api.sendNewLesson(shown);
       return true;
     } catch (problem) {
-      if (phase !== "rest" || resume) {
+      if (phase !== "rest") {
         dispatch({ type: "failed", error: String(problem) });
         return false;
       }
@@ -477,13 +477,11 @@ export function Session({ tab }: { tab: SessionTab }) {
         return false;
       }
     }
-    const resume = tab.session !== null;
     const topic = upNext(plan)?.title ?? displayName(current.name);
     const typed = words.trim();
-    if (typed !== "") return begin({ resume, shown: typed, title: resume ? tab.title : topic, sent });
-    const name = resume ? tab.title : topic;
-    const stoppedAt = resume ? (current.last?.stopped_at ?? null) : null;
-    return begin({ resume, shown: openingWords({ stoppedAt, studiedBefore: resume, title: name }, skipChecks), said: "opening", title: name });
+    if (typed !== "") return begin({ shown: typed, title: topic, sent });
+    const opens = skipChecks ? "No checks right now. Let's continue where I stopped." : `Let's work on ${topic}.`;
+    return begin({ shown: opens, said: "opening", title: topic });
   };
 
   const startAgain = async (text: string, atUsualEffort: boolean) => {
@@ -491,13 +489,14 @@ export function Session({ tab }: { tab: SessionTab }) {
     const first = turns[0]?.learner ?? "";
     if (atUsualEffort) {
       try {
-        const choice = await api.models();
-        if (choice.pick) await api.setPick(choice.pick.model, null);
+        const at = { folder, session: null, live: false };
+        const { pick } = await api.sessionModels(at);
+        if (pick) await api.setSessionModel(at, pick.model, null);
       } catch (problem) {
         return note(String(problem));
       }
     }
-    if (first.trim() !== "") void begin({ resume: false, shown: first, said: "opening", title: tab.title });
+    if (first.trim() !== "") void begin({ shown: first, said: "opening", title: tab.title });
   };
 
   const say = async (text: string, { said, question, signals, sent }: Saying): Promise<void> => {
@@ -553,7 +552,7 @@ export function Session({ tab }: { tab: SessionTab }) {
   });
   const close = async () => {
     if (!hasTutor || !session.open) return;
-    await api.stop(task ? firstWords(askInShort(task.text)) : null).catch((problem) => note(String(problem)));
+    await api.stop().catch((problem) => note(String(problem)));
   };
 
   const turnPage = () => {

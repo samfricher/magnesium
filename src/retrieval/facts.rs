@@ -10,7 +10,7 @@ use crate::request::OperationCancellation;
 use crate::sql::Sql;
 use crate::workspace::native_path_key;
 
-pub(crate) const SOURCES_EXCERPT_CHAR_CAP: usize = 65_536;
+const SOURCES_EXCERPT_CHAR_CAP: usize = 65_536;
 const MAX_LISTED_SECTIONS: usize = 2_000;
 
 fn open(index_path: &Path) -> Result<Index, SourceError> {
@@ -258,14 +258,15 @@ pub(crate) struct UnreadableGroup {
     pub(crate) examples: Vec<String>,
 }
 
-const IMAGE_EXTENSIONS: &[&str] = &[
+pub(crate) const IMAGE_EXTENSIONS: &[&str] = &[
     "png", "jpg", "jpeg", "gif", "webp", "heic", "heif", "tif", "tiff", "bmp", "svg", "eps",
 ];
-const DOCUMENT_EXTENSIONS: &[&str] = &[
-    "doc", "docx", "ppt", "pptx", "key", "pages", "xls", "xlsx", "numbers", "odt", "odp", "ods",
-    "rtf", "epub", "djvu",
+pub(crate) const DOCUMENT_EXTENSIONS: &[&str] = &[
+    "doc", "docx", "ppt", "pptx", "pages", "xls", "xlsx", "numbers", "odt", "odp", "ods", "rtf",
+    "epub", "djvu",
 ];
-const PAGE_CODE_EXTENSIONS: &[&str] = &["css", "scss", "less", "js", "mjs", "cjs", "map"];
+pub(crate) const PAGE_CODE_EXTENSIONS: &[&str] =
+    &["css", "scss", "less", "js", "mjs", "cjs", "map"];
 const PAGE_CODE_FOLDERS: &[&str] = &["_assets", "site_libs", "libs", "assets", "static", "vendor"];
 const PRIVATE_GROUPS: &[&str] = &["name_word", "password_like"];
 const LISTED_FOLDERS: usize = 3;
@@ -273,7 +274,7 @@ const LISTED_EXAMPLES: usize = 3;
 const LISTED_PAGE_CODE: usize = 5;
 const PAGE_CODE_FLOOR: usize = 5;
 
-fn parent(path: &str) -> String {
+pub(crate) fn parent(path: &str) -> String {
     Path::new(path)
         .parent()
         .map(|parent| parent.to_string_lossy().into_owned())
@@ -313,7 +314,7 @@ fn unreadable_group(file: &IndexedFile) -> Option<&'static str> {
         "unsupported" if has_extension(path, DOCUMENT_EXTENSIONS) => Some("document"),
         "unsupported" => Some("other"),
         "sensitive" => Some("name_word"),
-        "sensitive_content" | "sensitive_extracted" => Some("password_like"),
+        "sensitive_content" => Some("password_like"),
         "too_large" => Some("too_large"),
         "unreadable" => Some("unreadable"),
         _ => None,

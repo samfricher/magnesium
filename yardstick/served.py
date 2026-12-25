@@ -2,15 +2,14 @@ from __future__ import annotations
 
 import hashlib
 import tempfile
-from datetime import datetime, timedelta
+from datetime import timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
 from common import opened
-from course_world import LEAVES, World, items_in
+from course_world import START, World, asks_of, items_in
 
-START = datetime.fromisoformat("2027-02-01T09:00:00-05:00").astimezone()
-LONGEST, READING_DAYS, CHECK, AT_ONCE = 120, 14, 6.0, 6
+LONGEST, READING_DAYS, CHECK = 120, 14, 6.0
 MISSES, MISSES_AGAIN, REPAIR = 0.35, 0.6, 4 / 3
 
 
@@ -31,17 +30,17 @@ def missed(ref: str, tries: int, share: float) -> bool:
     return draw < share * (MISSES_AGAIN if tries else 1)
 
 
-def picked(plan: dict, here: set[str], done: set[str], asks_of) -> tuple[list[tuple[str, list[str]]], str] | None:
+def picked(plan: dict, here: set[str], done: set[str], items: dict[str, dict]) -> tuple[list[tuple[str, list[str]]], str] | None:
     for entry in plan["sitting"]["queue"]:
         if entry["item"] in here:
             continue
         if entry["paper"]:
             left = [ref for ref in entry["paper"] if ref not in done]
             if left:
-                return [(ref, asks_of(ref, [])) for ref in left], "paper"
+                return [(ref, asks_of(items, ref)) for ref in left], "paper"
             continue
         if entry["why"] == "new":
-            return [(entry["item"], asks_of(entry["item"], entry["carries"]))], "new"
+            return [(entry["item"], asks_of(items, entry["item"], entry["carries"]))], "new"
         form = plan["sitting"]["asked_as"].get(entry["item"], entry["item"])
         return [(entry.get("asked_in") or form, list(dict.fromkeys([entry["item"], form])))], "check"
     return None
@@ -51,10 +50,6 @@ def reached(map_file: Path, binary: Path, minutes: float, days: int | None, take
     slug, span = target_in(map_file), max(1, days or READING_DAYS)
     course = SimpleNamespace(target=slug, as_of=START, map=Path(map_file), record=Path("/nowhere"), materials=None)
     items, done, tries = items_in(map_file), set(), {}
-
-    def asks_of(ref: str, carries: list[str]) -> list[str]:
-        used = [u for u in (items.get(ref) or {"uses": []})["uses"] if u in items]
-        return list(dict.fromkeys([*carries, *([u for u in used if items[u]["kind"] in LEAVES] or used or [ref])]))[:max(AT_ONCE, len(carries))]
 
     with tempfile.TemporaryDirectory(prefix="yardstick-served-") as root:
         world = World(course, Path(root) / "study", binary).begin(START, START + timedelta(days=span) if days else None)
@@ -66,7 +61,7 @@ def reached(map_file: Path, binary: Path, minutes: float, days: int | None, take
             world.turn({"message": "talk", "target": slug})
             here, ends = set(), world.at + timedelta(minutes=length)
             while world.at < ends:
-                chosen = picked(world.schedule(), here, done, asks_of)
+                chosen = picked(world.schedule(), here, done, items)
                 if chosen is None:
                     break
                 asked, why = chosen
@@ -74,8 +69,7 @@ def reached(map_file: Path, binary: Path, minutes: float, days: int | None, take
                 here.update([*(ref for ref, _ in asked), *every])
                 posed = "new_setting" if why == "check" else "as_source"
                 task = {"ref": asked[0][0] if len(asked) == 1 else "paper", "items": every, "posed": posed, "text": ", ".join(ref for ref, _ in asked)}
-                if world.turn({"message": "talk", "reply": {"explained": [], "task": task}}).get("refused"):
-                    continue
+                world.turn({"message": "talk", "reply": {"explained": [], "task": task}})
                 answers = []
                 for ref, asks in asked:
                     wrong = missed(ref, tries.get(ref, 0), misses)
