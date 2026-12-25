@@ -112,6 +112,5 @@ pub(super) fn rows(book: &Book) -> Done<Vec<Value>> {
         last["settled"] = json!(plan.settled);
         last["new_setting"] = json!(plan.new_setting_needed);
     }
-    rows.sort_by(|a, b| a["answered_at"].as_str().cmp(&b["answered_at"].as_str()));
     Ok(rows)
 }
