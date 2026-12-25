@@ -321,7 +321,8 @@ fn a_folder_in_scope_brings_its_course_files_and_nothing_else() {
     let all = added("./");
     assert!(all.contains(&"loose.md".to_owned()), "{all:?}");
     assert!(
-        !all.iter().any(|path| path.starts_with("Study/m/")),
+        !all.iter()
+            .any(|path| path.starts_with("Study/m/") || path.starts_with(".claude/")),
         "{all:?}"
     );
 }
