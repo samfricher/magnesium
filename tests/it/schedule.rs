@@ -406,6 +406,24 @@ fn a_mark_corrected_under_the_id_two_items_became_is_corrected_on_both() {
 }
 
 #[test]
+fn a_form_that_uses_another_idea_due_again_is_asked_once() {
+    let form = json!({"kind": "form", "title": "PLAIN", "ref": "plain", "parent": "outline.a"});
+    let uses = json!([{"item": "outline.a.plain", "uses": ["outline.b"]}]);
+    let l = course(30, &[("idea", "a"), ("idea", "b")], json!({}));
+    l.tool(
+        "course_map",
+        json!({"action": "write", "target": "m", "items": [form], "links": uses}),
+    );
+    for item in ["outline.a", "outline.b"] {
+        l.answers_alone(item, "wrong");
+    }
+    l.days(1);
+    let queue = l.read(&["schedule"])["sitting"]["queue"].clone();
+    assert_eq!(queue.as_array().unwrap().len(), 1, "{queue}");
+    assert_eq!(queue[0]["carries"], json!(["outline.b"]), "{queue}");
+}
+
+#[test]
 fn a_missed_idea_is_not_put_off_with_the_task_the_tutor_worked() {
     let l = two_topics(20);
     l.answers_alone("outline.a", "wrong");
