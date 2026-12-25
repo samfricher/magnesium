@@ -262,3 +262,29 @@ fn reading_back_with_no_place_named_never_leaves_out_the_newest() {
     assert!(last.starts_with("19 "), "{last}");
     assert!(messages.len() < 20 && read["more"] == true, "{read}");
 }
+
+#[test]
+fn one_reply_to_a_queued_message_keeps_the_words_of_the_task_set_before_it() {
+    let l = Lesson::new();
+    l.says("/magnesium:learn limits");
+    l.asks(&["a"]);
+    l.says_while_the_tutor_works("and keep it short");
+    l.turn(json!({"message": "talk"}));
+    l.replies("Short it is. Solve it.");
+    let open = &l.read(&["lesson"])["lesson"]["open_task"];
+    assert_eq!(open["text"], "Short it is. Solve it.", "{open}");
+}
+
+#[test]
+fn a_reply_is_never_credited_to_a_turn_that_was_cut_short_before_it() {
+    let l = Lesson::new();
+    l.says("/magnesium:learn limits");
+    l.asks(&["a"]);
+    l.says("wait, what is a limit?");
+    l.replies("The value it closes in on.");
+    l.says("ok");
+    l.turn(json!({"message": "talk"}));
+    l.replies("Good.");
+    let replied = l.rows("SELECT m.text FROM turns t LEFT JOIN messages m ON m.event_id = t.reply_event ORDER BY t.turn_no");
+    assert_eq!(replied, [[json!(null)], [json!("Good.")]]);
+}
