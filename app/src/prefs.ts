@@ -69,6 +69,7 @@ export function actionOf(event: Press): KeyAction | null {
 const MODS = [["alt", "⌥"], ["shift", "⇧"], ["cmd", "⌘"]];
 
 export function keyName(combo: string): string {
+  if (combo === "none") return "";
   const [, mods, key] = /^((?:\w+\+)*)(.+)$/.exec(combo)!;
   return `${MODS.map(([mod, mark]) => (mods.includes(mod) ? mark : "")).join("")}${key === "arrowup" ? "↑" : key.toUpperCase()}`;
 }

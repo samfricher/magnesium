@@ -28,6 +28,7 @@ globalThis.window = Object.assign(globalThis, {
 
 const shell = await import("../src/shell.ts");
 const { state } = await import("../src/state.ts");
+const { docCommandsOff } = await import("../src/docs.ts");
 
 const session = (key, folder, name) => ({ key, kind: "session", folder, session: name, title: name });
 const home = (folder) => ({ key: `h${folder}`, kind: "home", folder });
@@ -72,6 +73,11 @@ Date.now = () => now() + 10 * 60 * 1000;
 shell.saveOpen();
 Date.now = now;
 assert.ok(saved().seen_ms > savedOnce, "a long sitting in one tab is still a recent one");
+
+const doc = { open: [{ path: "w4.pdf" }], shown: "w4.pdf", expanded: false, lessonFront: false };
+const off = (covered) => docCommandsOff(doc, { session: true, panel: true, covered }).sort();
+assert.deepEqual(off(false), []);
+assert.deepEqual(off(true), ["expand-panel", "flip-panel", "share-document", "zoom-fit-document", "zoom-in-document", "zoom-out-document"], "a check that covers the notes leaves only closing them");
 
 console.log("the window's tabs: ok");
 process.exit(0);

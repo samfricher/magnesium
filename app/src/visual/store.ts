@@ -49,7 +49,7 @@ export class Visual {
 
   private keep(change: Kept): void {
     kept.put(this.key, { ...this.kept, ...change });
-    if (change.starting) kept.flush();
+    if ("starting" in change) kept.flush();
   }
 
   get = (): Shown => this.shown;

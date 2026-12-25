@@ -794,7 +794,7 @@ export function Session({ tab }: { tab: SessionTab }) {
                         busy={busy || early !== null}
                         paused={paused || !cardUp}
                         memory={early === null ? beside.memory : null}
-                        placeholder={answerLabel(cardTask.text) ?? "Your answer"}
+                        placeholder={answerLabel(askOf(cardTask.text)) ?? "Your answer"}
                         taskMaths={taskMaths}
                         onAcross={boxes.toChat}
                         onGone={boxes.onGone}
