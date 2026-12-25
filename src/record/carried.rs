@@ -325,7 +325,11 @@ pub(super) fn text(book: &Book, thread: &str, room: usize) -> String {
         left,
         &[
             asked.unwrap_or(0),
-            cost(KEY_LEAD) + whole_key,
+            if key.is_empty() {
+                0
+            } else {
+                cost(KEY_LEAD) + whole_key
+            },
             wants.iter().sum(),
         ],
     );
