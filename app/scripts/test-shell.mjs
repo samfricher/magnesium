@@ -4,8 +4,6 @@ import "./resolve-ts.mjs";
 const kept = new Map();
 const calls = [];
 const answers = {
-  initial_folder: null,
-  window_state: null,
   workspaces: [
     { folder: "/c/Stats", name: "Stats", latest: { session: "a", opened_ms: 1, title: "Intervals" } },
     { folder: "/c/Algebra", name: "Algebra", latest: null },
@@ -30,7 +28,6 @@ globalThis.window = Object.assign(globalThis, {
 
 const shell = await import("../src/shell.ts");
 const { state } = await import("../src/state.ts");
-const { loadPrefs } = await import("../src/prefs.ts");
 const { docCommandsOff } = await import("../src/docs.ts");
 
 const session = (key, folder, name) => ({ key, kind: "session", folder, session: name, title: name });
@@ -60,13 +57,27 @@ assert.equal(state.tabs.length, 3, "a lesson that is open is not opened twice");
 await shell.closeTab(state.active);
 assert.deepEqual([shown(), shell.frontTab().kind], [["home -", "session /c/Algebra c"], "home"]);
 
-shell.prefer({ size: 21 });
-assert.deepEqual([loadPrefs().size, loadPrefs().measure], [21, 66], "a chosen setting is kept and the rest stay usual");
+shell.openSession("/c/Stats", "a", "Intervals");
+shell.goWorkspace(null);
+shell.openSettings();
+await shell.closeTab("settings");
+assert.equal(shell.frontTab().kind, "home", "closing Settings goes back to the tab its button names");
+
+shell.openSession("/c/Stats", "z", null);
+assert.deepEqual([shell.frontTab().title, shell.tabTitle(shell.frontTab())], ["", "A session"], "a session with no title is not given one by being opened");
+
+shell.saveOpen();
+const savedOnce = saved().seen_ms;
+const { now } = Date;
+Date.now = () => now() + 10 * 60 * 1000;
+shell.saveOpen();
+Date.now = now;
+assert.ok(saved().seen_ms > savedOnce, "a long sitting in one tab is still a recent one");
 
 const doc = { open: [{ path: "w4.pdf" }], shown: "w4.pdf", expanded: false, lessonFront: false };
 const off = (covered) => docCommandsOff(doc, { session: true, panel: true, covered }).sort();
 assert.deepEqual(off(false), []);
 assert.deepEqual(off(true), ["expand-panel", "flip-panel", "share-document", "zoom-fit-document", "zoom-in-document", "zoom-out-document"], "a check that covers the notes leaves only closing them");
 
-console.log("the window's tabs and settings: ok");
+console.log("the window's tabs: ok");
 process.exit(0);

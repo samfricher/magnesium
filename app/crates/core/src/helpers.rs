@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{RecvTimeoutError, channel};
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
@@ -31,7 +31,6 @@ const READING_TOOLS: [&str; 3] = [
     "mcp__magnesium__sources",
 ];
 const REFUSED_TOOL: &str = "mcp__magnesium__turn";
-const DRILLS: [&str; 2] = ["drills.md", "drills-key.md"];
 const ON_ITS_OWN: [(&str, &str); 5] = [
     ("CLAUDE_AGENT_SDK_DISABLE_BUILTIN_AGENTS", "1"),
     ("CLAUDE_CODE_DISABLE_BACKGROUND_TASKS", "1"),
@@ -85,6 +84,12 @@ pub(crate) struct Going {
     give_way: Arc<AtomicBool>,
 }
 
+#[derive(Default)]
+pub(crate) struct Planning {
+    going: Mutex<Option<Going>>,
+    pub(crate) unheard: Mutex<Vec<String>>,
+}
+
 #[derive(Clone)]
 pub(crate) struct Helpers {
     pub claude: PathBuf,
@@ -93,24 +98,18 @@ pub(crate) struct Helpers {
     pub root: PathBuf,
     pub payment: Payment,
     pub pick: Arc<Mutex<Picked>>,
-    pub going: Arc<Mutex<Option<Going>>>,
+    pub course: Arc<Planning>,
 }
 
 fn planner_args(helpers: &Helpers, target: &str) -> Vec<String> {
     let root = helpers.root.display();
     let changes = |path: &str| ["Edit", "Write"].map(|tool| format!("{tool}(/{root}/{path})"));
-    let own = |tools: &[&str]| {
-        tools
-            .iter()
-            .map(|tool| (*tool).to_owned())
-            .collect::<Vec<_>>()
-    };
     let allowed = [
         vec![format!("Read(/{root}/**)")],
         changes(&format!("Study/{target}/drills.md")).to_vec(),
         changes(&format!("Study/{target}/drills-key.md")).to_vec(),
-        own(&MAP_TOOLS),
-        own(&WEB_TOOLS),
+        MAP_TOOLS.map(str::to_owned).to_vec(),
+        WEB_TOOLS.map(str::to_owned).to_vec(),
     ]
     .concat();
     let refused = [&changes(".magnesium/**")[..], &[REFUSED_TOOL.to_owned()]].concat();
@@ -262,120 +261,7 @@ fn time_is_nearly_up(time: Time) -> String {
 }
 
 fn span(time: Duration) -> String {
-    match time.as_secs() {
-        seconds if seconds >= 120 && seconds.is_multiple_of(60) => {
-            format!("{} minutes", seconds / 60)
-        }
-        seconds => format!("{seconds} seconds"),
-    }
-}
-
-#[derive(Clone, Debug, Default, PartialEq)]
-struct MapNow {
-    revision: i64,
-    items: u64,
-    links: u64,
-    files: u64,
-    scope: Option<u64>,
-    blocks: usize,
-    tasks: usize,
-    no_task: u64,
-}
-
-struct Written {
-    map: Option<MapNow>,
-    drills: [Option<(u64, SystemTime)>; 2],
-}
-
-fn map_now(helpers: &Helpers, target: &str) -> Option<MapNow> {
-    let read = |args: &[&str]| -> Option<Value> {
-        let mut command = runtime::command(&helpers.runtime);
-        command.current_dir(&helpers.folder).args(args);
-        let out = paths::run(command, Duration::from_secs(20)).ok()?;
-        serde_json::from_str(&out).ok()
-    };
-    let map = read(&["map", "--json"])?;
-    if map["map"] == "none" {
-        return Some(MapNow::default());
-    }
-    let view = read(&["map", "--json", "--target", target])?;
-    let count = |value: &Value| value.as_u64().unwrap_or_default();
-    let blocks = view["schedule"].as_array().cloned().unwrap_or_default();
-    Some(MapNow {
-        revision: map["revision"].as_i64().unwrap_or_default(),
-        items: count(&map["items"]),
-        links: count(&map["links"]),
-        files: count(&map["files_on_map"]),
-        scope: view["coverage"]["items"].as_u64(),
-        blocks: blocks.len(),
-        tasks: blocks
-            .iter()
-            .filter_map(|block| block["tasks"].as_array())
-            .map(Vec::len)
-            .sum(),
-        no_task: count(&view["coverage"]["asked_by_no_planned_task"]),
-    })
-}
-
-fn written_now(helpers: &Helpers, target: &str) -> Written {
-    let folder = helpers.root.join("Study").join(target);
-    Written {
-        map: map_now(helpers, target),
-        drills: DRILLS.map(|name| {
-            let file = std::fs::metadata(folder.join(name)).ok()?;
-            Some((file.len(), file.modified().ok()?))
-        }),
-    }
-}
-
-fn moved(after: u64, before: u64, what: &str) -> String {
-    let how = match after.cmp(&before) {
-        std::cmp::Ordering::Greater => format!("up from {before}"),
-        std::cmp::Ordering::Less => format!("down from {before}"),
-        std::cmp::Ordering::Equal => "as before".to_owned(),
-    };
-    format!("{after} {what} ({how})")
-}
-
-fn what_was_written(target: &str, before: &Written, after: &Written) -> String {
-    let mut said = Vec::new();
-    let mut wrote = false;
-    match (&before.map, &after.map) {
-        (Some(was), Some(now)) if was != now => {
-            wrote = true;
-            said.push(format!(
-                "The course map was changed: it now has {}, {} and {}.",
-                moved(now.items, was.items, "items"),
-                moved(now.links, was.links, "use links"),
-                moved(now.files, was.files, "files")
-            ));
-            said.push(match now.scope {
-                Some(scope) => format!(
-                    "{target} has {scope} items in scope and a schedule of {} blocks with {} tasks; {} items in scope are asked by no planned task.",
-                    now.blocks, now.tasks, now.no_task
-                ),
-                None => format!("{target} is not on the course map yet."),
-            });
-        }
-        (Some(_), Some(_)) => {}
-        _ => said.push(
-            "The course map could not be read, so what it wrote there is not known.".to_owned(),
-        ),
-    }
-    let files: Vec<String> = (0..DRILLS.len())
-        .filter(|&at| after.drills[at].is_some() && after.drills[at] != before.drills[at])
-        .map(|at| format!("Study/{target}/{}", DRILLS[at]))
-        .collect();
-    if !files.is_empty() {
-        wrote = true;
-        said.push(format!("It wrote {}.", files.join(" and ")));
-    }
-    if wrote {
-        said.insert(0, "What it wrote before it ended stays.".to_owned());
-    } else if said.is_empty() {
-        said.push("It wrote nothing to the course map or to the drills files.".to_owned());
-    }
-    said.join(" ")
+    format!("{} minutes", time.as_secs() / 60)
 }
 
 fn planned(
@@ -385,25 +271,23 @@ fn planned(
     time: Time,
     give_way: &AtomicBool,
 ) -> String {
-    let before = written_now(helpers, target);
     let opening = match run(helpers, target, brief, time, give_way) {
         Ok(report) if !report.is_empty() => return report,
         Ok(_) => format!("The planning run for {target} ended with no report."),
         Err(why) => why,
     };
-    let written = what_was_written(target, &before, &written_now(helpers, target));
     format!(
-        "{opening} {written} The plan is not finished: tell the learner, and start another planning run whose brief says what is still to do."
+        "{opening} What it saved stays, on the course map and in Study/{target}/: read both before you go on. The plan is not finished: tell the learner, and start another planning run whose brief says what is still to do."
     )
 }
 
 impl Helpers {
     pub(crate) fn planning(&self) -> bool {
-        lock(&self.going).is_some()
+        lock(&self.course.going).is_some()
     }
 
     fn begin(&self, asked: bool) -> Option<Arc<AtomicBool>> {
-        let mut going = lock(&self.going);
+        let mut going = lock(&self.course.going);
         if let Some(earlier) = going.as_ref() {
             if earlier.asked || !asked {
                 return None;
@@ -418,7 +302,11 @@ impl Helpers {
         Some(give_way)
     }
 
-    pub(crate) fn after_turn(&self, result: &Value, deliver: impl FnOnce(String) + Send + 'static) {
+    pub(crate) fn after_turn(
+        &self,
+        result: &Value,
+        deliver: impl FnOnce(String) -> Result<(), String> + Send + 'static,
+    ) {
         let planning = &result["planning"];
         if let (Some(target), Some(brief)) =
             (planning["target"].as_str(), planning["brief"].as_str())
@@ -434,14 +322,14 @@ impl Helpers {
         brief: &str,
         time: Time,
         asked: bool,
-        deliver: impl FnOnce(String) + Send + 'static,
+        deliver: impl FnOnce(String) -> Result<(), String> + Send + 'static,
     ) {
         if !is_slug(target) {
             return;
         }
         let Some(give_way) = self.begin(asked) else {
             if asked {
-                deliver(from_planner(&format!(
+                let _ = deliver(from_planner(&format!(
                     "A planning run for another request is still going, so this one for {target} was not started. Send the brief again once its report arrives."
                 )));
             }
@@ -452,13 +340,13 @@ impl Helpers {
         thread::spawn(move || {
             let report = planned(&helpers, &target, &brief, time, &give_way);
             {
-                let mut going = lock(&helpers.going);
+                let mut going = lock(&helpers.course.going);
                 if !give_way.load(Ordering::SeqCst) {
                     *going = None;
                 }
             }
-            if asked {
-                deliver(from_planner(&report));
+            if asked && let Err(report) = deliver(from_planner(&report)) {
+                lock(&helpers.course.unheard).push(report);
             }
         });
     }
@@ -489,7 +377,7 @@ exec sleep 60
             root: folder.into(),
             payment: Payment::Plan,
             pick: Arc::default(),
-            going: Arc::default(),
+            course: Arc::default(),
         }
     }
 
@@ -506,7 +394,7 @@ exec sleep 60
                 warned_before: Duration::from_secs(1),
             };
             helpers.plan("test-1", brief, time, asked, move |report| {
-                let _ = tell.send(report);
+                tell.send(report).map_err(|unsent| unsent.0)
             });
         };
         let report = || reports.recv_timeout(Duration::from_secs(10)).unwrap();
@@ -520,20 +408,9 @@ exec sleep 60
         assert!(report().contains("this one for test-1 was not started"));
         assert!(report().contains("\nHalf a plan.\n"));
 
-        let drills = dir.path().join("Study/test-1");
-        std::fs::create_dir_all(&drills).unwrap();
         plan("ignores the warning", 2, true);
-        thread::sleep(Duration::from_secs(1));
-        std::fs::write(drills.join("drills.md"), "1.").unwrap();
         let stopped = report();
-        assert!(
-            stopped.contains("stopped at its limit of 2 seconds"),
-            "{stopped}"
-        );
-        assert!(
-            stopped.contains("It wrote Study/test-1/drills.md."),
-            "{stopped}"
-        );
+        assert!(stopped.contains("stopped at its limit"), "{stopped}");
         assert!(!helpers.planning());
         assert!(
             reports.try_recv().is_err(),

@@ -93,7 +93,6 @@ pub(crate) struct SourceSearchHit {
 }
 
 pub(crate) struct SourceSearchReport {
-    pub(crate) generation: i64,
     pub(crate) coverage: &'static str,
     pub(crate) deferred: Option<&'static str>,
     pub(crate) walked: bool,
@@ -109,7 +108,7 @@ pub(crate) fn search_sources(
     let path = source_index_path(&policy.root);
     let prepared = prepare(&policy, &path, &wanted_paths(&policy.root, request))?;
     let caller = OperationCancellation::none();
-    let within = caller.with_earlier_deadline(Instant::now() + QUERY_LIMIT);
+    let within = OperationCancellation::until(Instant::now() + QUERY_LIMIT);
     let answered = Index::open(&path, &within).and_then(|index| {
         let _snapshot = index.unchecked_transaction()?;
         let (hits, all_current) = answer(&policy, &index, request, &plan)?;
@@ -119,7 +118,6 @@ pub(crate) fn search_sources(
             [],
         )?;
         Ok(SourceSearchReport {
-            generation: index.generation()?,
             coverage: if prepared.deferred.is_some() || !all_current || unread {
                 "partial"
             } else {
@@ -144,9 +142,8 @@ struct Prepared {
 
 fn prepare(policy: &Policy, path: &Path, wanted: &[PathBuf]) -> Result<Prepared, SourceError> {
     let started = Instant::now();
-    let caller = OperationCancellation::none();
-    let walking = caller.with_earlier_deadline(started + WALK_LIMIT);
-    let within = caller.with_earlier_deadline(started + PREPARE_LIMIT);
+    let walking = OperationCancellation::until(started + WALK_LIMIT);
+    let within = OperationCancellation::until(started + PREPARE_LIMIT);
     let mut prepared = Prepared::default();
     let done = Index::open(path, &within).and_then(|index| {
         prepared.walked = refresh_folder(policy, &index, &walking)?;
@@ -467,7 +464,7 @@ fn is_word_character(character: char) -> bool {
     character.is_alphanumeric() || character == '_'
 }
 
-fn words_of(text: &str) -> impl Iterator<Item = String> + '_ {
+pub(crate) fn words_of(text: &str) -> impl Iterator<Item = String> + '_ {
     text.split(|character| !is_word_character(character))
         .filter(|word| !word.is_empty())
         .map(str::to_lowercase)

@@ -131,12 +131,12 @@ def first_piece(quote: str) -> str:
 def heard_in(run: Run, quote: str) -> dict:
     piece = first_piece(quote)
     before = ""
-    for turn, row in enumerate(load(run.folder / "lesson.json"), 1):
+    for row in load(run.folder / "lesson.json"):
         for who, words in (("student", row.get("learner")), ("tutor", row.get("tutor"))):
             if words and piece in reviewer.plain(words):
-                return {"who": who, "before": before, "turn": turn}
+                return {"who": who, "before": before}
             before = words or before
-    return {"who": "record", "before": "", "turn": 0}
+    return {"who": "record", "before": ""}
 
 
 def written_in(run: Run, quote: str) -> dict:
@@ -146,7 +146,7 @@ def written_in(run: Run, quote: str) -> dict:
         middle = (low + high + 1) // 2
         low, high = (middle, high) if piece in reviewer.plain("\n".join(lines[middle:])) else (low, middle - 1)
     heading = next((re.sub(r"[#*`]+", "", line).strip() for line in reversed(lines[:low + 1]) if line.startswith("#")), "")
-    return {"who": "plan", "before": heading, "turn": 0}
+    return {"who": "plan", "before": heading}
 
 
 def points_of(tale: Tale) -> list[dict]:
@@ -209,7 +209,8 @@ def uneven(tale: Tale, case: str) -> str:
     for run, lost in beaten.items():
         mates = [other for other in lost if other.startswith(run[:3])]
         rivals = [other for other in lost if other.startswith(lead)]
-        if not run.startswith(lead) and rivals and len(mates) > 1:
+        others = [other for other in tale.runs[case] if other.startswith(run[:3]) and other != run and other not in told.out]
+        if not run.startswith(lead) and rivals and len(mates) > 1 and set(mates) == set(others):
             return f"One {tale.version(run).lower()} {tale.noun}, number {run.split('-')[1]}, was better than the other {number(len(mates))}, and also better than {listed([tale.label(r).lower() for r in rivals])}."
     return ""
 
@@ -240,7 +241,7 @@ def sure(tale: Tale) -> str:
     return f"Taking the main cases together, luck alone would look like this {odds(whole.chance)}, so it is not settled."
 
 
-def narrate(tale: Tale, into: Path, name: str) -> Tale:
+def narrate(tale: Tale, into: Path, name: str):
     points = points_of(tale)
     reviews = "\n".join(f"- {tale.called(case)}. Here A is the {tale.label(row['first']).lower()} and B is the {tale.label(row['second']).lower()}: {row['because']}"
                         for case, rows in tale.rows.items() for row in rows if not row["same"] and not {row["first"], row["second"]} & set(tale.told[case].out))
@@ -253,13 +254,12 @@ def narrate(tale: Tale, into: Path, name: str) -> Tale:
         try:
             save(kept, model.ask(prompt, TOLD, name, "medium"))
         except model.Unanswered:
-            return tale
+            return
     if points:
         told = load(kept)
         said = told["headline"].strip().rstrip(".")
         tale.headline = said.removeprefix(f"{VERDICTS[tale.whole.verdict]}:").strip()
         tale.differences = [d | {"shown": [points[s["point"] - 1] | {"moment": s["moment"]} for s in d["shown"] if 0 < s["point"] <= len(points)]} for d in told["differences"]]
-    return tale
 
 
 def counted(tale: Tale) -> str:
@@ -269,10 +269,9 @@ def counted(tale: Tale) -> str:
         if not all(sides.values()):
             return ""
         marked = {side: sum(bool(row.get("marks")) for facts in found for row in facts["answers_recorded"]) for side, found in sides.items()}
-        waits = {side: sorted(f["median_wait_s"] for f in found if f["median_wait_s"] is not None) for side, found in sides.items()}
-        said = f"The student's answers were marked {marked['old']} times with the {old} tutor and {marked['new']} times with the {new} one."
-        if all(waits.values()):
-            said += f" A reply usually took {waits['old'][len(waits['old']) // 2]:.0f} seconds against {waits['new'][len(waits['new']) // 2]:.0f}."
+        waits = {side: sorted(f["median_wait_s"] for f in found) for side, found in sides.items()}
+        said = f"The student's answers were marked {marked['old']} times with the {old} tutor and {marked['new']} times with the {new} one." \
+               f" A reply usually took {waits['old'][len(waits['old']) // 2]:.0f} seconds against {waits['new'][len(waits['new']) // 2]:.0f}."
         faults = []
         for side, name in (("old", old), ("new", new)):
             for what, count in faults_in(sides[side]).items():

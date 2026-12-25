@@ -3,12 +3,13 @@ use std::path::{Component, Path, PathBuf};
 
 use serde_json::json;
 
-use super::find::kept_private;
-use super::folder::page_code;
+use super::find::{inside, kept_private};
+use super::folder::{is_a_page_of, page_code};
 use super::map::{File, Item};
 use super::store::fail;
 use super::write::{MAX_TITLE, Writing, clean_text};
-use crate::retrieval::{ExclusionReason, ManifestRow, SectionFact};
+use crate::retrieval::{ManifestRow, SectionFact};
+use crate::workspace::shown_path;
 
 type ByPath = BTreeMap<Vec<String>, Vec<String>>;
 
@@ -18,14 +19,21 @@ impl Writing<'_> {
             return Ok(None);
         }
         let found = crate::retrieval::sections_at(&self.index, path).map_err(fail)?;
-        Ok(found.map(|(row, found)| (row, found.sections)))
+        let here = found.filter(|(row, _)| row.index_status != "deleted");
+        Ok(here.map(|(row, found)| (row, found.sections)))
     }
 
     pub(crate) fn add_file(&mut self, path: &str, code: Option<&str>) -> Result<String, String> {
-        let path = path.trim().trim_start_matches("./");
+        let path = shown_path(Path::new(path.trim()));
+        let path = path.trim_start_matches("./");
         if let Some(file) = self.map.file_by_ref(path) {
-            let (code, mapped) = (file.code.clone(), file.content_sha256.clone());
-            self.refresh_file(&code, path, mapped)?;
+            let File {
+                code,
+                path,
+                content_sha256: mapped,
+                ..
+            } = file.clone();
+            self.refresh_file(&code, &path, mapped)?;
             return Ok(code);
         }
         let relative = relative_path(path)
@@ -40,14 +48,11 @@ impl Writing<'_> {
             Some((row, _)) => kept_private(row.exclusion_reason.as_deref()),
             None => crate::retrieval::source_exclusion(self.root, &relative)
                 .map_err(fail)?
-                .is_some_and(|why| {
-                    use ExclusionReason::{TooLarge, Unreadable, Unsupported};
-                    !matches!(why, TooLarge | Unsupported | Unreadable)
-                }),
+                .is_some(),
         };
         if private {
             return Err(format!(
-                "{path:?} is left out of reading for privacy or by the folder's ignore list, so Magnesium does not put it on the map"
+                "{path:?} is left out of reading for privacy, by the folder's ignore list or as a program's own file, so Magnesium does not put it on the map"
             ));
         }
         let wanted = match code {
@@ -62,9 +67,8 @@ impl Writing<'_> {
             .unwrap_or_default();
         let (row, sections) = found.unzip();
         let sections = sections.unwrap_or_default();
+        let readable = row.as_ref().is_some_and(|r| r.index_status == "indexed");
         let anchor_kind = row.as_ref().and_then(anchor_kind);
-        let readable =
-            anchor_kind.is_some() && row.as_ref().is_some_and(|r| r.index_status == "indexed");
         self.map.files.push(File {
             code: code.clone(),
             path: path.to_owned(),
@@ -98,24 +102,19 @@ impl Writing<'_> {
         path: &str,
         mapped: Option<String>,
     ) -> Result<(), String> {
-        let found = match relative_path(path) {
-            Some(relative) => self.indexed(&relative)?,
-            None => None,
-        };
-        let Some((row, sections)) = found else {
+        let Some((row, sections)) = self.indexed(Path::new(path))? else {
             return Ok(());
         };
-        let Some(anchor_kind) = anchor_kind(&row).filter(|_| {
-            row.index_status == "indexed"
-                && row.content_sha256.is_some()
-                && row.content_sha256 != mapped
-        }) else {
+        if row.index_status != "indexed"
+            || row.content_sha256.is_none()
+            || row.content_sha256 == mapped
+        {
             return Ok(());
-        };
+        }
         if let Some(file) = self.map.files.iter_mut().find(|file| file.code == code) {
             file.readable = true;
+            file.anchor_kind = anchor_kind(&row).map(str::to_owned);
             file.content_sha256 = row.content_sha256;
-            file.anchor_kind = Some(anchor_kind.to_owned());
         }
         let earlier = self.extracted_paths(code);
         let mut gone: BTreeSet<String> = earlier.values().flatten().cloned().collect();
@@ -169,7 +168,6 @@ impl Writing<'_> {
                 let again = earlier.get_mut(path).filter(|ids| !ids.is_empty());
                 let id = match again.map(|ids| ids.remove(0)) {
                     Some(id) => {
-                        self.map.place(&id, parent);
                         kept.insert(id.clone());
                         id
                     }
@@ -184,7 +182,7 @@ impl Writing<'_> {
                         self.map.add(Item {
                             id: id.clone(),
                             file: Some(code.to_owned()),
-                            parent,
+                            parent: parent.clone(),
                             kind: "section".to_owned(),
                             origin: "extracted".to_owned(),
                             title: part.clone(),
@@ -195,6 +193,7 @@ impl Writing<'_> {
                     }
                 };
                 if let Some(item) = self.map.item_mut(&id) {
+                    item.parent = parent;
                     item.position = position;
                     item.content_sha256 = sha.clone();
                     item.anchor_start = Some(section.start);
@@ -258,23 +257,28 @@ impl Writing<'_> {
     }
 
     pub(crate) fn add_folder(&mut self, folder: &str) -> Result<Vec<String>, String> {
-        let folder = folder.trim().trim_start_matches("./").trim_end_matches('/');
-        let prefix = format!("{folder}/");
         let files = if self.index.is_file() {
             crate::retrieval::indexed_files(&self.index).map_err(fail)?
         } else {
             Vec::new()
         };
-        let inside = files.iter().filter(|file| {
-            file.path.starts_with(&prefix)
-                && !page_code(&file.path)
+        let open = files.iter().filter(|file| {
+            inside(&file.path, folder)
+                && !is_a_page_of(&self.map, &file.path)
                 && !kept_private(file.exclusion_reason.as_deref())
         });
-        let codes = inside
+        let (page_files, open): (Vec<_>, Vec<_>) = open.partition(|file| page_code(&file.path));
+        let codes = open
+            .into_iter()
             .map(|file| self.add_file(&file.path, None))
             .collect::<Result<Vec<_>, _>>()?;
         if codes.is_empty() {
-            let warning = format!("no files under {prefix} in the index yet");
+            let warning = match page_files.len() {
+                0 => format!("no files under {folder} in the index yet"),
+                skipped => format!(
+                    "the {skipped} files under {folder} are web-page code, so none was put on the map: name one by its own path to add it"
+                ),
+            };
             self.report.list("warnings", warning);
         }
         Ok(codes)
@@ -323,8 +327,8 @@ fn anchor_kind(row: &ManifestRow) -> Option<&'static str> {
     }
 }
 
-fn relative_path(path: &str) -> Option<PathBuf> {
-    if path.is_empty() || path.chars().count() > 256 || path.chars().any(char::is_control) {
+pub(crate) fn relative_path(path: &str) -> Option<PathBuf> {
+    if path.is_empty() || path.chars().any(char::is_control) {
         return None;
     }
     let relative = PathBuf::from(path);

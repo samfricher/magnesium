@@ -1,19 +1,18 @@
 import { forwardRef, memo, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 
-import { holdsWords, NO_DRAFT, type Draft } from "../draft";
+import { holdsWords, NO_DRAFT, onTheLine, type Draft } from "../draft";
 import { bareLine, sentWords, type Role, type SourceState } from "../lesson";
-import type { LineBox } from "../lineBox";
 import { takeWords } from "../lineWords";
-import { drawsMaths, fieldFromLine, fieldMaths, lineFromTex, mathsAmongWords, putFor, sentMaths, typeOnto, wordsFor } from "../maths";
+import { drawsMaths, fieldFromLine, lineFromTex, mathsAmongWords, putFor, sentMaths, typeOnto, wordsFor } from "../maths";
 import { mathsKey, type Caret, type Edit } from "../mathsKeys";
 import { flushPlaces, keepPlace, keyFor } from "../prefs";
 import { renderPlain } from "../render";
 import { selecting } from "../selection";
 import { useStable } from "../stable";
 import type { Signals } from "../types";
-import { AnswerLine } from "./AnswerLine";
-import { AnswerRow, type MemoryControl } from "./AnswerRow";
+import { AnswerLine, type LineBox } from "./AnswerLine";
+import { AnswerRow, keepKeys, type MemoryControl } from "./AnswerRow";
 import { LineMenu, type LineRow } from "./LineMenu";
 import { MathsField, type MathsFieldHandle } from "./MathsField";
 import { MathsFinder, MathsWords } from "./MathsHelp";
@@ -24,6 +23,7 @@ export type ComposerHandle = {
   focus: () => void;
   pick: () => void;
   add: (saved: string[]) => void;
+  expect: (saving: Promise<string[]>, wanted: number) => void;
   toggleSymbols: () => void;
   write: (chars: string, passage?: string) => void;
   draft: () => Draft;
@@ -43,7 +43,6 @@ type Props = {
   besideTask?: boolean;
   memory?: MemoryControl | null;
   source?: SourceState | null;
-  label?: string | null;
   taskMaths?: string[];
   placeholder?: string;
   begins?: boolean;
@@ -75,7 +74,6 @@ const KEEPS_KEYS =
   ".card, .line-tools, .line-menu, .model-list, .attached, .panel.side, .maths-field, .maths-words, .answer-row, .vis";
 const MARGIN = { plus: 49, menus: 35, edge: 12 };
 
-const keepKeys = (event: React.MouseEvent) => event.preventDefault();
 const isPlain = (event: KeyboardEvent) => !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey;
 const fileName = (path: string) => path.split("/").pop() ?? path;
 
@@ -110,6 +108,8 @@ export const Composer = memo(
     const [menu, setMenu] = useState<"more" | null>(null);
     const [cramped, setCramped] = useState(false);
 
+    const [saving, setSaving] = useState(0);
+    const [goesOnceSaved, setGoesOnceSaved] = useState(false);
     const going = useRef(false);
     const [queued, setQueued] = useState(false);
     const wait = (on: boolean) => {
@@ -133,7 +133,7 @@ export const Composer = memo(
       line.focus();
       line.select(line.value().length);
     }, [props.active, props.paused, busy]);
-    const toWords = () => (field ? mathsField : box).current?.focus();
+    const toWords = useStable(() => (field ? mathsField : box).current?.focus());
 
     const set = useStable((part: Partial<Draft>) => {
       held.current = { ...held.current, ...part };
@@ -169,6 +169,10 @@ export const Composer = memo(
     const words = useMemo(() => (card && !finding ? wordsFor(taskMaths, field !== null) : []), [taskMaths, finding, field !== null]);
 
     const send = (queuedNow = false) => {
+      if (saving > 0) {
+        setGoesOnceSaved(true);
+        return toWords();
+      }
       if (!content) {
         if (rest) props.onSend({ text: "", role, draft: NO_DRAFT });
         return;
@@ -178,12 +182,9 @@ export const Composer = memo(
         return toWords();
       }
       wait(false);
-      let given = draft;
-      let said = reads && !command ? sentMaths(text) : text;
-      if (inField) {
-        given = { ...draft, field: mathsField.current?.latex() ?? draft.field };
-        said = `${said.trim()} $${fieldMaths(given.field ?? "")}$`.trim();
-      }
+      const given = inField ? { ...draft, field: mathsField.current?.latex() ?? draft.field } : draft;
+      const whole = onTheLine(given).text;
+      const said = reads && !command ? sentMaths(whole) : whole;
       props.onSend({ ...sentWords({ role, text: said, files, quote, source, besideTask }), role, draft: given });
       set(NO_DRAFT);
       flushPlaces();
@@ -194,6 +195,12 @@ export const Composer = memo(
       setField(null);
       caretAt.current = 0;
     };
+
+    useEffect(() => {
+      if (saving > 0 || !goesOnceSaved) return;
+      setGoesOnceSaved(false);
+      send();
+    }, [saving, goesOnceSaved]);
 
     const leave = useStable(() => {
       props.onQueue?.(false);
@@ -214,15 +221,22 @@ export const Composer = memo(
       set({ files: [...had, ...saved.filter((path) => !had.includes(path))] });
       props.onWrite?.();
     });
+    const expect = useStable(async (coming: Promise<string[]>, wanted: number) => {
+      setSaving((n) => n + 1);
+      const saved = await coming.catch((error) => (props.onNote(String(error)), []));
+      add(saved);
+      if (saved.length < wanted) setGoesOnceSaved(false);
+      setSaving((n) => n - 1);
+    });
     const pick = async () => {
       props.onWrite?.();
       try {
         const picked = await props.onPick();
-        if (picked.length > 0) add(await props.onAttach(picked, card));
+        if (picked.length > 0) void expect(props.onAttach(picked, card), picked.length);
       } catch (error) {
         props.onNote(String(error));
       }
-      box.current?.focus();
+      toWords();
     };
     const onPaste = (event: ClipboardEvent) => {
       const given = event.clipboardData;
@@ -230,16 +244,18 @@ export const Composer = memo(
       if (!given || images.length === 0) return;
       if (given.getData("text/plain").trim() === "") event.preventDefault();
       const saveAll = async () => {
+        const saved: string[] = [];
         for (const file of images) {
           try {
             const bytes = new Uint8Array(await file.arrayBuffer());
-            add([await props.onPasteImage(pastedName(file), bytes, card)]);
+            saved.push(await props.onPasteImage(pastedName(file), bytes, card));
           } catch (error) {
             props.onNote(String(error));
           }
         }
+        return saved;
       };
-      void saveAll();
+      void expect(saveAll(), images.length);
     };
 
     useEffect(() => {
@@ -270,6 +286,7 @@ export const Composer = memo(
     const closeField = () => {
       const latex = mathsField.current?.latex() ?? held.current.field ?? "";
       const line = held.current.text;
+      setFinder(null);
       setField(null);
       set({ field: null });
       if (latex.trim() === "") {
@@ -287,9 +304,10 @@ export const Composer = memo(
     };
 
     useImperativeHandle(ref, () => ({
-      focus: () => box.current?.focus(),
+      focus: toWords,
       pick: () => void pick(),
       add,
+      expect: (coming, wanted) => void expect(coming, wanted),
       toggleSymbols: () => {
         props.onWrite?.();
         toggleMaths();
@@ -308,6 +326,7 @@ export const Composer = memo(
       put: (given, take) => {
         const was = held.current.field;
         wait(false);
+        setGoesOnceSaved(false);
         setFinder(null);
         set(given);
         if (given.field === was) setField((open) => open && { ...open, below: !bareLine(given.text) });
@@ -316,9 +335,17 @@ export const Composer = memo(
         if (given.field === null) caretAt.current = given.text.length;
         props.onWrite?.();
       },
-      unqueue: () => wait(false),
+      unqueue: () => {
+        wait(false);
+        setGoesOnceSaved(false);
+      },
       go: () => {
         if (!going.current) return false;
+        if (saving > 0) {
+          wait(false);
+          setGoesOnceSaved(true);
+          return false;
+        }
         if (content) send(true);
         else wait(false);
         return content;
@@ -354,7 +381,7 @@ export const Composer = memo(
     const onMathsKey = (event: KeyboardEvent, line: LineBox) => {
       const words = line.value();
       const found = mathsKey(event, words, { from: line.from(), to: line.to() }, pairs.current);
-      if (!found) return;
+      if (!found || (found === "find" && field)) return;
       event.preventDefault();
       if (found === "find") return openFinder(true);
       pairs.current = found.pairs;
@@ -363,7 +390,6 @@ export const Composer = memo(
     };
 
     const onKeyDown = (event: KeyboardEvent, line: LineBox) => {
-      if (event.isComposing || event.keyCode === 229) return;
       const { key } = event;
       const plain = isPlain(event);
       const commanded = event.metaKey || event.ctrlKey || event.altKey;
@@ -410,7 +436,7 @@ export const Composer = memo(
     const closeMenu = (back: boolean) => {
       if (menu === "more" && props.modelOpen) props.onModel?.();
       setMenu(null);
-      if (back) box.current?.focus();
+      if (back) toWords();
     };
     const openMore = () => {
       const line = moreButton.current?.closest(".line")?.getBoundingClientRect();
@@ -443,9 +469,8 @@ export const Composer = memo(
         {!field && (asTyped || amongWords) && (
           <button
             {...act}
-            className="quiet-act maths-as-typed"
+            className="quiet-act"
             data-drive={asTyped ? "as-maths" : "as-typed"}
-            data-role={asTyped ? "maths-as-typed" : undefined}
             title={asTyped ? "Draw the maths on the line again" : "Send the line as you typed it, with no maths drawn"}
             onClick={flipTyped}
           >
@@ -495,7 +520,6 @@ export const Composer = memo(
       <MathsField
         key={field.made}
         ref={mathsField}
-        label="Your answer in maths"
         initial={field.start}
         takes={field.takes}
         onChange={(latex) => set({ field: latex.trim() === "" ? null : latex })}
@@ -512,10 +536,7 @@ export const Composer = memo(
           : "Say something to the tutor";
 
     return (
-      <div
-        className={`line lesson for-${role}${rest ? " first" : ""}${props.active ? " on" : ""}${typed ? " typed" : ""}${cramped && menu === "more" ? " cramped" : ""}`}
-        data-line={role}
-      >
+      <div className={`line lesson for-${role}${rest ? " first" : ""}${cramped && menu === "more" ? " cramped" : ""}`}>
         {quote !== null && <p className="quote" title="⌫ on an empty line takes it off" dangerouslySetInnerHTML={{ __html: `“${renderPlain(quote)}”` }} />}
         <div className="field-row">
           <span className="attached" role="group" aria-label="Files that go with the next message" aria-live="polite">
@@ -533,6 +554,7 @@ export const Composer = memo(
                 </button>
               </span>
             ))}
+            {saving > 0 && <span className="file coming">Adding a file…</span>}
           </span>
           {!card && plus}
           <AnswerLine
@@ -542,7 +564,7 @@ export const Composer = memo(
             drive={card ? "answer" : "composer"}
             label={lineLabel}
             value={text}
-            placeholder={props.label || (props.placeholder ?? "")}
+            placeholder={props.placeholder ?? ""}
             shown={props.shown}
             onChange={change}
             onKey={onKeyDown}
@@ -555,11 +577,11 @@ export const Composer = memo(
         </div>
         {field?.below && <div className="maths-row">{maths}</div>}
         {veiled && createPortal(<div className="plus-veil" aria-hidden="true" onMouseDown={(event) => (keepKeys(event), closeMenu(true))} />, veiled)}
-        {menu === "more" && <LineMenu label="More" rows={moreRows()} opener={moreButton} onClose={closeMenu} plus />}
+        {menu === "more" && <LineMenu rows={moreRows()} opener={moreButton} onClose={closeMenu} />}
         {props.modelList}
-        {queued && (
+        {(queued || goesOnceSaved) && (
           <p className="with">
-            <span className="queued">goes when the tutor finishes</span>
+            <span className="queued">{goesOnceSaved ? "goes when the file is added" : "goes when the tutor finishes"}</span>
           </p>
         )}
         {props.cardWaits && (

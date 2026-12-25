@@ -18,7 +18,6 @@ pub(crate) struct ItemEvidence {
     pub(crate) missed: usize,
     pub(crate) shown: usize,
     pub(crate) tests: Vec<(String, String, i64)>,
-    pub(crate) first_ms: Option<i64>,
     pub(crate) last_ms: Option<i64>,
     pub(crate) last_shown_ms: Option<i64>,
     pub(crate) choice: Option<String>,
@@ -36,16 +35,11 @@ pub(crate) struct Evidence {
     pub(crate) marks: PlanEvidence,
 }
 
-fn earlier(was: Option<i64>, at: i64) -> Option<i64> {
-    Some(was.map_or(at, |was| was.min(at)))
-}
-
 fn count(entry: &mut ItemEvidence, answer: &Answer, part: &Part) {
-    entry.first_ms = earlier(entry.first_ms, answer.at);
     entry.last_ms = entry.last_ms.max(Some(answer.at));
     if answer.is_test() {
         let test = answer.test.clone().unwrap_or_default();
-        entry.tests.push((test, wire(&part.mark), answer.at));
+        entry.tests.push((test, wire(part.mark), answer.at));
         return;
     }
     entry.answers += 1;
@@ -75,25 +69,17 @@ pub(crate) fn read(book: &Book, viewed: Option<&str>) -> Evidence {
         let noted = noted.rfind(|(answer, part)| part.note.is_some() && !answer.recalled(part));
         entry.note = noted.and_then(|(_, part)| part.note.clone());
     }
-    let mut shown: BTreeMap<&str, (usize, i64)> = BTreeMap::new();
     for touch in &book.touches {
-        let (count, last) = shown.entry(&touch.item).or_default();
-        *count += 1;
-        *last = book.turn(touch.turn).at.max(*last);
-    }
-    for (item, (count, last)) in shown {
-        let entry = evidence.items.entry(book.moves.home(item)).or_default();
-        entry.shown += count;
-        entry.last_shown_ms = entry.last_shown_ms.max(Some(last));
-        entry.first_ms = earlier(entry.first_ms, last);
+        let entry = evidence.items.entry(touch.home.clone()).or_default();
+        entry.shown += 1;
+        entry.last_shown_ms = entry.last_shown_ms.max(Some(book.turn(touch.turn).at));
     }
     for chosen in &book.choices {
         let entry = evidence.items.entry(chosen.home.clone()).or_default();
-        entry.choice = (chosen.choice != Choice::Back).then(|| wire(&chosen.choice));
+        entry.choice = (chosen.choice != Choice::Back).then(|| wire(chosen.choice));
     }
     let practice = book.answers.iter().filter(|answer| !answer.is_test());
     evidence.practice_at = practice.map(|answer| answer.at).collect();
-    evidence.practice_at.sort_unstable();
     let mut forms = noticed::forms(book);
     let seen = book
         .items()
@@ -126,35 +112,20 @@ pub(crate) fn read(book: &Book, viewed: Option<&str>) -> Evidence {
     evidence
 }
 
-struct Errors<'a> {
-    slips: Vec<(&'a Answer, &'a Part)>,
-    gaps: usize,
-    unsaid: usize,
-}
-
-fn errors_in<'a>(book: &'a Book) -> Errors<'a> {
+fn errors_in<'a>(book: &'a Book) -> (Vec<(&'a Answer, &'a Part)>, usize, usize) {
     let mut missed = book.marks_by_time();
     missed.retain(|(answer, part)| {
         part.mark != Mark::Right && answer.help == Help::None && !answer.guess
     });
     missed.sort_by_key(|(answer, part)| (Reverse((answer.at, answer.no)), part.sent));
     let count = |kind| missed.iter().filter(|(_, part)| part.error == kind).count();
-    Errors {
-        gaps: count(Some(ErrorKind::Gap)),
-        unsaid: count(None),
-        slips: missed
-            .into_iter()
-            .filter(|(_, part)| part.is_slip())
-            .collect(),
-    }
+    let (gaps, unsaid) = (count(Some(ErrorKind::Gap)), count(None));
+    missed.retain(|(_, part)| part.is_slip());
+    (missed, gaps, unsaid)
 }
 
 pub(crate) fn errors(book: &Book) -> Value {
-    let Errors {
-        slips,
-        gaps,
-        unsaid,
-    } = errors_in(book);
+    let (slips, gaps, unsaid) = errors_in(book);
     let latest = slips.iter().take(5).map(|(answer, part)| {
         json!({
             "item": part.item,
@@ -168,11 +139,7 @@ pub(crate) fn errors(book: &Book) -> Value {
 }
 
 pub(crate) fn errors_line(book: &Book) -> Option<String> {
-    let Errors {
-        slips,
-        gaps,
-        unsaid,
-    } = errors_in(book);
+    let (slips, gaps, unsaid) = errors_in(book);
     let latest = slips.iter().take(3).map(|(_, part)| {
         let name = book.view.items.get(&part.item).unwrap_or(&part.item);
         match &part.note {
@@ -187,15 +154,6 @@ pub(crate) fn errors_line(book: &Book) -> Option<String> {
             slips.len()
         )
     })
-}
-
-pub(crate) const LATER_CHECKS_FOR_A_SENTENCE: u64 = 7;
-
-pub(crate) fn sure_later(sureness: &Value) -> Option<Value> {
-    let mut levels = sureness.as_array()?.iter();
-    let sure = levels.find(|row| row["said"] == "sure")?;
-    let asked = sure["asked_later"].as_u64()?;
-    (asked >= LATER_CHECKS_FOR_A_SENTENCE).then(|| json!({"asked": asked, "held": sure["held"]}))
 }
 
 pub(crate) fn sureness(book: &Book) -> Value {

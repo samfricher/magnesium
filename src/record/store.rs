@@ -1,6 +1,4 @@
-use std::cell::RefCell;
-use std::ops::{Deref, DerefMut};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use rusqlite::{Connection, ErrorCode, OpenFlags, Transaction, TransactionBehavior};
@@ -78,110 +76,28 @@ pub(crate) fn path(workspace: &Workspace) -> PathBuf {
     workspace.control().join(STORE_FILE)
 }
 
-thread_local! {
-    static KEPT_OPEN: RefCell<Option<Vec<Record>>> = const { RefCell::new(None) };
-    #[cfg(test)]
-    pub(crate) static OPENINGS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-fn connect(path: &Path, flags: OpenFlags) -> rusqlite::Result<Connection> {
-    #[cfg(test)]
-    OPENINGS.set(OPENINGS.get() + 1);
-    Connection::open_with_flags(path, flags)
-}
-
-pub(crate) struct OpenedOnce(());
-
-impl OpenedOnce {
-    pub(crate) fn begin() -> Self {
-        KEPT_OPEN.with_borrow_mut(|kept| *kept = Some(Vec::new()));
-        Self(())
-    }
-}
-
-impl Drop for OpenedOnce {
-    fn drop(&mut self) {
-        drop(KEPT_OPEN.take());
-    }
-}
-
-#[derive(Debug)]
-pub(crate) struct Record {
-    conn: Option<Connection>,
-    path: PathBuf,
-}
-
-impl Record {
-    fn kept_open(path: &Path) -> Option<Self> {
-        KEPT_OPEN.with_borrow_mut(|kept| {
-            let kept = kept.as_mut()?;
-            let at = kept.iter().position(|record| record.path == path)?;
-            Some(kept.swap_remove(at))
-        })
-    }
-}
-
-impl Deref for Record {
-    type Target = Connection;
-
-    fn deref(&self) -> &Connection {
-        self.conn.as_ref().expect("open until it is dropped")
-    }
-}
-
-impl DerefMut for Record {
-    fn deref_mut(&mut self) -> &mut Connection {
-        self.conn.as_mut().expect("open until it is dropped")
-    }
-}
-
-impl Drop for Record {
-    fn drop(&mut self) {
-        let Some(conn) = self.conn.take() else {
-            return;
-        };
-        let _ = KEPT_OPEN.try_with(|kept| {
-            if let Ok(mut kept) = kept.try_borrow_mut()
-                && let Some(kept) = kept.as_mut()
-                && conn.is_autocommit()
-            {
-                kept.push(Self {
-                    conn: Some(conn),
-                    path: std::mem::take(&mut self.path),
-                });
-            }
-        });
-    }
-}
-
-pub(crate) fn open(workspace: &Workspace) -> Done<Record> {
+pub(crate) fn open(workspace: &Workspace) -> Done<Connection> {
     let path = path(workspace);
-    if let Some(record) = Record::kept_open(&path) {
-        return Ok(record);
-    }
     crate::workspace::private_database(&path, workspace.control()).map_err(fail)?;
-    let conn = prepare(connect(&path, OpenFlags::SQLITE_OPEN_READ_WRITE)?)?;
-    if workspace.configured() {
-        let id = workspace.id().map_err(fail)?;
-        let owner = conn.row("SELECT value FROM meta WHERE key = 'workspace_id'", [])?;
-        match owner {
-            Some((owner,)) if owner == id => {}
-            Some::<(String,)>(_) => {
-                return Err(fail(
-                    "workspace_mismatch: this record belongs to another study folder",
-                )
-                .into());
-            }
-            None => {
-                let own = "INSERT OR IGNORE INTO meta(key, value) VALUES('workspace_id', ?1)";
-                conn.execute(own, [id])?;
-            }
+    let conn = prepare(Connection::open_with_flags(
+        &path,
+        OpenFlags::SQLITE_OPEN_READ_WRITE,
+    )?)?;
+    let id = workspace.id().map_err(fail)?;
+    let owner = conn.row("SELECT value FROM meta WHERE key = 'workspace_id'", [])?;
+    match owner {
+        Some((owner,)) if owner == id => {}
+        Some::<(String,)>(_) => {
+            return Err(
+                fail("workspace_mismatch: this record belongs to another study folder").into(),
+            );
+        }
+        None => {
+            let own = "INSERT OR IGNORE INTO meta(key, value) VALUES('workspace_id', ?1)";
+            conn.execute(own, [id])?;
         }
     }
-    Ok(Record {
-        conn: Some(conn),
-        path,
-    })
+    Ok(conn)
 }
 
 pub(crate) fn version(conn: &Connection) -> Done<i64> {
@@ -207,7 +123,7 @@ pub(crate) fn version(conn: &Connection) -> Done<i64> {
     .into())
 }
 
-pub(crate) fn open_read(workspace: &Workspace) -> Done<Option<Record>> {
+pub(crate) fn open_read(workspace: &Workspace) -> Done<Option<Connection>> {
     if !path(workspace).try_exists().map_err(fail)? {
         return Ok(None);
     }

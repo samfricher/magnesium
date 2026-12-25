@@ -4,6 +4,7 @@ import { build } from "vite";
 
 const { answerLabel, stepsOf } = await import("../src/formats.ts");
 const { citedIn } = await import("../src/cite.ts");
+const { pageSizes } = await import("../src/pdf.ts");
 const { SHOWN, sourceRef } = await import("../src/sources.ts");
 const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
 
@@ -24,6 +25,11 @@ assert.equal(sourceRef("labs/run.command"), null);
 const page = ["The covariance, then the vari", "ance of ", "X. A sec-", "ond line"];
 assert.deepEqual(citedIn(page, "Variance of X"), { first: { piece: 0, from: 25, to: 26 }, last: { piece: 2, from: 0, to: 1 }, words: 3, whole: true });
 assert.equal(citedIn(page, "the second line of it")?.words, 2);
+const slide = { width: 960, height: 540 };
+const damaged = { numPages: 3, getPage: async (n) => (n === 2 ? Promise.reject(new Error("damaged")) : { getViewport: () => slide }) };
+assert.deepEqual(await pageSizes(damaged), [slide, slide, slide], "one damaged page does not stop the others");
+assert.equal(citedIn(["the Poincare\u0301 map"], "Poincaré map")?.whole, true);
+assert.deepEqual(["50%%20rule.png", "a%23b.png"].map((href) => sourceRef(href).path), ["50% rule.png", "a#b.png"]);
 assert.equal(citedIn(page, "nothing like this"), null);
 
 if (process.platform !== "darwin") {
@@ -52,7 +58,7 @@ const HOSTILE = [
   "```visual\n\"><img src=x onerror='window.ran = 1'>\n```\n\n```steps\n1. <img src=x onerror='window.ran = 1'>\n2. ?\n```",
 ];
 
-const modules = ["render", "blocks"].map((name) => `export * from "${new URL(`../src/${name}.ts`, import.meta.url).pathname}";`);
+const modules = ["render", "blocks", "taskRule"].map((name) => `export * from "${new URL(`../src/${name}.ts`, import.meta.url).pathname}";`);
 const asEntry = { name: "entry", resolveId: (id) => (id.endsWith("/replies") ? id : null), load: (id) => (id.endsWith("/replies") ? modules.join("\n") : null) };
 const built = { write: false, lib: { entry: "replies", formats: ["iife"], name: "replies" } };
 const [{ output }] = await build({ configFile: false, logLevel: "error", build: built, plugins: [asEntry] });
@@ -101,5 +107,24 @@ const streaming = await view.evaluate((whole) => {
   return problems.slice(0, 5);
 }, STREAMED);
 assert.deepEqual(streaming, [], "a reply shows half-written marks, or moves, while it streams");
+
+const FOUND = [
+  ["Good.\n\nIt cancels.\n\n**Task.** Expand $(x+4)(x+5)$.", "Expand $(x + 4)(x + 5)$.", ["Good.", "It cancels."], [2]],
+  ["First.\n\nFind $V_{max}$ from the slope.\n\n## Why it helps\n\nIt reads off.", "Find $V_\\text{max}$ from the slope.", null, [1]],
+  ["Take $x^2+5x+6$ apart.\n\n## Next\n\nRead on.", "5x+6", null, []],
+];
+const found = await view.evaluate((cases) => cases.map(([reply, task]) => {
+  const root = document.createElement("div");
+  root.innerHTML = replies.renderMarkdown(reply);
+  document.body.append(root);
+  const blocks = [...root.querySelectorAll("p, h2")];
+  replies.drawTaskRule(root, task);
+  const [top, height] = ["--task-top", "--task-height"].map((name) => parseFloat(root.style.getPropertyValue(name)));
+  const middles = blocks.map((block) => block.getBoundingClientRect().top + block.offsetHeight / 2 - root.getBoundingClientRect().top);
+  const ruled = middles.flatMap((middle, at) => (middle > top && middle < top + height ? [at] : []));
+  const left = replies.liftTask(root, task) ? blocks.filter((block) => !block.closest("[data-lifted]")).map((block) => block.textContent) : null;
+  return [left, ruled];
+}), FOUND);
+assert.deepEqual(found, FOUND.map(([, , left, ruled]) => [left, ruled]), "only the question goes to the card, and the rule stands beside it");
 await browser.close();
 console.log("replies: ok");

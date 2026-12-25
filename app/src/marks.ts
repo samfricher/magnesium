@@ -1,10 +1,7 @@
 import type { Mark } from "./types";
+import { isoDay } from "./words";
 
-export function minuteOf(ms: number): string {
-  const d = new Date(ms);
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
-}
+export const minuteOf = (ms: number) => `${isoDay(new Date(ms))} ${new Date(ms).toTimeString().slice(0, 5)}`;
 
 export function marksOfTurns(turns: { ms: number; mark_ids?: string[] | null }[], marks: Mark[], byMinute: (at: number) => boolean, beforeMs: number | null = null): Mark[][] {
   const byId = new Map(marks.map((mark) => [mark.id, mark]));

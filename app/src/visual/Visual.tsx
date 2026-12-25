@@ -1,6 +1,7 @@
 import { Component, memo, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode, type RefObject } from "react";
 
-import { names, Pieces, useWidth, Words } from "./Pieces";
+import { useWidth } from "../stable";
+import { names, Pieces, Words } from "./Pieces";
 import { isMoved, LEFT, pathOf, visualOf, type Shown, type Visual as Held } from "./store";
 import type { Control, Value } from "./read";
 import "../styles/visual.css";
@@ -221,14 +222,18 @@ function Steps({ visual, step, steps, off }: { visual: Held; step: number; steps
   );
 }
 
-const placesOf = (step: number) => (String(step).split(".")[1] ?? "").length;
+function placesOf(number: number): number {
+  const [digits, power = "0"] = String(number).split("e");
+  return Math.max(0, (digits.split(".")[1] ?? "").length - Number(power));
+}
 
 function OneControl({ control, value, onChange }: { control: Control; value: Value; onChange: (value: Value) => void }) {
   const { key, label = key } = control;
   const drive = `visual-${key}`;
   if (control.kind === "slider") {
     const { min, max, step } = control;
-    const written = (number: Value) => Number(number).toFixed(placesOf(step));
+    const places = Math.max(placesOf(step), placesOf(min), Math.min(placesOf(Number(control.value)), placesOf(step) + 2));
+    const written = (number: Value) => Number(number).toFixed(places);
     const shown = written(value).replace("-", "−");
     return (
       <div className="vis-control">

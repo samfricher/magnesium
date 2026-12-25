@@ -118,7 +118,7 @@ impl<'a> Topics<'a> {
         self.target.map_or(&[], |target| &target.slots)
     }
 
-    fn share(&self, item: &str) -> f64 {
+    pub(super) fn share(&self, item: &str) -> f64 {
         let share = self.target.and_then(|target| target.shares.get(item));
         share.copied().unwrap_or(0.0)
     }
@@ -161,7 +161,7 @@ impl<'a> Topics<'a> {
         begun
     }
 
-    fn marks(&self, home: &Home) -> f64 {
+    pub(super) fn marks(&self, home: &Home) -> f64 {
         let shared = |target: &RecordTarget| target.shares.values().any(|share| *share > 0.0);
         match home {
             Home::Slot(n) => self.slots()[*n].share,
@@ -221,6 +221,7 @@ pub(super) struct Waiting<'a> {
 
 struct Lists {
     fresh: Vec<Entry>,
+    later: Vec<Entry>,
     again: Vec<Entry>,
     papers: Vec<Entry>,
 }
@@ -235,12 +236,18 @@ impl Waiting<'_> {
         entry.carries.iter().any(|item| self.missed(item))
     }
 
+    fn puts_off(&self, entry: &Entry) -> bool {
+        let mut asked = std::iter::once(&entry.item).chain(&entry.tries);
+        asked.any(|item| self.put_off.contains(item))
+    }
+
     fn lists(&self) -> Lists {
         let Topics { view, target } = self.topics;
         let blocks = target.and_then(|target| view.ahead.get(&target.slug));
         let paper_of = |one: &Untried| {
             let (n, _) = one.block.as_ref()?;
-            blocks?.iter().find(|block| block.paper && block.n == *n)
+            let block = blocks?.iter().find(|block| block.n == *n)?;
+            (block.opens_with.as_deref() == Some("paper")).then_some(block)
         };
         let mut fresh: Vec<Entry> = Vec::new();
         let mut papers: Vec<Entry> = Vec::new();
@@ -268,13 +275,18 @@ impl Waiting<'_> {
                 list[at].paper.push(set.to_owned());
             }
         }
+        let (mut later, mut fresh): (Vec<Entry>, Vec<Entry>) =
+            fresh.into_iter().partition(|entry| self.puts_off(entry));
+        let kept_for_later: BTreeSet<String> =
+            later.iter().flat_map(|entry| entry.tries.clone()).collect();
         let mut again: Vec<Entry> = Vec::new();
         for plan in self.asked_again {
             let item = plan.item;
             let form = self
                 .untried
                 .iter()
-                .find(|one| one.idea.as_deref() == Some(item) && paper_of(one).is_none());
+                .filter(|one| paper_of(one).is_none() && !kept_for_later.contains(&one.item))
+                .find(|one| one.idea.as_deref() == Some(item));
             let inside = fresh.iter_mut().find(|entry| match form {
                 Some(form) => {
                     entry.tries.contains(&form.item) && (plan.held() || entry.tries.len() > 1)
@@ -291,10 +303,7 @@ impl Waiting<'_> {
                 }
             }
             let (why, need) = if plan.held() {
-                (
-                    Why::Held,
-                    (1.0 - plan.forecast.then.unwrap_or(0.0_f64)).clamp(0.0, 1.0),
-                )
+                (Why::Held, 1.0 - plan.forecast.then.unwrap_or(0.0))
             } else {
                 (Why::Again, 1.0 / plan.missed_days.max(1) as f64)
             };
@@ -313,8 +322,15 @@ impl Waiting<'_> {
                 ..Entry::new(item, why, self.costs.check)
             });
         }
+        for entry in fresh.iter_mut().filter(|entry| entry.tries.is_empty()) {
+            let asked_in =
+                |one: &&mut Entry| one.form_in.as_ref().or(one.form.as_ref()) == Some(&entry.item);
+            if let Some(form) = again.iter_mut().find(asked_in) {
+                form.carries.append(&mut entry.carries);
+            }
+        }
         fresh.retain(|entry| !entry.tries.is_empty() || !entry.carries.is_empty());
-        for entry in &mut fresh {
+        for entry in fresh.iter_mut().chain(&mut later) {
             self.place(entry);
             let idea = |item: &String| idea_of(view, item).unwrap_or_else(|| item.clone());
             entry.teaches = entry.tries.iter().map(idea).collect();
@@ -328,6 +344,7 @@ impl Waiting<'_> {
         }
         Lists {
             fresh,
+            later,
             again,
             papers,
         }
@@ -432,13 +449,10 @@ pub(super) fn line_up(waiting: &Waiting, mut opened: BTreeSet<Home>) -> Vec<Entr
     let mut level = waiting.held.clone();
     let Lists {
         fresh,
+        mut later,
         again,
         papers,
     } = waiting.lists();
-    let put_off = |item: &String| waiting.put_off.contains(item);
-    let (mut set_aside, fresh): (Vec<Entry>, Vec<Entry>) = fresh
-        .into_iter()
-        .partition(|entry| put_off(&entry.item) || entry.tries.iter().any(put_off));
     let (mut held, missed): (Vec<Entry>, Vec<Entry>) =
         again.into_iter().partition(|entry| entry.why == Why::Held);
     let mut lines = waiting.topic_lines(missed.into_iter().chain(fresh));
@@ -515,7 +529,7 @@ pub(super) fn line_up(waiting: &Waiting, mut opened: BTreeSet<Home>) -> Vec<Entr
     for (nth, paper) in papers.into_iter().enumerate() {
         out.insert((after + nth * between).min(out.len()), paper);
     }
-    out.append(&mut set_aside);
+    out.append(&mut later);
     out
 }
 

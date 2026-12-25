@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { createWriteStream, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { createWriteStream, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
-import { openPage, scratchCourse } from "./headless-host.mjs";
+import { openPage, scratchCourse, until } from "./headless-host.mjs";
 import { pdf } from "./scenes.mjs";
 
 const { MAGNESIUM_HEADLESS_HOST: host, MAGNESIUM_HEADLESS_DIST: dist, MAGNESIUM_TEST_BINARY: program } = process.env;
@@ -73,12 +73,6 @@ async function launch() {
 
 const by = (name) => page.locator(`.in-front [data-drive="${name}"]`).last();
 const said = (text) => page.getByText(text).filter({ visible: true }).first().waitFor();
-const until = async (what, test) => {
-  for (const began = Date.now(); ; await sleep(50)) {
-    if (await test()) return;
-    if (Date.now() - began > 15_000) throw new Error(`never happened: ${what}`);
-  }
-};
 const press = async (control) => {
   let was = null;
   await until("the page stands still", async () => {
@@ -184,7 +178,6 @@ await check("after the app dies and starts again, the same conversation goes on"
   await launch();
   await said("Not quite");
   await until("the words are back", async () => (await by("composer").innerText()) === "half a thought");
-  await page.keyboard.press("Meta+A");
   await send("HISTORY");
   await said("This is turn 6 of");
 });
@@ -206,6 +199,20 @@ await check("a tutor's request waits for the learner's word", async () => {
   await said("Which did you have in mind?");
   await page.getByText("the intercept is 1/Vmax").press("Enter");
   await said(/^You chose: .*1\/Vmax/);
+});
+
+await check("a card with several questions goes only when each has an answer", async () => {
+  await send("QUESTIONS for you");
+  await said("How are slopes?");
+  const pick = (label) => page.locator(".in-front .card").getByRole("button", { name: label, exact: true }).click();
+  await pick("Solid");
+  await pick("Shaky");
+  assert.equal(await by("send-choices").isDisabled(), true);
+  await pick("Friday");
+  await pick("Monday");
+  await by("send-choices").evaluate((send) => (send.click(), send.click()));
+  await said('You chose: {"How are slopes?": "Shaky", "Which days?": "Monday, Friday"}');
+  assert.equal(await page.locator(".in-front .you.pick").filter({ hasText: "Shaky" }).count(), 1, "a double click sends the card once");
 });
 
 await check("a half-typed answer moves to the line when its question gives way to another", async () => {
@@ -253,19 +260,37 @@ await check("a paper attached as a file reaches the tutor whole", async () => {
   assert.equal(readFileSync(join(course, path), "utf8"), solutions);
 });
 
-await check("a picture pasted into the line reaches the tutor with the words", async () => {
+const paste = async () => {
   await press(by("composer"));
   await page.evaluate((bytes) => {
     const clipboardData = new DataTransfer();
     clipboardData.items.add(new File([new Uint8Array(bytes)], "page.png", { type: "image/png" }));
     document.activeElement.dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }));
   }, [...photo]);
+};
+
+await check("a picture pasted into the line reaches the tutor with the words", async () => {
+  await paste();
   await page.locator(".in-front .attached .file").waitFor();
   await page.keyboard.type("my page");
   await page.keyboard.press("Enter");
   await said("You said: my page");
   const [path] = /\S+\.(png|jpg)/.exec(heard().at(-1));
   assert.ok(statSync(join(course, path)).size > 0);
+});
+
+await check("a picture still being saved goes with the message sent meanwhile", async () => {
+  const slowly = async (route) => {
+    if (route.request().postDataJSON().cmd === "attach_bytes") await sleep(800);
+    await route.fallback();
+  };
+  await page.route("**/__headless/ask", slowly);
+  await paste();
+  await page.keyboard.type("my slow page");
+  await page.keyboard.press("Enter");
+  await said("You said: my slow page");
+  assert.match(heard().at(-1), /\S+\.(png|jpg)/);
+  await page.unroute("**/__headless/ask", slowly);
 });
 
 await check("messages sent from both boxes while a reply is written go after it, in order", async () => {
@@ -306,8 +331,6 @@ await check("a plan the tutor writes shows beside the lesson, and on the course 
   await said("The plan is ready.");
   await page.keyboard.press("Meta+P");
   await said("Lines and slopes");
-  mkdirSync(join(course, "Study/midterm-1/papers"), { recursive: true });
-  writeFileSync(join(course, "Study/midterm-1/papers/Mock A.pdf"), "%PDF-1.4\n");
   await press(page.locator('[data-drive="crumb"]'));
   await press(by("your-work"));
   await said("Slope from two points");

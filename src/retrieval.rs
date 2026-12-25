@@ -21,21 +21,19 @@ pub(crate) mod worker;
 
 pub(crate) use error::SourceError;
 pub(crate) use facts::{
-    FileSections, FolderFiles, IndexedFile, Interval, ManifestRow, PAGE_CODE_EXTENSIONS,
-    RangeFacts, SOURCES_EXCERPT_CHAR_CAP, SectionFact, folder_files, indexed_files, manifest_row,
-    read_range, read_sections, sections_at,
+    DOCUMENT_EXTENSIONS, FileSections, FolderFiles, IMAGE_EXTENSIONS, IndexedFile, Interval,
+    ManifestRow, PAGE_CODE_EXTENSIONS, RangeFacts, SectionFact, folder_files, indexed_files,
+    manifest_row, page_code_folder, parent, read_range, read_sections, sections_at,
 };
 pub(crate) use index::Index;
 pub(crate) use pdf::run_pdf_extractor;
-pub(crate) use policy::{
-    ExclusionReason, MAX_PDF_SOURCE_BYTES, MAX_SOURCE_BYTES, source_exclusion,
-};
+pub(crate) use policy::{SUPPORTED_EXTENSIONS, has_extension, source_exclusion};
 pub(crate) use ranking::plain_letters;
 pub(crate) use read::read_unchanged;
 pub(crate) use readable::run as run_searchable;
 pub(crate) use refresh::read_now;
 pub(crate) use search::{
-    MAX_RESULTS as MAX_SEARCH_RESULTS, SourceSearchRequest, query_words, search_sources,
+    MAX_RESULTS as MAX_SEARCH_RESULTS, SourceSearchRequest, query_words, search_sources, words_of,
 };
 pub(crate) use text::{decode_text, one_line};
 

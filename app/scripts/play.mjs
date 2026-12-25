@@ -65,7 +65,6 @@ async function launch() {
   page = open.page;
   page.on("pageerror", ({ message }) => errors.push(message));
   await page.exposeFunction("told", (data) => {
-    quiet = 0;
     const { event, payload } = JSON.parse(data);
     if (event === "agent") HEARD[payload.type]?.(payload);
   });
@@ -75,14 +74,12 @@ async function launch() {
 }
 
 async function close() {
-  if (!open) return { ok: true };
+  if (!open) return;
   kept = { port: Number(new URL(open.url).port), storageState: await open.context.storageState() };
-  page.removeAllListeners("pageerror");
   await page.evaluate(() => void window.__TAURI_INTERNALS__.invoke("close_window"));
   if ((await Promise.race([open.exited, sleep(15_000).then(() => "late")])) === "late") open.child.kill("SIGKILL");
   await open.context.close();
   open = null;
-  return { ok: true };
 }
 
 async function named({ target, by }) {
@@ -147,7 +144,6 @@ const server = createServer(async (request, response) => {
       (said) => ({ ok: true, ...said }),
       (error) => ({ ok: false, error: String(error) }),
     );
-  quiet = 0;
   response.end(JSON.stringify(answer));
 });
 

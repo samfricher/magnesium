@@ -1,10 +1,8 @@
 from __future__ import annotations
 
-import json
 import math
 import random
 from dataclasses import dataclass, field
-from pathlib import Path
 
 MARKS = ("right", "partly", "wrong", "blank")
 DEFAULTS = {"right": 0.6, "partly": -1.6, "wrong": -2.8, "spread": 0.9, "taught": 0.9, "mended": 0.7, "passed": 1.4,
@@ -14,9 +12,7 @@ PROBLEMS = {"task", "question", "exercise", "example"}
 
 
 def squash(x: float) -> float:
-    if x < -30:
-        return 0.0
-    return 1.0 if x > 30 else 1 / (1 + math.exp(-x))
+    return 1 / (1 + math.exp(-x))
 
 
 def trace(params: dict, events: list[tuple[str, int]], at_ms: int) -> float:
@@ -47,10 +43,6 @@ def after(mark: str, helped: bool) -> str:
     return "mended"
 
 
-def load_params(path: Path | None) -> dict:
-    return {**DEFAULTS, **(json.loads(Path(path).read_text(encoding="utf-8"))["params"] if path else {})}
-
-
 @dataclass
 class Learner:
     params: dict
@@ -59,9 +51,7 @@ class Learner:
     fade: float = 1.0
     pace: float = 1.0
     weak: tuple[str, ...] = ()
-    weak_by: float = 2.0
     known: float = 0.0
-    hard: dict[str, float] = field(default_factory=dict)
     events: dict[str, list[tuple[str, int]]] = field(default_factory=dict)
     dice: random.Random = field(init=False)
 
@@ -70,25 +60,15 @@ class Learner:
         self.params = {**self.params, "fade": self.params["fade"] * self.fade}
 
     def hardness(self, item: str) -> float:
-        if item not in self.hard:
-            own = random.Random(f"{self.seed}:{item}")
-            self.hard[item] = own.gauss(0, 1) * self.params["spread"] - (3.0 if own.random() < self.known else 0.0)
-        return self.hard[item]
+        own = random.Random(f"{self.seed}:{item}")
+        return own.gauss(0, 1) * self.params["spread"] - (3.0 if own.random() < self.known else 0.0)
 
     def ease(self, item: str, at_ms: int) -> float:
-        weak = self.weak_by if any(item == w or item.startswith(w) for w in self.weak) else 0.0
+        weak = 2.0 if item.startswith(self.weak) else 0.0
         return self.level - weak - self.hardness(item) + trace(self.params, self.events.get(item, []), at_ms)
 
-    def chances(self, item: str, at_ms: int, harder: float = 0.0) -> list[float]:
-        return chances(self.params, self.ease(item, at_ms) - harder)
-
     def answer(self, item: str, at_ms: int, harder: float = 0.0) -> str:
-        roll = self.dice.random()
-        for p, mark in zip(self.chances(item, at_ms, harder), MARKS):
-            if roll < p:
-                return mark
-            roll -= p
-        return MARKS[-1]
+        return self.dice.choices(MARKS, chances(self.params, self.ease(item, at_ms) - harder))[0]
 
     def learn(self, item: str, kind: str, at_ms: int):
         self.events.setdefault(item, []).append((kind, at_ms))

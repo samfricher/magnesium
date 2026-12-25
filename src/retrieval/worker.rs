@@ -48,7 +48,7 @@ pub(crate) fn index_folder(root: &Path, limit: Duration) -> Result<&'static str,
     let Some(_lock) = index_lock(root) else {
         return Ok("already_running");
     };
-    let cancellation = OperationCancellation::none().with_earlier_deadline(Instant::now() + limit);
+    let cancellation = OperationCancellation::until(Instant::now() + limit);
     for _ in 0..MOST_PASSES {
         match catch_up(root, &cancellation) {
             Ok(true) => return Ok("settled"),

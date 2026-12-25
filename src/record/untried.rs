@@ -42,7 +42,7 @@ impl Untried {
 
 type Number = (&'static str, String);
 
-fn digits(text: &str) -> Option<(&str, &str)> {
+fn digits(text: &str) -> Option<&str> {
     let starts_with_digit = |text: &str| text.starts_with(|c: char| c.is_ascii_digit());
     let end = text
         .char_indices()
@@ -51,26 +51,14 @@ fn digits(text: &str) -> Option<(&str, &str)> {
             _ => !c.is_ascii_digit(),
         })
         .map_or(text.len(), |(at, _)| at);
-    starts_with_digit(text).then(|| (&text[..end], &text[end..]))
-}
-
-fn number_in_title(title: &str) -> Option<Number> {
-    let lower = title.trim().to_lowercase();
-    let (word, rest) = lower.split_once(char::is_whitespace)?;
-    let class = match word {
-        "exercise" | "problem" | "question" => "exercise",
-        "example" => "example",
-        _ => return None,
-    };
-    let (number, _) = digits(rest.trim_start())?;
-    number.contains('.').then(|| (class, number.to_owned()))
+    starts_with_digit(text).then(|| &text[..end])
 }
 
 fn number_in_ref(reference: &str) -> Option<Number> {
     let at = reference.find(|c: char| c.is_ascii_digit())?;
     let word = reference[..at].trim_end_matches(['.', '-', '_', ' ']);
     let class = REF_WORDS.iter().find(|(said, _)| *said == word)?.1;
-    let (number, _) = digits(&reference[at..])?;
+    let number = digits(&reference[at..])?;
     number.contains('.').then(|| (class, number.to_owned()))
 }
 
@@ -78,7 +66,7 @@ fn kind<'a>(view: &'a RecordView, item: &str) -> &'a str {
     view.item_kinds.get(item).map_or("", String::as_str)
 }
 
-fn is_problem(kind: &str) -> bool {
+pub(crate) fn is_problem(kind: &str) -> bool {
     matches!(kind, "exercise" | "example" | "question")
 }
 
@@ -95,9 +83,8 @@ pub(crate) fn asks_what_it_uses(kind: &str) -> bool {
 }
 
 fn above<'a>(view: &'a RecordView, item: &'a str) -> impl Iterator<Item = &'a str> {
-    let mut seen = BTreeSet::new();
     let parent = |id: &&str| view.places.get(*id)?.parent.as_deref();
-    std::iter::successors(parent(&item), parent).take_while(move |id| seen.insert(*id))
+    std::iter::successors(parent(&item), parent)
 }
 
 pub(crate) fn idea_of(view: &RecordView, form: &str) -> Option<String> {
@@ -138,7 +125,7 @@ impl<'a> Names<'a> {
                     .or_insert(Some(item));
             }
             if is_problem(kind(view, item))
-                && let Some(number) = number_in_title(&place.title)
+                && let Some(number) = number_in_ref(&place.title.trim().to_lowercase())
             {
                 by_number.entry(number).or_default().push(item);
             }
@@ -312,16 +299,13 @@ pub(super) fn list(
                 }
             }
         }
-        for section in &block.sections {
+        for section in block.sections.iter() {
             set.entry(section)
                 .or_insert((rank, block.tasks.len(), None));
             let mut under = vec![section.as_str()];
-            let mut seen = BTreeSet::new();
             while let Some(item) = under.pop() {
-                if seen.insert(item) {
-                    near.entry(item).or_insert(rank);
-                    under.extend(children.get(item).into_iter().flatten());
-                }
+                near.entry(item).or_insert(rank);
+                under.extend(children.get(item).into_iter().flatten());
             }
         }
     }
@@ -385,8 +369,7 @@ pub(super) fn first_tried_on(askable: &Askable, tried: &Tried, day: NaiveDate) -
 
 pub(crate) fn title(view: &RecordView, item: &str) -> String {
     let place = view.places.get(item).map(|place| &place.title);
-    let title = place.or_else(|| view.items.get(item));
-    title.map_or(item, String::as_str).to_owned()
+    place.map_or(item, String::as_str).to_owned()
 }
 
 pub(crate) fn full_title(view: &RecordView, item: &str) -> String {
@@ -443,7 +426,6 @@ pub(crate) fn to_json(view: &RecordView, target: &RecordTarget, found: &[Untried
         json!({
             "item": untried.item,
             "title": title(view, &untried.item),
-            "kind": untried.kind,
             "idea": idea.map(|idea| title(view, idea)),
             "section": section.map(|id| json!({"id": id, "title": title(view, id)})),
             "file": place.file,

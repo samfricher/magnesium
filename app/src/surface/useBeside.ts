@@ -1,14 +1,13 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
 
 import { api } from "../bridge";
-import { docsOf, isVisual, keepDocs, moveDocs, onLooked, sessionDocsKey, tellLooked, withClosed, withOpened, type Docs } from "../docs";
+import { docsOf, isPaper, isVisual, keepDocs, moveDocs, onLooked, sessionDocsKey, tellLooked, withClosed, withOpened, type Docs } from "../docs";
 import { fromMemory, linksOpenBeside, lookedAt, sourceOf, turnMemory, type SessionState } from "../lesson";
 import type { OpenTask } from "../openTask";
 import { flushPlaces, keepPlace, placeOf, type Memory } from "../prefs";
 import type { SourceRef } from "../sources";
 import { onShowPanel } from "../shell";
 import { useLatest, useMoved, useStable } from "../stable";
-import type { Paper } from "../types";
 import { pictureAt } from "../visual/store";
 import type { MemoryControl } from "./AnswerRow";
 import type { Cited, DocHandle } from "./DocView";
@@ -20,7 +19,6 @@ type Given = {
   place: string;
   active: boolean;
   panel: boolean;
-  papers: Paper[];
   state: SessionState;
   task: OpenTask | null;
   reply: string;
@@ -51,9 +49,6 @@ export function useBeside(given: Given) {
   }, [active]);
   const view = useRef<DocHandle | null>(null);
 
-  const papers = given.papers.map((paper) => paper.path).join("\0");
-  const isPaper = useCallback((path: string) => papers.split("\0").includes(path) || /(^|\/)papers?\//i.test(path), [papers]);
-
   const [kept, drawKept] = useState<Memory | null>(() => placeOf(place).memory);
   const keptNow = useLatest(kept);
   const keepMemory = (next: Memory | null) => {
@@ -70,7 +65,7 @@ export function useBeside(given: Given) {
     const next = task ? lookedAt(task, keptNow.current) : null;
     if (next !== null && next !== keptNow.current) keepMemory(next);
   });
-  useEffect(() => onLooked(folder, looked), [folder]);
+  useEffect(() => onLooked((at) => at === folder && looked()), [folder]);
 
   const on = fromMemory(task, kept);
   const practice = task?.check === true && !on;
@@ -120,7 +115,7 @@ export function useBeside(given: Given) {
     if (!panel) {
       onShowPanel();
       setDocs({ ...docs, lessonFront: false });
-      for (const ms of [80, 400, 1200]) later(toDoc, ms);
+      later(toDoc, 80);
     } else if (docs.expanded && (!covered || docs.lessonFront)) {
       setDocs({ ...docs, lessonFront: !docs.lessonFront });
       later(() => toDocOr(docs.lessonFront), 60);
@@ -132,39 +127,37 @@ export function useBeside(given: Given) {
     setDocs(left);
     if (hadKeys) later(() => toDocOr(left.shown !== null), 120);
   };
-  const command = (name: string): boolean => {
+  const command = (name: string): void => {
     switch (name) {
       case "expand-panel":
         if (!panel) onShowPanel();
         if (!closed) expand(!docs.expanded || docs.lessonFront);
-        return true;
+        return;
       case "flip-panel":
-        flip();
-        return true;
+        return flip();
       case "close-document":
-        if (shown) close(shown);
-        return shown !== null;
+        return shown ? close(shown) : undefined;
       case "share-document":
-        given.box.current?.querySelector<HTMLElement>('[data-drive="share-document"]')?.click();
-        return true;
+        return given.box.current?.querySelector<HTMLElement>('[data-drive="share-document"]')?.click();
       case "open-document":
         if (!panel) onShowPanel();
         if (docs.expanded && docs.lessonFront) setDocs({ ...docs, lessonFront: false });
-        setPicking(true);
-        return true;
+        return setPicking(true);
       case "zoom-in-document":
       case "zoom-out-document":
       case "zoom-fit-document":
-        if (covered) return true;
-        view.current?.zoom(name === "zoom-in-document" ? 1 : name === "zoom-out-document" ? -1 : 0);
-        return view.current !== null;
+        if (!covered) view.current?.zoom(name === "zoom-in-document" ? 1 : name === "zoom-out-document" ? -1 : 0);
     }
-    return false;
   };
   const lessonToFront = (): boolean => {
     if (!panel || !docs.expanded || docs.lessonFront || covered) return false;
     setDocs({ ...docs, lessonFront: true });
     return true;
+  };
+
+  const showPlan = () => {
+    setDocs({ ...docsNow.current, shown: null, lessonFront: false });
+    onShowPanel();
   };
 
   return {
@@ -173,9 +166,9 @@ export function useBeside(given: Given) {
     covered,
     inPanel,
     lessonToFront,
+    showPlan,
     command,
     onSource,
-    isPaper,
     linksOpen: linksOpenBeside(state, on),
     source: sourceOf(task, kept),
     memory,

@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 
 use super::book::{Book, Rows, Turn};
 use super::commit::Committed;
-use super::facts::named;
+use super::facts::{clip, named};
 use super::schedule::Schedule;
 use super::turn::{Mark, PLANNER_BRIEF_BYTES, TurnRequest};
 use crate::course_map::{Plan, PlanFacts};
@@ -58,11 +58,11 @@ pub(crate) fn read(rows: &Rows, without_turn: Option<i64>) -> PlanEvidence {
     evidence
 }
 
-fn tasks(facts: &PlanFacts, ids: &[String]) -> String {
-    named(ids, NAMED, ", ", |id| facts.named(id))
+fn tasks(book: &Book, ids: &[String]) -> String {
+    named(ids, NAMED, ", ", |id| book.view.named(id))
 }
 
-fn lines_for(facts: &PlanFacts) -> Vec<String> {
+fn lines_for(book: &Book, facts: &PlanFacts) -> Vec<String> {
     let mut lines = Vec::new();
     if facts.next.is_none() {
         lines.push("Every task the plan set has been answered or skipped on evidence.".to_owned());
@@ -70,12 +70,12 @@ fn lines_for(facts: &PlanFacts) -> Vec<String> {
     if !facts.skipped.is_empty() {
         let mut line = format!(
             "Skipped on evidence: {}. Every item each one asks has a blank-page pass since it was planned, so the plan does not set it.",
-            tasks(facts, &facts.skipped)
+            tasks(book, &facts.skipped)
         );
         if !facts.broke.is_empty() {
             line.push_str(&format!(
                 " The minutes go to what broke since the plan was written: {}.",
-                tasks(facts, &facts.broke)
+                tasks(book, &facts.broke)
             ));
         }
         lines.push(line);
@@ -85,13 +85,7 @@ fn lines_for(facts: &PlanFacts) -> Vec<String> {
 }
 
 fn cuts_line(reasons: &[String]) -> Option<String> {
-    let clipped = |reason: &str| {
-        let reason = reason.trim().trim_end_matches('.');
-        match reason.char_indices().nth(CUT_CHARS) {
-            Some((end, _)) => format!("{}…", reason[..end].trim_end()),
-            None => reason.to_owned(),
-        }
-    };
+    let clipped = |reason: &str| clip(reason.trim().trim_end_matches('.'), CUT_CHARS);
     let named = named(reasons, CUTS_NAMED, "; ", clipped);
     (!named.is_empty()).then(|| {
         format!(
@@ -113,7 +107,9 @@ pub(crate) fn sitting_lines(workspace: &Workspace, schedule: &Schedule) -> Vec<S
         let slug = schedule.slug.as_deref()?;
         Plan::load(workspace)?.facts(slug, &read(schedule.book, None))
     };
-    facts().map(|facts| lines_for(&facts)).unwrap_or_default()
+    facts()
+        .map(|facts| lines_for(schedule.book, &facts))
+        .unwrap_or_default()
 }
 
 fn block_minutes(book: &Book, facts: &PlanFacts, since: i64) -> BTreeMap<i64, i64> {
@@ -226,7 +222,7 @@ fn overrun(book: &Book, slug: &str, facts: &PlanFacts) -> Option<(String, String
         ("Forms and bridges not tried yet", &facts.untried),
     ] {
         if !ids.is_empty() {
-            brief.push(format!("{what}: {}.", tasks(facts, ids)));
+            brief.push(format!("{what}: {}.", tasks(book, ids)));
         }
     }
     brief.push(
@@ -252,7 +248,7 @@ pub(crate) fn after_turn(
         return;
     };
     if let Some(lines) = out.get_mut("state").and_then(Value::as_array_mut) {
-        lines.extend(lines_for(&facts).into_iter().map(Value::String));
+        lines.extend(lines_for(book, &facts).into_iter().map(Value::String));
     } else if !request.end_sitting && written_since_last_turn(book, committed, &facts) {
         let mut said = vec![
             "The plan was written since your last turn. Follow it from the next task you set; an open task is finished first."
@@ -260,7 +256,7 @@ pub(crate) fn after_turn(
         ];
         let next = schedule.next_fact(&[]);
         said.extend(next.map(|next| next.trim().to_owned()));
-        said.extend(lines_for(&facts));
+        said.extend(lines_for(book, &facts));
         out["plan_written"] = json!(said.join(" "));
     }
     if !committed.answers.is_empty()
@@ -271,7 +267,7 @@ pub(crate) fn after_turn(
         if !newly.is_empty() {
             out["skipped"] = json!(format!(
                 "These passes make {} unnecessary: every item each one asks now has a blank-page pass since it was planned, so the plan skips it.",
-                tasks(&facts, &newly)
+                tasks(book, &newly)
             ));
         }
     }

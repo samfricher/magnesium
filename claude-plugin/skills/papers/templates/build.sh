@@ -1,14 +1,4 @@
 #!/usr/bin/env bash
-# Builds Study/<target>/papers/<Name>.pdf and <Name>-KEY.pdf from src/<Name>-body.tex.
-#
-#   bash Study/<target>/papers/src/build.sh            builds every paper
-#   bash Study/<target>/papers/src/build.sh Diagnostic builds one paper
-#
-# LaTeX can set a line wider than its column. Each one is named, with where it ends:
-#   CUT LINE        off the page or in its last quarter inch. The PDF is not written.
-#   UNCHECKED LINE  the script cannot tell where. The PDF is not written.
-#   wide line       in the margin, or beside other text. The PDF is written.
-
 set -u
 
 src="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -27,7 +17,8 @@ if [ "$#" -eq 0 ]; then
   exit 1
 fi
 work="$(mktemp -d)"
-trap 'rm -rf "$work"; rm -f "$src"/.build-*.tex' EXIT
+wrapped=""
+trap 'rm -rf "$work"; [ -z "$wrapped" ] || rm -f "$wrapped"' EXIT
 
 wrapper() {
   [ "$2" = key ] && printf '%s\n' '\def\SHOWKEY{1}'
@@ -126,9 +117,13 @@ for name in "$@"; do
   for variant in paper key; do
     pdf="$name.pdf"
     [ "$variant" = key ] && pdf="$name-KEY.pdf"
-    built="$work/.build-$pdf"
-    wrapper "$name" "$variant" >"$src/.build-$pdf.tex"
-    if ! (cd "$src" && tectonic --chatter minimal --keep-logs --synctex --outdir "$work" ".build-$pdf.tex") >"$built.out" 2>&1; then
+    built="$work/.build-$$-$pdf"
+    wrapped="$src/.build-$$-$pdf.tex"
+    wrapper "$name" "$variant" >"$wrapped"
+    (cd "$src" && tectonic --chatter minimal --keep-logs --synctex --outdir "$work" "${wrapped##*/}") >"$built.out" 2>&1
+    status=$?
+    rm -f "$wrapped"
+    if [ "$status" -ne 0 ]; then
       echo "FAILED: $name ($variant)" >&2
       grep -m 8 -E '^!|error' "$built.out" >&2
       fail=1

@@ -38,8 +38,9 @@ impl Sql for Connection {
 }
 
 macro_rules! rows_of {
-    ($(struct $name:ident { $($column:ident: $kind:ty,)* } $(and { $($later:ident: $more:ty,)* })?)*) => {$(
+    ($($(#[$with:meta])* struct $name:ident { $($column:ident: $kind:ty,)* } $(and { $($later:ident: $more:ty,)* })?)*) => {$(
         #[derive(Clone, Debug)]
+        $(#[$with])*
         pub(crate) struct $name {
             $(pub(crate) $column: $kind,)*
             $($(pub(crate) $later: $more,)*)?
@@ -50,7 +51,7 @@ macro_rules! rows_of {
 
             fn try_from(row: &rusqlite::Row<'_>) -> rusqlite::Result<Self> {
                 Ok(Self {
-                    $($column: row.get(stringify!($column))?,)*
+                    $($column: row.get(stringify!($column).trim_start_matches("r#"))?,)*
                     $($($later: Default::default(),)*)?
                 })
             }

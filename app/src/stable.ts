@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, type MutableRefObject } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type MutableRefObject, type RefObject } from "react";
 
 export function useLatest<T>(value: T): MutableRefObject<T> {
   const latest = useRef(value);
@@ -17,6 +17,19 @@ export function useMoved(key: string, move: (from: string, to: string) => void):
     if (was.current !== key) move(was.current, key);
     was.current = key;
   }, [key]);
+}
+
+export function useWidth(box: RefObject<HTMLElement | null>): number {
+  const [width, setWidth] = useState(0);
+  useLayoutEffect(() => {
+    const el = box.current!;
+    const read = () => el.clientWidth > 0 && setWidth(el.clientWidth);
+    read();
+    const watch = new ResizeObserver(read);
+    watch.observe(el);
+    return () => watch.disconnect();
+  }, []);
+  return width;
 }
 
 export function useClosing(open: boolean, isOurs: (target: Element) => boolean | undefined, close: (back: boolean) => void): void {

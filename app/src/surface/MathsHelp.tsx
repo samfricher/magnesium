@@ -3,8 +3,7 @@ import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { findSymbols, type MathsFound } from "../maths";
 import { keyFor } from "../prefs";
 import { renderPlain } from "../render";
-
-const keepKeys = (event: React.MouseEvent) => event.preventDefault();
+import { keepKeys } from "./AnswerRow";
 
 const Drawn = ({ tex }: { tex: string }) => <span dangerouslySetInnerHTML={{ __html: renderPlain(`$${tex}$`) }} />;
 

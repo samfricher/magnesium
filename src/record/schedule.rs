@@ -23,11 +23,11 @@ const HORIZON_WITH_NO_TEST: i64 = 30;
 const TRIAGE_DAYS: i64 = 2;
 const CARRY_LINKS: u8 = 2;
 const CARRY_SHARE: f64 = 0.5;
-const NO_PACE_MINUTES: f64 = 8.0;
+pub(crate) const NO_PACE_MINUTES: f64 = 8.0;
 const PACE_ANSWERS: usize = 3;
 const SITTING_WITH_NOTHING: i64 = 60;
-const HOURS_AT_MOST: i64 = 12;
-const HELP_AFTER: f64 = 4.0 / 3.0;
+pub(crate) const HOURS_AT_MOST: i64 = 12;
+pub(crate) const HELP_AFTER: f64 = 4.0 / 3.0;
 const COST_FROM: usize = 3;
 const COST_GAP_MS: i64 = 45 * 60 * 1000;
 const COST_MINUTES: (f64, f64) = (2.0, 60.0);
@@ -182,7 +182,6 @@ pub(crate) struct Sitting {
     pub(crate) back_to_back: Vec<(String, String)>,
     pub(crate) carried: usize,
     pub(crate) later: Vec<String>,
-    pub(crate) repeats: Vec<String>,
 }
 
 pub(crate) struct Schedule<'a> {
@@ -327,10 +326,6 @@ impl<'a> Paces<'a> {
         });
         Costs { check, fresh }
     }
-}
-
-pub(crate) fn pace(book: &Book) -> Option<f64> {
-    Paces::of(book).usual()
 }
 
 fn covers(target: &RecordTarget, item: &str, on_map: bool, in_hand: bool) -> bool {
@@ -480,7 +475,7 @@ impl<'a> Schedule<'a> {
         let given_away = book.touches.iter().filter(|touch| {
             matches!(&*touch.how, "worked" | "read") && book.turn(touch.turn).at >= book.since
         });
-        let mut put_off: BTreeSet<String> = given_away.map(|touch| touch.item.clone()).collect();
+        let mut put_off: BTreeSet<String> = given_away.map(|touch| touch.home.clone()).collect();
         let aside = chosen
             .values()
             .filter(|chosen| chosen.choice == Choice::SetAside);
@@ -585,23 +580,14 @@ impl<'a> Schedule<'a> {
                 due.max(today + Duration::days(1))
             };
         }
-        let shares = self.target.map(|target| &target.shares);
-        let share = shares
-            .and_then(|shares| shares.get(item))
-            .copied()
-            .unwrap_or(0.0);
-        let shared = shares.is_some_and(|shares| shares.values().any(|share| *share > 0.0));
-        let weight = if shared { share } else { 1.0 };
-        let worked_at = match state.last_pass_at.unwrap_or(0).max(last_at) {
-            0 => state.shown_gap.map_or(0, |(at, _)| at),
-            at => at,
-        };
-        let rollover = crate::study_day::Rollover::current();
-        let ready_ms = if worked_at > 0 {
-            crate::study_day::earliest_pass_ms(worked_at, rollover)
-        } else {
-            0
-        };
+        let topics = queue::Topics::of(view, self.target);
+        let share = topics.share(item);
+        let weight = topics.marks(&Home::Topic(item.to_owned()));
+        let answered = state
+            .last_pass_at
+            .max(state.last.as_ref().map(|last| last.at));
+        let worked_at = answered.or(state.shown_gap.map(|(at, _)| at))?;
+        let ready_ms = crate::study_day::earliest_pass_ms(worked_at);
         let misses = || {
             self.book
                 .on(item)
@@ -653,7 +639,7 @@ impl<'a> Schedule<'a> {
         let Some(last) = state.last.as_ref().filter(|last| last.day == today) else {
             return false;
         };
-        let touches = self.book.touches.iter().filter(|touch| touch.item == item);
+        let touches = self.book.touches.iter().filter(|touch| touch.home == item);
         let shown = touches
             .map(|touch| self.book.turn(touch.turn))
             .filter(|turn| turn.day == today && turn.at < last.at)
@@ -717,19 +703,16 @@ impl<'a> Schedule<'a> {
             back.iter().partition(|plan| {
                 !self.untried.is_empty() && plan.repeat && self.untried_form_of(plan.item).is_none()
             });
-        let line = |asked_again: &[&ItemPlan], untried: &[Untried]| {
+        let wanted = |asked_again: &[&ItemPlan]| {
             let waiting = queue::Waiting {
                 topics: &topics,
                 asked_again,
-                untried,
+                untried: &self.untried,
                 put_off,
                 held: held.clone(),
                 costs: self.costs,
             };
-            queue::line_up(&waiting, opened.clone())
-        };
-        let wanted = |asked_again: &[&ItemPlan]| {
-            let mut line = line(asked_again, &self.untried);
+            let mut line = queue::line_up(&waiting, opened.clone());
             line.retain(|entry| !self.no_checks || entry.why != Why::Held);
             line
         };
@@ -793,7 +776,6 @@ impl<'a> Schedule<'a> {
                 .collect(),
             carried: line.iter().map(|entry| entry.carries.len()).sum(),
             later: checks_in(after),
-            repeats: self.repeats.clone(),
             entries: entries.to_vec(),
         }
     }

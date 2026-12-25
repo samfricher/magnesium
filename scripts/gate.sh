@@ -29,7 +29,7 @@ NAMED=${1:-origin/$(cat "$HERE/working-branch")}
 BASE=$(git rev-parse -q --verify "$NAMED^{commit}") || { echo "gate: no commit named $NAMED (try: git fetch origin)" >&2; exit 1; }
 CHANGED=$(git diff --name-only --no-renames "$(git merge-base HEAD "$BASE")"; git ls-files -o --exclude-standard)
 
-PAGES='^app/(src/|scripts/|package|index\.html$|vite)'
+PAGES='^app/(src/|scripts/|public/|package|tsconfig\.json$|index\.html$|vite)'
 APP_RUST='^app/(crates/|src-tauri/|Cargo\.)'
 CORE='^(src/|tests/|Cargo\.|build\.rs$|claude-plugin/)'
 WORDS='^(ci/|scripts/|yardstick/|docs/|\.github/)|\.md$'
@@ -47,12 +47,15 @@ if touched "$CORE"; then
   [ "$MODE" = fast ] || want rust headless
 fi
 OTHER=$(printf '%s\n' "$CHANGED" | grep -Ev "^$|$WORDS|$PAGES|$APP_RUST|$CORE" | head -n 5 || true)
-if [ -n "$OTHER" ] && [ "$MODE" != fast ]; then
+if [ -n "$OTHER" ] && [ "$MODE" = fast ]; then
+  echo "gate: every quick part runs, because no rule covers" $OTHER
+  want words scripts pages smoke core
+elif [ -n "$OTHER" ]; then
   echo "gate: every part runs, because no rule covers" $OTHER
   want $EVERY
 fi
 [ -z "$ALL" ] || want $EVERY
-if wanted headless && { [ ! -d app/node_modules ] || touched '^app/package'; }; then want npm-ci; fi
+if { wanted pages || wanted headless; } && { [ ! -d app/node_modules ] || touched '^app/package'; }; then want npm-ci; fi
 
 command_of() {
   case "$MODE $1" in
@@ -60,9 +63,9 @@ command_of() {
     *" words") echo "python3 ci/check.py yardstick docs" ;;
     *" scripts") echo "python3 ci/check.py scripts" ;;
     *" pages") echo "sh app/scripts/check.sh --pages" ;;
-    *" smoke") echo "node app/scripts/webkit-check.mjs --smoke" ;;
+    *" smoke") echo "node app/scripts/webkit-check.mjs" ;;
     *" rust") echo "sh app/scripts/check.sh --rust" ;;
-    "fast core") echo "cargo fmt --all --check && PROPTEST_CASES=16 cargo test --locked --lib" ;;
+    "fast core") echo "cargo fmt --all --check && cargo test --locked --lib" ;;
     *" core") echo "python3 ci/check.py core$(command -v cargo-nextest >/dev/null 2>&1 && echo ' --nextest')" ;;
     *" headless") echo "sh app/scripts/check.sh --headless" ;;
   esac
@@ -107,7 +110,7 @@ conditions() {
   cat "$NOTES"/*
   rm -rf "$NOTES"
   cat "${CARGO_HOME:-$HOME/.cargo}/config.toml" app/node_modules/.package-lock.json
-  env | grep -E '^((CARGO|RUST|PROPTEST|NEXTEST|NODE|NPM|npm|PYTHON|VITE|TAURI|PLAYWRIGHT|MAGNESIUM|MACOSX|LC)_?[A-Za-z0-9_]*|CC|CXX|[A-Z]*FLAGS|SDKROOT|LANG|TZ)=' | grep -Ev '^[A-Z_]*(JOBS|THREADS)=' | sort
+  env | grep -E '^((CARGO|RUST|NEXTEST|NODE|NPM|npm|PYTHON|VITE|TAURI|PLAYWRIGHT|MAGNESIUM|MACOSX|LC)_?[A-Za-z0-9_]*|CC|CXX|[A-Z]*FLAGS|SDKROOT|LANG|TZ)=' | grep -Ev '^[A-Z_]*(JOBS|THREADS)=' | sort
 }
 CONDITIONS=""
 pass_of() { echo "$PASSES/$(printf '%s\n' "$TREE" "$CONDITIONS" "$(command_of "$1")" | git hash-object --stdin)"; }

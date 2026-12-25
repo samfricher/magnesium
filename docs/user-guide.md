@@ -111,7 +111,7 @@ If it marked something you did not mean as an answer, say that too. The mark is 
 
 **Marks** show under your answer. A mark that earns a pass shows a ring for each day the idea needs, with the earned days filled, and when the next check can count.
 
-**To add material**, drop files on a space or a lesson, use the paperclip, or paste text. The window copies them into `Study/materials/`, and says what search cannot read. Search reads PDFs and every kind of text file, code included. It does not read pictures, slide decks, Word files, spreadsheets, or a scan with no text in it, so save slides and documents as PDFs.
+**To add material**, drop files on a space or a lesson, choose **Photo or file** behind the +, press **Add files…** on the space's page, or paste text. The window copies them into `Study/materials/`, and says what search cannot read. Search reads PDFs and every kind of text file, code included. It does not read pictures, slide decks, Word files, spreadsheets, or a scan with no text in it, so save slides and documents as PDFs.
 
 **A citation**, such as "Week 4 slides, p. 12", opens that page beside the lesson. The window never opens an answer key.
 
@@ -158,6 +158,5 @@ Run these in the study folder. None of them changes your record. Each has `--hel
 | `magnesium` is not found | Put it on your `PATH`, as step 3 of the [install guide](install.md) says |
 | It stopped after `/clear` | Start a new session and type `/magnesium:learn` |
 | `tectonic` is missing | Ask the tutor to install it, or ask for papers in Markdown or HTML |
-| The tutor cannot check a figure it drew | Install Chrome, Chromium or Edge, or `rsvg-convert`. Until then it uses text and simple diagrams |
 | A mark is wrong | Tell the tutor what happened. See [When a mark is wrong](#when-a-mark-is-wrong) |
 | Anything else | Run `magnesium info` in the study folder and read the last error |

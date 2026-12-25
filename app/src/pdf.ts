@@ -3,6 +3,7 @@ export type Pdf = import("pdfjs-dist/legacy/build/pdf.mjs").PDFDocumentProxy;
 export type PageSize = { width: number; height: number };
 export type Across = { left: number; right: number };
 
+const LETTER: PageSize = { width: 612, height: 792 };
 const INK_SCALE = 0.5;
 const INK_BELOW = 235;
 
@@ -23,8 +24,10 @@ export async function openPdf(bytes: ArrayBuffer): Promise<Pdf> {
 
 export async function pageSizes(pdf: Pdf): Promise<PageSize[]> {
   const sizes: PageSize[] = [];
-  for (let n = 1; n <= pdf.numPages; n++) {
-    const { width, height } = (await pdf.getPage(n)).getViewport({ scale: 1 });
+  const pages = pdf.numPages;
+  for (let n = 1; n <= pages; n++) {
+    const page = await pdf.getPage(n).catch(() => null);
+    const { width, height } = page?.getViewport({ scale: 1 }) ?? sizes[n - 2] ?? LETTER;
     sizes.push({ width, height });
   }
   return sizes;
@@ -124,19 +127,14 @@ export function paintPages(root: HTMLElement, pdf: Pdf, scale: number, onPainted
       page.replaceChildren();
     }),
   ];
-  const drawNear = () => near.forEach((page) => void draw(page));
-  document.addEventListener("visibilitychange", drawNear);
-  window.addEventListener("focus", drawNear);
 
   return {
     at: (to: number) => {
       scale = to;
-      drawNear();
+      near.forEach((page) => void draw(page));
     },
     stop: () => {
       observers.forEach((observer) => observer.disconnect());
-      document.removeEventListener("visibilitychange", drawNear);
-      window.removeEventListener("focus", drawNear);
       drawings.forEach((drawing) => drawing.cancel());
       drawings.clear();
     },

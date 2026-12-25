@@ -9,10 +9,10 @@ export type Resting = { next: string; where: string | null; line: boolean; begin
 
 export const upNext = (plan: Plan | null) => plan?.items.find((each) => each.status === "todo") ?? null;
 
-export function restingOn(home: Home | null, plan: Plan | null): Resting {
+export function restingOn(home: Home | null, plan: Plan | null, name: string): Resting {
   const still = { line: false, begins: false, unread: false, checksDue: false };
-  if (!home) return { ...still, next: "Reading this space…", where: null };
-  if (home.state === "no_runtime" || home.state === "unreadable") return { ...still, next: displayName(home.name), where: home.message && withoutPaths(home.message), unread: true };
+  if (!home) return { ...still, next: name, where: null, unread: true };
+  if (home.state === "unreadable") return { ...still, next: displayName(home.name), where: home.message && withoutPaths(home.message), unread: true };
   const open = { ...still, line: true, checksDue: (home.checks_due ?? 0) > 0 };
   const begins = startsOn(home, upNext(plan));
   if (begins) return { ...open, ...begins, begins: true };
@@ -22,14 +22,13 @@ export function restingOn(home: Home | null, plan: Plan | null): Resting {
 type Props = {
   on: Resting;
   focus: boolean;
-  error: string | null;
   notes: string[];
   onStart: (skipChecks: boolean) => void;
   onLookAgain: () => void;
   children: ReactNode;
 };
 
-export function Rest({ on, focus, error, notes, onStart, onLookAgain, children }: Props) {
+export function Rest({ on, focus, notes, onStart, onLookAgain, children }: Props) {
   const again = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     if (focus) again.current?.focus({ preventScroll: true });
@@ -55,15 +54,14 @@ export function Rest({ on, focus, error, notes, onStart, onLookAgain, children }
       </header>
       {children}
       {on.unread && (
-        <div className="choices-rest" role="group">
-          <button ref={again} className="choice-rest" onClick={onLookAgain}>
+        <p className="card-acts">
+          <button ref={again} className="act" onClick={onLookAgain}>
             Check again
           </button>
-        </div>
+        </p>
       )}
-      {(error || notes.length > 0) && (
+      {notes.length > 0 && (
         <div className="notices">
-          {error && <p className="record note">{withoutPaths(error)}</p>}
           {notes.map((text) => (
             <p key={text} className="record note">
               {text}
@@ -72,8 +70,8 @@ export function Rest({ on, focus, error, notes, onStart, onLookAgain, children }
         </div>
       )}
       {(keys || on.checksDue) && (
-        <p className="keys">
-          {keys}
+        <p className="ways">
+          {keys && <span className="keys">{keys}</span>}
           {on.checksDue && (
             <>
               {keys ? "   " : ""}

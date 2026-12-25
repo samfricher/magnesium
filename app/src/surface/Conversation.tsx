@@ -1,18 +1,17 @@
-import { memo, useEffect, useRef, type ComponentProps } from "react";
+import { EditorView } from "@codemirror/view";
+import { memo, useEffect, useRef, useState, type ComponentProps } from "react";
 
-import { opening, splitAttached, splitQuote, type Card, type LessonTurn, type Live, type Notice } from "../lesson";
-import { boxOf } from "../lineBox";
+import { splitAttached, splitQuote, type Card, type LessonTurn, type Live, type Notice } from "../lesson";
 import { largeTex } from "../maths";
 import { renderPlain } from "../render";
 import { askInShort } from "../taskLine";
 import type { Answer, Decision, Mark } from "../types";
 import { firstWords, markWords, withoutPaths } from "../words";
+import { keepKeys } from "./AnswerRow";
 import { Line, Rich } from "./Rich";
 
 const TYPING_MS = 2000;
 const ONE_FORMULA = /^\$([^$]+)\$$/;
-
-const keepKeys = (event: React.MouseEvent) => event.preventDefault();
 
 function MarginMark({ marks, onMark }: { marks: Mark[]; onMark: (mark: Mark) => void }) {
   const mark = marks[marks.length - 1];
@@ -22,7 +21,6 @@ function MarginMark({ marks, onMark }: { marks: Mark[]; onMark: (mark: Mark) => 
       type="button"
       className="margin-mark"
       data-mark={mark.mark}
-      data-role="margin-mark"
       data-drive="margin-mark"
       aria-label={`${words} Open this session’s record`}
       title={`${words}  Open this session’s record`}
@@ -36,7 +34,7 @@ type LearnerProps = { turn: LessonTurn; showQuestion: boolean; onMark: (mark: Ma
 
 function Learner({ turn, showQuestion, onMark }: LearnerProps) {
   const { learner, marks = [], question } = turn;
-  if (learner.trim() === "" || turn.said === "opening" || opening(learner)) return null;
+  if (learner.trim() === "" || turn.said === "opening") return null;
   const { quote, text } = splitQuote(learner);
   const { text: words, files, working } = splitAttached(text);
   const wrote = words.trim() !== "";
@@ -77,17 +75,16 @@ function Learner({ turn, showQuestion, onMark }: LearnerProps) {
 }
 
 type TurnProps = LearnerProps & {
-  first: boolean;
   last: boolean;
   open: boolean;
   writing: boolean;
   divider: boolean;
   task?: string;
-} & Pick<ComponentProps<typeof Rich>, "linksOpen" | "opensNow" | "onSource" | "onNote" | "place">;
+} & Pick<ComponentProps<typeof Rich>, "folder" | "linksOpen" | "opensNow" | "onSource" | "onNote" | "place">;
 
-export const Turn = memo(function Turn({ turn, first, last, open, writing, divider, task, showQuestion, onMark, ...reply }: TurnProps) {
+export const Turn = memo(function Turn({ turn, last, open, writing, divider, task, showQuestion, onMark, ...reply }: TurnProps) {
   return (
-    <article className={`turn${open ? " open" : ""}${first ? " first" : ""}${last ? " last" : ""}`} data-ms={turn.ms}>
+    <article className={`turn${open ? " open" : ""}${last ? " last" : ""}`} data-ms={turn.ms}>
       {divider && <hr className="sitting-rule" />}
       <Learner turn={turn} showQuestion={showQuestion} onMark={onMark} />
       {turn.tutor.trim() !== "" && (
@@ -173,7 +170,8 @@ function mayTakeKeys(): boolean {
   if (performance.now() - lastKeyAt < TYPING_MS) return false;
   const at = document.activeElement;
   if (!at || at === document.body) return true;
-  return boxOf(at)?.value().trim() === "" && !at.closest(".line")?.querySelector(".attached .file");
+  const line = at.matches(".cm-content") ? EditorView.findFromDOM(at as HTMLElement) : null;
+  return line?.state.doc.toString().trim() === "" && !at.closest(".line")?.querySelector(".attached .file");
 }
 
 function useFirstChoice() {
@@ -185,7 +183,7 @@ function useFirstChoice() {
 }
 
 type Decide = (id: string, decision: Decision) => void;
-type Reply = (id: string, answers: Answer[]) => void;
+type Reply = (id: string, answers: Answer[]) => Promise<boolean>;
 
 export function Cards({ cards, onDecide, onAnswer }: { cards: Card[]; onDecide: Decide; onAnswer: Reply }) {
   return (
@@ -199,7 +197,6 @@ export function Cards({ cards, onDecide, onAnswer }: { cards: Card[]; onDecide: 
 
 function PermissionCard({ card, onDecide }: { card: Extract<Card, { type: "permission" }>; onDecide: Decide }) {
   const first = useFirstChoice();
-  const always = card.always ?? "Always allow";
   return (
     <div className="card" role="group" aria-label={card.title}>
       <p className="record-head">{card.title}</p>
@@ -213,10 +210,10 @@ function PermissionCard({ card, onDecide }: { card: Extract<Card, { type: "permi
           Refuse
         </button>
       </p>
-      {card.can_always && (
+      {card.always && (
         <p className="card-always">
           <button className="act" data-drive="allow-always" onClick={() => onDecide(card.id, "allow_always")}>
-            or {always.charAt(0).toLowerCase() + always.slice(1)}
+            or {card.always.charAt(0).toLowerCase() + card.always.slice(1)}
           </button>
         </p>
       )}
@@ -226,22 +223,47 @@ function PermissionCard({ card, onDecide }: { card: Extract<Card, { type: "permi
 
 function QuestionCard({ card, onAnswer }: { card: Extract<Card, { type: "question" }>; onAnswer: Reply }) {
   const first = useFirstChoice();
-  const choose = (at: number, label: string) => onAnswer(card.id, card.questions.map(({ question }, n) => ({ question, chosen: n === at ? [label] : [] })));
+  const { questions } = card;
+  const [picked, setPicked] = useState<string[][]>(() => questions.map(() => []));
+  const atOnce = questions.length === 1 && !questions[0].several;
+  const going = useRef(false);
+  const answer = async (picks: string[][]) => {
+    if (going.current) return;
+    going.current = true;
+    going.current = await onAnswer(card.id, questions.map(({ question }, n) => ({ question, chosen: picks[n] })));
+  };
+  const choose = (at: number, label: string) => {
+    if (atOnce) return answer([[label]]);
+    const { several, options } = questions[at];
+    const had = picked[at];
+    const next = had.includes(label) ? had.filter((each) => each !== label) : several ? options.map((each) => each.label).filter((each) => each === label || had.includes(each)) : [label];
+    setPicked(picked.map((each, n) => (n === at ? next : each)));
+  };
   return (
     <div className="card" role="group" aria-label="The tutor asks">
-      {card.questions.map((asked, at) => (
+      {questions.map((asked, at) => (
         <div key={at} className="card-q">
           <p className="record-head">{asked.header ?? "The tutor asks"}</p>
-          <p className="card-question">{asked.question}</p>
+          <p className="card-question">
+            {asked.question}
+            {asked.several && <span className="card-several"> Choose any that fit.</span>}
+          </p>
           <p className="card-acts">
             {asked.options.map(({ label, description }, n) => (
-              <button key={label} ref={at === 0 && n === 0 ? first : undefined} className="act" title={description ?? undefined} onClick={() => choose(at, label)}>
+              <button key={label} ref={at === 0 && n === 0 ? first : undefined} className="act" aria-pressed={atOnce ? undefined : picked[at].includes(label)} title={description ?? undefined} onClick={() => choose(at, label)}>
                 {label}
               </button>
             ))}
           </p>
         </div>
       ))}
+      {!atOnce && (
+        <p className="card-acts">
+          <button className="act card-send" data-drive="send-choices" disabled={picked.some((each) => each.length === 0)} onClick={() => answer(picked)}>
+            {questions.length > 1 ? "Send your answers" : "Send your answer"}
+          </button>
+        </p>
+      )}
     </div>
   );
 }

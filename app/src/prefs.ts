@@ -1,5 +1,6 @@
 import { NO_DRAFT, type Draft, type Sent } from "./draft";
 import { keptUnder, readJson, writeJson } from "./kept";
+import type { PlanDiff } from "./words";
 
 export const KEYS = [
   ["home", "Home", "cmd+1"],
@@ -58,21 +59,19 @@ export function applyPrefs(prefs: Prefs): void {
 type Press = { key: string; code: string; metaKey: boolean; ctrlKey: boolean; altKey: boolean; shiftKey: boolean };
 
 const modsOf = (event: Press) => [event.metaKey && "cmd", event.ctrlKey && "ctrl", event.altKey && "alt", event.shiftKey && "shift"].filter((mod) => mod !== false);
-const keyOf = (event: Press) => (event.key === " " ? "space" : event.key.toLowerCase());
 const letterOf = (event: Press) => /^(?:Key|Digit)(\w)$/.exec(event.code)?.[1].toLowerCase();
 
 export function actionOf(event: Press): KeyAction | null {
-  const pressed = [keyOf(event), letterOf(event)].map((key) => [...modsOf(event), key].join("+"));
+  const pressed = [event.key.toLowerCase(), letterOf(event)].map((key) => [...modsOf(event), key].join("+"));
   return KEYS.find(([, , combo]) => pressed.includes(combo))?.[0] ?? null;
 }
 
-const MODS = [["ctrl", "⌃"], ["alt", "⌥"], ["shift", "⇧"], ["cmd", "⌘"]];
-const KEY_NAMES: Record<string, string> = { arrowup: "↑", arrowdown: "↓", arrowleft: "←", arrowright: "→", enter: "↩", escape: "esc", backspace: "⌫", space: "Space", tab: "⇥" };
+const MODS = [["alt", "⌥"], ["shift", "⇧"], ["cmd", "⌘"]];
 
 export function keyName(combo: string): string {
   if (combo === "none") return "";
   const [, mods, key] = /^((?:\w+\+)*)(.+)$/.exec(combo)!;
-  return `${MODS.map(([mod, mark]) => (mods.includes(mod) ? mark : "")).join("")}${KEY_NAMES[key] ?? key.toUpperCase()}`;
+  return `${MODS.map(([mod, mark]) => (mods.includes(mod) ? mark : "")).join("")}${key === "arrowup" ? "↑" : key.toUpperCase()}`;
 }
 
 export const keyFor = (action: KeyAction): string => keyName(KEYS.find(([each]) => each === action)![2]);
@@ -93,12 +92,10 @@ export type Place = {
   answer: Draft;
   sent: Sent | null;
   fromFoot: number;
-  inLesson: boolean;
   memory: Memory | null;
-  seenMs: number;
 };
 
-const BLANK: Place = { line: NO_DRAFT, answer: NO_DRAFT, sent: null, fromFoot: 0, inLesson: false, memory: null, seenMs: 0 };
+const BLANK: Place = { line: NO_DRAFT, answer: NO_DRAFT, sent: null, fromFoot: 0, memory: null };
 
 const places = keptUnder<Place>("mg.place", 200);
 
@@ -108,9 +105,9 @@ export const keepPlace = (key: string, change: Partial<Place>): void => places.p
 export const movePlace = places.move;
 export const flushPlaces = places.flush;
 
-const changes = keptUnder<{ change: unknown }>("mg.changes", 300);
+const changes = keptUnder<{ change: PlanDiff }>("mg.changes", 300);
 
 const changeKey = (session: string, learner: string, tutor: string) => `${session}\u241f${learner.trim()}\u241f${tutor.replace(/\s+/g, " ").trim().slice(0, 80)}`;
 
-export const keepChange = (session: string, learner: string, tutor: string, change: unknown): void => changes.put(changeKey(session, learner, tutor), { change });
-export const changesOf = (session: string) => (learner: string, tutor: string): unknown => changes.get(changeKey(session, learner, tutor))?.change ?? null;
+export const keepChange = (session: string, learner: string, tutor: string, change: PlanDiff): void => changes.put(changeKey(session, learner, tutor), { change });
+export const changesOf = (session: string) => (learner: string, tutor: string): PlanDiff | null => changes.get(changeKey(session, learner, tutor))?.change ?? null;

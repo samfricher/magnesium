@@ -33,69 +33,59 @@ export function Layer({ name, placeholder, rows, onClose }: Props) {
     if (event.key === "Escape") event.stopPropagation();
   };
 
-  const onMouseDown = (event: React.MouseEvent<HTMLDialogElement>) => {
-    const { left, right, top, bottom } = event.currentTarget.getBoundingClientRect();
-    const inside = event.clientX >= left && event.clientX <= right && event.clientY >= top && event.clientY <= bottom;
-    if (event.target === event.currentTarget && !inside) onClose();
-  };
-
   return (
-    <>
-      <div className="scrim" />
-      <dialog
-        ref={box}
-        className="layer"
-        aria-label={name}
-        data-layer={name}
-        onKeyDown={onKeyDown}
-        onMouseDown={onMouseDown}
-        onCancel={(event) => {
-          event.preventDefault();
-          onClose();
-        }}
-      >
-        <div className="layer-line">
-          <input
-            autoFocus
-            data-drive="layer"
-            role="combobox"
-            aria-expanded="true"
-            aria-controls={`${id}-rows`}
-            aria-autocomplete="list"
-            aria-activedescendant={found.length > 0 ? `${id}-row-${selected}` : undefined}
-            aria-label={placeholder}
-            placeholder={placeholder}
-            value={text}
-            spellCheck={false}
-            autoCorrect="off"
-            autoCapitalize="none"
-            onChange={(event) => {
-              setText(event.target.value);
-              setAt(0);
-            }}
-          />
-        </div>
-        <div className="rows" id={`${id}-rows`} tabIndex={-1} role="listbox" aria-label={name}>
-          {found.map((row, index) => (
-            <div
-              key={row.id}
-              id={`${id}-row-${index}`}
-              data-at={index}
-              data-drive={row.drive}
-              role="option"
-              aria-selected={index === selected}
-              className={`row ${row.thing ? "thing" : "do"}${index === selected ? " on" : ""}`}
-              onMouseMove={() => setAt(index)}
-              onClick={row.run}
-            >
-              <span className="row-mark" aria-hidden="true" />
-              <span className="row-label">{row.label}</span>
-              {row.hint !== undefined && <span className="row-hint">{row.hint}</span>}
-            </div>
-          ))}
-          {found.length === 0 && <p className="row note empty">Nothing matches.</p>}
-        </div>
-      </dialog>
-    </>
+    <dialog
+      ref={box}
+      className="layer"
+      aria-label={name}
+      onKeyDown={onKeyDown}
+      onMouseDown={(event) => event.target === event.currentTarget && onClose()}
+      onCancel={(event) => {
+        event.preventDefault();
+        onClose();
+      }}
+    >
+      <div className="layer-line">
+        <input
+          autoFocus
+          data-drive="layer"
+          role="combobox"
+          aria-expanded="true"
+          aria-controls={`${id}-rows`}
+          aria-autocomplete="list"
+          aria-activedescendant={found.length > 0 ? `${id}-row-${selected}` : undefined}
+          aria-label={placeholder}
+          placeholder={placeholder}
+          value={text}
+          spellCheck={false}
+          autoCorrect="off"
+          autoCapitalize="none"
+          onChange={(event) => {
+            setText(event.target.value);
+            setAt(0);
+          }}
+        />
+      </div>
+      <div className="rows" id={`${id}-rows`} tabIndex={-1} role="listbox" aria-label={name}>
+        {found.map((row, index) => (
+          <div
+            key={row.id}
+            id={`${id}-row-${index}`}
+            data-at={index}
+            data-drive={row.drive}
+            role="option"
+            aria-selected={index === selected}
+            className={`row ${row.thing ? "thing" : "do"}${index === selected ? " on" : ""}`}
+            onMouseMove={() => setAt(index)}
+            onClick={row.run}
+          >
+            <span className="row-mark" aria-hidden="true" />
+            <span className="row-label">{row.label}</span>
+            {row.hint !== undefined && <span className="row-hint">{row.hint}</span>}
+          </div>
+        ))}
+        {found.length === 0 && <p className="row note empty">Nothing matches.</p>}
+      </div>
+    </dialog>
   );
 }

@@ -1,6 +1,7 @@
-import { memo, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type JSX, type PointerEvent, type ReactNode, type RefObject } from "react";
+import { memo, useMemo, useRef, useState, type CSSProperties, type JSX, type PointerEvent, type ReactNode } from "react";
 
 import { renderInline } from "../render";
+import { useWidth } from "../stable";
 import { cleanMarkup } from "./markup";
 import type { CodePiece, GraphEdge, GraphPiece, GroupPiece, Piece, PlotPiece, StackPiece, TablePiece, TapePiece, TreePiece, WordsPiece } from "./read";
 import { apart, areaPath, barGap, cellsShown, drawEdge, drawLoop, letters, linePath, placeNodes, placeTags, placeTree, scaled, tickWords, ticksOf, toned, toneOf, TREE_LETTER, type Place, type Scale, type Series } from "./shape";
@@ -17,19 +18,6 @@ export const Words = memo(function Words({ text, className, tone, style }: { tex
 });
 
 const Caption = ({ text }: { text?: string }) => (text ? <Words className="vis-caption" text={text} /> : null);
-
-export function useWidth(box: RefObject<HTMLElement | null>): number {
-  const [width, setWidth] = useState(0);
-  useLayoutEffect(() => {
-    const el = box.current!;
-    const read = () => el.clientWidth > 0 && setWidth(el.clientWidth);
-    read();
-    const watch = new ResizeObserver(read);
-    watch.observe(el);
-    return () => watch.disconnect();
-  }, []);
-  return width;
-}
 
 const LETTER = 7;
 const ROW = 19;
@@ -58,19 +46,16 @@ function Legend({ series, keyed }: { series: Series[]; keyed: (each: Series) => 
   );
 }
 
-function barPaths(bars: Series, x: Scale, y: Scale, base: number, gap: number): [string, string][] {
+function barPaths(bars: Series, x: Scale, y: Scale, base: number, gap: number): string {
   const room = x(gap) - x(0);
   const wide = Math.max(1, Math.min(64, room * 0.82, room - 2));
-  const paths = new Map<string, string>();
-  for (const [at, value, own] of bars.points!) {
-    const tone = toneOf(own) || bars.tone;
+  const bar = ([at, value]: (number | null)[]) => {
     const tip = y(value!);
     const round = Math.min(3, wide / 2, Math.abs(base - tip));
     const down = (tip > base ? -1 : 1) * round;
-    const path = `M${(x(at!) - wide / 2).toFixed(2)} ${base.toFixed(2)}V${(tip + down).toFixed(2)}q0 ${-down} ${round} ${-down}h${(wide - 2 * round).toFixed(2)}q${round} 0 ${round} ${down}V${base.toFixed(2)}Z`;
-    paths.set(tone, (paths.get(tone) ?? "") + path);
-  }
-  return [...paths];
+    return `M${(x(at!) - wide / 2).toFixed(2)} ${base.toFixed(2)}V${(tip + down).toFixed(2)}q0 ${-down} ${round} ${-down}h${(wide - 2 * round).toFixed(2)}q${round} 0 ${round} ${down}V${base.toFixed(2)}Z`;
+  };
+  return bars.points!.map(bar).join("");
 }
 
 function readAt(over: number, series: Series[], seen: [number, number]): { x: number; y: number; tone: string }[] {
@@ -91,7 +76,7 @@ function Plot({ piece, tall }: Shown<PlotPiece>) {
   const sharing = (each: Series, kinds: string[]) => series.some((other) => other !== each && other.label === each.label && kinds.includes(other.layer));
   const inLegend = (each: Series) => Boolean(each.label) && (FILLED.includes(each.layer) || (each.layer === "point" && sharing(each, [...FILLED, "point"])));
 
-  const body = typeof piece.height === "number" ? clamp(piece.height, 90, 520) : Math.round(tall ? clamp(width * 0.56, 220, 460) : clamp(width * 0.4, 150, 230));
+  const body = Math.round(tall ? clamp(width * 0.56, 220, 460) : clamp(width * 0.4, 150, 230));
   const ys = piece.ylabel !== undefined || piece.y[0] < 0 ? ticksOf(...piece.y, Math.max(2, Math.round(body / 55))) : [];
   const yWords = tickWords(ys);
   const left = ys.length > 0 ? Math.max(...yWords.map((each) => each.length)) * LETTER + 10 : 6;
@@ -115,16 +100,14 @@ function Plot({ piece, tall }: Shown<PlotPiece>) {
   const foot = top + body;
   const y = scaled(...piece.y, foot, top);
   const base = within(0, piece.y) ? y(0) : foot;
-  const ownTicks = piece.ticks?.map((each) => (Array.isArray(each) ? each : ([each, String(each)] as const))).filter(([at]) => within(at, piece.x));
-  const xs = ownTicks ? ownTicks.map(([at]) => at) : ticksOf(...piece.x, Math.max(3, Math.round(width / 68)));
-  const xWords = ownTicks ? ownTicks.map(([, words]) => String(words)) : tickWords(xs);
+  const xs = ticksOf(...piece.x, Math.max(3, Math.round(width / 68)));
+  const xWords = tickWords(xs);
   const height = foot + 20 + (piece.xlabel ? ROW : 0);
   const field = { x: left - 3, y: top - 3, width: Math.max(1, end - left + 6), height: body + 6 };
   const clipped = { ...field, viewBox: Object.values(field).join(" "), overflow: "hidden" };
 
   const levels = of("hline").filter((each) => typeof each.y === "number" && within(each.y, piece.y));
-  const spots = of("point", "note").filter((each) => typeof each.x === "number" && typeof each.y === "number" && within(each.x, piece.x) && within(each.y, piece.y));
-  const points = spots.filter(({ layer }) => layer === "point");
+  const points = of("point").filter((each) => typeof each.x === "number" && typeof each.y === "number" && within(each.x, piece.x) && within(each.y, piece.y));
   const tagged = points.filter((each) => each.label && !inLegend(each)).slice(0, TAGS_AT_MOST);
   const tags = placeTags(
     tagged.map((each) => ({ x: x(each.x!), y: y(each.y!), wide: letters(each.label!) * (LETTER - 0.4) + 4 })),
@@ -158,7 +141,7 @@ function Plot({ piece, tall }: Shown<PlotPiece>) {
                   each.layer === "area" ? (
                     <path key={n} className="vis-area" data-tone={each.tone} d={areaPath(each.points!, x, y)} />
                   ) : (
-                    barPaths(each, x, y, base, barGap(piece.layers, piece.x)).map(([tone, path]) => <path key={`${n} ${tone}`} className="vis-bar" data-tone={tone} d={path} />)
+                    <path key={n} className="vis-bar" data-tone={each.tone} d={barPaths(each, x, y, base, barGap(piece.layers, piece.x))} />
                   ),
                 )}
               </svg>
@@ -200,7 +183,6 @@ function Plot({ piece, tall }: Shown<PlotPiece>) {
               <Words key={n} className="vis-flag" text={each.label!} style={{ [flipped ? "right" : "left"]: (flipped ? width - line : line) + 5, top: flagTops[n] }} />
             ))}
             {levels.map((each, n) => each.label && <Words key={n} className="vis-flag" text={each.label} style={{ right: RIGHT + 2, top: y(each.y!) - ROW }} />)}
-            {spots.map((each, n) => each.layer === "note" && each.label && <Words key={n} className="vis-note" text={each.label} style={{ left: x(each.x!), top: y(each.y!) }} />)}
             {tagged.map((each, n) => {
               const at = x(each.x!);
               return <Words key={n} className="vis-flag" text={each.label!} style={{ ...(tags[n].left < at ? { right: width - at + 7 } : { left: at + 7 }), top: tags[n].top }} />;
@@ -249,14 +231,12 @@ function Graph({ piece, tall }: Shown<GraphPiece>) {
   const box = useRef<HTMLDivElement>(null);
   const width = useWidth(box);
   const directed = piece.directed !== false;
-  const places = useMemo(() => placeNodes(piece), [piece]);
-  const edges = useMemo(() => merged(piece.edges, directed), [piece, directed]);
+  const places = placeNodes(piece);
+  const edges = merged(piece.edges, directed);
   const spots = [...places.values()];
-  const nearest = useMemo(() => {
-    const some = [...places.values()].slice(0, 120);
-    const gaps = some.flatMap((a, n) => some.slice(n + 1).map((b) => Math.hypot(a.x - b.x, a.y - b.y))).filter((gap) => gap > 0);
-    return gaps.length > 0 ? Math.min(...gaps) : 1;
-  }, [places]);
+  const some = spots.slice(0, 120);
+  const gaps = some.flatMap((a, n) => some.slice(n + 1).map((b) => Math.hypot(a.x - b.x, a.y - b.y))).filter((gap) => gap > 0);
+  const nearest = gaps.length > 0 ? Math.min(...gaps) : 1;
   const [xs, ys] = [spots.map((each) => each.x), spots.map((each) => each.y)];
   const low = { x: Math.min(...xs), y: Math.min(...ys) };
   const span = { x: Math.max(...xs) - low.x, y: Math.max(...ys) - low.y };
@@ -293,7 +273,7 @@ function Graph({ piece, tall }: Shown<GraphPiece>) {
   });
   const room = edges.map((edge) => (edge.label ? 11 : 0));
   const up = 5 - Math.min(...nodes.map(({ y }) => y - NODE), ...lines.map(({ words }, n) => words.y - room[n]));
-  const height = Math.max(...nodes.map(({ y, note }) => y + (note ? 2 * NODE : NODE)), ...lines.map(({ words }, n) => words.y + room[n])) + up + 5;
+  const height = Math.max(...nodes.map(({ y }) => y + NODE), ...lines.map(({ words }, n) => words.y + room[n])) + up + 5;
   return (
     <div className="vis-graph" ref={box} style={{ height, "--wide": `${smallest}px` } as CSSProperties}>
       {width > 0 && (
@@ -318,7 +298,6 @@ function Graph({ piece, tall }: Shown<GraphPiece>) {
           {nodes.map(({ id, x, y, label }) => (
             <Words key={id} className="vis-node-words" text={label} style={{ left: x, top: y + up }} />
           ))}
-          {nodes.map(({ id, x, y, note }) => note && <Words key={id} className="vis-node-note" text={note} style={{ left: x, top: y + up + NODE + 2 }} />)}
         </div>
       )}
     </div>
@@ -329,20 +308,18 @@ function Tree({ piece }: Shown<TreePiece>) {
   const box = useRef<HTMLDivElement>(null);
   const width = useWidth(box);
   const { leaves, width: wide } = useMemo(() => placeTree(piece.root), [piece]);
-  const noted = leaves.some(({ branch }) => branch.note) ? 14 : 0;
-  const row = 46 + noted;
-  const height = Math.max(...leaves.map(({ y }) => y)) * row + 34 + noted;
+  const row = 46;
+  const height = Math.max(...leaves.map(({ y }) => y)) * row + 34;
   const shift = Math.max(0, (width - wide) / 2);
   return (
     <div className="vis-tree" ref={box} style={{ height, minWidth: Math.min(wide, 200) }}>
       <div className="vis-canvas" style={{ width: Math.max(width, wide), height }}>
         <svg width={Math.max(width, wide)} height={height} aria-hidden="true">
-          {leaves.map(({ branch, x, y, parent }, n) => parent && <line key={n} className={names("vis-limb", branch.on && "on")} x1={shift + parent.x} y1={parent.y * row + 29 + (parent.branch.note ? 13 : 0)} x2={shift + x} y2={y * row + 4} />)}
+          {leaves.map(({ branch, x, y, parent }, n) => parent && <line key={n} className={names("vis-limb", branch.on && "on")} x1={shift + parent.x} y1={parent.y * row + 29} x2={shift + x} y2={y * row + 4} />)}
         </svg>
         {leaves.map(({ branch, x, y }, n) => (
           <Words key={n} className={names("vis-leaf", branch.on && "on")} tone={branch.tone} text={branch.label} style={{ left: shift + x, top: y * row + 17 }} />
         ))}
-        {leaves.map(({ branch, x, y }, n) => branch.note && <Words key={n} className="vis-node-note" text={branch.note} style={{ left: shift + x, top: y * row + 28 }} />)}
       </div>
     </div>
   );
@@ -360,7 +337,7 @@ function Tape({ piece }: Shown<TapePiece>) {
   return (
     <div className="vis-tape">
       <Caption text={label} />
-      <div ref={box} className="vis-strip">
+      <div ref={box}>
         {width > 0 && (
           <>
             <div className={names("vis-cells", first > 0 && "more-before", last < cells.length && "more-after")}>

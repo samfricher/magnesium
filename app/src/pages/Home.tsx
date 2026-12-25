@@ -9,6 +9,7 @@ import { displayName } from "../words";
 import { Act, Part, stepRows, useMargin, usePlacesFocus } from "./Margin";
 
 const GUIDE = "https://github.com/samfricher/magnesium/blob/main/docs/install.md";
+const INSTALL_PAGE = "https://code.claude.com/docs/en/setup";
 
 type Step = { next: string; where: string; choices: [label: string, run: () => unknown][] };
 
@@ -16,7 +17,6 @@ function setupStep(setup: Setup | null, signingIn: boolean): Step | null {
   if (!setup) return null;
   const { runtime, account } = setup;
   const again: Step["choices"][number] = ["Check again", checkAgain];
-  const page = account.install_page;
   if (runtime.state !== "ready")
     return {
       next: "The magnesium program could not be set up",
@@ -25,13 +25,12 @@ function setupStep(setup: Setup | null, signingIn: boolean): Step | null {
     };
   if (!account.installed)
     return {
-      next: `Install ${account.name}`,
-      where: `Magnesium teaches through ${account.name}, which this window cannot find on this Mac. It needs a paid Claude plan or an Anthropic Console account.`,
-      choices: page ? [["Open Anthropic’s install page", () => api.openUrl(page)], again] : [again],
+      next: "Install Claude Code",
+      where: "Magnesium teaches through Claude Code, which this window cannot find on this Mac. It needs a paid Claude plan or an Anthropic Console account.",
+      choices: [["Open Anthropic’s install page", () => api.openUrl(INSTALL_PAGE)], again],
     };
   if (account.signed_in) return null;
-  const how = account.problem ?? `${account.name}’s own sign-in opens Anthropic’s page in your browser. This window never sees your password.`;
-  return { next: `Sign in to ${account.name}`, where: signingIn ? "Waiting for the sign-in to finish in your browser." : how, choices: [["Sign in", signIn], again] };
+  return { next: "Sign in to Claude Code", where: signingIn ? "Waiting for the sign-in to finish in your browser." : account.problem!, choices: [["Sign in", signIn], again] };
 }
 
 function SetupPart({ step, focus }: { step: Step; focus: boolean }) {
@@ -93,7 +92,7 @@ function AddSpace({ first }: { first: boolean }) {
 }
 
 export function HomePage({ focus }: { focus: boolean }) {
-  const { spaces, setup, signingIn, notes, tabs } = useShell();
+  const { spaces, setup, signingIn, tabs } = useShell();
   const places = usePlacesFocus();
   const column = useRef<HTMLDivElement>(null);
   const [chosen, setChosen] = useState<string | null>(null);
@@ -155,15 +154,6 @@ export function HomePage({ focus }: { focus: boolean }) {
           )}
           {!step && <AddSpace key={spaces.length === 0 ? "first" : "more"} first={spaces.length === 0} />}
         </Part>
-        {notes.length > 0 && (
-          <div className="notices home-notices">
-            {notes.map((text) => (
-              <p key={text} className="record note">
-                {text}
-              </p>
-            ))}
-          </div>
-        )}
       </div>
     </div>
   );

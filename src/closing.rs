@@ -1,11 +1,10 @@
 use std::process::ExitCode;
 
 use chrono::NaiveDate;
-use serde::Serialize;
 use serde_json::{Value, json};
 
 use crate::cli::show;
-use crate::workspace::{NOT_A_STUDY_FOLDER, Workspace};
+use crate::workspace::Workspace;
 
 const LINE_CHARS: usize = 64;
 const NAMES_IN_LINE: usize = 3;
@@ -19,7 +18,7 @@ pub(crate) struct Closing {
     pub(crate) first_tried: FirstTried,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct FirstTried {
     pub(crate) problems: Vec<String>,
     pub(crate) left: usize,
@@ -79,25 +78,10 @@ impl Closing {
             day.format("%a %-d %b").to_string()
         }
     }
-
-    pub(crate) fn to_json(&self) -> Value {
-        json!({
-            "lines": self.lines(),
-            "earned": self.earned,
-            "proved": self.proved,
-            "next": self
-                .next
-                .iter()
-                .map(|(day, skills)| json!({"day": day.to_string(), "skills": skills}))
-                .collect::<Vec<_>>(),
-            "first_tried": self.first_tried,
-        })
-    }
 }
 
 fn names(shown: &[String], rest: usize) -> String {
     match (shown, rest) {
-        ([], _) => String::new(),
         ([one], 0) => one.clone(),
         (shown, 0) => format!(
             "{} and {}",
@@ -117,16 +101,13 @@ fn fit(prefix: &str, skills: &[String], suffix: &str) -> String {
             return line;
         }
     }
-    let Some(first) = skills.first() else {
-        return format!("{prefix}{suffix}");
-    };
     let end = match skills.len() - 1 {
         0 if suffix == "." => String::new(),
         0 => suffix.to_owned(),
         more => format!(" and {more} more{suffix}"),
     };
     let room = LINE_CHARS.saturating_sub(length(prefix) + length(&end) + 1);
-    format!("{prefix}{}…{end}", clip_at_word(first, room))
+    format!("{prefix}{}…{end}", clip_at_word(&skills[0], room))
 }
 
 pub(crate) fn clip_at_word(name: &str, room: usize) -> String {
@@ -161,31 +142,22 @@ pub(crate) fn stop_hook_lines(workspace: &Workspace, by: &str) -> Option<String>
 }
 
 fn closing_here() -> Result<Value, String> {
-    let Some(workspace) = Workspace::here()? else {
-        return Ok(json!({"active": false, "reason": "workspace_not_initialized"}));
-    };
+    let workspace = Workspace::needed_here()?;
+    workspace.id().map_err(|error| error.to_string())?;
     let now_ms = crate::study_day::now_ms();
     let sitting = crate::sittings::latest(&workspace).ok().flatten();
     Ok(json!({
-        "active": true,
         "today": crate::study_day::local_day(now_ms).to_string(),
         "sitting": sitting.map(|sitting| json!({
             "started_ms": sitting.started_ms,
             "ended_ms": sitting.ended_ms,
         })),
-        "closing": crate::record::closing(&workspace, now_ms).map(|closing| closing.to_json()),
+        "closing": crate::record::closing(&workspace, now_ms).map(|closing| json!({"lines": closing.lines()})),
     }))
 }
 
 pub(crate) fn print_closing(as_json: bool) -> ExitCode {
-    let found = closing_here().and_then(|value| {
-        if as_json || value["active"] == true {
-            Ok(value)
-        } else {
-            Err(NOT_A_STUDY_FOLDER.to_owned())
-        }
-    });
-    show(found, as_json, |value| {
+    show(closing_here(), as_json, |value| {
         value["closing"]["lines"]
             .as_array()
             .into_iter()

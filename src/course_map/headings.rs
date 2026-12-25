@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::map::{Item, Map};
+use crate::record::is_problem;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Named {
@@ -88,7 +89,6 @@ fn letter(text: &str) -> Option<(String, &str)> {
     let known = name.len() == 1 || (!name.is_empty() && name.chars().all(|c| "IVX".contains(c)));
     let closed = rest.trim_start();
     (known
-        && !rest.starts_with(char::is_alphanumeric)
         && (closed.is_empty() || closed.starts_with(['.', ':', ')', '(', '[', '-', '–', '—', ','])))
     .then(|| (name.to_lowercase(), rest))
 }
@@ -111,9 +111,7 @@ fn closed_part(text: &str) -> Option<(&str, &str)> {
 }
 
 fn part(rest: &str) -> Option<(String, &str)> {
-    let text = rest
-        .trim_start_matches(|c: char| c.is_whitespace() || ".:,".contains(c))
-        .trim_start();
+    let text = rest.trim_start_matches(|c: char| c.is_whitespace() || ".:,".contains(c));
     let called = text
         .get(..4)
         .filter(|word| word.eq_ignore_ascii_case("part"))
@@ -186,10 +184,6 @@ pub(crate) fn names(title: &str) -> Option<Named> {
     }
 }
 
-fn asked(kind: &str) -> bool {
-    matches!(kind, "exercise" | "question" | "example")
-}
-
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 struct Place<'a> {
     parent: Option<&'a str>,
@@ -232,7 +226,7 @@ fn read_by_hand<'a>(
     headings: &[Heading<'a>],
     wholes: &BTreeSet<Place<'a>>,
 ) -> BTreeSet<Place<'a>> {
-    let by_hand = |item: &&&Item| item.origin != "extracted" && asked(&item.kind);
+    let by_hand = |item: &&&Item| item.origin != "extracted" && is_problem(&item.kind);
     let mut by_hand = items.iter().filter(by_hand).collect::<Vec<_>>();
     by_hand.sort_by_key(|item| (item.parent.is_none(), item.anchor_start.is_none()));
     let mut taken = BTreeSet::new();
@@ -314,7 +308,7 @@ pub(crate) fn become_items(
     let by_hand = read_by_hand(map, &items, &headings, &wholes);
     let mut seen: BTreeSet<&Place<'_>> = headings
         .iter()
-        .filter(|heading| asked(&heading.item.kind))
+        .filter(|heading| is_problem(&heading.item.kind))
         .map(|heading| &heading.place)
         .collect();
     let mut found = Vec::new();

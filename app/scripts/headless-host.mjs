@@ -1,58 +1,49 @@
 import { execFileSync, spawn } from "node:child_process";
 import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { webkit } from "playwright-core";
 
 const ONCE_LEFT = 'read _; sleep 5; kill -9 -- "-$0"';
 const VIEW = { width: 1040, height: 720 };
-const hosts = new Set();
 let browser = null;
-process.on("exit", () => {
-  for (const child of hosts) child.kill("SIGKILL");
-});
-
 export function clean(env) {
   return Object.fromEntries(Object.entries(env).filter(([key]) => !/^(CLAUDE|ANTHROPIC|MAGNESIUM_APP_)/.test(key)));
 }
 
-function scratchEnv(work) {
-  const home = join(work, "home");
-  const bin = join(work, "bin");
-  for (const dir of [home, bin]) mkdirSync(dir, { recursive: true });
-  for (const name of ["open", "xdg-open"]) writeFileSync(join(bin, name), `#!/bin/sh\nprintf '%s\\n' "$*" >> '${join(work, "opened.log")}'\n`, { mode: 0o755 });
-  return {
-    ...clean(process.env),
-    HOME: home,
-    PATH: `${bin}:${process.env.PATH}`,
-    MAGNESIUM_APP_INSTALL_TO: join(work, "installed", "magnesium"),
-    MAGNESIUM_HEADLESS_NOTED: join(work, "noted.log"),
-  };
+export async function until(what, test, limit = 20_000) {
+  for (const began = Date.now(); Date.now() - began < limit; await sleep(50)) {
+    const found = await test();
+    if (found) return found;
+  }
+  throw new Error(`never happened: ${what}`);
 }
 
 export function scratchCourse(work, program, script = []) {
-  const env = scratchEnv(work);
-  const [course, state, magnesium, tutor] = ["Intro-Statistics", "state", "bin/magnesium", "bin/tutor"].map((name) => join(realpathSync(work), name));
-  for (const dir of [course, state]) mkdirSync(dir);
+  const root = realpathSync(work);
+  const [course, state, home, bin] = ["Intro-Statistics", "state", "home", "bin"].map((name) => join(root, name));
+  for (const dir of [course, state, home, bin]) mkdirSync(dir);
+  const [magnesium, tutor] = ["magnesium", "tutor"].map((name) => join(bin, name));
+  for (const name of ["open", "xdg-open"]) writeFileSync(join(bin, name), `#!/bin/sh\nprintf '%s\\n' "$*" >> '${join(root, "opened.log")}'\n`, { mode: 0o755 });
   writeFileSync(join(course, "notes.md"), "# Notes\n\nThe slope of a line is its rise over its run.\n");
-  writeFileSync(magnesium, `#!/bin/sh\nHOME='${env.HOME}' exec '${program}' "$@"\n`, { mode: 0o755 });
-  writeFileSync(tutor, `#!/bin/sh\nPATH='${join(realpathSync(work), "bin")}':"$PATH" exec python3 '${fileURLToPath(new URL("../crates/core/tests/stand_in_agent.py", import.meta.url))}' "$@"\n`, { mode: 0o755 });
-  writeFileSync(join(work, "script.json"), JSON.stringify(script));
-  execFileSync(magnesium, ["init"], { cwd: course, env, stdio: ["ignore", "ignore", "inherit"] });
-  return {
-    course,
-    magnesium,
-    env: {
-      ...env,
-      MAGNESIUM_APP_HOME: join(work, "window"),
-      MAGNESIUM_APP_RUNTIME: magnesium,
-      MAGNESIUM_APP_AGENT: tutor,
-      MAGNESIUM_APP_FOLDER: course,
-      STAND_IN_STATE: state,
-      STAND_IN_LOG: join(work, "tutor.log"),
-      STAND_IN_SCRIPT: join(work, "script.json"),
-    },
+  writeFileSync(magnesium, `#!/bin/sh\nHOME='${home}' exec '${program}' "$@"\n`, { mode: 0o755 });
+  writeFileSync(tutor, `#!/bin/sh\nPATH='${bin}':"$PATH" exec python3 '${fileURLToPath(new URL("../crates/core/tests/stand_in_agent.py", import.meta.url))}' "$@"\n`, { mode: 0o755 });
+  writeFileSync(join(root, "script.json"), JSON.stringify(script));
+  const env = {
+    ...clean(process.env),
+    HOME: home,
+    PATH: `${bin}:${process.env.PATH}`,
+    MAGNESIUM_APP_HOME: join(root, "window"),
+    MAGNESIUM_APP_RUNTIME: magnesium,
+    MAGNESIUM_APP_AGENT: tutor,
+    MAGNESIUM_APP_FOLDER: course,
+    STAND_IN_STATE: state,
+    STAND_IN_LOG: join(root, "tutor.log"),
+    STAND_IN_SCRIPT: join(root, "script.json"),
   };
+  execFileSync(magnesium, ["init"], { cwd: course, env, stdio: ["ignore", "ignore", "inherit"] });
+  return { course, magnesium, env };
 }
 
 export async function play(page, answers) {
@@ -74,9 +65,8 @@ export async function play(page, answers) {
 export async function openPage(host, { env, log, port = 0, storageState, before }) {
   const child = spawn(host, ["--dist", process.env.MAGNESIUM_HEADLESS_DIST, "--port", String(port)], { env, detached: true, stdio: ["ignore", "pipe", "pipe"] });
   const guard = spawn("/bin/sh", ["-c", ONCE_LEFT, String(child.pid)], { detached: true, stdio: ["pipe", "ignore", "ignore"] });
-  hosts.add(child);
   child.stderr.pipe(log, { end: false });
-  const exited = new Promise((done) => child.on("exit", (code) => (hosts.delete(child), guard.stdin.end(), done(code))));
+  const exited = new Promise((done) => child.on("exit", (code) => (guard.stdin.end(), done(code))));
   const url = await new Promise((done, fail) => {
     let seen = "";
     child.stdout.on("data", (chunk) => {

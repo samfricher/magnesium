@@ -323,7 +323,7 @@ pub(crate) fn read_now(root: &Path, relative: &Path) -> Result<(Index, &'static 
         [shown_path(relative)],
     )?;
     let within = if failed_before {
-        caller.with_earlier_deadline(Instant::now() + SECOND_TRY_LIMIT)
+        OperationCancellation::until(Instant::now() + SECOND_TRY_LIMIT)
     } else {
         caller.clone()
     };

@@ -20,6 +20,5 @@ pub mod study;
 pub mod visual;
 pub mod workspace;
 
-pub use agent::{Account, AgentEvent, Answer, Decision, EventSink, Payment};
 pub use manager::Manager;
 pub use store::Store;

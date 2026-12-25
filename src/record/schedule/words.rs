@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use chrono::NaiveDate;
 use serde_json::{Value, json};
@@ -8,8 +8,9 @@ use super::super::facts::{named, written_openings};
 use super::super::queue::{Entry, Why};
 use super::super::turn::{Help, Mark, wire};
 use super::super::untried::{self, Untried, full_title, idea_of, title};
-use super::{ItemPlan, Schedule, Sitting, order, pace};
+use super::{ItemPlan, Schedule, Sitting, order};
 use crate::closing::{Closing, FirstTried};
+use crate::course_map::many;
 use crate::record::book::Unsure;
 
 const LATER_NAMED: usize = 5;
@@ -17,21 +18,13 @@ const TASKS_NAMED: usize = 6;
 const IN_LINE: usize = 2;
 const RECHECK: &str = "asked again today because the test is close: a right answer now is practice, not a pass, and it is not asked again today";
 
-fn counted(count: usize, one: &str) -> String {
-    if count == 1 {
-        format!("1 {one}")
-    } else {
-        format!("{count} {one}s")
-    }
-}
-
 fn untried_count(untried: &[Untried]) -> String {
     let forms = untried.iter().filter(|one| one.kind == "form").count();
-    let problems = counted(untried.len() - forms, "problem");
+    let problems = many(untried.len() - forms, "problem");
     match (forms, untried.len() - forms) {
         (0, _) => problems,
-        (_, 0) => counted(forms, "form"),
-        _ => format!("{} and {problems}", counted(forms, "form")),
+        (_, 0) => many(forms, "form"),
+        _ => format!("{} and {problems}", many(forms, "form")),
     }
 }
 
@@ -46,15 +39,7 @@ fn likely_words(entry: &Entry) -> Option<String> {
     ))
 }
 
-fn thousandths(value: f64) -> f64 {
-    (value * 1000.0).round() / 1000.0
-}
-
 impl Schedule<'_> {
-    fn title(&self, item: &str) -> String {
-        self.book.view.named(item)
-    }
-
     fn short_day(&self, day: NaiveDate) -> String {
         match (day - self.book.today).num_days() {
             0 => "today".into(),
@@ -91,7 +76,7 @@ impl Schedule<'_> {
     pub(crate) fn rests_on(&self, unsure: &[Unsure]) -> String {
         let of = |missed: bool, why: &str| {
             let names = unsure.iter().filter(|one| one.missed == missed);
-            let names: Vec<String> = names.map(|one| self.title(one.item)).collect();
+            let names: Vec<String> = names.map(|one| self.book.view.named(one.item)).collect();
             (!names.is_empty()).then(|| format!("{}, {why}", names.join(" and ")))
         };
         let missed = of(true, "missed with no pass since");
@@ -121,14 +106,14 @@ impl Schedule<'_> {
         }
         text.push_str(&format!(
             "last answer {} {}",
-            wire(&last.mark),
+            wire(last.mark),
             self.short_day(last.day)
         ));
         if last.slip {
             text.push_str(" (a slip)");
         }
         if last.help != Help::None {
-            text.push_str(&format!(", with help ({})", wire(&last.help)));
+            text.push_str(&format!(", with help ({})", wire(last.help)));
         }
         if sure_wrong && !before {
             text.push_str(", said sure and got it wrong");
@@ -157,7 +142,7 @@ impl Schedule<'_> {
 
     fn asked_words(&self, entry: &Entry, written: Option<&str>) -> String {
         let plan = &self.items[&*entry.item];
-        let mut words = vec![self.title(&entry.item)];
+        let mut words = vec![self.book.view.named(&entry.item)];
         let asked = self.how_to_ask(plan, entry.form.as_deref());
         words.extend(asked.map(|how| match &entry.form_in {
             Some(task) => format!("{how}, which {task} asks"),
@@ -171,7 +156,23 @@ impl Schedule<'_> {
         words.extend(plan.recheck.then(|| RECHECK.to_owned()));
         words.extend((!plan.rests_on.is_empty()).then(|| self.rests_on(&plan.rests_on)));
         words.extend(self.last_words(plan));
+        words.extend(self.carried_words(entry));
         words.join(", ")
+    }
+
+    fn carried_words(&self, entry: &Entry) -> Vec<String> {
+        let words = entry.carries.iter().map(|item| {
+            let plan = &self.items[&**item];
+            let last = self.last_words(plan).map(|last| format!(", {last}"));
+            format!(
+                "and inside it, {}, {} ({}{})",
+                if plan.held() { "also due" } else { "again" },
+                self.book.view.named(item),
+                self.pass_words(plan),
+                last.unwrap_or_default()
+            )
+        });
+        words.collect()
     }
 
     fn new_words(&self, entry: &Entry) -> String {
@@ -202,17 +203,7 @@ impl Schedule<'_> {
         );
         words.extend(likely_words(entry));
         words.extend(entry.block.as_ref().map(|(n, _)| format!("block {n}")));
-        for item in &entry.carries {
-            let plan = &self.items[&**item];
-            let last = self.last_words(plan).map(|last| format!(", {last}"));
-            words.push(format!(
-                "and inside it, {}, {} ({}{})",
-                if plan.held() { "also due" } else { "again" },
-                self.title(item),
-                self.pass_words(plan),
-                last.unwrap_or_default()
-            ));
-        }
+        words.extend(self.carried_words(entry));
         words.join(", ")
     }
 
@@ -302,16 +293,15 @@ impl Schedule<'_> {
             checks,
             carried,
             later,
-            repeats,
             ..
         } = &sitting;
-        let due = checks.len() + carried + later.len() + repeats.len();
-        let name = |item: &str| self.title(item);
+        let due = checks.len() + carried + later.len() + self.repeats.len();
+        let name = |item: &str| self.book.view.named(item);
         let mut lines = Vec::new();
         if on_list > 0 {
             lines.push(format!(
                 "Ask-again list: {}, {due} due.",
-                counted(on_list, "item")
+                many(on_list, "item")
             ));
         }
         if !sitting.entries.is_empty() {
@@ -341,14 +331,14 @@ impl Schedule<'_> {
         if left_out > 0 {
             lines.push(format!(
                 "They want no review checks, so {} right last time and due now {} left out of the line. Taking the wish back in `standing` brings them back.",
-                counted(left_out, "item"),
+                many(left_out, "item"),
                 if left_out == 1 { "is" } else { "are" }
             ));
         }
-        if !repeats.is_empty() {
+        if !self.repeats.is_empty() {
             lines.push(format!(
                 "Right at least twice with no gap since, so only inside a larger task while anything is untried: {}.",
-                named(repeats, LATER_NAMED, ", ", name)
+                named(&self.repeats, LATER_NAMED, ", ", name)
             ));
         }
         if !later.is_empty() {
@@ -401,16 +391,11 @@ impl Schedule<'_> {
 
     pub(crate) fn closing(&self) -> Option<Closing> {
         let today = self.book.today;
-        let mut answered: BTreeMap<&str, i64> = BTreeMap::new();
-        for (answer, part) in self.book.marks() {
-            if answer.day == today && part.mark != Mark::Blank {
-                let first = answered.entry(&part.item).or_insert(answer.at);
-                *first = answer.at.min(*first);
-            }
-        }
-        let mut answered: Vec<(i64, &str)> =
-            answered.into_iter().map(|(item, at)| (at, item)).collect();
-        answered.sort_unstable();
+        let mut seen = BTreeSet::new();
+        let mut answered = self.book.marks_by_time();
+        answered.retain(|(answer, part)| {
+            answer.day == today && part.mark != Mark::Blank && seen.insert(&part.home)
+        });
         if answered.is_empty() {
             return None;
         }
@@ -423,7 +408,10 @@ impl Schedule<'_> {
             ..Default::default()
         };
         let mut next: BTreeMap<NaiveDate, Vec<String>> = BTreeMap::new();
-        for plan in answered.iter().filter_map(|(_, item)| self.items.get(item)) {
+        let plans = answered
+            .iter()
+            .filter_map(|(_, part)| self.items.get(&*part.home));
+        for plan in plans {
             if plan.state.passes.iter().any(|(day, _)| *day == today) {
                 let list = if plan.settled {
                     &mut closing.proved
@@ -468,14 +456,13 @@ impl Schedule<'_> {
             json!({
                 "item": plan.item,
                 "title": view.items.get(plan.item),
-                "on_list": plan.on_list(),
                 "due": wanted.then(|| day(plan.due)),
                 "pass_days": state.passes.iter().map(|(at, new)| json!({"day": day(*at), "new_setting": new})).collect::<Vec<_>>(),
                 "due_now": plan.due_on(book.today) && wanted,
                 "settled": plan.settled,
                 "order": plan.why(),
                 "status": self.status(plan),
-                "forecast": {"recall_today": plan.forecast.today.map(thousandths)},
+                "forecast": {"recall_today": plan.forecast.today},
             })
         };
         let queued = |entry: &Entry| {
@@ -487,7 +474,6 @@ impl Schedule<'_> {
                 "item": entry.item,
                 "title": titled(&entry.item),
                 "why": entry.why.as_str(),
-                "asked_as": entry.form,
                 "asked_in": entry.form_in,
                 "carries": entry.carries,
                 "paper": entry.paper,
@@ -502,13 +488,11 @@ impl Schedule<'_> {
         json!({
             "today": day(book.today),
             "test_day": self.test_day.map(day),
-            "pace_minutes": pace(book),
             "sitting": {
-                "begins": book.since == book.now,
                 "queue": entries.iter().map(queued).collect::<Vec<_>>(),
                 "checks": sitting.checks,
                 "later": sitting.later,
-                "repeats": sitting.repeats,
+                "repeats": self.repeats,
                 "asked_as": forms.collect::<BTreeMap<_, _>>(),
             },
             "untried": {"count": self.untried.len()},
@@ -545,7 +529,7 @@ fn strings<'a>(list: &'a Value, keys: &[&str]) -> Vec<&'a str> {
 
 pub(crate) fn text(value: &Value) -> String {
     let sitting = &value["sitting"];
-    if value["items"][0].is_null() && sitting["later"][0].is_null() {
+    if value["items"][0].is_null() && sitting["queue"][0].is_null() {
         return "Nothing is due: no answer has joined this list yet. `magnesium attempts` shows every mark, older ones too.".into();
     }
     let mut out = format!(
@@ -590,7 +574,9 @@ pub(crate) fn text(value: &Value) -> String {
             cannot.join(", ")
         ));
     }
-    out.push_str("The list in the order it is asked; a star marks what is due now:\n");
+    if !value["ranked"][0].is_null() {
+        out.push_str("The list in the order it is asked; a star marks what is due now:\n");
+    }
     for row in value["ranked"].as_array().into_iter().flatten() {
         out.push_str(&format!(
             "  {} {}  {}  {}\n",

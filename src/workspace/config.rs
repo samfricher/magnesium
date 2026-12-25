@@ -5,8 +5,6 @@ use toml_edit::{DocumentMut, Item};
 use super::{os_random_hex, reject_symlink_components, write_private_atomic};
 use crate::study_day::{LATEST_ROLLOVER_HOUR, Rollover, now_ms};
 
-const MAX_WORKSPACE_ID_BYTES: usize = 128;
-
 pub(super) struct Config {
     pub(super) workspace_id: String,
     pub(super) rollover: Rollover,
@@ -24,28 +22,13 @@ pub(super) fn load(path: &Path) -> Result<Config, String> {
 }
 
 fn parse(text: &str) -> Result<Config, String> {
-    let document: DocumentMut = text.parse().map_err(|error: toml_edit::TomlError| {
-        let place = error
-            .span()
-            .map(|at| format!(" at byte {}..{}", at.start, at.end));
-        format!(
-            "invalid TOML{}: {}",
-            place.unwrap_or_default(),
-            error.message()
-        )
-    })?;
+    let document: DocumentMut = text
+        .parse()
+        .map_err(|error: toml_edit::TomlError| format!("invalid TOML: {}", error.message()))?;
     let workspace_id = document
         .get("workspace_id")
         .and_then(Item::as_str)
         .ok_or("required string `workspace_id` is missing")?;
-    if workspace_id.is_empty()
-        || workspace_id.len() > MAX_WORKSPACE_ID_BYTES
-        || !workspace_id
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
-    {
-        return Err("workspace ID must contain 1-128 ASCII letters, digits, '-' or '_'".into());
-    }
     let rollover = match document.get("rollover_hour") {
         None => Rollover::default(),
         Some(hour) => hour.as_integer().and_then(Rollover::new).ok_or_else(|| {

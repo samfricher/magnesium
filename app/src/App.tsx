@@ -4,6 +4,7 @@ import { api } from "./bridge";
 import { loadSession, loadSettings, useKit } from "./later";
 import { docsInFront, keepWindowTold, onKey } from "./menu";
 import { HomePage } from "./pages/Home";
+import { PageNotes } from "./pages/PageNotes";
 import { TabPage } from "./pages/TabPage";
 import { Tabs } from "./pages/Tabs";
 import { WorkspacePage } from "./pages/Workspace";
@@ -53,7 +54,6 @@ export function App() {
         {tabs.map((tab) => {
           const here = tab.key === active;
           if (tab.kind === "session" || !(here || state.drawn)) return null;
-          if (tab.kind === "settings" && !settings) return null;
           return (
             <TabPage key={tab.key} tab={tab.key} front={here}>
               {tab.kind === "settings" ? (
@@ -63,7 +63,7 @@ export function App() {
               ) : (
                 <HomePage focus={here && !covered} />
               )}
-              {tab.kind === "home" && tab.folder && <PageNotes />}
+              <PageNotes />
             </TabPage>
           );
         })}
@@ -76,23 +76,6 @@ export function App() {
       )}
       {overlay?.kind === "commands" && <Commands />}
       {overlay?.kind === "paste" && <PasteSheet folder={overlay.folder} />}
-    </div>
-  );
-}
-
-function PageNotes() {
-  const { notes } = useShell();
-  if (notes.length === 0) return null;
-  return (
-    <div className="page-notes notices">
-      {notes.map((text) => (
-        <p key={text} className="record note">
-          {text}{" "}
-          <button className="plain" onClick={() => change({ notes: notes.filter((each) => each !== text) })}>
-            Dismiss
-          </button>
-        </p>
-      ))}
     </div>
   );
 }

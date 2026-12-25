@@ -3,9 +3,8 @@ import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from
 import { readAheadTurns } from "../ahead";
 import { api } from "../bridge";
 import { fileStatus } from "../courseMap";
-import { fitPanelWidth, tellLooked, withClosed } from "../docs";
+import { fitPanelWidth, isPaper, tellLooked, withClosed } from "../docs";
 import { loadSide, useKit } from "../later";
-import { namedSessions } from "../next";
 import { addMaterial, folderName, forgetFolder, goWorkspace, newSession, openSession, spacePanel } from "../shell";
 import { docsBeside, keepKnown, knownOf, onPanelWidth, openBeside, readHome, readMap, readMaterials, readSessions, setDocsBeside, widenPanel } from "../space";
 import { attempt, change, note, useShell } from "../state";
@@ -19,14 +18,13 @@ import { Requests } from "./Requests";
 
 const SESSIONS_SHOWN = 8;
 const MATERIAL = "Study/materials/";
-const isPaper = (path: string) => /(^|\/)papers?\//i.test(path);
 
 function Sessions({ folder, blocked }: { folder: string; blocked: boolean }) {
   const { tabs, busy } = useShell();
-  const { sessions = [], home } = knownOf(folder);
+  const { sessions = [] } = knownOf(folder);
   const places = usePlacesFocus();
   const [chosen, setChosen] = useState("new");
-  const { shown, long, ...more } = useFirst(namedSessions(sessions, home?.last?.goal ?? null), SESSIONS_SHOWN, 0);
+  const { shown, long, ...more } = useFirst(sessions, SESSIONS_SHOWN, 0);
   return (
     <Part head="Sessions" className="mg-sessions">
       <div role="list" {...places}>
@@ -45,7 +43,7 @@ function Sessions({ folder, blocked }: { folder: string; blocked: boolean }) {
             </span>
           </button>
         </div>
-        {shown.map(({ info: { session, opened_ms }, title }) => {
+        {shown.map(({ session, opened_ms, title }) => {
           const open = tabs.find((tab) => tab.kind === "session" && tab.folder === folder && tab.session === session);
           const live = open !== undefined && open.key === busy;
           const readAhead = () => readAheadTurns(folder, session);
@@ -62,7 +60,7 @@ function Sessions({ folder, blocked }: { folder: string; blocked: boolean }) {
               >
                 {open && <span className={`open-dot${live ? " live" : ""}`} aria-hidden="true" />}
                 <span className="place-name">
-                  <Line text={title} />
+                  <Line text={title ?? "A session"} />
                 </span>
                 {open && <span className="visually-hidden">{live ? ", the tutor is writing" : ", open"}</span>}
                 <span className="place-end">{openedDay(opened_ms)}</span>
@@ -79,15 +77,20 @@ function Sessions({ folder, blocked }: { folder: string; blocked: boolean }) {
 function Work({ folder }: { folder: string }) {
   const { map, mapFailed } = knownOf(folder);
   if (map && !mapFailed && map.map !== "none") return <CourseMapParts folder={folder} map={map} />;
-  const failed = mapFailed || map === undefined;
+  if (map === undefined && !mapFailed)
+    return (
+      <Part head="Your work" className="mg-work">
+        <p className="mg-cue">&nbsp;</p>
+      </Part>
+    );
   return (
     <>
       <Part head="Your work" className="mg-work">
         <p className="mg-cue">
-          {failed ? "The record could not be read." : "No course map yet. Name a test or goal in a lesson, and the map of its material fills in here with your work on each part."}
+          {mapFailed ? "The record could not be read." : "No course map yet. Name a test or goal in a lesson, and the map of its material fills in here with your work on each part."}
         </p>
       </Part>
-      {!failed && <Beside folder={folder} items={map?.noticed_beside ?? []} head="From your lessons" cue="What you got right, what was missing and what was explained." />}
+      {!mapFailed && <Beside folder={folder} items={map?.noticed_beside ?? []} head="From your lessons" cue="What you got right, what was missing and what was explained." />}
     </>
   );
 }
@@ -168,8 +171,8 @@ export function WorkspacePage({ folder, front, focus }: { folder: string; front:
   const hung = useMargin(column, ".page-scroll", [withDocs, sessions !== undefined]);
 
   const papers = home?.papers ?? [];
-  const blocked = home != null && ["not_set_up", "no_runtime", "unreadable"].includes(home.state);
-  const usable = home != null && ["ready", "empty"].includes(home.state);
+  const blocked = home != null && home.state !== "ready";
+  const usable = home?.state === "ready";
   const ready = usable || home?.state === "not_set_up";
   const width = fitPanelWidth(state.panelWidth);
 
@@ -228,7 +231,7 @@ export function WorkspacePage({ folder, front, focus }: { folder: string; front:
     if (front) read(true);
   }, [front, state.readAgain]);
   const reading = front && withDocs ? (docs.shown ?? docs.open[0]?.path ?? null) : null;
-  const readingNotes = reading !== null && !isPaper(reading) && !papers.some((paper) => paper.path === reading);
+  const readingNotes = reading !== null && !isPaper(reading);
   useEffect(() => {
     if (readingNotes) tellLooked(folder);
   }, [readingNotes, reading, folder]);
@@ -285,7 +288,7 @@ export function WorkspacePage({ folder, front, focus }: { folder: string; front:
               ‹ Home
             </button>
             <h1 className="page-title space-title">{folderName(folder)}</h1>
-            {home?.message && home.state !== "ready" && <p className="mg-where">{withoutPaths(home.message)}</p>}
+            {home?.message && <p className="mg-where">{withoutPaths(home.message)}</p>}
             {blocked && home.state === "not_set_up" && start("Set it up for Magnesium", () => void act(async () => keepKnown(folder, { home: await api.setUp(folder) })))}
             {blocked && home.state !== "not_set_up" && start("Check again", () => read(false))}
           </header>

@@ -42,19 +42,13 @@ const reciprocals = [
   turn("demo-0", ago(5), "Let's work on taking reciprocals of the rate equation.", `Start from $v = \\frac{V_{max}[S]}{K_m + [S]}$. ${RECIPROCAL}`, RECIPROCAL),
   turn("demo-0", ago(5, 1), "1/v = (K_m + [S]) / (V_max [S])", "Right. Split the fraction and you have a straight line in $\\frac{1}{[S]}$.", null, true),
 ];
-const plot = (days) => [
-  turn("demo", ago(days), "I'm back. Let's continue.", `Last time ended at the rate equation. Take reciprocals of both sides and see what kind of line it gives.\n\n${FORM}`, FORM),
-  turn("demo", ago(days, 1), "1/v = (K_m/V_max)(1/[S]) + 1/V_max", "Right, and that is the whole of the Lineweaver–Burk form: a straight line, slope $\\frac{K_m}{V_{max}}$, intercept $\\frac{1}{V_{max}}$.", null, true),
-];
-const longer = [
-  ...plot(7),
-  turn("demo", ago(7, 2), "I'm back. Let's continue. I stopped at: step 3, what the y-intercept gives", OPENING, VMAX),
-  turn("demo", ago(7, 3), "V_max = 4 µM/s", RIGHT, KM, true),
-  turn("demo", ago(7, 4), "I skipped three days and the midterm moved, change the plan", CHANGED, KM),
+const plot = [
+  turn("demo", ago(2), "I'm back. Let's continue.", `Last time ended at the rate equation. Take reciprocals of both sides and see what kind of line it gives.\n\n${FORM}`, FORM),
+  turn("demo", ago(2, 1), "1/v = (K_m/V_max)(1/[S]) + 1/V_max", "Right, and that is the whole of the Lineweaver–Burk form: a straight line, slope $\\frac{K_m}{V_{max}}$, intercept $\\frac{1}{V_{max}}$.", null, true),
 ];
 const page = (turns) => {
   const { task } = turns.at(-1) ?? { task: null };
-  return { total: turns.length, from: 0, turns, last_noted: { task } };
+  return { from: 0, turns, last_noted: { task } };
 };
 const markOf = ({ ms, session }, more = {}) => ({
   id: `${session}-${ms}`,
@@ -81,13 +75,12 @@ const MODELS = [
 const fable = { model: "claude-fable-5-2", name: "Fable 5.2" };
 const sonnet = { model: "claude-sonnet-5-5", name: "Sonnet 5.5", effort: "low" };
 const choice = (pick, more = {}) => ({ models: MODELS, failed: false, pick, not_offered: false, waiting: [], ...more });
-const runningOn = (pick, more) => ({ models: () => choice(pick, more), session_models: () => choice(pick, { ...more, on: pick && { ...pick, live: true } }) });
+const runningOn = (pick, more) => ({ session_models: () => choice(pick, { ...more, on: pick && { ...pick, live: true } }) });
 
 const paper = (name, sat) => ({ target: "midterm-1", name, path: `Study/midterm-1/papers/${name}.pdf`, minutes: 50, sat });
 const plan = (exam_date, names) => ({
   title: "Midterm 1",
   exam_date,
-  goal: null,
   items: names.map((title, at) => ({ id: title, title, status: at === 0 ? "done" : "todo" })),
   text: `# Midterm 1: study plan\n\n| # | Block |\n|---|---|\n${names.map((title, at) => `| ${at + 1} | ${title} |\n`).join("")}`,
 });
@@ -104,11 +97,11 @@ export const pdf = (lines) => {
   return `%PDF-1.4\n1 0 obj <</Type/Catalog/Pages 2 0 R>> endobj\n2 0 obj <</Type/Pages/Kids[${kids}]/Count ${lines.length}>> endobj\n3 0 obj <</Type/Font/Subtype/Type1/BaseFont/Helvetica>> endobj\n${pages.join("")}trailer <</Root 1 0 R>>\n%%EOF`;
 };
 
-const info = (session, title, opening, opened_ms) => ({ session, turns: 6, opening, current: session !== "demo-0", title, opened_ms });
+const info = (session, title, opened_ms) => ({ session, title, opened_ms });
 const space = (name, opened_ms, latest = null) => ({ folder: `/Users/you/Study/${name}`, name, opened_ms, latest });
-const spaces = (days) => [
-  space("Biochemistry", ago(days), info("demo", "Reading $V_{max}$ and $K_m$ from a Lineweaver–Burk plot", "I'm back. Let's continue.", ago(days))),
-  space("Linear-Algebra", ago(days === 7 ? 9 : 3), info("la-1", "Diagonalising a matrix with a repeated eigenvalue", "Teach me diagonalising", ago(days === 7 ? 9 : 3))),
+const spaces = [
+  space("Biochemistry", ago(2), info("demo", "Reading $V_{max}$ and $K_m$ from a Lineweaver–Burk plot", ago(2))),
+  space("Linear-Algebra", ago(3), info("la-1", "Diagonalising a matrix with a repeated eigenvalue", ago(3))),
   space("Statistics", ago(12)),
 ];
 const HOME = {
@@ -116,13 +109,13 @@ const HOME = {
   name: "Biochemistry",
   state: "ready",
   message: null,
-  last: { goal: "Reading $V_{max}$ and $K_m$ from a Lineweaver–Burk plot", stopped_at: "step 3, what the y-intercept gives" },
+  last: { goal: "Reading $V_{max}$ and $K_m$ from a Lineweaver–Burk plot" },
   checks_due: 0,
   next_up: null,
   papers: [paper("Paper B", false), paper("Paper A", true)],
 };
-const ACCOUNT = { name: "Claude Code", installed: true, signed_in: true, detail: "your Claude Max plan", problem: null, install_page: null };
-const SETUP = { runtime: { state: "ready", version: "0.3.0+4f1c2ad9e0b7", message: null }, account: ACCOUNT, payment: "plan", permissions: "auto" };
+const ACCOUNT = { installed: true, signed_in: true, problem: null };
+const SETUP = { runtime: { state: "ready", version: "0.3.0+4f1c2ad9e0b7" }, account: ACCOUNT, payment: "plan", permissions: "auto" };
 
 const KINETICS = "Study/materials/enzyme-kinetics-notes.md";
 const mapItem = (id, parent, title, evidence, more = {}) => ({
@@ -140,7 +133,7 @@ const mapItem = (id, parent, title, evidence, more = {}) => ({
   ...more,
 });
 const noticed = (line, saw, words, more = {}) => ({ line, saw, words, day: "2026-11-05", event: `e${line}`, ...more });
-const untried = (n, coming_up = null) => ({ item: `q${n}`, title: `Problem ${n}: read $K_m$ from the slope`, kind: "form", idea: null, section: null, file: "Study/materials/Problem set 3.pdf", page: n, coming_up });
+const untried = (n, coming_up = null) => ({ item: `q${n}`, title: `Problem ${n}: read $K_m$ from the slope`, idea: null, section: null, file: "Study/materials/Problem set 3.pdf", page: n, coming_up });
 const MAP = {
   target: "midterm-1",
   label: "Midterm 1",
@@ -159,12 +152,11 @@ const MAP = {
   not_tried: { count: 14, planned: true, items: Array.from({ length: 14 }, (_, n) => untried(n + 1, n < 3 ? { n: 2, title: "Paper B" } : null)) },
   noticed_beside: [{ id: "steady-state", title: null, noticed: [noticed(9, "used", "the steady state")] }],
   sureness: [{ said: "sure", parts: 5, right: 4, asked_later: 3, held: 2 }, { said: "guess", parts: 1, right: 0, asked_later: 0, held: 0 }],
-  sure_later: { asked: 3, held: 2 },
   errors: { slips: 1, gaps: 2, unsaid: 1, latest_slips: [{ item: "recip", title: "taking reciprocals", note: "a sign", day: "2026-11-05" }] },
 };
 const RECORD = {
   course_map: () => MAP,
-  marks: () => [1, 2, 3, 4, 5].map((n) => markOf({ ms: ago(n), session: "demo" }, { id: `e${n}:recip`, record: true, mark: ["right", "partly", "wrong", "declined", "right"][n - 1] })),
+  marks: () => [1, 2, 3, 4, 5].map((n) => markOf({ ms: ago(n), session: "demo" }, { id: `e${n}:recip`, mark: ["right", "partly", "wrong", "partly", "right"][n - 1] })),
   standing: () => [{ id: "r1", words: "Show me where a formula comes from before we use it", every_course: true, at_ms: ago(3) }, { id: "r2", words: "Units every time", every_course: false, at_ms: ago(1) }],
   logged_message: () => ({ speaker: "learner", text: "why divide by V_max?" }),
 };
@@ -178,30 +170,22 @@ const inLesson = windowOf(homeTab(), sessionTab("demo", "Reading $V_{max}$ and $
 const inEarlier = windowOf(homeTab(), sessionTab("demo-0", "Taking reciprocals of the rate equation"));
 
 const COURSE = {
-  workspaces: () => spaces(2),
+  workspaces: () => spaces,
   home: ({ folder }) => (folder === FOLDER ? HOME : { ...HOME, folder, name: folder.split("/").pop(), last: null, papers: [] }),
   setup: () => SETUP,
   account: () => ACCOUNT,
   about: () => ({ version: "0.3.0", commit: "4f1c2ad9e0b7" }),
-  lessons: () => [spaces(2)[0].latest, info("demo-0", null, "Let's work on taking reciprocals of the rate equation.", ago(5))],
-  lesson_page: ({ session }) => page(session === "demo-0" ? reciprocals : plot(2)),
-  open_session: () => null,
-  marks: () => [plot(2)[1], reciprocals[1]].map((each) => markOf(each)),
+  lessons: () => [spaces[0].latest, info("demo-0", "Taking reciprocals of the rate equation", ago(5))],
+  lesson_page: ({ session }) => page(session === "demo-0" ? reciprocals : plot),
+  marks: () => [plot[1], reciprocals[1]].map((each) => markOf(each)),
   plan: () => PLANNED,
   material_list: () => ({ names: ["Week 4 slides.pdf", "enzyme-kinetics-notes.md", "Problem set 3.pdf"], files: 7, keys: 1 }),
   standing: () => [],
-  source: ({ path }) => ({ name: path.split("/").pop(), kind: "pdf", text: null, truncated: false, image: null }),
+  source: () => ({ kind: "pdf", text: null, truncated: false, image: null }),
   source_pdf: () => Buffer.from(pdf(["The rate equation", "Where the line meets the y-axis: 1/Vmax", "The slope: Km/Vmax"])),
   attach: ({ path, group }) => `Study/handed-in/${group}/2026-11-12/${path.split("/").pop()}`,
   "plugin:dialog|open": () => ["/Users/you/Desktop/working.jpg"],
   ...runningOn(fable),
-};
-const LAST_WEEK = {
-  ...inLesson,
-  workspaces: () => spaces(7),
-  lesson_page: () => page(longer),
-  marks: () => [longer[1], longer[3]].map((each) => markOf(each)),
-  plan: () => MOVED,
 };
 
 const menu = (command) => (on) => on.tell({ event: "menu", payload: { command, arg: null } });
@@ -215,9 +199,9 @@ const writes =
     if (cut < reply.length) return;
     await on.say({ type: "text_done", text: reply });
     await on.say({ type: "turn_ended", ok: true, interrupted: false, error: null });
-    await on.say({ type: "open_task", task, posed: task !== null && reply.endsWith(task) });
+    await on.say({ type: "open_task", task: task !== null && reply.endsWith(task) ? reply : task, posed: task !== null && reply.endsWith(task) });
     await on.say({ type: "settled" });
-    if (mark) await on.say({ type: "marked", mark: markOf({ ms: Date.now(), session: "now" }, { record: true, ...mark }) });
+    if (mark) await on.say({ type: "marked", mark: markOf({ ms: Date.now(), session: "now" }, mark) });
   };
 const goesOn = writes("", OPENING, { task: VMAX });
 const receipt = "Not right on Thu 5 Nov: reading $V_{max}$ from the y-intercept. It held through the 7 days since you last answered it.";
@@ -231,7 +215,7 @@ const asksAside = writes("By the way, why do some courses use a Hanes–Woolf pl
 const asks = (more) => async (on) => {
   await on.send("Can you write the lab report into my plan for Friday?");
   await on.say({ type: "turn_started" });
-  await on.say({ type: "permission", id: "p1", exact: null, can_always: true, ...more });
+  await on.say({ type: "permission", id: "p1", exact: null, ...more });
 };
 const listsModels = [click("more"), click("model")];
 const typed = (on) => on.type("Kₘ = 4 × 0.5 =");
@@ -240,7 +224,7 @@ const opened = (on) => on.page.locator('.in-front [data-drive="composer"]').wait
 const lesson = (...steps) => ({ ...inLesson, steps: [opened, ...steps] });
 const answered = (...steps) => lesson(answers, ...steps);
 const fresh = (...steps) => ({ ...inCourse, steps: [click("new-session"), ...steps] });
-const without = (account) => ({ ...atHome, setup: () => ({ ...SETUP, account: { ...ACCOUNT, signed_in: false, detail: null, ...account } }) });
+const without = (account) => ({ ...atHome, setup: () => ({ ...SETUP, account: { ...ACCOUNT, signed_in: false, ...account } }) });
 const NO_MODELS = { models: [], failed: true };
 const refuses = () => {
   throw "Claude Code did not change the model: Model 'claude-opus-4-6' not found.";
@@ -253,10 +237,7 @@ const SCENES = {
   "s2-answer": answered(),
   "s3-before": answered(writes("I skipped three days and the midterm moved, change the plan", CHANGED, { cut: 120 })),
   "s3-after": answered(changes),
-  "s4-offplan": answered(changes, asksAside),
   "s4-return": answered(changes, asksAside, writes("OK, back to the task", BACK, { task: BACK.slice(BACK.indexOf("The line")) })),
-  "s5-week": { ...LAST_WEEK, ...atHome },
-  "s5-week-next": LAST_WEEK,
   workspace: inCourse,
   "course-record": { ...inCourse, ...RECORD, steps: [click("your-work"), click("requests-part"), click("map-item-recip"), click("noticed-open-n1"), (on) => on.page.setViewportSize({ width: 1040, height: 3000 })] },
   "course-record-end": { ...inCourse, ...RECORD, steps: [click("your-work"), click("map-item-slope"), click("map-beside-steady-state"), click("map-test-Paper A"), (on) => on.page.setViewportSize({ width: 1040, height: 3000 })] },
@@ -293,12 +274,12 @@ const SCENES = {
     await on.say({ type: "turn_started" });
     await on.say({ type: "working", doing: "searching your material" });
   }),
-  permission: lesson(asks({ title: "The tutor asks to change your plan", detail: "Midterm 1", always: "Allow changes to files this session" })),
+  permission: lesson(asks({ title: "The tutor asks to change a file in this space", detail: "plan.md", always: "Allow changes to files this session" })),
   "permission-command": lesson(
     asks({ title: "The tutor asks to run a command", detail: "Build the lab report as a PDF", exact: "latexmk -pdf Study/midterm-1/lab-report.tex", always: "Always allow latexmk commands" }),
   ),
   "permission-unknown": lesson(
-    asks({ title: "The tutor asks to use a tool this window doesn’t know", detail: "Adds an event to your calendar", exact: 'create_event {"title":"Lab report due","date":"2026-11-20"}', can_always: false }),
+    asks({ title: "The tutor asks to use a tool this window doesn’t know", detail: "Adds an event to your calendar", exact: 'create_event {"title":"Lab report due","date":"2026-11-20"}' }),
   ),
   "model-unavailable": lesson(async (on) => {
     await on.send("Why is the intercept the reciprocal?");
@@ -310,8 +291,8 @@ const SCENES = {
     ...inCourse,
     home: () => ({ ...HOME, state: "not_set_up", message: "This space isn’t set up for Magnesium yet. Setting it up adds a hidden folder for the record of your answers and leaves your own files as they are." }),
   },
-  "setup-signed-out": without({}),
-  "setup-no-claude": without({ installed: false, problem: "Claude Code is not on this Mac, or the window cannot find it.", install_page: "https://code.claude.com/docs/en/setup" }),
+  "setup-signed-out": without({ problem: "Claude Code is not signed in. Sign in with your Claude account." }),
+  "setup-no-claude": without({ installed: false, problem: "Claude Code is not on this Mac, or the window cannot find it." }),
 };
 
 export function sceneOf(name) {
@@ -322,16 +303,12 @@ export function sceneOf(name) {
 
 const WIDE = { width: 1040, height: 720 };
 const NARROW = { width: 720, height: 560 };
-const CHOSEN = { large: { size: 25 } };
-const view = (scene, { size = WIDE, as = null } = {}) => ({
-  name: [scene, size === NARROW && "narrow", as].filter(Boolean).join("-"),
-  scene,
-  size,
-  prefs: CHOSEN[as],
-});
 
 export const VIEWS = [
-  ...Object.keys(SCENES).flatMap((scene) => [view(scene), view(scene, { as: "large" })]),
-  ...["s2-answer", "panel", "model-lesson"].map((scene) => view(scene, { size: NARROW })),
+  ...Object.keys(SCENES).flatMap((scene) => [
+    { name: scene, scene, size: WIDE },
+    { name: `${scene}-large`, scene, size: WIDE, prefs: { size: 25 } },
+  ]),
+  ...["s2-answer", "panel", "model-lesson"].map((scene) => ({ name: `${scene}-narrow`, scene, size: NARROW })),
 ];
 export const SMOKE = ["s1-cold", "s2-answer", "s2-answer-large", "s2-answer-narrow", "workspace", "new-session", "panel-large", "panel-narrow", "settings", "symbols"];

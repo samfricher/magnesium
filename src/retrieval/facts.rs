@@ -10,7 +10,7 @@ use crate::request::OperationCancellation;
 use crate::sql::{Sql, rows_of};
 use crate::workspace::shown_path;
 
-pub(crate) const SOURCES_EXCERPT_CHAR_CAP: usize = 65_536;
+const SOURCES_EXCERPT_CHAR_CAP: usize = 65_536;
 const MAX_LISTED_SECTIONS: usize = 2_000;
 
 fn open(index_path: &Path) -> Result<Index, SourceError> {
@@ -231,10 +231,10 @@ pub(crate) struct UnreadableGroup {
     pub(crate) examples: Vec<String>,
 }
 
-const IMAGE_EXTENSIONS: &[&str] = &[
+pub(crate) const IMAGE_EXTENSIONS: &[&str] = &[
     "png", "jpg", "jpeg", "gif", "webp", "heic", "heif", "tif", "tiff", "bmp", "svg", "eps",
 ];
-const DOCUMENT_EXTENSIONS: &[&str] = &[
+pub(crate) const DOCUMENT_EXTENSIONS: &[&str] = &[
     "doc", "docx", "ppt", "pptx", "pages", "xls", "xlsx", "numbers", "odt", "odp", "ods", "rtf",
     "epub", "djvu",
 ];
@@ -245,7 +245,7 @@ const PRIVATE_GROUPS: &[&str] = &["name_word", "password_like"];
 const LISTED_FOLDERS: usize = 3;
 const LISTED_EXAMPLES: usize = 3;
 
-fn parent(path: &str) -> String {
+pub(crate) fn parent(path: &str) -> String {
     Path::new(path)
         .parent()
         .map(|parent| parent.to_string_lossy().into_owned())

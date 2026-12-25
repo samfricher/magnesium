@@ -1,6 +1,5 @@
 import contextlib
 import io
-import os
 import sqlite3
 import tempfile
 import unittest
@@ -13,6 +12,7 @@ from unittest import mock
 import compare
 import model
 import planning
+import reader
 import reviewer
 import situation
 import story
@@ -20,30 +20,21 @@ from common import save
 from reviewer import Pair, Side
 
 
-def side(name, text="the tutor asks what a wire carries"):
-    return Side(name, text)
-
-
 def verdict(better="B", by="a lot", quote="what a wire carries", where=None, helps=True, **more):
     return {"points": [{"side": where or (better if better != "neither" else "A"), "helps": helps, "quote": quote, "why": "w"}], "better": better, "by": by, "because": "b"} | more
 
 
-def row(lean, same=False, first="old-1", second="new-1"):
-    return {"lean": lean, "same": same, "first": first, "second": second}
-
-
 class Situations(unittest.TestCase):
-    def test_the_learner_is_told_the_part_and_the_lesson_but_no_version(self):
+    def test_the_learner_is_told_the_part_and_the_lesson(self):
         with mock.patch.object(model, "ask", return_value={"answers": True, "words": "two"}) as ask:
             situation.next_words(situation.situations()["still-confused"], 1, 2, [{"learner": "hi", "tutor": "What is {x}?"}], model.SONNET)
         prompt = ask.call_args.args[0]
         self.assertIn("TUTOR: What is {x}?", prompt)
-        self.assertNotRegex(prompt, r"\b(old|new) version\b")
 
 
 class Reviewing(unittest.TestCase):
     def test_every_run_meets_every_other_and_sides_change_places(self):
-        old, new = [side(f"old-{n}") for n in (1, 2, 3)], [side(f"new-{n}") for n in (1, 2, 3)]
+        old, new = ([Side(f"{version}-{n}", "") for n in (1, 2, 3)] for version in ("old", "new"))
         pairs = reviewer.pairs_of(old, new)
         self.assertEqual(len({frozenset((p.first.name, p.second.name)) for p in pairs}), 15)
         self.assertEqual(sum(p.same for p in pairs), 6)
@@ -51,9 +42,12 @@ class Reviewing(unittest.TestCase):
         flipped = {(p.first.name, p.second.name) for p in reviewer.pairs_of(old, new, 1)}
         self.assertEqual(flipped, {(p.second.name, p.first.name) for p in pairs})
 
-    def test_the_reviewer_is_not_told_which_side_is_new(self):
+    def test_the_reviewer_sees_the_window_and_is_not_told_which_side_is_new(self):
         with tempfile.TemporaryDirectory() as root, mock.patch.object(model, "ask", return_value=verdict(a_in_part=True, b_in_part=True)) as ask:
-            reviewer.ask("lesson", reviewer.LESSON.format(story="A story."), Pair(side("old-1"), side("new-1"), False), Path(root))
+            shot = Path(root) / "new-1.png"
+            shot.write_bytes(b"png")
+            reviewer.ask("lesson", reviewer.LESSON.format(story="A story."), Pair(Side("old-1", "a"), Side("new-1", "b", (shot,)), False), Path(root))
+        self.assertEqual([picture.name for picture in ask.call_args.args[-1]], ["B-1.png"])
         for name in ("old-1", "new-1"):
             self.assertNotIn(name, ask.call_args.args[0])
 
@@ -61,7 +55,7 @@ class Reviewing(unittest.TestCase):
         self.assertTrue(reviewer.stands_in("What a **wire** ... no current", "What a wire\ncarries when no current flows"))
         self.assertFalse(reviewer.stands_in("what a pipe carries", "what a wire carries"))
         self.assertFalse(reviewer.stands_in("...", "what a wire carries"))
-        pair = Pair(side("old-1", "alpha beta gamma"), side("new-1", "delta epsilon zeta"), False)
+        pair = Pair(Side("old-1", "alpha beta gamma"), Side("new-1", "delta epsilon zeta"), False)
         backed = reviewer.checked(verdict("B", quote="delta epsilon"), pair)
         self.assertEqual((backed["lean"], backed["unbacked"]), (2, False))
         borrowed = reviewer.checked(verdict("B", quote="alpha beta"), pair)
@@ -72,14 +66,10 @@ class Reviewing(unittest.TestCase):
 
 def played(worth, out=()):
     size = lambda gap: max(-2, min(2, gap))
-    return [row(size(worth[b] - worth[a]), same=a[:3] == b[:3], first=a, second=b) | {"a_in_part": a not in out, "b_in_part": b not in out} for a, b in combinations(worth, 2)]
+    return [{"lean": size(worth[b] - worth[a]), "same": a[:3] == b[:3], "first": a, "second": b, "a_in_part": a not in out, "b_in_part": b not in out} for a, b in combinations(worth, 2)]
 
 
 class Settling(unittest.TestCase):
-    def test_a_gain_that_no_other_sorting_matches_is_better(self):
-        self.assertEqual(reviewer.settle(played({"old-1": 0, "old-2": 0, "old-3": 1, "new-1": 2, "new-2": 2, "new-3": 3})).verdict, "better")
-        self.assertEqual(reviewer.settle(played({"old-1": 2, "old-2": 2, "old-3": 3, "new-1": 0, "new-2": 0, "new-3": 1})).verdict, "worse")
-
     def test_a_gain_that_another_sorting_matches_is_luck(self):
         told = reviewer.settle(played({"old-1": 0, "old-2": 2, "old-3": 1, "new-1": 2, "new-2": 0, "new-3": 2}))
         self.assertEqual((told.verdict, told.enough), ("unsettled", True))
@@ -94,10 +84,8 @@ class Settling(unittest.TestCase):
     def test_a_gain_in_one_main_situation_does_not_pay_for_a_loss_in_another(self):
         up = {"old-1": 0, "old-2": 0, "old-3": 1, "new-1": 2, "new-2": 2, "new-3": 3}
         gain, loss = reviewer.settle(played(up)), reviewer.settle(played({name: 3 - worth for name, worth in up.items()}))
-        still = reviewer.settle(played(dict.fromkeys(up, 0)))
         self.assertEqual((reviewer.overall({"a": gain, "b": loss}).verdict, reviewer.overall({"a": gain, "b": loss}).why), ("unsettled", "split"))
         self.assertEqual(reviewer.overall({"a": gain}).verdict, "better")
-        self.assertEqual(reviewer.overall({"a": still}).verdict, "unsettled")
 
     def test_a_secondary_situation_warns_and_never_decides(self):
         worse = reviewer.settle(played({"old-1": 2, "old-2": 2, "new-1": 0, "new-2": 0}))
@@ -152,19 +140,15 @@ class Reports(unittest.TestCase):
         self.assertEqual(drawn.count("data-run=\""), 6)
 
 
-class Guards(unittest.TestCase):
-    def test_pictures_are_cleared_when_a_review_fails(self):
-        with tempfile.TemporaryDirectory() as root, tempfile.TemporaryDirectory() as spare, mock.patch.object(tempfile, "tempdir", spare):
-            shot = Path(root) / "shot.png"
-            shot.write_bytes(b"png")
-
-            def ask(*said):
-                self.assertTrue(said[-1] and all(path.is_file() for path in said[-1]))
-                raise model.Unanswered("no")
-
-            with mock.patch.object(model, "ask", side_effect=ask), self.assertRaises(model.Unanswered):
-                reviewer.ask("lesson", "case", Pair(Side("old-1", "a", [shot]), Side("new-1", "b", [shot]), False), Path(root) / "reviews")
-            self.assertEqual((os.listdir(spare), list(Path(root).rglob("reviews/*.png"))), ([], []))
+class Again(unittest.TestCase):
+    def test_a_report_written_again_still_says_which_runs_failed(self):
+        with tempfile.TemporaryDirectory() as root, mock.patch.multiple(story, narrate=mock.DEFAULT, report=lambda tale: "", details=lambda tale: ""), \
+                mock.patch.object(compare.page, "build", return_value=""), mock.patch.object(compare, "review_lessons", return_value=1) as review, contextlib.redirect_stdout(io.StringIO()):
+            out = Path(root).resolve()
+            save(out / "rule.json", {"kind": "lessons", "judge": "m"})
+            compare.tell(SimpleNamespace(rows={}, failed=["ordinary-day, new 2: it stopped"], rule={"judge": "m"}), out)
+            compare.again(SimpleNamespace(out=out, names=None))
+        review.assert_called_once_with(out, ["ordinary-day, new 2: it stopped"])
 
 
 class Plans(unittest.TestCase):
@@ -200,11 +184,21 @@ class Plans(unittest.TestCase):
                     CREATE TABLE items (id, title, kind, file, ref, anchor_start, anchor_end); CREATE TABLE blocks (n, title, tasks, minutes);
                     INSERT INTO items VALUES ('t1', 'T', 'task', NULL, '', NULL, NULL), ('q1', 'Q', 'question', NULL, '', NULL, NULL), ('e1', 'E', 'exercise', NULL, '', NULL, NULL);
                     INSERT INTO blocks VALUES (1, 'All', '["t1", "q1", "e1"]', 90);""")
-            said = {ref: {"found": True, "does": "d", "minutes": 20, "whole": True} for ref in ("t1", "q1", "e1")}
+            said = {ref: {"found": True, "does": "d", "minutes": 20} for ref in ("t1", "q1", "e1")}
             with mock.patch.object(planning.reader, "read", return_value=said):
                 told = planning.counts_of(map_file, Path(root), SimpleNamespace(folder=Path(root), hours=2), None)
         self.assertEqual(told["facts"], {"tasks": 3, "exercises from the course": 1, "questions from past tests": 1, "percent that are the course's own or linked to one": 67})
         self.assertEqual((told["estimates"]["hours by the plan's own count"], told["estimates"]["hours by a reader's guess"]), (1.5, 1.4))
+
+    def test_a_task_that_the_drills_do_not_hold_is_read_in_the_course_file_it_names(self):
+        with tempfile.TemporaryDirectory() as root:
+            course, own = self.folder(root, "course", []), self.folder(root, "plan", ["drills.md"])
+            course.mkdir()
+            (course / "pset1.txt").write_text("Q1. Solve the recurrence T(n) = 2T(n/2) + n.")
+            ask = lambda prompt, *_: {"questions": [{"id": "t1", "found": "Solve the recurrence" in prompt, "does": "d", "minutes": 5}]}
+            with mock.patch.object(model, "ask", side_effect=ask):
+                read = reader.read([reader.Task("t1", "Pset 1 Q1", "task", "pset1.txt", "", None, None)], course, own, Path(root) / "kept")
+        self.assertTrue(read["t1"]["found"])
 
     def test_saved_plans_are_compared_without_building(self):
         with tempfile.TemporaryDirectory() as root:

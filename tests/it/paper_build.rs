@@ -65,7 +65,7 @@ fn the_paper_build_withholds_a_paper_with_a_line_off_the_page_and_says_where_eac
         eprintln!("skipped: tectonic is not on PATH");
         return;
     }
-    let e = TestEnvironment::from_fixture("basic").unwrap();
+    let e = TestEnvironment::new();
     let papers = e.workspace.join("Study/cs-final/papers");
     let src = papers.join("src");
     fs::create_dir_all(&src).unwrap();

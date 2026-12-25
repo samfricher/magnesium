@@ -117,9 +117,9 @@ export function barGap(layers: Layer[], [low, high]: [number, number]): number {
 
 export type Place = { x: number; y: number };
 
-export function placeNodes({ nodes, edges, directed, layout }: GraphPiece): Map<string, Place> {
+export function placeNodes({ nodes, edges, directed }: GraphPiece): Map<string, Place> {
   if (nodes.every(({ at }) => Array.isArray(at) && at.every(Number.isFinite))) return new Map(nodes.map(({ id, at }) => [id, { x: at![0], y: at![1] }]));
-  if (directed === false || layout === "circle") {
+  if (directed === false) {
     const turn = (2 * Math.PI) / nodes.length;
     const size = 0.62 / Math.sin(turn / 2);
     return new Map(nodes.map(({ id }, n) => [id, nodes.length <= 2 ? { x: n * 1.6, y: 0 } : { x: size * Math.sin(n * turn), y: -size * Math.cos(n * turn) }]));
@@ -166,7 +166,7 @@ export const TREE_LETTER = 8.4;
 export function placeTree(root: Branch): { leaves: Leaf[]; width: number } {
   const leaves: Leaf[] = [];
   const layOut = (branch: Branch, y: number, parent: Leaf | null): [number, number][] => {
-    const wide = Math.max(26, Math.max(letters(branch.label), letters(branch.note ?? "") * 0.82) * TREE_LETTER + 14);
+    const wide = Math.max(26, letters(branch.label) * TREE_LETTER + 14);
     const leaf: Leaf = { branch, x: 0, y, wide, parent };
     leaves.push(leaf);
     let edges: [number, number][] = [];
@@ -190,7 +190,6 @@ export function placeTree(root: Branch): { leaves: Leaf[]; width: number } {
 
 export function cellsShown(count: number, head: number | undefined, room: number): [number, number] {
   if (count <= room) return [0, count];
-  const middle = Math.min(count - 1, Math.max(0, head ?? 0));
-  const first = Math.min(count - room, Math.max(0, middle - Math.floor(room / 2)));
+  const first = Math.min(count - room, Math.max(0, (head ?? 0) - Math.floor(room / 2)));
   return [first, first + room];
 }

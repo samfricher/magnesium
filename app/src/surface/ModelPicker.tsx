@@ -1,12 +1,11 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { api } from "../bridge";
+import { stepRows } from "../pages/Margin";
 import { useClosing, useStable } from "../stable";
 import type { ModelAt, ModelChoice, ModelOption } from "../types";
 
-const EFFORT_WORDS: Record<string, string> = { low: "Low", medium: "Medium", high: "High", xhigh: "Extra high", max: "Max" };
-
-const effortWord = (level: string) => EFFORT_WORDS[level] ?? level.charAt(0).toUpperCase() + level.slice(1);
+const effortWord = (level: string) => level === "xhigh" ? "Extra high" : level.charAt(0).toUpperCase() + level.slice(1);
 const withEffort = (name: string, effort?: string | null) => (effort ? `${name}\u00a0·\u00a0${effortWord(effort)}` : name);
 const idOf = (row: ModelOption) => row.resolved ?? row.value;
 
@@ -105,9 +104,7 @@ const placed = ({ height, top, shift }: Room) => ({
 
 type Props = { at: ModelAt; onClose: () => void };
 
-export type ModelPicker = { name: string | null; list: ReactNode; open: boolean; toggle: () => void };
-
-export function useModelPicker({ at, onClose }: Props): ModelPicker {
+export function useModelPicker({ at, onClose }: Props) {
   const [choice, setChoice] = useState<ModelChoice | null>(null);
   const [open, setOpen] = useState(false);
   const [older, setOlder] = useState(false);
@@ -185,13 +182,8 @@ export function useModelPicker({ at, onClose }: Props): ModelPicker {
   };
 
   const onKeyDown = (event: React.KeyboardEvent) => {
-    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
-    const stops = [...(box.current?.querySelectorAll<HTMLElement>("[data-nav]") ?? [])];
-    const here = stops.indexOf(document.activeElement as HTMLElement);
-    const next = stops[Math.min(stops.length - 1, Math.max(0, here + (event.key === "ArrowDown" ? 1 : -1)))];
-    if (!next) return;
-    event.preventDefault();
-    next.focus();
+    const at = document.activeElement;
+    stepRows(event, Array.from(box.current!.querySelectorAll<HTMLElement>("[data-nav]")), true, at?.closest(".model-effort")?.previousElementSibling ?? at);
   };
 
   const modelRow = (row: ModelOption) => (

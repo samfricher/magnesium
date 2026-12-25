@@ -1,5 +1,6 @@
 use std::fs;
 use std::path::Path;
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use pdf_extract::{Document, Object, Stream, content::Content, content::Operation, dictionary};
@@ -7,15 +8,13 @@ use rusqlite::{Connection, OpenFlags};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
-use super::{CONTROL_DIR, TestEnvironment, mcp::McpClient, v2};
+use super::{TestEnvironment, mcp::McpClient};
 
 pub const PATIENCE: Duration = Duration::from_secs(30);
 
-pub fn source_test_guard() -> std::sync::MutexGuard<'static, ()> {
-    static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    ONE_AT_A_TIME
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
+pub fn source_test_guard() -> MutexGuard<'static, ()> {
+    static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+    ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 pub fn fixture_hash(bytes: impl AsRef<[u8]>) -> String {
@@ -33,31 +32,17 @@ pub fn eventually(what: &str, mut happened: impl FnMut() -> bool) {
     }
 }
 
-pub fn prepare_text_fixture(
-    _environment: &TestEnvironment,
-    client: &mut McpClient,
-    first_id: u64,
-    path: &str,
-    bytes: impl AsRef<[u8]>,
-) {
+pub fn prepare_text_fixture(environment: &TestEnvironment, path: &str, bytes: impl AsRef<[u8]>) {
     let hash = fixture_hash(bytes);
-    let mut id = first_id;
+    let mut client = McpClient::spawn(environment, &[]);
+    client.initialize();
+    let mut id = 1;
     eventually(&format!("{path} is indexed"), || {
         id += 1;
         let request = json!({"query": path, "path_prefix": path});
         let found = client.call_value(id, "search_sources", request);
         found["hits"][0]["content_sha256"] == hash
     });
-}
-
-pub fn prepare_text_fixture_separately(
-    environment: &TestEnvironment,
-    path: &str,
-    bytes: impl AsRef<[u8]>,
-) {
-    let mut client = McpClient::spawn(environment, true);
-    client.initialize();
-    prepare_text_fixture(environment, &mut client, 1000, path, bytes);
     client.close_cleanly();
 }
 
@@ -71,6 +56,7 @@ pub struct Course {
     pub environment: TestEnvironment,
     pub client: McpClient,
     asked: u64,
+    _one: MutexGuard<'static, ()>,
 }
 
 impl Course {
@@ -79,17 +65,18 @@ impl Course {
     }
 
     pub fn with_env(files: &[(&str, &[u8])], variables: &[(&str, &str)]) -> Self {
-        let environment = TestEnvironment::from_fixture("basic").unwrap();
-        v2::init(&environment);
+        let one = source_test_guard();
+        let environment = TestEnvironment::study();
         for (path, bytes) in files {
             write_source(&environment.workspace, path, bytes);
         }
-        let mut client = McpClient::spawn_with_env(&environment, true, variables);
+        let mut client = McpClient::spawn(&environment, variables);
         client.initialize();
         Self {
             environment,
             client,
             asked: 1,
+            _one: one,
         }
     }
 
@@ -103,13 +90,7 @@ impl Course {
 
     pub fn call(&mut self, tool: &str, arguments: Value) -> Result<Value, String> {
         self.asked += 1;
-        let request = json!({"name": tool, "arguments": arguments});
-        let response = self.client.request(self.asked, "tools/call", request);
-        let text = response["result"]["content"][0]["text"].as_str().unwrap();
-        if response["result"]["isError"] == true {
-            return Err(text.to_owned());
-        }
-        Ok(serde_json::from_str(text).unwrap())
+        self.client.try_call(self.asked, tool, arguments)
     }
 
     pub fn search(&mut self, arguments: Value) -> Value {
@@ -145,29 +126,26 @@ impl Course {
         open_index(&self.environment)
     }
 
-    pub fn search_words_match_the_passages(&self) {
-        let index = Connection::open(self.index().path().unwrap()).unwrap();
-        for table in ["source_search", "source_search_ranked"] {
-            index
-                .execute(
-                    &format!("INSERT INTO {table}({table}, rank) VALUES ('integrity-check', 1)"),
-                    [],
-                )
-                .unwrap_or_else(|error| panic!("{table}: {error}"));
-        }
-    }
-
     pub fn close(self) {
         self.client.close_cleanly();
     }
 }
 
 pub fn open_index(environment: &TestEnvironment) -> Connection {
-    let path = environment
-        .workspace
-        .join(CONTROL_DIR)
-        .join("index/source-search.sqlite");
+    let path = environment.control("index/source-search.sqlite");
     Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap()
+}
+
+pub fn search_words_match_the_passages(environment: &TestEnvironment) {
+    let index = Connection::open(environment.control("index/source-search.sqlite")).unwrap();
+    for table in ["source_search", "source_search_ranked"] {
+        index
+            .execute(
+                &format!("INSERT INTO {table}({table}, rank) VALUES ('integrity-check', 1)"),
+                [],
+            )
+            .unwrap_or_else(|error| panic!("{table}: {error}"));
+    }
 }
 
 pub fn paths(found: &Value) -> Vec<String> {

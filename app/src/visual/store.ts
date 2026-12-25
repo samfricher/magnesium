@@ -1,22 +1,19 @@
 import { isVisual } from "../docs";
-import { readJson, writeJson } from "../kept";
+import { keptUnder } from "../kept";
 import type { Answer } from "./engine";
 import { readAbout, weigh, type About, type Drawing, type Piece, type Value } from "./read";
 
 type Values = Record<string, Value>;
 export type Shown = About & { values: Values; step: number; said: string | null; drawing: Drawing | null; error: string | null };
 export type News = { line: string; told: () => void };
-type Kept = { values?: Values; step?: number; said?: string; height?: number; told?: boolean; starting?: boolean };
+type Kept = { values?: Values; step?: number; said?: string; height?: number; told?: string; starting?: boolean };
 
-const STORE = "mg.visuals";
-const KEPT_AT_MOST = 200;
 const TOLD_BYTES_AT_MOST = 4000;
 const LINE_AT_MOST = 300;
 export const LEFT = "the window closed or stopped while it was first being drawn";
 
 const engine = () => import("./engine");
-let kept: Record<string, Kept> | null = null;
-const keepings = () => (kept ??= readJson<Record<string, Kept>>(STORE) ?? {});
+const kept = keptUnder<Kept>("mg.visuals", 200);
 
 function hashOf(words: string): string {
   let hash = 0;
@@ -33,9 +30,6 @@ const movedIn = ({ controls, values }: Shown) => controls.filter(({ key, value }
 export const isMoved = (shown: Shown): boolean => shown.step > 0 || movedIn(shown).length > 0;
 
 export class Visual {
-  readonly key: string;
-  readonly source: string;
-  readonly place: string;
   private shown: Shown;
   private hearers = new Set<() => void>();
   private lookers = 0;
@@ -44,22 +38,18 @@ export class Visual {
   private touched = false;
   private told = "";
 
-  constructor(key: string, source: string, place: string) {
-    this.key = key;
-    this.source = source;
-    this.place = place;
+  constructor(readonly key: string, readonly source: string, readonly place: string) {
     const { values = {}, step = 0, said = null, starting } = this.kept;
     this.shown = { title: titleIn(source), predict: "", controls: [], values, step, said, drawing: null, error: starting ? LEFT : null };
   }
 
   get kept(): Kept {
-    return keepings()[this.key] ?? {};
+    return kept.get(this.key) ?? {};
   }
 
   private keep(change: Kept): void {
-    const { [this.key]: was, ...rest } = keepings();
-    kept = Object.fromEntries([...Object.entries(rest).slice(1 - KEPT_AT_MOST), [this.key, { ...was, ...change }]]);
-    writeJson(STORE, kept);
+    kept.put(this.key, { ...this.kept, ...change });
+    if ("starting" in change) kept.flush();
   }
 
   get = (): Shown => this.shown;
@@ -160,7 +150,7 @@ export class Visual {
 
   news(): News | null {
     const { title, values, step, drawing, error, said } = this.shown;
-    if (error === LEFT || (error ? this.kept.told : !this.touched)) return null;
+    if (error === LEFT || (!error && !this.touched)) return null;
     const at = movedIn(this.shown).flatMap(({ key, kind }) => (kind === "button" ? [] : `${key} = ${values[key]}`));
     if (drawing && drawing.steps > 1 && step > 0) at.push(`step ${step + 1} of ${drawing.steps}`);
     const words = said ? [`predicted "${said}"`] : [];
@@ -170,10 +160,10 @@ export class Visual {
       .replace(/[\s\p{Cc}]+/gu, " ")
       .slice(0, LINE_AT_MOST)
       .replace(/\p{Cs}/gu, "");
-    if (words.length === 0 || line === this.told) return null;
+    if (words.length === 0 || line === this.told || (error && line === this.kept.told)) return null;
     const told = () => {
       this.told = line;
-      if (error) this.keep({ told: true });
+      if (error) this.keep({ told: line });
     };
     return { line, told };
   }
