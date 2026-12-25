@@ -49,52 +49,19 @@ const BOOTSTRAP: &str = r#"def _magnesium_boot():
         if event.startswith(starts_a_process) or (event == "ctypes.dlsym" and args[1] in c_names):
             raise PermissionError(f"blocked in compute: {event}")
     def equiv(a, b, tol=None):
-        def near(gap, size):
-            return gap <= (max(1e-15, 1e-9 * min(1, size())) if tol is None else tol)
-        def turned(x):
-            return x.reversed if x.func in (sympy.Lt, sympy.Le) else x
-        def read(v):
-            if isinstance(v, (list, tuple)):
-                return [read(part) for part in v]
-            if isinstance(v, str) and ("==" in v or "!=" in v):
-                left, sign, right = re.split("(==|!=)", v)
-                return (sympy.Eq if sign == "==" else sympy.Ne)(*map(sympy.sympify, (left, right)), evaluate=False)
-            return sympy.sympify(v)
-        def same(x, y):
-            x, y = (v.tolist() if hasattr(v, "tolist") else v for v in (x, y))
-            lists = [isinstance(v, (list, tuple, sympy.Tuple)) for v in (x, y)]
-            if any(lists):
-                return all(lists) and len(x) == len(y) and all(map(same, x, y))
-            if x == y:
-                return not sympy.sympify(x).has(sympy.nan, sympy.zoo)
-            if isinstance(x, sympy.core.relational.Relational) and isinstance(y, sympy.core.relational.Relational):
-                x, y = turned(x), turned(y)
-                if x.func != y.func:
-                    return False
-                if same(x.lhs, y.lhs) and same(x.rhs, y.rhs):
-                    return True
-                if x.func in (sympy.Eq, sympy.Ne) and same(x.lhs, y.rhs) and same(x.rhs, y.lhs):
-                    return True
-                ratio = sympy.simplify((x.lhs - x.rhs) / (y.lhs - y.rhs))
-                if x.func in (sympy.Gt, sympy.Ge):
-                    return bool(ratio.is_positive)
-                return bool(ratio.is_number and ratio.is_nonzero)
-            diff = sympy.simplify(x - y)
-            if diff == 0:
-                return True
-            if diff.free_symbols:
-                return False
-            size = lambda: 1 if x.free_symbols or y.free_symbols else max(abs(complex(v.evalf())) for v in (x, y))
-            return near(abs(complex(diff.evalf())), size)
-        try:
-            import re, sympy
-            return same(read(a), read(b))
-        except Exception:
-            try:
-                a, b = complex(a), complex(b)
-                return near(abs(a - b), lambda: max(abs(a), abs(b)))
-            except Exception:
-                return a == b
+        import sympy
+        a, b = sympy.sympify(a), sympy.sympify(b)
+        if not (isinstance(a, sympy.Expr) and isinstance(b, sympy.Expr)):
+            raise TypeError("equiv compares two numbers or expressions; compare an equation side by side and a list item by item")
+        gap = sympy.simplify(a - b)
+        if a == b or gap == 0:
+            return True
+        if gap.free_symbols:
+            return False
+        if tol is None:
+            size = 1 if a.free_symbols or b.free_symbols else max(abs(complex(a)), abs(complex(b)))
+            tol = max(1e-15, 1e-9 * min(1, size))
+        return abs(complex(gap)) <= tol
     sys.addaudithook(audit)
     return code, equiv
 _code, _equiv = _magnesium_boot()

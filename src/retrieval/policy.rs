@@ -7,7 +7,6 @@ use super::SourceError;
 use super::text::starts_as_text;
 use crate::workspace::CONTROL_DIR;
 
-const MAX_IGNORE_BYTES: u64 = 1024 * 1024;
 pub(crate) const MAX_SOURCE_BYTES: usize = 16 * 1024 * 1024;
 pub(crate) const MAX_PDF_SOURCE_BYTES: usize = 64 * 1024 * 1024;
 
@@ -375,16 +374,7 @@ struct IgnoreRule {
 }
 
 fn read_ignore_rules(path: &Path) -> Result<Vec<IgnoreRule>, SourceError> {
-    let contents = match fs::metadata(path) {
-        Ok(found) if !found.is_file() || found.len() > MAX_IGNORE_BYTES => {
-            return Err(SourceError::Invalid(format!(
-                "invalid magnesiumignore {}: it must be a regular file of at most {MAX_IGNORE_BYTES} bytes",
-                path.display()
-            )));
-        }
-        found => found.and_then(|_| fs::read_to_string(path)),
-    };
-    let contents = match contents {
+    let contents = match fs::read_to_string(path) {
         Ok(contents) => contents,
         Err(error) if error.kind() == io::ErrorKind::NotFound && !path.is_symlink() => {
             return Ok(Vec::new());

@@ -358,7 +358,6 @@ fn absolute_for_claude(path: &Path) -> String {
         return format!("/{path}");
     }
     let path = path.replace('\\', "/");
-    let path = path.trim_start_matches("//?/");
     match path.split_once(':') {
         Some((drive, rest)) => format!("//{}{rest}", drive.to_ascii_lowercase()),
         None => format!("/{path}"),

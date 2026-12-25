@@ -161,14 +161,7 @@ pub(crate) fn no_checks(conn: &Connection) -> bool {
 }
 
 fn one_line(words: &str) -> String {
-    let whole = words.trim();
-    let quoted = |open: char, close: char| {
-        let inside = whole.strip_prefix(open)?.strip_suffix(close)?;
-        (!inside.contains([open, close])).then_some(inside)
-    };
-    let words = quoted('"', '"').or_else(|| quoted('\u{201c}', '\u{201d}'));
-    let words = words.unwrap_or(whole).split_whitespace();
-    words.collect::<Vec<_>>().join(" ")
+    words.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 pub(crate) fn add(

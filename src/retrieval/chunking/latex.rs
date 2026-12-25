@@ -59,8 +59,6 @@ pub(super) fn outline(text: &str, lines: &[LineRange]) -> Outline {
             keep: Vec::new(),
         },
         open: Vec::new(),
-        never_closed: Vec::new(),
-        no_display_end_before: [0; 2],
     };
     let bytes = text.as_bytes();
     let mut at = 0;
@@ -80,8 +78,6 @@ struct Scan<'a> {
     lines: &'a [LineRange],
     outline: Outline,
     open: Vec<(&'a str, usize)>,
-    never_closed: Vec<&'a str>,
-    no_display_end_before: [usize; 2],
 }
 
 impl<'a> Scan<'a> {
@@ -112,20 +108,11 @@ impl<'a> Scan<'a> {
     }
 
     fn display(&mut self, at: usize, dollars: bool) -> usize {
-        let searched = &mut self.no_display_end_before[usize::from(dollars)];
-        if at < *searched {
+        let Some(end) = display_end(self.text.as_bytes(), at + 2, dollars) else {
             return at + 2;
-        }
-        match display_end(self.text.as_bytes(), at + 2, dollars) {
-            Ok(end) => {
-                self.keep(at, end);
-                end
-            }
-            Err(end) => {
-                *searched = end;
-                at + 2
-            }
-        }
+        };
+        self.keep(at, end);
+        end
     }
 
     fn begin(&mut self, at: usize, end: usize) -> usize {
@@ -134,12 +121,8 @@ impl<'a> Scan<'a> {
         };
         let family = name.trim_end_matches('*');
         if VERBATIM.contains(&family) {
-            if self.never_closed.contains(&name) {
-                return after;
-            }
             let closer = format!("\\end{{{name}}}");
             let Some(found) = self.text[after..].find(&closer) else {
-                self.never_closed.push(name);
                 return after;
             };
             let close = after + found + closer.len();
@@ -202,22 +185,22 @@ impl<'a> Scan<'a> {
     }
 }
 
-fn display_end(bytes: &[u8], mut at: usize, dollars: bool) -> Result<usize, usize> {
+fn display_end(bytes: &[u8], mut at: usize, dollars: bool) -> Option<usize> {
     while at < bytes.len() {
         match bytes[at] {
             b'%' => at = line_end(bytes, at),
             b'\\' if !dollars && bytes.get(at + 1) == Some(&b']') => {
-                return Ok(at + 2);
+                return Some(at + 2);
             }
             b'\\' => at += 2,
             b'$' if dollars && bytes.get(at + 1) == Some(&b'$') => {
-                return Ok(at + 2);
+                return Some(at + 2);
             }
-            b'\n' if ends_paragraph(bytes, at) => return Err(at),
+            b'\n' if ends_paragraph(bytes, at) => return None,
             _ => at += 1,
         }
     }
-    Err(at)
+    None
 }
 
 fn ends_paragraph(bytes: &[u8], newline: usize) -> bool {

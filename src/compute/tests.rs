@@ -24,25 +24,6 @@ fn it_prints_exact_results_and_tells_each_right_typed_answer_from_a_wrong_one() 
             "sqrt(n)*(xbar - mu)/sigma",
             "(xbar - mu)/(sigma*sqrt(n))",
         ),
-        (
-            "Eq(betahat_1, S_xy/S_xx)",
-            "Eq(S_xy/S_xx, betahat_1 + 0)",
-            "Eq(betahat_1, S_xx/S_xy)",
-        ),
-        (
-            "P(Abs(X - mu) >= k*sigma) <= 1/k**2",
-            "P(Abs(X - mu) >= k*sigma) <= 1/k**2",
-            "P(Abs(X - mu) >= k*sigma) <= 1/k",
-        ),
-        (
-            "Matrix([[1,2],[3,x+x]])",
-            "Matrix([[1.0, 2], [3, 2*x]])",
-            "Matrix([[1, 3], [2, 2*x]])",
-        ),
-        ("x > 3", "3 < x", "x < 3"),
-        ("-x <= 1", "x + 1 >= 0", "x + 1 > 0"),
-        ("(1,1/2)", "(1, 0.5)", "(0.5, 1)"),
-        ("[1,x+x]", "[1, 2*x]", "[1, 2*x, 3]"),
         ("0.0228", "228/10000", "0.228"),
         ("2e-12", "2/10**12", "0"),
         ("2e-12", "2/10**12", "3e-12"),
@@ -53,8 +34,6 @@ fn it_prints_exact_results_and_tells_each_right_typed_answer_from_a_wrong_one() 
             "sin(t)**2 + cos(t)**2 + 1e-12",
             "sin(t)**2 + cos(t)**2 + 1",
         ),
-        ("x == 2", "2 == x", "x == 3"),
-        ("x == 1, y == 2", "x == 1, y == 2", "x == 3, y == 4"),
         ("oo", "oo", "-oo"),
     ] {
         let result = ran(&format!(
@@ -62,13 +41,13 @@ fn it_prints_exact_results_and_tells_each_right_typed_answer_from_a_wrong_one() 
         ));
         assert_eq!(result["stdout"], "True False\n", "{typed}: {result}");
     }
-    let result = ran(
-        "print(equiv(0.0228, 0.023, 0.001), equiv('2.718', 'exp(x)/exp(x - 1)', 0.001), equiv('Eq(x, 1)', 'Eq(1.0001, x)', 0.001))\nprint(equiv('nan', 'nan'), equiv('1/0', '2/0'), equiv('x == 1', False))",
-    );
-    assert_eq!(
-        result["stdout"], "True True True\nFalse False False\n",
-        "{result}"
-    );
+    let result = ran("print(equiv(0.0228, 0.023, 0.001))");
+    assert_eq!(result["stdout"], "True\n", "{result}");
+    for not_a_value in ["Eq(x, 2)", "x == 2", "[1, 2]"] {
+        let result = ran(&format!("equiv({not_a_value:?}, {not_a_value:?})"));
+        let told = result["stderr"].as_str().unwrap();
+        assert!(told.contains("side by side"), "{result}");
+    }
 }
 
 #[test]

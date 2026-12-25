@@ -80,7 +80,7 @@ impl ServerHandler for MagnesiumServer {
 }
 
 fn answer(name: &str, arguments: Value, cancellation: &OperationCancellation) -> CallToolResponse {
-    let _scope = enter_request_cancellation(cancellation);
+    enter_request_cancellation(cancellation);
     match invoke(name, arguments) {
         Ok(value) => CallToolResult::success(vec![ContentBlock::text(value.to_string())]).into(),
         Err(Refusal::Off) => failed(adapter::OFF),

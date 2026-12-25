@@ -120,7 +120,6 @@ type Tok = {
   kind?: "letter" | "greek" | "upright" | "sign";
   accent?: string;
   loose?: boolean;
-  bang?: boolean;
 };
 type Placed = Tok & { at: number; end: number };
 
@@ -166,7 +165,10 @@ const LABEL = /(?<=_\(?)[A-Za-z]{3,}/;
 const OPERATOR = /<=|>=|!=|\+-|->|~~|\*\*|==|'(?![A-Za-z])|[-+*/^_=<>()[\]{}|,;!~%]/;
 const PIECE = new RegExp(`(${NUMBER.source})|(${LABEL.source})|([A-Za-z]+)|(${OPERATOR.source})|([^])`, "gu");
 
+const MAYBE_FACTORIAL = /[\d)]!=/;
+
 function wordTokens(word: string): Tok[] | null {
+  if (MAYBE_FACTORIAL.test(word)) return null;
   const out: Tok[] = [];
   for (const [all, number, label, run, operator, char] of word.matchAll(PIECE)) {
     const sp = out.length === 0;
@@ -178,7 +180,7 @@ function wordTokens(word: string): Tok[] | null {
       const found = letters(all, sp, all === word);
       if (!found) return null;
       out.push(...found);
-    } else if (operator) out.push({ k: "op", v: operator === "**" ? "^" : operator, sp, bang: operator === "!=" });
+    } else if (operator) out.push({ k: "op", v: operator === "**" ? "^" : operator, sp });
     else if (MARKS[char]) {
       const last = out[out.length - 1];
       if (last?.k !== "sym" || last.accent) return null;
@@ -272,31 +274,7 @@ const turns = (tok: Tok): number => (tok.k !== "op" ? 0 : "([{".includes(tok.v) 
 const itemsOf = (node: N): N[] => (node.t !== "group" ? [node] : node.a.t === "list" ? node.a.items : [node.a]);
 const asOne = (items: N[]): N => (items.length === 1 ? items[0] : { t: "list", items });
 
-function value(node: N): number {
-  if (node.t === "num") return Number(node.v);
-  if (node.t === "sym") return node.v === "e" && !node.accent ? Math.E : NaN;
-  if (node.t === "group") return value(node.a);
-  if (node.t === "neg" && node.v === "-") return -value(node.a);
-  if (node.t === "frac") return value(node.a) / value(node.b);
-  if (node.t === "pow") return value(node.a) ** value(node.b);
-  if (node.t === "mul") return value(node.a) * value(node.b);
-  if (node.t === "add" && (node.v === "+" || node.v === "-")) return value(node.a) + (node.v === "+" ? 1 : -1) * value(node.b);
-  if (node.t !== "post" || node.v !== "!") return NaN;
-  const n = value(node.a);
-  return Number.isInteger(n) && n >= 0 && n <= 170 ? Array.from({ length: n }, (_each, k) => k + 1).reduce((a, b) => a * b, 1) : NaN;
-}
-
-function comesTo(left: N, right: N): boolean {
-  const [made, said] = [value(left), value(right)];
-  const lead = right.t === "mul" && right.b.t === "pow" && value(right.b.a) === 10 ? right.a : right;
-  const digits = lead.t === "num" ? lead.v.replace(/[eE].*/, "") : "";
-  const decimals = digits.split(".")[1]?.length ?? 0;
-  const rounds = decimals > 0 && digits.replace(/[0.]*/, "").length > 1 ? (0.5 * 10 ** -decimals * said) / Number(digits) : 0;
-  return Math.abs(made - said) <= Math.abs(rounds) + 1e-9 * Math.abs(made);
-}
-
-function parse(run: Tok[]): { top: N; whole: boolean } {
-  let toks = run;
+function parse(toks: Tok[]): { top: N; whole: boolean } {
   let at = 0;
   let holes = 0;
   let inBars = false;
@@ -346,41 +324,11 @@ function parse(run: Tok[]): { top: N; whole: boolean } {
     const a = rel();
     return take("given", "kw") ? { t: "given", a, b: rel() } : a;
   };
-  const factorial = (from: number): N | null => {
-    const sign = toks[at];
-    if (!sign.bang || sign.sp || toks[at - 1].v === "!") return null;
-    const was = { toks, at, holes, inBars, inInt, grouped };
-    const split = [...toks.slice(0, at), { ...sign, v: "!", bang: false }, { ...sign, v: "=", bang: false }, ...toks.slice(at + 1)];
-    toks = split;
-    at = from;
-    const left = attempt(add);
-    let clear = false;
-    if (left && takesFactorial(left)) {
-      at = was.at + 2;
-      const right = attempt(add);
-      let digits = right?.t === "num" ? right.v : "";
-      while (digits && hugs(",") && /^\d{3}$/.test(toks[at + 1]?.v) && !toks[at + 1].sp) {
-        digits += toks[at + 1].v;
-        at += 2;
-      }
-      const ofFactorials = left.t !== "add" && toks.slice(from, was.at).some((tok) => tok.v === "!");
-      clear = right !== null && (ofFactorials || comesTo(left, right) || (digits !== "" && comesTo(left, { t: "num", v: digits })));
-    }
-    ({ toks, at, holes, inBars, inInt, grouped } = was);
-    if (!clear) return null;
-    toks = split;
-    at += 1;
-    return left;
-  };
   const rel = (): N => {
-    let from = at;
     const parts = [add()];
     const ops: string[] = [];
     while (next()?.k === "op" && RELS[next()!.v]) {
-      const left = factorial(from);
-      if (left) parts[parts.length - 1] = left;
       ops.push(toks[at++].v);
-      from = at;
       parts.push(add());
     }
     return ops.length === 0 ? parts[0] : { t: "rel", ops, parts };
@@ -571,8 +519,6 @@ function parse(run: Tok[]): { top: N; whole: boolean } {
 
 const bare = (node: N): N => (node.t === "group" && node.open !== "[" && node.a.t !== "list" ? node.a : node);
 const lastOf = (node: N): N => (node.t === "mul" ? lastOf(node.b) : node);
-const endOf = (node: N): N => (node.t === "mul" || node.t === "add" || node.t === "frac" ? endOf(node.b) : node.t === "neg" ? endOf(node.a) : node);
-const takesFactorial = (left: N): boolean => endOf(left).t === "post" && !Number.isNaN(value(left)) && !(left.t === "post" && value(left.a) === 0);
 const zeroLed = (number: string): string => number.replace(/^\./, "0.");
 
 const tex = (node: N): string => (TEX[node.t] as (node: N) => string)(node);
@@ -895,25 +841,12 @@ export function inSpan(before: string): boolean {
   return ["$", "`"].some((mark) => line.split(mark).length % 2 === 0);
 }
 
-function endsInFactorial(line: string): boolean {
-  if (/(?:^|[\s!])!$/.test(line)) return false;
-  const toks = tokens(line);
-  let from = toks.length;
-  for (let depth = 0; from > 0; from--) {
-    const tok = toks[from - 1];
-    const parts = tok.k === "op" ? RELS[tok.v] !== undefined || /^[,;]$/.test(tok.v) : tok.k === "kw" && /^(?:to|from|given)$/.test(tok.v);
-    if (tok.k === "text" || (depth -= turns(tok)) < 0 || (depth === 0 && parts)) break;
-  }
-  const left = attempt(() => parse(toks.slice(from)).top);
-  return !!left && takesFactorial(left);
-}
-
 function buildStep(before: string): string | null {
   const held = before.slice(0, -1);
   const last = before[held.length];
   if (inSpan(before) || inSpan(held)) return null;
   const sign = TYPED[before.slice(-2)];
-  if (sign) return before.endsWith("!=") && endsInFactorial(before.slice(before.lastIndexOf("\n") + 1, -1)) ? null : before.slice(0, -2) + sign;
+  if (sign) return MAYBE_FACTORIAL.test(before.slice(-3)) ? null : before.slice(0, -2) + sign;
   if (/[\d=_^(]/.test(last) && !/[$`\\]/.test(before) && /(?:^|\s)sum \S*$/.test(before)) return before.replace(/sum (?=\S*$)/, "∑");
   if (/[A-Za-z]/.test(last)) return null;
   const word = /(?<![A-Za-z\\$`])[A-Za-z]+$/.exec(held);
