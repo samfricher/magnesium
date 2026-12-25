@@ -54,7 +54,7 @@ const longer = [
 ];
 const page = (turns) => {
   const { task } = turns.at(-1) ?? { task: null };
-  return { total: turns.length, from: 0, turns, last_noted: { task } };
+  return { from: 0, turns, last_noted: { task } };
 };
 const markOf = ({ ms, session }, more = {}) => ({
   id: `${session}-${ms}`,
@@ -81,13 +81,12 @@ const MODELS = [
 const fable = { model: "claude-fable-5-2", name: "Fable 5.2" };
 const sonnet = { model: "claude-sonnet-5-5", name: "Sonnet 5.5", effort: "low" };
 const choice = (pick, more = {}) => ({ models: MODELS, failed: false, pick, not_offered: false, waiting: [], ...more });
-const runningOn = (pick, more) => ({ models: () => choice(pick, more), session_models: () => choice(pick, { ...more, on: pick && { ...pick, live: true } }) });
+const runningOn = (pick, more) => ({ session_models: () => choice(pick, { ...more, on: pick && { ...pick, live: true } }) });
 
 const paper = (name, sat) => ({ target: "midterm-1", name, path: `Study/midterm-1/papers/${name}.pdf`, minutes: 50, sat });
 const plan = (exam_date, names) => ({
   title: "Midterm 1",
   exam_date,
-  goal: null,
   items: names.map((title, at) => ({ id: title, title, status: at === 0 ? "done" : "todo" })),
   text: `# Midterm 1: study plan\n\n| # | Block |\n|---|---|\n${names.map((title, at) => `| ${at + 1} | ${title} |\n`).join("")}`,
 });
@@ -104,7 +103,7 @@ export const pdf = (lines) => {
   return `%PDF-1.4\n1 0 obj <</Type/Catalog/Pages 2 0 R>> endobj\n2 0 obj <</Type/Pages/Kids[${kids}]/Count ${lines.length}>> endobj\n3 0 obj <</Type/Font/Subtype/Type1/BaseFont/Helvetica>> endobj\n${pages.join("")}trailer <</Root 1 0 R>>\n%%EOF`;
 };
 
-const info = (session, title, opening, opened_ms) => ({ session, turns: 6, opening, current: session !== "demo-0", title, opened_ms });
+const info = (session, title, opening, opened_ms) => ({ session, opening, current: session !== "demo-0", title, opened_ms });
 const space = (name, opened_ms, latest = null) => ({ folder: `/Users/you/Study/${name}`, name, opened_ms, latest });
 const spaces = (days) => [
   space("Biochemistry", ago(days), info("demo", "Reading $V_{max}$ and $K_m$ from a Lineweaver–Burk plot", "I'm back. Let's continue.", ago(days))),
@@ -116,12 +115,12 @@ const HOME = {
   name: "Biochemistry",
   state: "ready",
   message: null,
-  last: { goal: "Reading $V_{max}$ and $K_m$ from a Lineweaver–Burk plot", stopped_at: "step 3, what the y-intercept gives" },
+  last: { goal: "Reading $V_{max}$ and $K_m$ from a Lineweaver–Burk plot" },
   checks_due: 0,
   next_up: null,
   papers: [paper("Paper B", false), paper("Paper A", true)],
 };
-const ACCOUNT = { name: "Claude Code", installed: true, signed_in: true, detail: "your Claude Max plan", problem: null, install_page: null };
+const ACCOUNT = { installed: true, signed_in: true, problem: null };
 const SETUP = { runtime: { state: "ready", version: "0.3.0+4f1c2ad9e0b7", message: null }, account: ACCOUNT, payment: "plan", permissions: "auto" };
 
 const KINETICS = "Study/materials/enzyme-kinetics-notes.md";
@@ -163,7 +162,7 @@ const MAP = {
 };
 const RECORD = {
   course_map: () => MAP,
-  marks: () => [1, 2, 3, 4, 5].map((n) => markOf({ ms: ago(n), session: "demo" }, { id: `e${n}:recip`, record: true, mark: ["right", "partly", "wrong", "declined", "right"][n - 1] })),
+  marks: () => [1, 2, 3, 4, 5].map((n) => markOf({ ms: ago(n), session: "demo" }, { id: `e${n}:recip`, mark: ["right", "partly", "wrong", "declined", "right"][n - 1] })),
   standing: () => [{ id: "r1", words: "Show me where a formula comes from before we use it", every_course: true, at_ms: ago(3) }, { id: "r2", words: "Units every time", every_course: false, at_ms: ago(1) }],
   logged_message: () => ({ speaker: "learner", text: "why divide by V_max?" }),
 };
@@ -189,7 +188,7 @@ const COURSE = {
   plan: () => PLANNED,
   material_list: () => ({ names: ["Week 4 slides.pdf", "enzyme-kinetics-notes.md", "Problem set 3.pdf"], files: 7, keys: 1 }),
   standing: () => [],
-  source: ({ path }) => ({ name: path.split("/").pop(), kind: "pdf", text: null, truncated: false, image: null }),
+  source: () => ({ kind: "pdf", text: null, truncated: false, image: null }),
   source_pdf: () => Buffer.from(pdf(["The rate equation", "Where the line meets the y-axis: 1/Vmax", "The slope: Km/Vmax"])),
   attach: ({ path, group }) => `Study/handed-in/${group}/2026-11-12/${path.split("/").pop()}`,
   "plugin:dialog|open": () => ["/Users/you/Desktop/working.jpg"],
@@ -216,7 +215,7 @@ const writes =
     await on.say({ type: "turn_ended", ok: true, interrupted: false, error: null });
     await on.say({ type: "open_task", task: task !== null && reply.endsWith(task) ? reply : task, posed: task !== null && reply.endsWith(task) });
     await on.say({ type: "settled" });
-    if (mark) await on.say({ type: "marked", mark: markOf({ ms: Date.now(), session: "now" }, { record: true, ...mark }) });
+    if (mark) await on.say({ type: "marked", mark: markOf({ ms: Date.now(), session: "now" }, mark) });
   };
 const goesOn = writes("", OPENING, { task: VMAX });
 const receipt = "Not right on Thu 5 Nov: reading $V_{max}$ from the y-intercept. It held through the 7 days since you last answered it.";
@@ -230,7 +229,7 @@ const asksAside = writes("By the way, why do some courses use a Hanes–Woolf pl
 const asks = (more) => async (on) => {
   await on.send("Can you write the lab report into my plan for Friday?");
   await on.say({ type: "turn_started" });
-  await on.say({ type: "permission", id: "p1", exact: null, can_always: true, ...more });
+  await on.say({ type: "permission", id: "p1", exact: null, ...more });
 };
 const listsModels = [click("more"), click("model")];
 const typed = (on) => on.type("Kₘ = 4 × 0.5 =");
@@ -239,7 +238,7 @@ const opened = (on) => on.page.locator('.in-front [data-drive="composer"]').wait
 const lesson = (...steps) => ({ ...inLesson, steps: [opened, ...steps] });
 const answered = (...steps) => lesson(answers, ...steps);
 const fresh = (...steps) => ({ ...inCourse, steps: [click("new-session"), ...steps] });
-const without = (account) => ({ ...atHome, setup: () => ({ ...SETUP, account: { ...ACCOUNT, signed_in: false, detail: null, ...account } }) });
+const without = (account) => ({ ...atHome, setup: () => ({ ...SETUP, account: { ...ACCOUNT, signed_in: false, ...account } }) });
 const NO_MODELS = { models: [], failed: true };
 const refuses = () => {
   throw "Claude Code did not change the model: Model 'claude-opus-4-6' not found.";
@@ -292,12 +291,12 @@ const SCENES = {
     await on.say({ type: "turn_started" });
     await on.say({ type: "working", doing: "searching your material" });
   }),
-  permission: lesson(asks({ title: "The tutor asks to change your plan", detail: "Midterm 1", always: "Allow changes to files this session" })),
+  permission: lesson(asks({ title: "The tutor asks to change a file in this space", detail: "plan.md", always: "Allow changes to files this session" })),
   "permission-command": lesson(
     asks({ title: "The tutor asks to run a command", detail: "Build the lab report as a PDF", exact: "latexmk -pdf Study/midterm-1/lab-report.tex", always: "Always allow latexmk commands" }),
   ),
   "permission-unknown": lesson(
-    asks({ title: "The tutor asks to use a tool this window doesn’t know", detail: "Adds an event to your calendar", exact: 'create_event {"title":"Lab report due","date":"2026-11-20"}', can_always: false }),
+    asks({ title: "The tutor asks to use a tool this window doesn’t know", detail: "Adds an event to your calendar", exact: 'create_event {"title":"Lab report due","date":"2026-11-20"}' }),
   ),
   "model-unavailable": lesson(async (on) => {
     await on.send("Why is the intercept the reciprocal?");
@@ -310,7 +309,7 @@ const SCENES = {
     home: () => ({ ...HOME, state: "not_set_up", message: "This space isn’t set up for Magnesium yet. Setting it up adds a hidden folder for the record of your answers and leaves your own files as they are." }),
   },
   "setup-signed-out": without({}),
-  "setup-no-claude": without({ installed: false, problem: "Claude Code is not on this Mac, or the window cannot find it.", install_page: "https://code.claude.com/docs/en/setup" }),
+  "setup-no-claude": without({ installed: false, problem: "Claude Code is not on this Mac, or the window cannot find it." }),
 };
 
 export function sceneOf(name) {

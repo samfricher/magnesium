@@ -9,6 +9,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::agent::lock;
+use crate::claude::wait_or_kill;
 
 const LAST_WORDS: Duration = Duration::from_secs(1);
 
@@ -157,17 +158,7 @@ pub fn run_to_end(
     thread::spawn(move || stdin.map(|mut stdin| stdin.write_all(told.as_bytes())));
     let out = read_all(child.stdout.take());
     let err = read_all(child.stderr.take());
-    let status = loop {
-        match child.try_wait().map_err(|e| e.to_string())? {
-            Some(status) => break status,
-            None if started.elapsed() > limit => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err("it took too long".into());
-            }
-            None => thread::sleep(Duration::from_millis(10)),
-        }
-    };
+    let status = wait_or_kill(&mut child, limit).ok_or("it took too long")?;
     let until = Instant::now() + limit.saturating_sub(started.elapsed()).max(LAST_WORDS);
     Ok((status, out.by(until), err.by(until)))
 }

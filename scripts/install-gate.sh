@@ -7,15 +7,16 @@ USAGE="usage: scripts/install-gate.sh [--no-hosted] [--again]
        exits 75 when hosted checks are not finished, or the Mac slept through a failure: run it again"
 die() { echo "install-gate: $*" >&2; exit 1; }
 HOSTED=1
-PROVE="sh app/scripts/prove.sh --all"
+AGAIN=""
 for given in "$@"; do
   case "$given" in
     --no-hosted) HOSTED="" ;;
-    --again) PROVE="$PROVE --again" ;;
+    --again) AGAIN=" --again" ;;
     -h|--help) echo "$USAGE"; exit 0 ;;
     *) echo "$USAGE" >&2; exit 64 ;;
   esac
 done
+PROVE="unset MAGNESIUM_TEST_BINARY; sh scripts/gate.sh --all$AGAIN && sh app/scripts/check.sh --window"
 cd "$(dirname "$0")/.."
 FROM=origin/$(cat scripts/working-branch)
 git fetch --quiet origin
@@ -41,13 +42,13 @@ mkdir -p "$STAMPS"
 if command -v caffeinate >/dev/null 2>&1; then caffeinate -i -w $$ & fi
 echo "install-gate: the real window is about to take the screen for about five minutes; leave the Mac alone until it finishes"
 SINCE=$(date '+%Y-%m-%d %H:%M:%S')
-if ! $PROVE; then
+if ! sh -c "$PROVE"; then
   if slept=$(sh scripts/slept-since.sh "$SINCE"); then
     echo "install-gate: the Mac went to sleep $slept, so this result means nothing; run this again with the lid open" >&2
     exit 75
   fi
   good=$(ls -t "$STAMPS" | head -n 1)
-  die "$SHA failed, so do not install; to find the commit that broke it: scripts/find-break.sh ${good:-<good commit>} -- $PROVE"
+  die "$SHA failed, so do not install; to find the commit that broke it: scripts/find-break.sh ${good:-<good commit>} -- sh -c '$PROVE'"
 fi
 date >"$STAMPS/$SHA"
 echo "install-gate: $SHA is safe to install"

@@ -114,7 +114,7 @@ impl Events {
 
 fn row(id: &str) -> Value {
     json!({"attempt_id": id, "answered_at": "2026-11-13 13:15", "mark": "right", "help": "none",
-        "cold": false, "label": "sign of b", "paper": null})
+        "cold": false, "label": "sign of b", "paper": null, "corrected": false})
 }
 
 #[test]
@@ -122,24 +122,24 @@ fn every_turn_keeps_its_own_marks_and_task_through_a_torn_file_and_a_restart() {
     let course = Course::new();
     let (manager, events) = course.manager();
     let task = |text: &str| {
-        let open = json!({"text": text, "posed_at_ms": i64::MAX});
+        let open = json!({"text": text, "posed_at_ms": i64::MAX, "check": false});
         course.says(
             "lesson",
             json!({"lesson": {"goal": "Sums", "open_task": open}}),
         );
     };
     task("What is 2 + 2?");
-    manager.send("first").unwrap();
+    manager.send("first", None).unwrap();
     course.marks(&[row("a-1")]);
     assert_eq!(events.marked(), ["a-1"]);
 
     task("What is 3 + 3?");
-    manager.send("second").unwrap();
+    manager.send("second", None).unwrap();
     events.until("turn", |event| {
         matches!(event, AgentEvent::TurnEnded { .. })
     });
     std::thread::sleep(Duration::from_millis(500));
-    manager.send("third").unwrap();
+    manager.send("third", None).unwrap();
     course.marks(&["a-1", "a-2", "a-3"].map(row));
     assert_eq!(events.marked(), ["a-2", "a-3"]);
     std::thread::sleep(Duration::from_millis(700));
@@ -151,13 +151,13 @@ fn every_turn_keeps_its_own_marks_and_task_through_a_torn_file_and_a_restart() {
     let torn = &torn.as_bytes()[..torn.len() - 1];
     fs::write(&file, [&fs::read(&file).unwrap(), torn].concat()).unwrap();
     let (manager, events) = course.manager();
-    manager.send("fourth").unwrap();
+    manager.send("fourth", None).unwrap();
     course.marks(&["a-1", "a-2", "a-3", "a-4"].map(row));
     assert_eq!(events.marked(), ["a-4"]);
 
     let page = course.store().page(&course.folder, "another", None, 40);
     let page = json!(page);
-    assert_eq!(page, json!({"total": 0, "from": 0, "turns": []}));
+    assert_eq!(page, json!({"from": 0, "turns": []}));
     let kept = course.store().turns(&course.folder, &session);
     let kept: Vec<_> = kept
         .iter()
@@ -183,7 +183,7 @@ fn a_mark_is_shown_though_the_marks_could_not_be_read_when_the_message_was_sent(
     let course = Course::new();
     let (manager, events) = course.manager();
     fs::remove_file(course.dir.path().join("attempts.json")).unwrap();
-    manager.send("first").unwrap();
+    manager.send("first", None).unwrap();
     let mut new = row("a-2");
     new["answered_at"] = json!("2999-01-01 09:00");
     course.marks(&[row("a-1"), new]);
@@ -201,7 +201,7 @@ fn a_mark_put_right_later_is_shown_again_and_announced_only_when_the_answer_chan
         ("cold", json!(true), false),
         ("next_day", json!("2026-11-15"), true),
     ] {
-        manager.send("the notes were open").unwrap();
+        manager.send("the notes were open", None).unwrap();
         mark[field] = value;
         course.marks(std::slice::from_ref(&mark));
         let seen = events.until("mark", |event| matches!(event, AgentEvent::Marked { .. }));
@@ -210,7 +210,7 @@ fn a_mark_put_right_later_is_shown_again_and_announced_only_when_the_answer_chan
         };
         assert_eq!((mark.id.as_str(), *said), ("a-1", quiet), "{field}");
     }
-    manager.send("that was no answer").unwrap();
+    manager.send("that was no answer", None).unwrap();
     course.marks(&[]);
     let seen = events.until("mark", |event| matches!(event, AgentEvent::Unmarked { .. }));
     assert_eq!(json!(seen.last()), json!({"type": "unmarked", "id": "a-1"}));
@@ -227,7 +227,7 @@ fn the_page_hears_of_a_task_only_when_the_record_could_be_read() {
                 json!({"lesson": {"goal": "Sums", "open_task": open}}),
             );
         }
-        manager.send("A task, please.").unwrap();
+        manager.send("A task, please.", None).unwrap();
         let ended = events.until("turn", |event| {
             matches!(event, AgentEvent::TurnEnded { .. })
         });
@@ -240,15 +240,15 @@ fn the_page_hears_of_a_task_only_when_the_record_could_be_read() {
             .into_iter()
             .chain(after)
             .find_map(|event| match event {
-                AgentEvent::OpenTask { task, fallback, .. } => Some((task, fallback)),
+                AgentEvent::OpenTask { task, .. } => Some(task),
                 _ => None,
             })
     };
     assert_eq!(heard(None), None);
-    assert_eq!(heard(Some(Value::Null)), Some((None, true)));
-    let open = json!({"text": "What is 2 + 2?", "posed_at_ms": i64::MAX});
+    assert_eq!(heard(Some(Value::Null)), Some(None));
+    let open = json!({"text": "What is 2 + 2?", "posed_at_ms": i64::MAX, "check": false});
     let named = Some("What is 2 + 2?".to_owned());
-    assert_eq!(heard(Some(open)), Some((named, false)));
+    assert_eq!(heard(Some(open)), Some(named));
 }
 
 #[test]
@@ -261,18 +261,13 @@ fn a_course_opened_at_an_inner_folder_offers_its_papers_unsat_first_and_no_key()
     for name in ["Mock A.pdf", "Mock B.pdf", "Mock B key.pdf"] {
         fs::write(papers.join(name), b"%PDF-1.4").unwrap();
     }
-    fs::write(
-        course.folder.join("Study/exam/plan.md"),
-        "# Exam\n\n## Facts\n\n| Item | Value |\n|---|---|\n| Length | 110 minutes |\n",
-    )
-    .unwrap();
-    let plans = json!([{"target": "exam", "title": "Exam", "days_left": 5}]);
+    let plans = json!([{"target": "exam", "title": "Exam", "days_left": 5, "length_minutes": 110}]);
     course.says("digest", json!({"active": true, "plans": plans}));
     let mut sat = row("a-1:t1");
     sat["paper"] = json!("mock-a");
     course.marks(&[sat]);
 
-    let home = mg_core::study::home(&inner, &course.store());
+    let home = mg_core::study::home(&inner);
     let shown: Vec<_> = home
         .papers
         .iter()
@@ -288,16 +283,11 @@ fn a_course_opened_at_an_inner_folder_offers_its_papers_unsat_first_and_no_key()
 }
 
 #[test]
-fn the_window_keeps_its_courses_when_a_setting_was_saved_empty_and_sets_an_unreadable_state_aside()
-{
+fn the_window_sets_an_unreadable_state_aside() {
     let course = Course::new();
     let root = course.dir.path().join("window");
     fs::create_dir_all(&root).unwrap();
     let file = root.join("state.json");
-    let saved = json!({"recent": [course.folder], "payment": null, "engine": "plugin", "days": {}});
-    fs::write(&file, saved.to_string()).unwrap();
-    assert_eq!(course.store().recent().len(), 1);
-
     fs::write(&file, "{\"recent\": [").unwrap();
     course.store().opened(&course.folder);
     let kept = fs::read_to_string(root.join("state.unreadable.json")).unwrap();

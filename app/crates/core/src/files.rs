@@ -3,9 +3,9 @@ use std::fs::{self, File};
 use std::io::{ErrorKind, Read};
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
+use base64::prelude::{BASE64_STANDARD, Engine};
 use serde::Serialize;
 
 use crate::keys::looks_like_a_key;
@@ -21,15 +21,9 @@ const DOCUMENTS: [&str; 11] = [
 const MAX_BYTES: u64 = 200 * 1024 * 1024;
 const A_KEY: &str = "That looks like an answer key, so the window leaves it closed.";
 
-static PASTED: AtomicU64 = AtomicU64::new(0);
-
 fn extension(path: &Path) -> String {
     let ext = path.extension().unwrap_or_default();
     ext.to_string_lossy().to_ascii_lowercase()
-}
-
-fn stem(path: &Path) -> &OsStr {
-    path.file_stem().unwrap_or_default()
 }
 
 fn safe_name(text: &OsStr) -> String {
@@ -64,12 +58,16 @@ fn copy_to(source: &Path, dir: &Path, stem: &str, ext: &str) -> Result<PathBuf, 
 }
 
 fn keep(root: &Path, group: &str, name: &Path, source: &Path) -> Result<String, String> {
+    if size(source)? > MAX_BYTES {
+        return Err("That file is larger than 200 MB.".into());
+    }
     let relative = Path::new("Study/handed-in")
         .join(safe_name(group.as_ref()))
         .join(crate::clock::now().format("%Y-%m-%d").to_string());
     let dir = root.join(&relative);
     fs::create_dir_all(&dir).map_err(|e| format!("This space could not be written to: {e}."))?;
-    let (stem, ext) = (safe_name(stem(name)), extension(name));
+    let stem = safe_name(name.file_stem().unwrap_or_default());
+    let ext = extension(name);
     let target = if ext == "pdf" {
         copy_to(source, &dir, &stem, "pdf")?
     } else {
@@ -92,29 +90,15 @@ pub fn hand_in(root: &Path, group: &str, source: &Path) -> Result<String, String
     if !can_be_handed_in(&extension(source)) {
         return Err("Attach a photo or a PDF.".into());
     }
-    let size = fs::metadata(source)
-        .map_err(|_| "That file could not be read.")?
-        .len();
-    if size > MAX_BYTES {
-        return Err("That file is larger than 200 MB.".into());
-    }
     keep(root, group, source, source)
 }
 
 pub fn hand_in_bytes(root: &Path, group: &str, name: &str, bytes: &[u8]) -> Result<String, String> {
-    if bytes.len() as u64 > MAX_BYTES {
-        return Err("That image is larger than 200 MB.".into());
-    }
     let mut name = PathBuf::from(if name.is_empty() { "pasted" } else { name });
     if !can_be_handed_in(&extension(&name)) {
         name.set_extension("png");
     }
-    let pasted = std::env::temp_dir().join(format!(
-        "magnesium-paste-{}-{}.{}",
-        std::process::id(),
-        PASTED.fetch_add(1, Ordering::Relaxed),
-        extension(&name)
-    ));
+    let pasted = claim(&std::env::temp_dir(), "magnesium-paste", &extension(&name))?;
     let result = fs::write(&pasted, bytes)
         .map_err(|e| format!("The image could not be kept: {e}."))
         .and_then(|()| keep(root, group, &name, &pasted));
@@ -211,15 +195,19 @@ pub fn openable(root: &Path, path: &str) -> Result<PathBuf, String> {
 }
 
 pub fn open(root: &Path, path: &str) -> Result<(), String> {
+    hand_to_system(openable(root, path)?.as_os_str())
+}
+
+pub fn hand_to_system(target: &OsStr) -> Result<(), String> {
     let opener = if cfg!(target_os = "macos") {
         "open"
     } else {
         "xdg-open"
     };
     let mut child = Command::new(opener)
-        .arg(openable(root, path)?)
+        .arg(target)
         .spawn()
-        .map_err(|e| format!("The file could not be opened: {e}."))?;
+        .map_err(|e| format!("It could not be opened: {e}."))?;
     std::thread::spawn(move || child.wait());
     Ok(())
 }
@@ -241,7 +229,6 @@ const MAX_IMAGE_BYTES: u64 = 20 * 1024 * 1024;
 
 #[derive(Clone, Debug, Default, Serialize)]
 pub struct Source {
-    pub name: String,
     pub kind: &'static str,
     pub text: Option<String>,
     pub truncated: bool,
@@ -293,10 +280,7 @@ fn decoded(bytes: &[u8]) -> String {
 pub fn source(root: &Path, path: &str) -> Result<Source, String> {
     let file = shareable(root, path)?;
     let ext = extension(&file);
-    let mut source = Source {
-        name: named(&file),
-        ..Source::default()
-    };
+    let mut source = Source::default();
     match ext.as_str() {
         "pdf" => {
             small_enough_pdf(&file)?;
@@ -360,20 +344,7 @@ fn picture(file: &Path) -> Result<String, String> {
 }
 
 pub fn base64(bytes: &[u8]) -> String {
-    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
-    for chunk in bytes.chunks(3) {
-        let byte = |at: usize| u32::from(chunk.get(at).copied().unwrap_or(0));
-        let word = (byte(0) << 16) | (byte(1) << 8) | byte(2);
-        for at in 0..4 {
-            out.push(if at <= chunk.len() {
-                TABLE[(word >> (18 - 6 * at)) as usize & 63] as char
-            } else {
-                '='
-            });
-        }
-    }
-    out
+    BASE64_STANDARD.encode(bytes)
 }
 
 #[cfg(test)]
@@ -500,9 +471,16 @@ mod tests {
 
     #[test]
     fn a_pdf_after_blank_lines_and_a_utf_16_note_open_as_what_they_are() {
-        let root = course(&[]);
+        let root = course(&["notes.md", "scan.pdf"]);
         fs::write(root.path().join("syllabus.pdf"), "\n\n\n%PDF-1.4").unwrap();
         assert!(source_pdf(root.path(), "syllabus.pdf").is_ok());
+        fs::write(root.path().join("saved-page.pdf"), "<html></html>").unwrap();
+        assert!(source_pdf(root.path(), "saved-page.pdf").is_err());
+        assert!(source_pdf(root.path(), "notes.md").is_err());
+        let scan = root.path().join("scan.pdf");
+        let scan = File::options().write(true).open(scan).unwrap();
+        scan.set_len(MAX_PDF_BYTES + 1).unwrap();
+        assert!(source_pdf(root.path(), "scan.pdf").is_err());
         for order in [u16::to_le_bytes, u16::to_be_bytes] {
             let note = "\u{feff}caf\u{e9}".encode_utf16().flat_map(order);
             fs::write(root.path().join("notes.txt"), note.collect::<Vec<_>>()).unwrap();
@@ -539,7 +517,7 @@ mod tests {
                 "slides.md",
             ),
         ] {
-            assert_eq!(source(&root, cited).unwrap().name, found, "{cited}");
+            assert_eq!(named(&shareable(&root, cited).unwrap()), found, "{cited}");
         }
     }
 }

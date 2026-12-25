@@ -38,7 +38,7 @@ export function useAttaching({ folder, boxInFront, toWorking, onNote }: Given) {
     }
     if (material.length > 0) {
       void api.addMaterial(material, folder).then(
-        (added) => added.lines.forEach(onNote),
+        (lines) => lines.forEach(onNote),
         (problem) => onNote(String(problem)),
       );
     }

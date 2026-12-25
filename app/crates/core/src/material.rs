@@ -1,5 +1,5 @@
 use std::fs;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use serde::Serialize;
@@ -17,13 +17,6 @@ const MAX_PASTED_BYTES: usize = 8 * 1024 * 1024;
 const LINES_BEFORE_MORE: usize = 4;
 const NAMES_LISTED: usize = 500;
 const MAX_LOOKED_AT: usize = 5000;
-
-#[derive(Debug, Serialize)]
-pub struct Added {
-    pub saved: Vec<String>,
-    pub keys: usize,
-    pub lines: Vec<String>,
-}
 
 #[derive(Debug, Default, Serialize)]
 pub struct Listed {
@@ -64,10 +57,7 @@ fn free_name(dir: &Path, name: &str) -> String {
 fn make_dir(root: &Path, relative: &Path) -> Result<PathBuf, String> {
     let mut path = root.to_path_buf();
     let mut shown = PathBuf::new();
-    for part in relative.components() {
-        let Component::Normal(name) = part else {
-            return Err("That place is not inside this space.".into());
-        };
+    for name in relative {
         path.push(name);
         shown.push(name);
         match fs::symlink_metadata(&path) {
@@ -162,7 +152,7 @@ fn copy_folder(root: &Path, materials: &Path, source: &Path) -> Vec<Result<Strin
     copied
 }
 
-pub fn add(root: &Path, sources: &[PathBuf]) -> Added {
+pub fn add(root: &Path, sources: &[PathBuf]) -> Vec<String> {
     let materials = match make_dir(root, Path::new(MATERIALS)) {
         Ok(materials) => materials,
         Err(why) => return report(root, vec![Err(why)], false),
@@ -178,7 +168,7 @@ pub fn add(root: &Path, sources: &[PathBuf]) -> Added {
     report(root, copied, false)
 }
 
-pub fn add_text(root: &Path, text: &str) -> Result<Added, String> {
+pub fn add_text(root: &Path, text: &str) -> Result<Vec<String>, String> {
     if text.trim().is_empty() {
         return Err("There is no text to save.".into());
     }
@@ -196,7 +186,7 @@ fn name(saved: &str) -> String {
     named(Path::new(saved))
 }
 
-fn report(root: &Path, copied: Vec<Result<String, String>>, pasted: bool) -> Added {
+fn report(root: &Path, copied: Vec<Result<String, String>>, pasted: bool) -> Vec<String> {
     let mut lines = Vec::new();
     let (mut shown, mut problems, mut keys) = (Vec::new(), Vec::new(), 0);
     for one in copied {
@@ -225,11 +215,7 @@ fn report(root: &Path, copied: Vec<Result<String, String>>, pasted: bool) -> Add
         lines.extend(what_search_says(root, &shown));
     }
     lines.extend(problems);
-    Added {
-        saved: shown,
-        keys,
-        lines,
-    }
+    lines
 }
 
 fn what_search_says(root: &Path, shown: &[String]) -> Vec<String> {
@@ -256,19 +242,9 @@ fn what_search_says(root: &Path, shown: &[String]) -> Vec<String> {
 }
 
 fn search_line(name: &str, verdict: &Value) -> Option<String> {
-    let Some(reason) = verdict["reason"].as_str() else {
-        return (verdict["searchable"] != true).then(|| otherwise(name, verdict));
-    };
+    let reason = verdict["reason"].as_str()?;
     let ext = split_name(name).1.to_ascii_lowercase();
     Some(match reason {
-        "scanned" => {
-            format!("\"{name}\" is a scan with no text, so its text cannot be searched.")
-        }
-        "partly_scanned" => format!(
-            "{} of the {} pages of \"{name}\" have no text and cannot be searched.",
-            verdict["pages_without_text"].as_u64().unwrap_or(0),
-            verdict["pages"].as_u64().unwrap_or(0)
-        ),
         "name_word" => format!(
             "Search leaves out \"{name}\" because its name has the word \"{}\". Rename it and add it again.",
             verdict["word"].as_str().unwrap_or("key")
@@ -279,23 +255,13 @@ fn search_line(name: &str, verdict: &Value) -> Option<String> {
         "unsupported_type" => format!(
             "Search does not read {ext} files, so \"{name}\" cannot be searched. A PDF of it can be."
         ),
-        "secret_content" => format!(
-            "Search leaves out \"{name}\" because its text looks like it holds a password or key."
+        _ => format!(
+            "\"{name}\": {}",
+            verdict["detail"]
+                .as_str()
+                .unwrap_or("search will not read it.")
         ),
-        "too_large" => format!("\"{name}\" is too large for search."),
-        "unreadable" => {
-            format!("The text of \"{name}\" could not be read, so it cannot be searched.")
-        }
-        _ => otherwise(name, verdict),
     })
-}
-
-fn otherwise(name: &str, verdict: &Value) -> String {
-    let detail = verdict["detail"].as_str();
-    format!(
-        "\"{name}\": {}",
-        detail.unwrap_or("search will not read it.")
-    )
 }
 
 pub fn list(root: &Path) -> Listed {
@@ -340,20 +306,14 @@ mod tests {
         for copy in ["Stats 101", "Stats 101 2"] {
             let added = add(root.path(), std::slice::from_ref(&folder));
             let place = format!("{MATERIALS}/{copy}");
-            assert_eq!(
-                added.saved,
-                [format!("{place}/b.md"), format!("{place}/week1/a.pdf")]
-            );
-            assert_eq!(added.keys, 1);
-            assert!(!added.lines.concat().contains("answer key.pdf"));
-            let copied = fs::read_to_string(root.path().join(&added.saved[1])).unwrap();
+            assert!(!added.concat().contains("answer key.pdf"));
+            let copied = fs::read_to_string(root.path().join(place).join("week1/a.pdf")).unwrap();
             assert_eq!(copied, "week1/a.pdf");
         }
         let solutions = outside.path().join("Solutions");
         fs::create_dir(&solutions).unwrap();
         fs::write(solutions.join("ps1.pdf"), "x").unwrap();
-        let added = add(root.path(), &[solutions]);
-        assert_eq!((added.saved.len(), added.keys), (0, 1));
+        add(root.path(), &[solutions]);
         let listed = list(root.path());
         assert_eq!((listed.files, listed.keys), (4, 3));
         assert!(!listed.names.concat().contains("key"));
@@ -370,8 +330,7 @@ mod tests {
         let source = root.path().join("a.pdf");
         fs::write(&source, "x").unwrap();
         let added = add(root.path(), &[source]);
-        assert!(added.saved.is_empty());
-        assert!(added.lines[0].contains("is a link"), "{added:?}");
+        assert!(added[0].contains("is a link"), "{added:?}");
         assert!(add_text(root.path(), "words").is_err());
         assert_eq!(fs::read_dir(outside.path()).unwrap().count(), 0);
     }

@@ -456,7 +456,6 @@ impl Schedule<'_> {
             json!({
                 "item": plan.item,
                 "title": view.items.get(plan.item),
-                "on_list": plan.on_list(),
                 "due": wanted.then(|| day(plan.due)),
                 "pass_days": state.passes.iter().map(|(at, new)| json!({"day": day(*at), "new_setting": new})).collect::<Vec<_>>(),
                 "due_now": plan.due_on(book.today) && wanted,

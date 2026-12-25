@@ -71,7 +71,7 @@ class Gates(unittest.TestCase):
         self.git("clone", "-q", str(self.origin), str(self.repo), where=self.top)
         self.git("checkout", "-q", "-b", "rebuild")
         shutil.copytree(SCRIPTS, self.repo / "scripts")
-        self.write({"ci/check.py": CHECK, "app/scripts/check.sh": PART, "app/scripts/prove.sh": (SCRIPTS.parent / "app/scripts/prove.sh").read_text(), "scripts/working-branch": "rebuild\n", ".gitignore": "/.worktrees\nnode_modules/\n", "docs/a.md": "a\n"})
+        self.write({"ci/check.py": CHECK, "app/scripts/check.sh": PART, "scripts/working-branch": "rebuild\n", ".gitignore": "/.worktrees\nnode_modules/\n", "docs/a.md": "a\n"})
         self.git("push", "-q", "origin", "HEAD")
 
     def git(self, *args, where=None):

@@ -8,8 +8,8 @@ use serde::Serialize;
 use serde_json::json;
 
 use crate::agent::{
-    Account, AgentError, AgentEvent, AgentResult, Answer, Decision, EventSink, NoticeKind, Payment,
-    Permissions, Signals, StartOptions, WINDOW_SAYS, lock,
+    Account, AgentEvent, Answer, Decision, EventSink, NoticeKind, Payment, Permissions, Signals,
+    StartOptions, WINDOW_SAYS, lock,
 };
 use crate::claude::{ClaudeCode, Conversation};
 use crate::clock::now_ms;
@@ -32,7 +32,6 @@ struct Buffer {
     learner: String,
     tutor: Vec<String>,
     writing: String,
-    clean: bool,
     ready: bool,
     ended: bool,
     title: Option<String>,
@@ -49,12 +48,12 @@ struct Inner {
 }
 
 impl Inner {
-    fn going(&self) -> AgentResult<&Conversation> {
+    fn going(&self) -> Result<&Conversation, String> {
         let ended = lock(&self.buffer).ended;
         self.conversation
             .as_ref()
             .filter(|_| !ended)
-            .ok_or_else(|| AgentError(NOT_RUNNING.into()))
+            .ok_or_else(|| NOT_RUNNING.to_owned())
     }
 }
 
@@ -168,7 +167,7 @@ impl Desk {
             return;
         };
         *lock(&self.current) = kept.generation;
-        let dead = inner.conversation.replace(kept.conversation);
+        let _dead = inner.conversation.replace(kept.conversation);
         inner.buffer = kept.buffer;
         for message in &kept.sent {
             message.hand_to(&inner.buffer);
@@ -177,9 +176,6 @@ impl Desk {
             }
         }
         drop(inner);
-        if let Some(dead) = dead {
-            dead.close();
-        }
     }
 
     fn heard(
@@ -410,7 +406,9 @@ impl Settling {
         if late || self.closed.is_empty() {
             self.look_at_the_closing();
         }
-        self.say_if_latest(AgentEvent::Settled);
+        if self.is_latest() {
+            self.say(AgentEvent::Settled);
+        }
     }
 
     fn say(&self, event: AgentEvent) {
@@ -423,12 +421,6 @@ impl Settling {
     fn is_latest(&self) -> bool {
         let current = lock(&self.desk.current);
         *current == self.generation && lock(&self.desk.watch).seq == self.seq
-    }
-
-    fn say_if_latest(&self, event: AgentEvent) {
-        if self.is_latest() {
-            self.say(event);
-        }
     }
 
     fn keep(&self, found: serde_json::Value) {
@@ -461,12 +453,7 @@ impl Settling {
         if self.told.as_ref() != Some(&noted) {
             self.keep(task_line(&noted, posed));
             let NotedTask { task, check } = noted.clone();
-            self.say_if_latest(AgentEvent::OpenTask {
-                fallback: task.is_none(),
-                task,
-                posed,
-                check,
-            });
+            self.say(AgentEvent::OpenTask { task, posed, check });
             self.told = Some(noted);
         }
     }
@@ -504,11 +491,9 @@ impl Settling {
             }
             let mut fresh = Vec::new();
             for mark in rows {
-                if before.get(&mark.id) == Some(&mark) {
-                    continue;
-                }
                 match before.get_mut(&mark.id) {
                     None => fresh.push(mark),
+                    Some(was) if *was == mark => {}
                     Some(was) => {
                         let quiet = was.same_answer(&mark);
                         was.clone_from(&mark);
@@ -560,33 +545,15 @@ impl Manager {
         &self.desk.store
     }
 
-    pub fn window_state(&self) -> Option<serde_json::Value> {
-        self.store().settings().window
-    }
-
-    pub fn transcript_file(&self, folder: &Path) -> PathBuf {
-        self.store().transcript_file(folder)
-    }
-
-    pub fn shareable_at(&self, folder: Option<&Path>, path: &str) -> AgentResult<PathBuf> {
-        files::shareable(&study::enclosing_root(&self.at(folder)?), path).map_err(AgentError)
-    }
-
-    pub fn attach_bytes_at(
-        &self,
-        folder: Option<&Path>,
-        name: &str,
-        bytes: &[u8],
-        group: &str,
-    ) -> AgentResult<String> {
-        files::hand_in_bytes(&self.at(folder)?, group, name, bytes).map_err(AgentError)
+    pub fn shareable_at(&self, folder: Option<&Path>, path: &str) -> Result<PathBuf, String> {
+        files::shareable(&study::enclosing_root(&self.at(folder)?), path)
     }
 
     fn inner(&self) -> MutexGuard<'_, Inner> {
         lock(&self.desk.inner)
     }
 
-    pub fn models(&self) -> ModelChoice {
+    fn models(&self) -> ModelChoice {
         let list = self.store().models();
         let pick = self.store().settings().pick;
         let offered = |pick: &Pick| models::find(&list.models, &pick.model).is_some();
@@ -613,43 +580,30 @@ impl Manager {
         self.models()
     }
 
-    pub fn set_pick(&self, model: &str, effort: Option<&str>) -> AgentResult<ModelChoice> {
-        let pick = self.checked_pick(model, effort)?;
-        self.store().set(|all| all.pick = Some(pick));
-        Ok(self.models())
-    }
-
-    fn checked_pick(&self, model: &str, effort: Option<&str>) -> AgentResult<Pick> {
-        let effort = effort.filter(|e| !e.is_empty());
-        if !models::usable_model(model) || effort.is_some_and(|e| !models::usable_effort(e)) {
-            return Err(AgentError("That model cannot be picked.".into()));
-        }
+    fn checked_pick(&self, model: &str, effort: Option<&str>) -> Result<Pick, String> {
         let list = self.store().models().models;
-        let row = models::find(&list, model);
-        if !list.is_empty() && row.is_none() {
-            return Err(AgentError(
-                "That model is not on the agent's list now.".into(),
-            ));
+        if list.is_empty()
+            && models::usable_model(model)
+            && effort.is_none_or(models::usable_effort)
+        {
+            return Ok(Pick {
+                model: model.to_owned(),
+                name: None,
+                effort: effort.map(str::to_owned),
+            });
         }
-        if let (Some(row), Some(effort)) = (row, effort)
+        let Some(row) = models::find(&list, model) else {
+            return Err("That model is not on the agent's list now.".to_owned());
+        };
+        if let Some(effort) = effort
             && !row.efforts.iter().any(|level| level == effort)
         {
-            return Err(AgentError(format!(
-                "{} does not take that effort.",
-                row.name
-            )));
+            return Err(format!("{} does not take that effort.", row.name));
         }
-        let id = named_in(&list, model);
-        let name = match models::find(&list, &id).or(row) {
-            Some(row) => Some(row.name.clone()),
-            None => {
-                let kept = self.store().settings().pick.filter(|pick| pick.model == id);
-                kept.and_then(|pick| pick.name)
-            }
-        };
+        let shown = models::find(&list, row.id()).unwrap_or(row);
         Ok(Pick {
-            model: id,
-            name,
+            model: row.id().to_owned(),
+            name: Some(shown.name.clone()),
             effort: effort.map(str::to_owned),
         })
     }
@@ -662,7 +616,6 @@ impl Manager {
     ) -> ModelChoice {
         let mut choice = self.models();
         if let Ok(folder) = self.at(folder) {
-            let session = session.filter(|id| !id.is_empty());
             choice.on = match self.on_running(&folder, session, live, None) {
                 Some((_, on)) => on,
                 None => session.and_then(|id| {
@@ -685,10 +638,9 @@ impl Manager {
         live: bool,
         model: &str,
         effort: Option<&str>,
-    ) -> AgentResult<ModelChoice> {
+    ) -> Result<ModelChoice, String> {
         let pick = self.checked_pick(model, effort)?;
         let folder = self.at(folder)?;
-        let session = session.filter(|id| !id.is_empty());
         if let Some((changed, _)) = self.on_running(&folder, session, live, Some(&pick)) {
             changed?;
         } else if let Some(id) = session {
@@ -707,7 +659,7 @@ impl Manager {
         session: Option<&str>,
         live: bool,
         pick: Option<&Pick>,
-    ) -> Option<(AgentResult<()>, Option<On>)> {
+    ) -> Option<(Result<(), String>, Option<On>)> {
         let inner = self.inner();
         let ours = match session {
             Some(id) => lock(&inner.buffer).session.as_deref() == Some(id),
@@ -776,16 +728,12 @@ impl Manager {
 
     fn close_earlier(&self) {
         let kept = lock(&self.desk.earlier).take();
-        if let Some(kept) = kept {
-            kept.conversation.close();
-        }
+        drop(kept);
     }
 
     fn close_conversation(&self, inner: &mut Inner) {
         self.make_current();
-        if let Some(conversation) = inner.conversation.take() {
-            conversation.close();
-        }
+        inner.conversation = None;
         self.close_earlier();
     }
 
@@ -801,36 +749,29 @@ impl Manager {
         self.inner().folder.clone()
     }
 
-    pub fn at(&self, folder: Option<&Path>) -> AgentResult<PathBuf> {
+    pub fn at(&self, folder: Option<&Path>) -> Result<PathBuf, String> {
         match folder {
             Some(path) => path
                 .canonicalize()
                 .ok()
                 .filter(|p| p.is_dir())
-                .ok_or_else(|| AgentError("That folder is not there any more.".into())),
+                .ok_or_else(|| "That folder is not there any more.".to_owned()),
             None => self
                 .folder()
-                .ok_or_else(|| AgentError("Open a space first.".into())),
+                .ok_or_else(|| "Open a space first.".to_owned()),
         }
     }
 
-    pub fn visit_folder(&self, path: &Path) -> AgentResult<Home> {
+    pub fn visit_folder(&self, path: &Path) -> Result<Home, String> {
         let folder = self.at(Some(path))?;
         self.store().opened(&folder);
-        Ok(study::home(&folder, self.store()))
+        Ok(study::home(&folder))
     }
 
     pub fn touch_session(&self, folder: &Path, session: &str) {
         self.store().opened(folder);
         self.store()
             .note_session(folder, session, |note| note.opened_ms = Some(now_ms()));
-    }
-
-    pub fn rename_session(&self, folder: &Path, session: &str, title: &str) {
-        if let Some(title) = trimmed(Some(title)) {
-            self.store()
-                .note_session(folder, session, |note| note.title = Some(title));
-        }
     }
 
     pub fn forget_folder(&self, path: &Path) {
@@ -843,14 +784,11 @@ impl Manager {
         self.store().forget(&folder);
     }
 
-    pub fn new_folder(&self, path: &Path) -> AgentResult<Home> {
+    pub fn new_folder(&self, path: &Path) -> Result<Home, String> {
         if path.exists() {
-            return Err(AgentError(
-                "A file or folder with that name is already there.".into(),
-            ));
+            return Err("A file or folder with that name is already there.".to_owned());
         }
-        std::fs::create_dir_all(path)
-            .map_err(|e| AgentError(format!("The folder could not be made: {e}.")))?;
+        std::fs::create_dir_all(path).map_err(|e| format!("The folder could not be made: {e}."))?;
         self.visit_folder(path)
     }
 
@@ -876,7 +814,7 @@ impl Manager {
         self.harness.account(payment)
     }
 
-    pub fn set_permissions(&self, permissions: Permissions) -> AgentResult<()> {
+    pub fn set_permissions(&self, permissions: Permissions) -> Result<(), String> {
         self.store().set(|all| all.permissions = permissions);
         match self.inner().going() {
             Ok(conversation) => conversation.set_permissions(permissions),
@@ -884,7 +822,7 @@ impl Manager {
         }
     }
 
-    pub fn sign_in(&self) -> AgentResult<()> {
+    pub fn sign_in(&self) -> Result<(), String> {
         self.harness.sign_in(self.payment())
     }
 
@@ -894,9 +832,9 @@ impl Manager {
         resume: bool,
         session: Option<&str>,
         title: Option<&str>,
-    ) -> AgentResult<()> {
+    ) -> Result<(), String> {
         let folder = self.at(folder)?;
-        let chosen = session.filter(|id| resume && !id.is_empty());
+        let chosen = session.filter(|_| resume);
         let title = trimmed(title);
         self.prepare(&folder);
         let mut inner = self.inner();
@@ -908,8 +846,6 @@ impl Manager {
             let other = chosen.is_some_and(|id| state.session_id.as_deref() != Some(id));
             if !resume || other {
                 state.session_id = chosen.map(str::to_owned);
-                state.stopped_at = None;
-                state.stopped_ms = None;
             }
         });
         let lesson = self.store().folder(&folder).session_id;
@@ -965,7 +901,7 @@ impl Manager {
         lesson: Option<String>,
         title: Option<String>,
         allowed: HashSet<String>,
-    ) -> AgentResult<()> {
+    ) -> Result<(), String> {
         let saved = self.store().folder(folder);
         let resume = lesson.as_deref().and_then(|lesson| {
             let note = saved.sessions.get(lesson).cloned().unwrap_or_default();
@@ -978,7 +914,6 @@ impl Manager {
             title,
             model: model.clone(),
             effort: effort.clone(),
-            clean: resume.is_none(),
             ..Buffer::default()
         }));
         self.close_earlier();
@@ -1001,9 +936,7 @@ impl Manager {
         let conversation = self.harness.start(options, sink).inspect_err(|_| {
             *lock(&self.desk.current) = before;
         })?;
-        if let Some(replaced) = inner.conversation.replace(conversation) {
-            replaced.close();
-        }
+        inner.conversation = Some(conversation);
         inner.buffer = buffer;
         Ok(())
     }
@@ -1015,7 +948,7 @@ impl Manager {
         let (lesson, title) = {
             let buffer = lock(&inner.buffer);
             match &buffer.session {
-                Some(lesson) if !buffer.ended && (buffer.ready || !buffer.clean) => {
+                Some(lesson) if !buffer.ended && buffer.conversation.is_some() => {
                     (lesson.clone(), buffer.title.clone())
                 }
                 _ => return,
@@ -1054,7 +987,7 @@ impl Manager {
         }
     }
 
-    fn start_again_if_it_ended(&self, inner: &mut Inner) -> AgentResult<()> {
+    fn start_again_if_it_ended(&self, inner: &mut Inner) -> Result<(), String> {
         let (ended, lesson, title) = {
             let buffer = lock(&inner.buffer);
             (buffer.ended, buffer.session.clone(), buffer.title.clone())
@@ -1067,26 +1000,18 @@ impl Manager {
         }
     }
 
-    fn send_as(&self, shown: &str, sent: &str, signals: Option<Signals>) -> AgentResult<()> {
+    fn send_as(&self, shown: &str, sent: &str, signals: Option<Signals>) -> Result<(), String> {
         let message = Sent {
             shown: shown.to_owned(),
             sent: sent.to_owned(),
             signals,
         };
-        let (buffer, folder) = {
-            let mut inner = self.inner();
-            self.go_on_clean_after_a_break(&mut inner);
-            self.start_again_if_it_ended(&mut inner)?;
-            (Arc::clone(&inner.buffer), inner.folder.clone())
-        };
-        message.hand_to(&buffer);
-        if let Some(folder) = &folder {
-            self.watch(folder);
-        }
-        let inner = self.inner();
-        if !Arc::ptr_eq(&buffer, &inner.buffer) {
-            message.hand_to(&inner.buffer);
-        }
+        let before = self.folder().and_then(|folder| self.look_before(&folder));
+        let mut inner = self.inner();
+        self.go_on_clean_after_a_break(&mut inner);
+        self.start_again_if_it_ended(&mut inner)?;
+        self.watch(before);
+        message.hand_to(&inner.buffer);
         let generation = *lock(&self.desk.current);
         let waiting = match lock(&self.desk.earlier).as_mut() {
             Some(kept) if kept.after == generation => {
@@ -1106,72 +1031,51 @@ impl Manager {
         sent
     }
 
-    fn watch(&self, folder: &Path) {
+    fn watch(&self, marks_before: Option<HashMap<String, Mark>>) {
+        let mut watch = lock(&self.desk.watch);
+        *watch = Watch {
+            seq: watch.seq + 1,
+            marks_before,
+            sent_ms: now_ms(),
+            sitting_ended: false,
+        };
+    }
+
+    fn look_before(&self, folder: &Path) -> Option<HashMap<String, Mark>> {
         let rows = runtime::marks(folder);
-        let before = rows.map(|rows| rows.into_iter().map(|row| (row.id.clone(), row)).collect());
-        {
-            let mut watch = lock(&self.desk.watch);
-            *watch = Watch {
-                seq: watch.seq + 1,
-                marks_before: before,
-                sent_ms: now_ms(),
-                sitting_ended: false,
-            };
-        }
         let mut seen = lock(&self.desk.seen);
         if seen.as_ref().is_none_or(|(seen, _)| seen != folder) {
             *seen = plan::read(folder)
                 .ok()
                 .map(|plan| (folder.to_path_buf(), plan));
         }
+        rows.map(|rows| rows.into_iter().map(|row| (row.id.clone(), row)).collect())
     }
 
-    pub fn send(&self, text: &str) -> AgentResult<()> {
-        self.send_beside(text, None)
-    }
-
-    pub fn send_beside(&self, text: &str, signals: Option<Signals>) -> AgentResult<()> {
+    pub fn send(&self, text: &str, signals: Option<Signals>) -> Result<(), String> {
         let text = text.trim();
-        if text.is_empty() {
-            return Ok(());
-        }
         if signals.is_none() && text.starts_with('/') && !text.contains(WINDOW_SAYS) {
             return self.send_as(text, text, None);
         }
         let signals = signals.unwrap_or_default();
-        signals.check()?;
         self.send_as(text, &signals.after(text), Some(signals))
     }
 
-    pub fn send_new_lesson(&self, goal: &str) -> AgentResult<()> {
+    pub fn send_new_lesson(&self, goal: &str) -> Result<(), String> {
         let goal = goal.trim();
-        if goal.is_empty() {
-            return Ok(());
-        }
         self.send_as(goal, &format!("/magnesium:learn {goal}"), None)
     }
 
-    pub fn interrupt(&self) -> AgentResult<()> {
+    pub fn interrupt(&self) -> Result<(), String> {
         self.inner().going()?.interrupt()
     }
 
-    pub fn decide(&self, id: &str, decision: Decision) -> AgentResult<()> {
+    pub fn decide(&self, id: &str, decision: Decision) -> Result<(), String> {
         self.inner().going()?.decide(id, decision)
     }
 
-    pub fn answer(&self, id: &str, answers: &[Answer]) -> AgentResult<()> {
+    pub fn answer(&self, id: &str, answers: &[Answer]) -> Result<(), String> {
         self.inner().going()?.answer(id, answers)
-    }
-
-    pub fn stop(&self, stopped_at: Option<&str>) -> AgentResult<()> {
-        let folder = self.at(None)?;
-        let line = stopped_at.map(str::trim).filter(|line| !line.is_empty());
-        self.store().update(&folder, |state| {
-            state.stopped_at = line.map(str::to_owned);
-            state.stopped_ms = Some(now_ms());
-        });
-        self.shut_down();
-        Ok(())
     }
 
     pub fn shut_down(&self) {

@@ -4,7 +4,7 @@ import { applyPrefs, panelWidthKept, placeKey, savePrefs, type Prefs } from "./p
 import { widenPanel } from "./space";
 import { attempt, change, note, state, type HomeTab, type LessonNow, type Tab } from "./state";
 import type { SessionHandle, SessionTab } from "./surface/Session";
-import type { Account, Added, AgentEvent, MenuChoice, Payment, Permissions, Setup, Workspace } from "./types";
+import type { Account, AgentEvent, MenuChoice, Payment, Permissions, Setup, Workspace } from "./types";
 import { displayName } from "./words";
 
 const NEW_TITLE = "New session";
@@ -212,9 +212,9 @@ export const forgetFolder = (folder: string) =>
     goWorkspace(null);
   });
 
-export const addMaterial = (adding: () => Promise<Added>) =>
+export const addMaterial = (adding: () => Promise<string[]>) =>
   attempt(async () => {
-    (await adding()).lines.forEach(note);
+    (await adding()).forEach(note);
     change({ readAgain: state.readAgain + 1 });
   });
 

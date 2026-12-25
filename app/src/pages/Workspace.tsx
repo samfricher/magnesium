@@ -173,8 +173,8 @@ export function WorkspacePage({ folder, front, focus }: { folder: string; front:
   const hung = useMargin(column, ".page-scroll", [withDocs, sessions !== undefined]);
 
   const papers = home?.papers ?? [];
-  const blocked = home != null && ["not_set_up", "no_runtime", "unreadable"].includes(home.state);
-  const usable = home != null && ["ready", "empty"].includes(home.state);
+  const blocked = home != null && home.state !== "ready";
+  const usable = home?.state === "ready";
   const ready = usable || home?.state === "not_set_up";
   const width = fitPanelWidth(state.panelWidth);
 
@@ -290,7 +290,7 @@ export function WorkspacePage({ folder, front, focus }: { folder: string; front:
               ‹ Home
             </button>
             <h1 className="page-title space-title">{folderName(folder)}</h1>
-            {home?.message && home.state !== "ready" && <p className="mg-where">{withoutPaths(home.message)}</p>}
+            {home?.message && <p className="mg-where">{withoutPaths(home.message)}</p>}
             {blocked && home.state === "not_set_up" && start("Set it up for Magnesium", () => void act(async () => keepKnown(folder, { home: await api.setUp(folder) })))}
             {blocked && home.state !== "not_set_up" && start("Check again", () => read(false))}
           </header>

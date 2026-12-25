@@ -86,14 +86,7 @@ pub struct Mark {
     pub error: Option<String>,
     pub source: Option<String>,
     pub receipt: Option<String>,
-    #[serde(default = "on_record")]
-    pub record: bool,
-    #[serde(default)]
     pub corrected: bool,
-}
-
-fn on_record() -> bool {
-    true
 }
 
 impl Mark {
@@ -211,7 +204,6 @@ pub fn closing(folder: &Path, since_ms: i64) -> Option<Vec<String>> {
 pub struct OpenTask {
     pub text: String,
     pub posed_at_ms: i64,
-    #[serde(default)]
     pub check: bool,
 }
 
@@ -219,7 +211,6 @@ pub struct OpenTask {
 pub struct Lesson {
     pub goal: String,
     pub open_task: Option<OpenTask>,
-    pub last_day: Option<String>,
 }
 
 pub fn lesson(folder: &Path, conversation: Option<&str>) -> Option<Lesson> {
@@ -244,32 +235,14 @@ pub fn version_of(program: &Path) -> Option<String> {
 }
 
 pub fn teaching(program: &Path, folder: &Path) -> Option<String> {
-    let asked = [
-        json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
-            "protocolVersion": "2025-06-18",
-            "capabilities": {},
-            "clientInfo": {"name": "magnesium-window", "version": env!("CARGO_PKG_VERSION")},
-        }}),
-        json!({"jsonrpc": "2.0", "method": "notifications/initialized"}),
-        json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {
-            "name": "context",
-            "arguments": {"action": "instructions", "host": "claude", "stage": "window"},
-        }}),
-    ]
-    .map(|line| format!("{line}\n"))
-    .concat();
+    let asked = json!({"action": "instructions", "host": "claude", "stage": "window"});
     let mut command = command(program);
     command
         .current_dir(folder)
         .env(crate::claude::SURFACE_ENV, crate::claude::SURFACE)
-        .args(TOOL_SERVER);
-    let out = paths::run_with(command, &asked, Duration::from_secs(8)).ok()?;
-    let answer = out
-        .lines()
-        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
-        .find(|answer| answer["id"] == 2)?;
-    let served = answer["result"]["content"][0]["text"].as_str()?;
-    text(&serde_json::from_str::<Value>(served).ok()?["text"])
+        .args(["adapter", "call", "context"]);
+    let out = paths::run_with(command, &asked.to_string(), Duration::from_secs(8)).ok()?;
+    text(&serde_json::from_str::<Value>(&out).ok()?["text"])
 }
 
 pub fn searchable(folder: &Path, paths: &[String]) -> Option<Vec<Value>> {
@@ -291,9 +264,9 @@ mod tests {
                 {"item": "b", "title": "drill two", "last_day": "2026-12-03", "paper": [],
                     "block": {"n": 2, "title": "Certificates"}}]},
             "items": [
-                {"item": "a", "on_list": true, "due": "2026-12-05", "due_now": true},
-                {"item": "b", "on_list": true, "due": "2026-12-06", "due_now": true},
-                {"item": "c", "on_list": true, "due": "2026-12-06", "due_now": false}]});
+                {"item": "a", "due": "2026-12-05", "due_now": true},
+                {"item": "b", "due": "2026-12-06", "due_now": true},
+                {"item": "c", "due": "2026-12-06", "due_now": false}]});
         let said = |schedule: &Value| {
             let checks = checks_in(schedule);
             let next = checks.next_up.map(|next| (next.name, next.day));

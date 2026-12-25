@@ -29,9 +29,7 @@ export const api = {
   account: () => invoke<T.Account>("account"),
   setPayment: (payment: T.Payment) => invoke<T.Account>("set_payment", { payment }),
   setPermissions: (permissions: T.Permissions) => invoke<void>("set_permissions", { permissions }),
-  models: () => invoke<T.ModelChoice>("models"),
   askModels: () => invoke<T.ModelChoice>("ask_models"),
-  setPick: (model: string, effort: string | null) => invoke<T.ModelChoice>("set_pick", { model, effort }),
   sessionModels: (at: T.ModelAt) => invoke<T.ModelChoice>("session_models", at),
   setSessionModel: (at: T.ModelAt, model: string, effort: string | null) => invoke<T.ModelChoice>("set_session_model", { ...at, model, effort }),
   signIn: () => invoke<void>("sign_in"),
@@ -44,7 +42,6 @@ export const api = {
   lessonPage: (folder: string, session: string, before: number | null, limit: number) =>
     invoke<T.LessonPage>("lesson_page", { folder, session, before, limit }),
   touchSession: (folder: string, session: string) => invoke<void>("touch_session", { folder, session }),
-  renameSession: (folder: string, session: string, title: string) => invoke<void>("rename_session", { folder, session, title }),
   shareFile: (path: string, folder: string, at: { x: number; y: number; width: number; height: number }) =>
     invoke<void>("share_file", { folder, path, ...at }),
   openSession: (resume: boolean, where: { folder: string; session: string | null; title?: string }) =>
@@ -54,13 +51,13 @@ export const api = {
   interrupt: () => invoke<void>("interrupt"),
   decide: (id: string, decision: T.Decision) => invoke<void>("decide", { id, decision }),
   answer: (id: string, answers: T.Answer[]) => invoke<void>("answer", { id, answers }),
-  stop: (stoppedAt: string | null) => invoke<void>("stop", { stoppedAt }),
+  stop: () => invoke<void>("stop"),
   plan: (folder: string) => invoke<T.Plan>("plan", { folder }),
   attach: (path: string, group: string, folder: string) => invoke<string>("attach", { path, group, folder }),
   attachBytes: (name: string, bytes: Uint8Array, group: string, folder: string) =>
     invoke<string>("attach_bytes", { name, bytes: Array.from(bytes), group, folder }),
-  addMaterial: (paths: string[], folder: string) => invoke<T.Added>("add_material", { paths, folder }),
-  addPastedText: (text: string, folder: string) => invoke<T.Added>("add_pasted_text", { text, folder }),
+  addMaterial: (paths: string[], folder: string) => invoke<string[]>("add_material", { paths, folder }),
+  addPastedText: (text: string, folder: string) => invoke<string[]>("add_pasted_text", { text, folder }),
   materialList: (folder: string) => invoke<T.Materials>("material_list", { folder }),
   marks: (folder: string) => invoke<T.Mark[] | null>("marks", { folder }),
   courseMap: (folder: string, target: string | null = null) => invoke<T.CourseMap>("course_map", { folder, target }),

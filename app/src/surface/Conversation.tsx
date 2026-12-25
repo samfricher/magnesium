@@ -199,7 +199,6 @@ export function Cards({ cards, onDecide, onAnswer }: { cards: Card[]; onDecide: 
 
 function PermissionCard({ card, onDecide }: { card: Extract<Card, { type: "permission" }>; onDecide: Decide }) {
   const first = useFirstChoice();
-  const always = card.always ?? "Always allow";
   return (
     <div className="card" role="group" aria-label={card.title}>
       <p className="record-head">{card.title}</p>
@@ -213,10 +212,10 @@ function PermissionCard({ card, onDecide }: { card: Extract<Card, { type: "permi
           Refuse
         </button>
       </p>
-      {card.can_always && (
+      {card.always && (
         <p className="card-always">
           <button className="act" data-drive="allow-always" onClick={() => onDecide(card.id, "allow_always")}>
-            or {always.charAt(0).toLowerCase() + always.slice(1)}
+            or {card.always.charAt(0).toLowerCase() + card.always.slice(1)}
           </button>
         </p>
       )}

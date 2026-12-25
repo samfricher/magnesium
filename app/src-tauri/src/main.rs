@@ -6,7 +6,7 @@ use std::sync::Arc;
 use mg_core::agent::AgentEvent;
 use mg_core::claude::ClaudeCode;
 use mg_core::commands::{self, Out};
-use mg_core::{Manager, Store};
+use mg_core::{files, Manager, Store};
 use serde::Serialize;
 use serde_json::Value;
 use tauri::ipc::{Invoke, InvokeBody, InvokeResponseBody};
@@ -24,8 +24,12 @@ mod share;
 #[cfg(target_os = "macos")]
 mod still;
 
-struct Shell {
-    manager: Manager,
+#[cfg(not(target_os = "macos"))]
+mod share {
+    #[tauri::command]
+    pub fn share_file() -> Result<(), &'static str> {
+        Err("Sharing is on the Mac only.")
+    }
 }
 
 fn plain<T, E: std::fmt::Display>(result: Result<T, E>) -> Result<T, String> {
@@ -54,9 +58,7 @@ struct About {
 fn about(app: tauri::AppHandle) -> About {
     About {
         version: app.package_info().version.to_string(),
-        commit: option_env!("MAGNESIUM_BUILD_COMMIT")
-            .map(str::trim)
-            .filter(|commit| !commit.is_empty()),
+        commit: option_env!("MAGNESIUM_BUILD_COMMIT"),
     }
 }
 
@@ -66,17 +68,9 @@ fn open_url(url: String) -> Result<(), String> {
     if !(lower.starts_with("https://") || lower.starts_with("http://")) {
         return Err("Only web links can be opened.".into());
     }
-    let opener = if cfg!(target_os = "macos") {
-        "open"
-    } else {
-        "xdg-open"
-    };
-    let mut child = plain(std::process::Command::new(opener).arg(url).spawn())?;
-    std::thread::spawn(move || child.wait());
-    Ok(())
+    files::hand_to_system(url.as_ref())
 }
 
-#[cfg(target_os = "macos")]
 fn native() -> impl Fn(Invoke) -> bool {
     tauri::generate_handler![
         initial_folder,
@@ -88,27 +82,6 @@ fn native() -> impl Fn(Invoke) -> bool {
         window::show_window,
         webkit::visual_memory,
         share::share_file,
-    ]
-}
-
-#[cfg(not(target_os = "macos"))]
-fn native() -> impl Fn(Invoke) -> bool {
-    #[tauri::command]
-    fn share_file() -> Result<(), &'static str> {
-        Err("Sharing is on the Mac only.")
-    }
-    #[tauri::command]
-    fn visual_memory() {}
-    tauri::generate_handler![
-        initial_folder,
-        close_window,
-        about,
-        open_url,
-        menu::set_menu,
-        window::first_frame,
-        window::show_window,
-        visual_memory,
-        share_file,
     ]
 }
 
@@ -124,8 +97,8 @@ fn answer(invoke: Invoke) -> bool {
             InvokeBody::Json(args) => args,
             InvokeBody::Raw(_) => &Value::Null,
         };
-        let shell = message.webview_ref().state::<Shell>();
-        match handler(&shell.manager, args)? {
+        let manager = message.webview_ref().state::<Manager>();
+        match handler(&manager, args)? {
             Out::Json(text) => Ok(InvokeResponseBody::Json(text)),
             Out::Bytes(bytes) => Ok(InvokeResponseBody::Raw(bytes)),
         }
@@ -154,14 +127,14 @@ fn main() {
             let handle = app.handle().clone();
             let manager = Manager::new(
                 Arc::new(Store::open()),
-                Arc::new(ClaudeCode::new()),
+                Arc::new(ClaudeCode::default()),
                 Arc::new(move |event: AgentEvent| {
                     let _ = handle.emit("agent", event);
                 }),
             );
-            app.manage(Shell { manager });
+            app.manage(manager);
             let asker = app.handle().clone();
-            std::thread::spawn(move || asker.state::<Shell>().manager.ask_models());
+            std::thread::spawn(move || asker.state::<Manager>().ask_models());
             app.manage(menu::MenuBar::new(app.handle())?);
             app.on_menu_event(|app, event| {
                 app.state::<menu::MenuBar>()
@@ -175,16 +148,10 @@ fn main() {
         })
         .on_window_event(|window, event| {
             if matches!(event, WindowEvent::Destroyed) {
-                window.state::<Shell>().manager.shut_down();
+                window.state::<Manager>().shut_down();
             }
         })
         .invoke_handler(answer)
-        .build(tauri::generate_context!())
-        .expect("the window could not start")
-        .run(|_app, _event| {
-            #[cfg(target_os = "macos")]
-            if let tauri::RunEvent::Reopen { .. } = _event {
-                window::show_window(_app.clone());
-            }
-        });
+        .run(tauri::generate_context!())
+        .expect("the window could not start");
 }

@@ -13,7 +13,7 @@ export function restingOn(home: Home | null, plan: Plan | null, name: string, fa
   const still = { line: false, begins: false, unread: false, checksDue: false };
   if (!home && failed) return { ...still, next: name, where: null, unread: true };
   if (!home) return { ...still, next: "Reading this space…", where: null };
-  if (home.state === "no_runtime" || home.state === "unreadable") return { ...still, next: displayName(home.name), where: home.message && withoutPaths(home.message), unread: true };
+  if (home.state === "unreadable") return { ...still, next: displayName(home.name), where: home.message && withoutPaths(home.message), unread: true };
   const open = { ...still, line: true, checksDue: (home.checks_due ?? 0) > 0 };
   const begins = startsOn(home, upNext(plan));
   if (begins) return { ...open, ...begins, begins: true };
