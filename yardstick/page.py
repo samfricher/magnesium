@@ -8,7 +8,6 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import story
@@ -70,7 +69,6 @@ math{font-family:"STIX Two Math","Latin Modern Math",math}
 dialog{border:0;padding:0;background:none;max-width:96vw;max-height:96vh}
 dialog img{display:block;max-width:96vw;max-height:96vh;border-radius:10px}
 dialog::backdrop{background:rgba(30,32,35,.55)}
-[hidden]{display:none!important}
 @media(max-width:48rem){main{padding-top:2.5rem}h1{font-size:1.6rem}.turn{grid-template-columns:minmax(0,1fr);gap:.5rem}.shot{position:static}.said{max-width:100%}}
 """
 
@@ -132,7 +130,7 @@ def seen(tale: story.Tale, ink: Ink, shown: dict) -> str:
     return "".join([*said, bubble(ink, "student" if shown["who"] == "student" else side, who, story.tidy(shown["quote"]))])
 
 
-def lesson(tale: story.Tale, ink: Ink, run: story.Run, pictures: dict[Path, str]) -> str:
+def lesson(tale: story.Tale, ink: Ink, run: story.Run) -> str:
     side, said = run.name.split("-")[0], []
     for row in load(run.folder / "lesson.json"):
         if row.get("gap"):
@@ -143,7 +141,7 @@ def lesson(tale: story.Tale, ink: Ink, run: story.Run, pictures: dict[Path, str]
         words = [bubble(ink, "student", "Student", row["learner"])] if row["learner"] else []
         words += [f"<p class=\"mark\">Marked {html.escape(str(mark.get('mark')))}: {html.escape(str(mark.get('label') or 'this answer'))}</p>" for mark in row["marks"] if mark.get("mark")]
         words.append(bubble(ink, side, f"{tale.version(run.name)} tutor", row["tutor"] or "(said nothing)"))
-        shot = pictures.get(run.folder / row["picture"]) if row.get("picture") else None
+        shot = picture(run.folder / row["picture"]) if row.get("picture") and (run.folder / row["picture"]).is_file() else None
         said.append(f"<div class=\"turn\"><div>{''.join(words)}</div>" + (f"<button class=\"shot\" aria-label=\"Enlarge the window at this moment\"><img alt=\"The window at this moment\" src=\"{shot}\"></button>" if shot else "") + "</div>")
     return "".join(said)
 
@@ -157,14 +155,9 @@ def reading(tale: story.Tale, ink: Ink) -> str:
     runs = [run for case in tale.runs.values() for run in case.values()]
     if not runs:
         return ""
-    pictures = {}
-    if tale.kind == "lessons":
-        paths = [run.folder / row["picture"] for run in runs for row in load(run.folder / "lesson.json") if row.get("picture") and (row.get("learner") or row.get("tutor")) and (run.folder / row["picture"]).is_file()]
-        with ThreadPoolExecutor(6) as pool:
-            pictures = dict(zip(paths, pool.map(picture, paths)))
     choice = f"<select aria-label=\"Case\">{''.join(f'<option value={json.dumps(html.escape(case), ensure_ascii=False)}>{html.escape(story.upper(tale.called(case)))}</option>' for case in tale.runs)}</select>" if len(tale.runs) > 1 else ""
     picks = "".join(f"<button class=\"{run.name.split('-')[0]}\" data-case=\"{html.escape(run.case)}\" data-pick=\"{html.escape(run.case)}/{run.name}\">{html.escape(tale.label(run.name))}</button>" for run in runs)
-    bodies = "".join(f"<article data-run=\"{html.escape(run.case)}/{run.name}\" hidden>{lesson(tale, ink, run, pictures) if tale.kind == 'lessons' else plan(ink, run)}</article>" for run in runs)
+    bodies = "".join(f"<article data-run=\"{html.escape(run.case)}/{run.name}\" hidden>{lesson(tale, ink, run) if tale.kind == 'lessons' else plan(ink, run)}</article>" for run in runs)
     lead = "Pick one. The window is shown beside each moment, and opens larger when you click it." if tale.kind == "lessons" else "Pick one."
     return f"<section id=\"read\"><h2>Read the {tale.noun}s</h2><p class=\"lead\">{lead}</p><div class=\"pick\">{choice}{picks}</div>{bodies}</section><dialog></dialog>"
 
@@ -189,7 +182,3 @@ def build(tale: story.Tale) -> str:
     return ("<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
             "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'\">"
             f"<title>{text(story.VERDICTS[tale.whole.verdict])}: {tale.noun}s compared</title><style>{STYLE}</style></head><body>{body}<script>{SCRIPT}</script></body></html>")
-
-
-def write(tale: story.Tale, to: Path) -> None:
-    to.write_text(build(tale), encoding="utf-8")

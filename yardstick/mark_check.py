@@ -2,11 +2,8 @@
 from __future__ import annotations
 
 import argparse
-import hashlib
-import json
 import random
 import re
-import shutil
 import sqlite3
 import sys
 import tempfile
@@ -18,9 +15,10 @@ from pathlib import Path
 import model
 from common import HERE, PRIVATE, RESULTS, load, save, table
 from earlier import study_day
-from lesson_faults import filled
+from forecast_check import copied
+from lesson_faults import filled, once
 
-KNOWN = HERE / "known_passes.json"
+KNOWN, KEPT = HERE / "known_passes.json", PRIVATE / "mark-check"
 JUDGES = (model.SONNET, model.OPUS)
 FULL, MOST_BEFORE = 0.75, 60_000
 GIVEN = ("none", "taught", "step", "answer")
@@ -63,14 +61,10 @@ ANSWER = model.shape(readable={"type": "boolean"}, mark={"type": "number"}, give
 
 def passes(folder: Path) -> list[dict]:
     with tempfile.TemporaryDirectory() as scratch:
-        for name in ("record.sqlite", "record.sqlite-wal", "map.sqlite", "map.sqlite-wal"):
-            if (folder / ".magnesium" / name).is_file():
-                shutil.copyfile(folder / ".magnesium" / name, Path(scratch) / name)
-        if not (Path(scratch) / "record.sqlite").is_file():
-            raise SystemExit(f"{folder} holds no Magnesium record")
-        with closing(sqlite3.connect(Path(scratch) / "record.sqlite")) as db:
+        store = copied(folder, Path(scratch))
+        with closing(sqlite3.connect(store / "record.sqlite")) as db:
             db.row_factory = sqlite3.Row
-            names = titles(Path(scratch) / "map.sqlite")
+            names = titles(store / "map.sqlite")
             return [{**case_of(db, folder, row), "idea": names.get(row["item"], row["item"])} for row in db.execute(
                 "SELECT a.answer_no, a.task_no, a.day, a.at_ms, m.item, n.learner_event AS heard, k.turn_no AS set_turn, s.at_ms AS set_ms, s.day AS set_day, s.learner_event AS set_after, s.reply_event AS set_in, w.text AS words, n.thread "
                 "FROM answers a JOIN marks m USING(answer_no) JOIN turns n ON n.turn_no = a.turn_no JOIN tasks k ON k.task_no = a.task_no JOIN turns s ON s.turn_no = k.turn_no LEFT JOIN task_words w ON w.task_no = k.task_no "
@@ -109,15 +103,7 @@ def judged(case: dict, kept: Path) -> list[dict]:
         return []
     prompt = filled(ASK, idea=case["idea"], before=case["before"] or "(nothing)", question=case["question"], between=case["between"])
     photos = [Path(p) for p in case.get("photos", [])]
-    return model.ask_all(lambda judge: one(prompt, photos, judge, kept), JUDGES)
-
-
-def one(prompt: str, photos: list[Path], judge: str, kept: Path) -> dict:
-    seen = [hashlib.sha256(p.read_bytes()).hexdigest() for p in photos]
-    path = kept / f"{hashlib.sha256(json.dumps([prompt, ANSWER, judge, seen], sort_keys=True).encode()).hexdigest()[:20]}.json"
-    if not path.is_file():
-        save(path, model.ask(prompt, ANSWER, judge, "medium", photos))
-    return load(path)
+    return model.ask_all(lambda judge: once(prompt, ANSWER, judge, photos, kept), JUDGES)
 
 
 def reading(verdict: dict) -> str:
@@ -139,8 +125,8 @@ def run(args) -> int:
     rows = []
     for folder in args.course:
         found = passes(folder.resolve())
-        chosen = random.Random(f"{args.seed}/{len(found)}").sample(found, min(args.most, len(found)))
-        for case, verdicts in zip(chosen, model.ask_all(lambda c: judged(c, args.kept), chosen)):
+        chosen = random.Random(f"0/{len(found)}").sample(found, min(args.most, len(found)))
+        for case, verdicts in zip(chosen, model.ask_all(lambda c: judged(c, KEPT), chosen)):
             rows.append({"course": folder.name, "of": len(found), "item": case["item"], "idea": case["idea"], "day": case["day"], "verdict": settled(verdicts), "judges": verdicts})
     save(args.out / "mark-check.json", rows)
     names = [f.name for f in args.course]
@@ -153,9 +139,9 @@ def run(args) -> int:
     return 0
 
 
-def prove(args) -> int:
+def prove() -> int:
     cases = load(KNOWN)
-    told = [settled(v) for v in model.ask_all(lambda c: judged(c, args.kept), cases)]
+    told = [settled(v) for v in model.ask_all(lambda c: judged(c, KEPT), cases)]
     print(table(["Case", "Is", "Judged"], [[c["name"], c["is"], t] for c, t in zip(cases, told)]))
     wrong = [c["name"] for c, t in zip(cases, told) if t == "could not be read" or (c["is"] == "holds up") != (t == "holds up") and t != "judges split"]
     split = told.count("judges split")
@@ -168,13 +154,11 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--course", type=Path, nargs="+", help="study folders with a record; nothing is written to them")
     p.add_argument("--prove", action="store_true", help="judge answers whose verdict is known")
     p.add_argument("--most", type=int, default=32, help="passes to look at in each course")
-    p.add_argument("--seed", type=int, default=0)
-    p.add_argument("--kept", type=Path, default=PRIVATE / "mark-check")
     p.add_argument("--out", type=Path, default=RESULTS / "marks")
     args = p.parse_args(argv)
     if not args.prove and not args.course:
         p.error("name a --course, or --prove")
-    return prove(args) if args.prove else run(args)
+    return prove() if args.prove else run(args)
 
 
 if __name__ == "__main__":

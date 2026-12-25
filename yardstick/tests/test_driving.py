@@ -20,8 +20,8 @@ import planning
 import play
 import simulate
 from common import REPO, load, save
-from course_world import World
-from scenarios import BY_NAME
+from course_world import Folder, World
+from scenarios import BY_NAME, Scenario
 from simulate import Study
 
 ZONE = timezone(timedelta(hours=-5))
@@ -82,6 +82,14 @@ class TheWindow(unittest.TestCase):
         self.assertTrue(all(agent["prompt"].startswith("It is ") for agent in told.values()))
         self.assertTrue(told["planner"]["prompt"].endswith("\n\nPlan."))
 
+    def test_a_window_lesson_approves_no_edit_ahead(self):
+        with tempfile.TemporaryDirectory() as root, mock.patch("course_world.model.Conversation") as talk:
+            place = Folder(Path(root), Path(root) / "magnesium")
+            place.window, place.tool = True, lambda *_: SimpleNamespace(stdout='{"text": "Teach."}')
+            place.talk("m", "low")
+        args = talk.call_args.args[2]
+        self.assertEqual(json.loads(args[args.index("--settings") + 1])["permissions"]["allow"], [])
+
     def test_a_window_that_never_opens_leaves_no_sign_in_behind(self):
         with tempfile.TemporaryDirectory() as given:
             root = Path(given)
@@ -134,6 +142,22 @@ class TheSimulatedLearner(unittest.TestCase):
         self.assertEqual((one.first.hour, sat), (18, [(0, 18, 300), (1, 8, 90)]))
 
 
+    def test_the_last_hour_has_one_sitting(self):
+        one = Study.__new__(Study)
+        one.scenario, one.seed, one.sitting_no, one.first, one.stopped = Scenario("last-hour", "", days=0.05, sittings=((0, 70),)), 1, 0, AT, False
+        one.course, one.planned, one.log, one.odd, one.dice = SimpleNamespace(name="c"), [], [], [], learner.Learner(learner.DEFAULTS, 1).dice
+        one.world = SimpleNamespace(at=AT, test_at=AT + timedelta(minutes=70), refused=[], set=lambda moment: setattr(one.world, "at", moment))
+        sat = []
+
+        def sitting(minutes):
+            sat.append(minutes)
+            one.sitting_no += 1
+
+        one.sitting = sitting
+        one.run()
+        self.assertEqual(sat, [60])
+
+
 class PlannersOnAFrozenWeb(unittest.TestCase):
     def test_it_serves_kept_pages_and_a_planner_that_opened_the_test_is_noticed(self):
         with tempfile.TemporaryDirectory() as given:
@@ -148,6 +172,12 @@ class PlannersOnAFrozenWeb(unittest.TestCase):
             self.assertEqual(planning.leaked(None, fixture, log), [])
             self.assertIn("demand P", call("web_fetch", url="http://ocw.example.edu/econ/final_f07.pdf/"))
             self.assertEqual(planning.leaked(None, fixture, log), ["final_f07"])
+
+    def test_an_empty_web_denies_the_live_one(self):
+        with tempfile.TemporaryDirectory() as root:
+            place = SimpleNamespace(folder=Path(root))
+            self.assertIsNone(planning.frozen(place, SimpleNamespace(data={"web": []})))
+            self.assertEqual(load(place.folder / ".claude/settings.local.json")["permissions"], {"allow": [], "deny": ["WebFetch", "WebSearch"]})
 
     def test_only_the_tools_of_a_helper_change(self):
         with tempfile.TemporaryDirectory() as root:

@@ -39,7 +39,7 @@ def copied(folder: Path, into: Path) -> Path:
 
 def later_day_answers(store: Path) -> list[dict]:
     with closing(sqlite3.connect(store / "record.sqlite")) as db:
-        moves = dict(db.execute("SELECT item, moved_to FROM item_moves ORDER BY move_no")) if has(db, "item_moves") else {}
+        moves = dict(db.execute("SELECT item, moved_to FROM item_moves ORDER BY move_no"))
         events = [(at, 1, day, item, None) for at, day, item in db.execute("SELECT t.at_ms, t.day, x.item FROM touches x JOIN turns t USING(turn_no)")]
         for at, day, item, mark, helped, source, guess in db.execute(
                 "SELECT a.at_ms, a.day, m.item, m.mark, a.help, m.source, a.guess FROM answers a JOIN marks m USING(answer_no) WHERE m.why <> 'taken out: it was no answer'"):

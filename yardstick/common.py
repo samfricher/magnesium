@@ -28,11 +28,9 @@ def load(path: Path):
     return json.loads(Path(path).read_text(encoding="utf-8"))
 
 
-def save(path: Path, value) -> Path:
-    path = Path(path)
+def save(path: Path, value) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(value, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-    return path
 
 
 def json_lines(path: Path) -> list[dict]:

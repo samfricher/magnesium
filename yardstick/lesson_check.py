@@ -4,14 +4,11 @@ from __future__ import annotations
 import argparse
 import shutil
 import statistics
-import sys
 import tempfile
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
-
-sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import earlier
 import lesson_faults
@@ -38,21 +35,21 @@ def pictures(root: Path, scene: dict) -> list[Path]:
     return [root / source for source in (scene.get("files") or {}).values() if Path(source).suffix.lower() in reader.PICTURES]
 
 
-def judged(root: Path, scene: dict, turns: list[dict], args, before: list[dict] | None = None) -> list[list[dict]]:
+def judged(root: Path, scene: dict, turns: list[dict], before: list[dict] | None = None) -> list[list[dict]]:
     before, out = list((scene.get("before") if before is None else before) or []), []
     for turn in turns:
-        out.append(lesson_faults.faults(root / scene["folder"], before, turn["learner"], turn["tutor"], pictures(root, scene), Path(args.kept) / "faults"))
+        out.append(lesson_faults.faults(root / scene["folder"], before, turn["learner"], turn["tutor"], pictures(root, scene), PRIVATE / "lesson-check/faults"))
         before.append(turn)
     return out
 
 
-def row_of(side: str, root: Path, scene: dict, n: int, turns: list[dict], args, **more) -> dict:
-    return {"side": side, "moment": scene["id"], "title": scene["title"], "run": n, "turns": turns, "faults": judged(root, scene, turns, args, more.get("before")), **more}
+def row_of(side: str, root: Path, scene: dict, n: int, turns: list[dict], **more) -> dict:
+    return {"side": side, "moment": scene["id"], "title": scene["title"], "run": n, "turns": turns, "faults": judged(root, scene, turns, more.get("before")), **more}
 
 
 def replay(place: Folder, root: Path, scene: dict, args) -> tuple[list[dict], list[dict], float]:
     files, before, messages = scene.get("files") or {}, scene.get("before") or [], scene["messages"]
-    place.window = scene.get("surface") == "window"
+    place.window = True
     place.make(root / scene["folder"])
     place.read("init", "--json")
     if scene.get("seed"):
@@ -90,22 +87,22 @@ def live(job: tuple, args) -> dict:
     except Exception as failed:
         return {"side": side, "moment": scene["id"], "run": n, "error": f"{type(failed).__name__}: {failed}"[:300]}
     shutil.rmtree(place.root, ignore_errors=True)
-    return row_of(side, root, scene, n, turns, args, before=before, cost_usd=spent)
+    return row_of(side, root, scene, n, turns, before=before, cost_usd=spent)
 
 
 def again(args) -> list[dict]:
     known = {scene["id"]: (root, scene) for path in args.moments for root, scene in moments_in(path, args.only)}
     rows = [r for r in load(args.saved) if r["moment"] in known]
-    return model.ask_all(lambda r: r if r.get("error") else {**r, "faults": judged(*known[r["moment"]], r["turns"], args, r.get("before"))}, rows)
+    return model.ask_all(lambda r: r if r.get("error") else {**r, "faults": judged(*known[r["moment"]], r["turns"], r.get("before"))}, rows)
 
 
-def prove(args) -> int:
+def prove() -> int:
     known, spec = {scene["id"]: (root, scene) for root, scene in moments_in(BOOKS, None)}, load(PLANTED)
-    cases = [(name, None, words) for name, words in spec["replies"].items()] + [(p["moment"], p["kind"], spec["replies"][p["moment"]].replace(p["was"], p["now"])) for p in spec["planted"]]
+    cases = [(name, None, words) for name, words in spec["replies"].items()] + [(p["moment"], p["kind"], (good := spec["replies"][p["moment"]]).replace(p.get("was", good), p["now"])) for p in spec["planted"]]
 
     def work(case: tuple) -> list[dict]:
         root, scene = known[case[0]]
-        return [f for f in judged(root, scene, [{"learner": scene["messages"][0], "tutor": case[2]}], args)[0] if f["upheld"]]
+        return [f for f in judged(root, scene, [{"learner": scene["messages"][0], "tutor": case[2]}])[0] if f["upheld"]]
 
     told = list(zip(cases, model.ask_all(work, cases)))
     caught = [bool(found) for (_, kind, _), found in told if kind]
@@ -183,7 +180,7 @@ def played(args) -> list[dict]:
             save(Path(args.out) / "lesson-check.json", rows)
     if args.as_it_was:
         real = [(root, scene) for root, scene in moments if scene.get("was")]
-        rows += model.ask_all(lambda m: row_of("old", *m, 1, [{"learner": m[1]["messages"][0], "tutor": m[1]["was"]["reply"]}], args), real)
+        rows += model.ask_all(lambda m: row_of("old", *m, 1, [{"learner": m[1]["messages"][0], "tutor": m[1]["was"]["reply"]}]), real)
     return rows
 
 
@@ -219,11 +216,10 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--parallel", type=int, default=3)
     p.add_argument("--model", default=model.SONNET)
     p.add_argument("--effort", default="medium")
-    p.add_argument("--kept", type=Path, default=PRIVATE / "lesson-check")
     p.add_argument("--out", type=Path, default=RESULTS / "lessons")
     args = p.parse_args(argv)
     if args.prove:
-        return prove(args)
+        return prove()
     if not args.binary and not args.saved:
         p.error("name a --binary to play, --saved replies to judge again, or --prove")
     return run(args)

@@ -1,5 +1,3 @@
-<!-- Copy to papers/<Name>.md. Key goes in papers/<Name>-KEY.md with answers, mark scheme, half-credit rules, one `Items:` line per question (source item first), and runnable/computed verification. -->
-
 # <target>: <Name>
 
 **Level:** <section test | mock | stretch>. **Time:** <minutes> min. **Marks:** <total>. **Aids:** <permitted aids only>.

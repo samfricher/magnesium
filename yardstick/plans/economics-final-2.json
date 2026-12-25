@@ -1,14 +1,11 @@
 {
   "name": "economics-final-2",
   "label": "Principles of Microeconomics 14.01, final, Fall 2011",
-  "holdout": false,
   "basis": "read from 14-01sc-principles-of-microeconomics-fall-2011__MIT14_01SCF11_final.pdf",
   "leaks": [
     "MIT14_01SCF11_final.pdf",
     "MIT14_01SCF11_final_soln.pdf"
   ],
-  "marks": 173,
-  "minutes": 180.0,
   "parts": [
     {
       "id": "1a",

@@ -53,7 +53,7 @@ impl TestEnvironment {
     }
 
     pub fn command_in(&self, current_dir: &Path) -> Command {
-        let mut command = Command::new(test_binary());
+        let mut command = Command::new(env!("CARGO_BIN_EXE_magnesium"));
         command.env_clear();
         let kept =
             "PATH PATHEXT SYSTEMROOT WINDIR COMSPEC SystemDrive LANG LC_ALL TZ RUST_BACKTRACE";
@@ -122,14 +122,6 @@ impl Drop for TestEnvironment {
 
 pub fn repo_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-}
-
-pub fn test_binary() -> PathBuf {
-    match env::var_os("MAGNESIUM_TEST_BINARY").map(PathBuf::from) {
-        Some(configured) if configured.is_absolute() => configured,
-        Some(configured) => repo_root().join(configured),
-        None => PathBuf::from(env!("CARGO_BIN_EXE_magnesium")),
-    }
 }
 
 pub fn files_under(root: &Path) -> Vec<PathBuf> {
