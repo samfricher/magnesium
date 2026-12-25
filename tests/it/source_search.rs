@@ -239,21 +239,24 @@ fn an_edited_renamed_ignored_or_deleted_file_is_never_answered_from_its_old_text
         ("deleted.md", b"a deleted otter\n"),
         ("dated.md", b"an old finch\n"),
     ]);
-    let set_age = |course: &Course, years: u64| {
-        let date = SystemTime::UNIX_EPOCH - Duration::from_secs(years * 31_536_000);
+    let years = |years: u64| Duration::from_secs(years * 31_536_000);
+    let set_date = |course: &Course, date: SystemTime| {
         let file = fs::File::options()
             .append(true)
             .open(course.folder().join("dated.md"));
         file.unwrap().set_modified(date).unwrap();
     };
-    set_age(&course, 10);
+    set_date(&course, SystemTime::UNIX_EPOCH - years(10));
     course.read_everything();
     assert_eq!(course.found("otter").len(), 5);
     assert_eq!(course.found("finch"), ["dated.md"]);
 
     course.write("dated.md", "an old robin\n");
-    set_age(&course, 5);
+    set_date(&course, SystemTime::UNIX_EPOCH - years(5));
     assert_eq!(course.found("robin"), ["dated.md"]);
+    course.write("dated.md", "an old heron\n");
+    set_date(&course, SystemTime::UNIX_EPOCH + years(5));
+    assert_eq!(course.found("heron"), ["dated.md"]);
 
     course.write("edited.md", "a later beaver\n");
     fs::rename(
