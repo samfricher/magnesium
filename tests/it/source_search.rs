@@ -2,11 +2,12 @@ use std::fs;
 use std::sync::Barrier;
 use std::time::{Duration, Instant};
 
+use pdf_extract::{Object, content::Operation};
 use serde_json::{Value, json};
 
 use crate::support::sources::{
     Course, eventually, open_index, paths, pdf, pdf_that_takes_minutes, source_test_guard,
-    write_source,
+    with_operations, write_source,
 };
 use crate::support::{CONTROL_DIR, TestEnvironment, mcp::McpClient, v2};
 
@@ -423,6 +424,25 @@ fn a_question_out_of_bounds_is_refused_and_every_allowed_limit_is_taken() {
 #[test]
 fn one_broken_pdf_never_keeps_the_rest_from_being_read() {
     let _one = source_test_guard();
+    let undefined = |name: &str| Operation::new("gs", vec![Object::Name(name.into())]);
+    let page = |text: &str| {
+        let font = vec![Object::Name(b"F1".into()), 18.into()];
+        [
+            Operation::new("BT", vec![]),
+            Operation::new("Tf", font),
+            Operation::new("Td", vec![72.into(), 720.into()]),
+            Operation::new("Tj", vec![Object::string_literal(text)]),
+            Operation::new("ET", vec![]),
+        ]
+    };
+    let faulty = with_operations(
+        &pdf(&["", "", ""]),
+        &[
+            &page("an early narwhal"),
+            &[&page("a cut narwhal")[..], &[undefined("Missing")]].concat(),
+            &page("a late narwhal"),
+        ],
+    );
     let mut course = Course::new(&[
         (
             "a broken.pdf",
@@ -430,6 +450,7 @@ fn one_broken_pdf_never_keeps_the_rest_from_being_read() {
         ),
         ("b empty.pdf", b""),
         ("c bytes.md", b"caf\xe9 \xff\xfe\n"),
+        ("faulty page.pdf", &faulty),
         ("lecture.pdf", &pdf(&["cover", "the walrus theorem"])),
         ("notes.md", b"walrus\n"),
     ]);
@@ -446,6 +467,80 @@ fn one_broken_pdf_never_keeps_the_rest_from_being_read() {
         .unwrap();
     assert_eq!(failed["count"], 3, "{found}");
     assert_eq!(failed["examples"][0], "a broken.pdf", "{found}");
+    let found = course.search(json!({"query": "narwhal"}));
+    assert_eq!(paths(&found), ["faulty page.pdf"]);
+    let mut pages = found["hits"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|hit| hit["anchor_start"].as_u64().unwrap())
+        .collect::<Vec<_>>();
+    pages.sort_unstable();
+    assert_eq!(pages, [1, 2, 3], "{found}");
+    course.close();
+}
+
+#[test]
+fn pdf_text_drawn_flipped_or_turned_keeps_its_words_and_lines() {
+    let _one = source_test_guard();
+    let page = |matrix: [i64; 4], positions: [(i64, i64); 3]| {
+        let [a, b, c, d] = matrix;
+        let mut operations = Vec::new();
+        for ((x, y), word) in positions.into_iter().zip(["sample", "mean", "second"]) {
+            let place = [a, b, c, d, x, y].map(Object::from).to_vec();
+            operations.extend([
+                Operation::new("BT", vec![]),
+                Operation::new("Tf", vec![Object::Name(b"F1".into()), 10.into()]),
+                Operation::new("Tm", place),
+                Operation::new("Tj", vec![Object::string_literal(word)]),
+                Operation::new("ET", vec![]),
+            ]);
+        }
+        operations
+    };
+    let pages = [
+        page([1, 0, 0, 1], [(100, 700), (150, 700), (100, 680)]),
+        page([1, 0, 0, -1], [(100, 700), (150, 700), (100, 680)]),
+        page([0, 1, -1, 0], [(100, 200), (100, 250), (120, 200)]),
+        page([-1, 0, 0, -1], [(500, 100), (450, 100), (500, 120)]),
+        page([0, -1, 1, 0], [(100, 500), (100, 450), (80, 500)]),
+    ];
+    let pages = pages.iter().map(Vec::as_slice).collect::<Vec<_>>();
+    let mut course = Course::new(&[]);
+    course.write("old.pdf", with_operations(&pdf(&[""; 5]), &pages));
+    course.read_everything();
+    let index = course.index();
+    let mut bodies = index
+        .prepare(
+            "SELECT body FROM source_candidates WHERE anchor_kind = 'page' ORDER BY anchor_start",
+        )
+        .unwrap();
+    let bodies = bodies
+        .query_map([], |row| row.get::<_, String>(0))
+        .unwrap()
+        .map(|body| body.unwrap().trim().to_owned())
+        .collect::<Vec<_>>();
+    assert_eq!(bodies, ["sample mean\n\nsecond"; 5]);
+    course.close();
+}
+
+#[test]
+fn a_file_that_an_older_rule_left_out_comes_back_without_being_touched() {
+    let _one = source_test_guard();
+    let mut course = Course::new(&[("parser.hs", b"token :: Parser a\n-- walrus\n")]);
+    course.read_everything();
+    let index = rusqlite::Connection::open(course.index().path().unwrap()).unwrap();
+    index
+        .execute_batch(
+            "DELETE FROM source_candidates;
+             UPDATE source_manifest SET source_kind = 'excluded', index_status = 'excluded',
+                 content_sha256 = NULL, exclusion_reason = 'sensitive_extracted'
+             WHERE display_path = 'parser.hs';
+             PRAGMA user_version = 12;",
+        )
+        .unwrap();
+    drop(index);
+    assert_eq!(course.found("walrus"), ["parser.hs"]);
     course.close();
 }
 
