@@ -12,6 +12,8 @@ fn it_prints_exact_results_and_tells_each_right_typed_answer_from_a_wrong_one() 
     assert_eq!(result["stdout"], "1/2 True False\n", "{result}");
     assert_eq!(result["ok"], true, "{result}");
     if !result["libraries"].to_string().contains("sympy") {
+        let pinned = env::var_os(PYTHON_ENV_OVERRIDE);
+        assert!(pinned.is_none(), "{pinned:?} has no sympy");
         return;
     }
     for (typed, key, wrong) in [
@@ -47,12 +49,18 @@ fn it_prints_exact_results_and_tells_each_right_typed_answer_from_a_wrong_one() 
         ("(1,1/2)", "(1, 0.5)", "(0.5, 1)"),
         ("[1,x+x]", "[1, 2*x]", "[1, 2*x, 3]"),
         ("0.0228", "228/10000", "0.228"),
+        ("2e-12", "2/10**12", "0"),
+        ("2e-12", "2/10**12", "3e-12"),
+        ("0.1 + 0.2 - 0.3", "0", "1e-12"),
+        ("x + 0.1 + 0.2", "x + 0.3", "x + 0.4"),
     ] {
         let result = ran(&format!(
             "print(equiv({typed:?}, {key:?}), equiv({typed:?}, {wrong:?}))"
         ));
         assert_eq!(result["stdout"], "True False\n", "{typed}: {result}");
     }
+    let result = ran("print(equiv(0.0228, 0.023, 0.001), equiv('nan', 'nan'))");
+    assert_eq!(result["stdout"], "True False\n", "{result}");
 }
 
 #[test]
