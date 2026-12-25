@@ -4,7 +4,7 @@ use crate::support::TestEnvironment;
 use crate::support::mcp::McpClient;
 
 fn client(e: &TestEnvironment) -> McpClient {
-    let mut client = McpClient::spawn(e, true);
+    let mut client = McpClient::spawn(e, &[]);
     client.initialize();
     client
 }

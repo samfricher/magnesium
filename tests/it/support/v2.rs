@@ -10,16 +10,14 @@ pub fn init(environment: &TestEnvironment) {
 }
 pub fn tool_output(
     environment: &TestEnvironment,
-    host: &str,
     thread: &str,
     tool: &str,
     request: Value,
 ) -> Output {
-    tool_output_with(environment, host, thread, tool, request, &[])
+    tool_output_with(environment, thread, tool, request, &[])
 }
 pub fn tool_output_with(
     environment: &TestEnvironment,
-    _host: &str,
     thread: &str,
     tool: &str,
     request: Value,
@@ -47,14 +45,8 @@ pub fn feed(mut child: Child, request: &Value) -> Output {
     }
     output
 }
-pub fn tool(
-    environment: &TestEnvironment,
-    host: &str,
-    thread: &str,
-    name: &str,
-    request: Value,
-) -> Value {
-    let output = tool_output(environment, host, thread, name, request);
+pub fn tool(environment: &TestEnvironment, thread: &str, name: &str, request: Value) -> Value {
+    let output = tool_output(environment, thread, name, request);
     assert!(output.status.success(), "{output:?}");
     let value: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert!(value.get("error").is_none(), "{value}");
@@ -65,10 +57,9 @@ pub fn tool(
     }
     value
 }
-pub fn start(environment: &TestEnvironment, host: &str, thread: &str) {
+pub fn start(environment: &TestEnvironment, thread: &str) {
     let notice = context(&prompt(
         environment,
-        host,
         thread,
         Some("start"),
         "/magnesium:learn coefficient roles",
@@ -77,7 +68,6 @@ pub fn start(environment: &TestEnvironment, host: &str, thread: &str) {
 }
 pub fn prompt(
     environment: &TestEnvironment,
-    host: &str,
     thread: &str,
     turn: Option<&str>,
     text: &str,
@@ -86,13 +76,7 @@ pub fn prompt(
     if let Some(turn) = turn {
         input["prompt_id"] = json!(turn);
     }
-    super::run_hook_with_host_flag(
-        environment,
-        &environment.workspace,
-        "user-prompt-submit",
-        input,
-        host,
-    )
+    super::run_hook(environment, "UserPromptSubmit", input)
 }
 pub fn record(environment: &TestEnvironment) -> Connection {
     Connection::open(environment.control("record.sqlite")).unwrap()
@@ -107,21 +91,7 @@ pub fn rows(environment: &TestEnvironment, sql: &str) -> Vec<Vec<String>> {
     let mut statement = conn.prepare(sql).unwrap();
     let width = statement.column_count();
     statement
-        .query_map([], |r| {
-            (0..width)
-                .map(|at| {
-                    Ok(match r.get_ref(at)? {
-                        rusqlite::types::ValueRef::Null => "null".to_owned(),
-                        rusqlite::types::ValueRef::Integer(n) => n.to_string(),
-                        rusqlite::types::ValueRef::Real(x) => x.to_string(),
-                        rusqlite::types::ValueRef::Text(t) => {
-                            String::from_utf8_lossy(t).into_owned()
-                        }
-                        rusqlite::types::ValueRef::Blob(b) => format!("{b:?}"),
-                    })
-                })
-                .collect()
-        })
+        .query_map([], |r| (0..width).map(|at| r.get(at)).collect())
         .unwrap()
         .collect::<rusqlite::Result<_>>()
         .unwrap()

@@ -14,22 +14,7 @@ pub struct McpClient {
 }
 
 impl McpClient {
-    pub fn spawn(environment: &TestEnvironment, initialized: bool) -> Self {
-        Self::spawn_with_env(environment, initialized, &[])
-    }
-
-    pub fn spawn_claude(environment: &TestEnvironment, variables: &[(&str, &str)]) -> Self {
-        Self::spawn_with_env(environment, true, variables)
-    }
-
-    pub fn spawn_with_env(
-        environment: &TestEnvironment,
-        initialized: bool,
-        variables: &[(&str, &str)],
-    ) -> Self {
-        if initialized {
-            assert!(environment.workspace.join(super::CONTROL_DIR).is_dir());
-        }
+    pub fn spawn(environment: &TestEnvironment, variables: &[(&str, &str)]) -> Self {
         let mut command = environment.command();
         command
             .envs(variables.iter().copied())
@@ -86,10 +71,20 @@ impl McpClient {
         value
     }
 
+    pub fn try_call(&mut self, id: u64, name: &str, arguments: Value) -> Result<Value, String> {
+        let params = json!({"name": name, "arguments": arguments});
+        let result = self.request(id, "tools/call", params)["result"].take();
+        let text = result["content"][0]["text"].as_str().unwrap();
+        if result["isError"] == true {
+            return Err(text.to_owned());
+        }
+        Ok(serde_json::from_str(text).unwrap())
+    }
+
     pub fn output_schemas(environment: &TestEnvironment) -> &'static Value {
         static LISTED: std::sync::OnceLock<Value> = std::sync::OnceLock::new();
         LISTED.get_or_init(|| {
-            let mut client = Self::spawn(environment, false);
+            let mut client = Self::spawn(environment, &[]);
             client.initialize();
             let listed = client.request(2, "tools/list", json!({}));
             client.close_cleanly();

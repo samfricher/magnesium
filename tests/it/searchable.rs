@@ -1,13 +1,13 @@
 use crate::support::sources::{pdf, write_source};
-use crate::support::{TestEnvironment, v2};
+use crate::support::{TestEnvironment, files_under};
 use serde_json::Value;
 use std::fs;
+use std::path::Path;
 
-fn searchable(e: &TestEnvironment, paths: &[&str]) -> Vec<Value> {
+fn searchable(e: &TestEnvironment, folder: &Path, paths: &[&str]) -> Vec<Value> {
     let output = e
-        .command()
-        .arg("searchable")
-        .arg("--json")
+        .command_in(folder)
+        .args(["searchable", "--json", "--"])
         .args(paths)
         .output()
         .unwrap();
@@ -22,8 +22,7 @@ fn add(e: &TestEnvironment, name: &str, bytes: &[u8]) {
 
 #[test]
 fn a_pdf_with_text_is_read_whatever_its_name_and_a_scan_is_not() {
-    let e = TestEnvironment::from_fixture("basic").unwrap();
-    v2::init(&e);
+    let e = TestEnvironment::study();
     add(&e, "Study/stats/week4.pdf", &pdf(&["Bayes rule prior"]));
     add(&e, "Study/stats/scan.pdf", &pdf(&[""]));
     add(
@@ -36,6 +35,7 @@ fn a_pdf_with_text_is_read_whatever_its_name_and_a_scan_is_not() {
 
     let files = searchable(
         &e,
+        &e.workspace,
         &[
             "Study/stats/week4.pdf",
             "Study/stats/scan.pdf",
@@ -76,61 +76,39 @@ fn a_pdf_with_text_is_read_whatever_its_name_and_a_scan_is_not() {
 
 #[test]
 fn it_changes_nothing_in_the_study_folder() {
-    let e = TestEnvironment::from_fixture("basic").unwrap();
-    v2::init(&e);
+    let e = TestEnvironment::study();
     add(&e, "Study/stats/week4.pdf", &pdf(&["Bayes rule prior"]));
     let listing = |e: &TestEnvironment| {
-        let mut names = Vec::new();
-        let mut stack = vec![e.workspace.clone()];
-        while let Some(dir) = stack.pop() {
-            for entry in fs::read_dir(dir).unwrap() {
-                let path = entry.unwrap().path();
-                if path.is_dir() {
-                    stack.push(path);
-                } else {
-                    let modified = fs::metadata(&path).unwrap().modified().unwrap();
-                    names.push((path, modified));
-                }
-            }
-        }
-        names.sort();
-        names
+        files_under(&e.workspace)
+            .into_iter()
+            .map(|path| (path.clone(), path.metadata().unwrap().modified().unwrap()))
+            .collect::<Vec<_>>()
     };
     let before = listing(&e);
-    let _ = searchable(&e, &["Study/stats/week4.pdf"]);
+    let _ = searchable(&e, &e.workspace, &["Study/stats/week4.pdf"]);
     assert_eq!(before, listing(&e));
 }
 
 #[test]
 fn a_folder_not_set_up_yet_is_judged_by_the_rules_it_will_have() {
-    let e = TestEnvironment::from_fixture("basic").unwrap();
+    let e = TestEnvironment::new();
     let bare = e.root.join("bare");
     fs::create_dir_all(bare.join("Study/materials")).unwrap();
     fs::write(bare.join("Study/materials/scan.pdf"), pdf(&[""])).unwrap();
     fs::write(bare.join("Study/materials/notes.md"), "Bayes").unwrap();
     fs::write(bare.join("Study/materials/key ideas.md"), "Bayes").unwrap();
     fs::write(bare.join("Study/materials/api token.md"), "Bayes").unwrap();
-    let output = e
-        .command_in(&bare)
-        .args([
-            "searchable",
-            "--json",
-            "--",
+    let files = searchable(
+        &e,
+        &bare,
+        &[
             "Study/materials/scan.pdf",
             "Study/materials/notes.md",
             "Study/materials/key ideas.md",
             "Study/materials/api token.md",
-        ])
-        .output()
-        .unwrap();
-    assert!(output.status.success(), "{output:?}");
-    let value: Value = serde_json::from_slice(&output.stdout).unwrap();
-    let reasons: Vec<Option<&str>> = value["files"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|file| file["reason"].as_str())
-        .collect();
+        ],
+    );
+    let reasons: Vec<Option<&str>> = files.iter().map(|file| file["reason"].as_str()).collect();
     assert_eq!(reasons, [Some("scanned"), None, None, Some("name_word")]);
     assert!(!bare.join(".magnesium").exists(), "it set nothing up");
 }

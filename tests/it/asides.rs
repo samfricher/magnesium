@@ -34,17 +34,17 @@ fn asides(e: &TestEnvironment) -> Vec<String> {
 fn help_in_a_question_box_a_reply_cut_short_or_a_second_ending_is_all_kept_once() {
     let e = TestEnvironment::study();
     let sent = |id: &str, text: &str, lines: &[Value]| {
-        let output = run_hook_off(&e, "user-prompt-submit", prompt(&e, id, text, lines));
+        let output = run_hook_off(&e, "UserPromptSubmit", prompt(&e, id, text, lines));
         assert!(output.status.success(), "{output:?}");
     };
     let stopped = |id: &str, text: &str, lines: &[Value]| {
         let input = json!({"session_id": THREAD, "prompt_id": id, "stop_hook_active": false,
             "last_assistant_message": text, "transcript_path": written(&e, lines)});
-        let output = run_hook_off(&e, "stop", input);
+        let output = run_hook_off(&e, "Stop", input);
         assert!(output.status.success(), "{output:?}");
     };
     sent("p1", "/magnesium:learn price ceilings", &[]);
-    v2::tool(&e, "claude", THREAD, "turn", json!({"message": "talk"}));
+    v2::tool(&e, THREAD, "turn", json!({"message": "talk"}));
     let boxed = json!({"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "AskUserQuestion",
         "input": {"questions": [{"question": "Who is short?", "options": [{"label": "Buyers", "description": "the price is too low"}]}]}}]}});
     let mut helper = words("A helper's notes.");
@@ -89,17 +89,13 @@ fn help_in_a_question_box_a_reply_cut_short_or_a_second_ending_is_all_kept_once(
 #[test]
 fn a_reply_given_while_the_session_was_off_is_not_kept_when_it_is_on_again() {
     let e = TestEnvironment::study();
-    v2::start(&e, "claude", THREAD);
-    let off = run_hook_off(
-        &e,
-        "user-prompt-submit",
-        prompt(&e, "p2", "PRIVATE_OFF", &[]),
-    );
+    v2::start(&e, THREAD);
+    let off = run_hook_off(&e, "UserPromptSubmit", prompt(&e, "p2", "PRIVATE_OFF", &[]));
     assert!(off.status.success(), "{off:?}");
     let lines = [user("p2"), words("PRIVATE_OFF_REPLY"), user("p3")];
     let on = run_hook(
         &e,
-        "user-prompt-submit",
+        "UserPromptSubmit",
         prompt(&e, "p3", "back to the lesson", &lines),
     );
     assert!(on.status.success(), "{on:?}");

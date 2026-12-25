@@ -1,12 +1,15 @@
 use crate::support::{
-    TestEnvironment, clock, lessons,
-    sources::{prepare_text_fixture_separately, source_test_guard},
+    TestEnvironment, lessons,
+    sources::{prepare_text_fixture, source_test_guard, write_source},
     v2,
 };
 use serde_json::{Value, json};
 use std::cell::Cell;
 
-const MINUTE_MS: i64 = 60 * 1000;
+fn id_of(found: &[(String, String, String)], title: &str) -> String {
+    let found = found.iter().find(|(.., known)| known == title);
+    found.map(|(id, ..)| id.clone()).unwrap_or_default()
+}
 
 struct Study {
     e: TestEnvironment,
@@ -15,8 +18,7 @@ struct Study {
 
 impl Study {
     fn new() -> Self {
-        let e = TestEnvironment::from_fixture("basic").unwrap();
-        v2::init(&e);
+        let e = TestEnvironment::study();
         let said = Cell::new(0);
         Self { e, said }
     }
@@ -51,7 +53,7 @@ impl Study {
     }
 
     fn call(&self, request: Value) -> Value {
-        v2::tool(&self.e, "claude", "map", "course_map", request)
+        v2::tool(&self.e, "map", "course_map", request)
     }
 
     fn write(&self, mut request: Value) -> Value {
@@ -63,7 +65,7 @@ impl Study {
     fn refused(&self, mut request: Value) -> String {
         request["action"] = json!("write");
         request["target"] = json!("m");
-        let output = v2::tool_output(&self.e, "claude", "map", "course_map", request);
+        let output = v2::tool_output(&self.e, "map", "course_map", request);
         let said = [output.stdout, output.stderr].concat();
         let said = String::from_utf8(said).unwrap();
         let ok = output.status.success() && !said.contains("\"error\"");
@@ -84,10 +86,8 @@ impl Study {
     }
 
     fn file(&self, path: &str, text: &str) {
-        let at = self.e.workspace.join(path);
-        std::fs::create_dir_all(at.parent().unwrap()).unwrap();
-        std::fs::write(at, text).unwrap();
-        prepare_text_fixture_separately(&self.e, path, text);
+        write_source(&self.e.workspace, path, text);
+        prepare_text_fixture(&self.e, path, text);
     }
 
     fn on_file(&self, path: &str) -> Vec<(String, String, String)> {
@@ -108,14 +108,7 @@ impl Study {
             "/magnesium:learn my midterm is on the second of January",
         );
         let surface = [("MAGNESIUM_SURFACE", surface)];
-        let output = v2::tool_output_with(
-            &self.e,
-            "claude",
-            lessons::THREAD,
-            "turn",
-            request,
-            &surface,
-        );
+        let output = v2::tool_output_with(&self.e, lessons::THREAD, "turn", request, &surface);
         assert!(output.status.success(), "{output:?}");
         let value: Value = serde_json::from_slice(&output.stdout).unwrap();
         assert!(value.get("error").is_none(), "{value}");
@@ -203,13 +196,9 @@ fn a_changed_file_keeps_the_id_of_every_heading_it_still_has() {
     );
     study.write(json!({"scope": [{"ref": path, "state": "in"}]}));
     let (gated, sampling) = ("lecture-08.2", "lecture-08.3");
-    let ids = |found: &[(String, String, String)], title: &str| {
-        let found = found.iter().find(|(.., known)| known == title);
-        found.map(|(id, ..)| id.clone()).unwrap_or_default()
-    };
     let before = study.on_file(path);
-    assert_eq!(ids(&before, "Gated units"), gated, "{before:?}");
-    assert_eq!(ids(&before, "Sampling"), sampling, "{before:?}");
+    assert_eq!(id_of(&before, "Gated units"), gated, "{before:?}");
+    assert_eq!(id_of(&before, "Sampling"), sampling, "{before:?}");
     study.write(json!({
         "items": [{"id": gated, "knowledge_type": "causal"},
                   {"kind": "idea", "title": "The reset gate", "parent": gated, "ref": "reset"}],
@@ -222,9 +211,9 @@ fn a_changed_file_keeps_the_id_of_every_heading_it_still_has() {
     assert_eq!(read["changed_since_mapped"], true, "{read}");
     study.call(json!({"action": "add_files", "files": [{"path": path}]}));
     let after = study.on_file(path);
-    assert_eq!(ids(&after, "Gated units"), gated, "{after:?}");
-    assert_eq!(ids(&after, "Sampling"), sampling, "{after:?}");
-    assert_eq!(ids(&after, "Attention"), "lecture-08.4", "{after:?}");
+    assert_eq!(id_of(&after, "Gated units"), gated, "{after:?}");
+    assert_eq!(id_of(&after, "Sampling"), sampling, "{after:?}");
+    assert_eq!(id_of(&after, "Attention"), "lecture-08.4", "{after:?}");
     let kept = study.item(gated);
     assert_eq!(kept["knowledge_type"], "causal", "{kept}");
     assert_eq!(kept["anchor_start"], 7, "{kept}");
@@ -246,7 +235,7 @@ fn a_file_the_learner_keeps_out_never_reaches_the_map_or_its_search() {
                    "note": "why the sample variance divides by n − 1 rather than n"}]}));
     let search = |prefix: &str| {
         let query = json!({"query": "why divide sample variance by n-1", "path_prefix": prefix});
-        v2::tool(&study.e, "claude", "map", "search_sources", query)
+        v2::tool(&study.e, "map", "search_sources", query)
     };
     let found = search("Materials");
     assert_eq!(found["on_the_map"][0]["item"], "spread.b", "{found}");
@@ -561,7 +550,6 @@ fn a_block_that_closes_hands_on_only_what_was_never_done() {
 #[test]
 fn a_planned_task_is_skipped_while_everything_it_asks_has_a_later_pass() {
     let study = Study::estimators(40, &["task.d1", "task.d2", "task.d3", "task.d4"]);
-    lessons::record(&study.e);
     lessons::answered_before(&study.e, "outline.consistency", 9, "right", "pass");
     let all = [
         ("outline.bias", "right"),
@@ -655,11 +643,7 @@ fn parts_set_from_a_question_stand_on_its_page_and_add_nothing_to_its_sections_s
     );
     study.call(json!({"action": "add_files", "files": [{"path": path}]}));
     let found = study.on_file(path);
-    let exercise = |title: &str| {
-        let found = found.iter().find(|(.., known)| known == title);
-        found.map(|(id, ..)| id.clone()).unwrap()
-    };
-    let (one, two) = (exercise("Exercise 1"), exercise("Exercise 2"));
+    let (one, two) = (id_of(&found, "Exercise 1"), id_of(&found, "Exercise 2"));
     study.write(json!({
         "scope": [{"ref": path, "state": "in"}],
         "items": [
@@ -721,7 +705,7 @@ fn the_date_a_test_had_is_kept_with_the_time_it_changed() {
     assert_eq!(study.read()["earlier_values"][0]["was"], was);
 
     let search = json!({"action": "search", "words": "midterm second January"});
-    let found = v2::tool(&study.e, "claude", lessons::THREAD, "record", search);
+    let found = v2::tool(&study.e, lessons::THREAD, "record", search);
     let changed = &found["changed_since_the_oldest_hit"][0];
     assert_eq!(
         (&changed["was"], &changed["now"]),
@@ -745,23 +729,13 @@ fn the_date_a_test_had_is_kept_with_the_time_it_changed() {
 
 fn past_twice_its_minutes() -> Study {
     let study = Study::estimators(10, &["task.d1", "task.d2", "task.d3", "task.d4"]);
-    let path = study.e.workspace.join(".magnesium/map.sqlite");
-    let conn = rusqlite::Connection::open(path).unwrap();
-    let earlier = "UPDATE schedules SET written_ms = written_ms - ?1";
-    conn.execute(earlier, [60 * MINUTE_MS]).unwrap();
-    study.turn(json!({"message": "talk", "target": "m"}));
-    let started = chrono::Local::now().timestamp_millis() - 25 * MINUTE_MS;
-    let day = clock::study_day_of(started);
-    let set_earlier = format!(
-        "INSERT INTO turns(turn_id, thread, target, at_ms, day, message, record_json)
-         SELECT 'set-earlier', thread, target, {started}, '{day}', 'talk', '{{}}' FROM turns;
-         INSERT INTO tasks(turn_no, thread, ref, posed)
-         SELECT turn_no, thread, 'task.d1', 'as_source' FROM turns WHERE turn_id = 'set-earlier';
-         INSERT INTO task_items(task_no, item) SELECT task_no, 'outline.variance' FROM tasks;"
+    study.turn(
+        json!({"message": "talk", "target": "m", "reply": {"explained": [], "task":
+        {"ref": "task.d1", "items": ["outline.variance"], "posed": "as_source"}}}),
     );
-    lessons::record(&study.e)
-        .execute_batch(&set_earlier)
-        .unwrap();
+    let later = (25 * 60_000).to_string();
+    std::fs::write(study.e.root.join("ahead"), later).unwrap();
+    study.turn(json!({"message": "talk"}));
     study
 }
 
@@ -834,7 +808,7 @@ fn a_map_this_version_cannot_read_stops_the_lesson_and_is_left_as_it_is() {
         drop(conn);
         let before = std::fs::read(&map).unwrap();
         let talk = json!({"message": "talk", "target": "m"});
-        let refused = v2::tool_output(&study.e, "claude", lessons::THREAD, "turn", talk);
+        let refused = v2::tool_output(&study.e, lessons::THREAD, "turn", talk);
         let said = String::from_utf8_lossy(&refused.stderr);
         assert!(
             said.contains("course map cannot be read by this Magnesium"),

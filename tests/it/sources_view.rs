@@ -1,6 +1,6 @@
 use serde_json::{Value, json};
 
-use crate::support::sources::{Course, PdfLine, fixture_hash, pdf, pdf_with, source_test_guard};
+use crate::support::sources::{Course, PdfLine, fixture_hash, pdf, pdf_with};
 
 const TWO_LINES: &str = "first line\nlast line\n";
 
@@ -29,7 +29,6 @@ fn shows_nothing(view: &Value) -> bool {
 
 #[test]
 fn an_inspected_passage_comes_with_its_place_its_original_and_what_is_missing() {
-    let _one = source_test_guard();
     let mut course = Course::new(&[("notes/two.txt", TWO_LINES.as_bytes())]);
     let hash = fixture_hash(TWO_LINES);
     let request = json!({"action": "inspect", "path": "notes/two.txt", "content_sha256": hash,
@@ -63,7 +62,6 @@ fn an_inspected_passage_comes_with_its_place_its_original_and_what_is_missing() 
 
 #[test]
 fn lines_are_counted_as_the_file_has_them_and_blank_text_is_never_called_read() {
-    let _one = source_test_guard();
     let long = (1..=250)
         .map(|line| format!("line {line:03}\n"))
         .collect::<String>();
@@ -122,7 +120,6 @@ fn lines_are_counted_as_the_file_has_them_and_blank_text_is_never_called_read() 
 
 #[test]
 fn a_citation_of_a_changed_or_deleted_file_shows_nothing() {
-    let _one = source_test_guard();
     let mut course = Course::new(&[("two.txt", TWO_LINES.as_bytes())]);
     let cited = json!({"action": "inspect", "path": "two.txt",
         "content_sha256": fixture_hash(TWO_LINES)});
@@ -146,7 +143,6 @@ fn a_citation_of_a_changed_or_deleted_file_shows_nothing() {
 #[test]
 fn a_file_that_could_not_be_opened_is_read_once_it_can_be_and_known_as_deleted_once_it_is() {
     use std::os::unix::fs::PermissionsExt;
-    let _one = source_test_guard();
     let mut course = Course::new(&[("two.txt", TWO_LINES.as_bytes())]);
     let file = course.folder().join("two.txt");
     let allow = |mode| std::fs::set_permissions(&file, PermissionsExt::from_mode(mode)).unwrap();
@@ -164,7 +160,6 @@ fn a_file_that_could_not_be_opened_is_read_once_it_can_be_and_known_as_deleted_o
 
 #[test]
 fn a_file_is_opened_by_its_exact_name_whatever_is_in_the_name() {
-    let _one = source_test_guard();
     let mut names = vec![
         "lesson draft".to_owned(),
         "learner's (draft) 100%_a".to_owned(),
@@ -197,7 +192,6 @@ fn a_file_is_opened_by_its_exact_name_whatever_is_in_the_name() {
 
 #[test]
 fn a_reference_that_names_no_readable_place_is_refused_or_called_unknown() {
-    let _one = source_test_guard();
     let mut course = Course::new(&[("two.txt", TWO_LINES.as_bytes()), ("a.pdf", &pdf(&["x"]))]);
     let unknown = course.inspect("absent.txt");
     assert_eq!(status(&unknown), "unknown", "{unknown}");
@@ -235,7 +229,6 @@ fn a_reference_that_names_no_readable_place_is_refused_or_called_unknown() {
 
 #[test]
 fn a_pdf_page_is_shown_by_number_and_pages_without_text_are_named() {
-    let _one = source_test_guard();
     let slides = pdf(&["First page", "", "Third page"]);
     let mut course = Course::new(&[
         ("slides.pdf", &slides),
@@ -296,7 +289,6 @@ fn headings(view: &Value) -> Vec<(&str, u64, u64)> {
 
 #[test]
 fn sections_come_from_headings_bookmarks_or_the_title_on_each_slide() {
-    let _one = source_test_guard();
     let slide = |title: Option<&'static str>| {
         let line = |size, y, text| PdfLine { size, y, text };
         let mut lines = vec![line(9, 770, "Statistics 101 running header")];

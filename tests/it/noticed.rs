@@ -63,13 +63,11 @@ fn a_step_done_right_inside_a_larger_answer_counts_only_when_that_answer_was_the
             credit,
             "{how}: {told}"
         );
-        let held = || {
-            l.plan("outline.pairs")["pass_days"]
-                .as_array()
-                .unwrap()
-                .len()
-        };
-        assert_eq!(held(), usize::from(credit == "pass"), "{how}");
+        assert_eq!(
+            l.passes("outline.pairs"),
+            usize::from(credit == "pass"),
+            "{how}"
+        );
     }
 }
 

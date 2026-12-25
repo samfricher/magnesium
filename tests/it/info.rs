@@ -1,20 +1,19 @@
 use std::fs;
 
-use chrono::Local;
 use serde_json::{Value, json};
 
-use crate::support::{TestEnvironment, v2};
+use crate::support::{TestEnvironment, lesson::Lesson, v2};
 
 #[test]
 fn info_counts_what_is_kept_shows_none_of_it_and_makes_nothing() {
-    let e = TestEnvironment::from_fixture("basic").unwrap();
+    let e = TestEnvironment::new();
     let outside = e.json(&["info", "--json"]);
     assert_eq!(outside["active"], false);
     assert_eq!(outside["reason"], "workspace_not_initialized");
     assert!(!e.control("").exists());
     v2::init(&e);
-    v2::start(&e, "claude", "monday");
-    v2::prompt(&e, "claude", "monday", Some("1"), "What does b mean?");
+    v2::start(&e, "monday");
+    v2::prompt(&e, "monday", Some("1"), "What does b mean?");
     let report = e.json(&["info", "--json"]);
     assert_eq!(report["active"], true);
     assert_eq!(report["last_hook_error"], Value::Null);
@@ -39,24 +38,17 @@ fn a_record_of_another_kind_is_refused_and_left_as_it_is() {
 
 #[test]
 fn the_study_day_begins_at_the_hour_the_folders_config_names() {
-    let e = TestEnvironment::study();
-    let now = Local::now();
-    let eight = now.date_naive().and_hms_opt(8, 0, 0).unwrap();
-    let ahead = eight.and_local_timezone(Local).unwrap() - now;
-    let clock = e.root.join("clock");
-    fs::write(&clock, ahead.num_milliseconds().to_string()).unwrap();
-    let config = fs::read_to_string(e.control("config.toml")).unwrap();
-    let mut days = Vec::new();
-    for line in ["", "rollover_hour = 12\n", "rollover_hour = 13\n"] {
-        fs::write(e.control("config.toml"), format!("{config}{line}")).unwrap();
-        let mut command = e.command();
-        command.env("MAGNESIUM_TEST_AHEAD", &clock);
-        let shown = command.args(["closing", "--json"]).output().unwrap();
-        let shown: Value = serde_json::from_slice(&shown.stdout).unwrap_or_default();
-        days.push(shown["today"].as_str().unwrap_or("refused").to_owned());
-    }
-    let today = now.date_naive();
-    assert_eq!(days[0], today.to_string());
-    assert_eq!(days[1], today.pred_opt().unwrap().to_string());
-    assert!(e.refused(&["info"]).contains("`rollover_hour` is the hour"));
+    let l = Lesson::new();
+    l.wait(-4 * 60);
+    let config = fs::read_to_string(l.e.control("config.toml")).unwrap();
+    let set =
+        |line: &str| fs::write(l.e.control("config.toml"), format!("{config}{line}")).unwrap();
+    assert_eq!(l.read(&["closing"])["today"], "2027-01-11");
+    set("rollover_hour = 12\n");
+    assert_eq!(l.read(&["closing"])["today"], "2027-01-10");
+    set("rollover_hour = 13\n");
+    assert!(
+        l.e.refused(&["info"])
+            .contains("`rollover_hour` is the hour")
+    );
 }

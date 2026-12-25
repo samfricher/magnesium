@@ -32,22 +32,13 @@ fn client(e: &TestEnvironment, session: &str, switch: &str) -> McpClient {
         ("CLAUDE_CODE_SESSION_ID", session),
         ("MAGNESIUM_SESSION", switch),
     ];
-    let mut client = McpClient::spawn_with_env(e, true, &variables);
+    let mut client = McpClient::spawn(e, &variables);
     client.initialize();
     client
 }
 
 fn refusal(client: &mut McpClient, tool: &str, arguments: Value) -> String {
-    let answer = client.request(
-        9,
-        "tools/call",
-        json!({"name": tool, "arguments": arguments}),
-    );
-    assert_eq!(answer["result"]["isError"], true, "{answer}");
-    answer["result"]["content"][0]["text"]
-        .as_str()
-        .unwrap()
-        .to_owned()
+    client.try_call(9, tool, arguments).unwrap_err()
 }
 
 fn files(root: &Path) -> Vec<(PathBuf, u64)> {
@@ -61,10 +52,10 @@ fn files(root: &Path) -> Vec<(PathBuf, u64)> {
 fn nothing_is_kept_or_said(e: &TestEnvironment, session: &str) {
     let before = files(&e.control(""));
     for (event, input) in [
-        ("session-start", start(session, "startup")),
-        ("user-prompt-submit", prompt(session, "off", "PRIVATE_OFF")),
-        ("stop", stop(session, "off", "PRIVATE_OFF")),
-        ("session-start", start(session, "compact")),
+        ("SessionStart", start(session, "startup")),
+        ("UserPromptSubmit", prompt(session, "off", "PRIVATE_OFF")),
+        ("Stop", stop(session, "off", "PRIVATE_OFF")),
+        ("SessionStart", start(session, "compact")),
     ] {
         assert_eq!(printed(&run_hook_off(e, event, input)), "", "{event}");
     }
@@ -96,7 +87,7 @@ fn nothing_is_kept_or_said(e: &TestEnvironment, session: &str) {
 fn a_session_that_is_off_keeps_nothing_says_nothing_and_its_tools_say_only_that() {
     let e = TestEnvironment::study();
     nothing_is_kept_or_said(&e, "work");
-    v2::start(&e, "claude", "old-lesson");
+    v2::start(&e, "old-lesson");
     nothing_is_kept_or_said(&e, "old-lesson");
     assert_eq!(v2::count(&e, "messages"), 1);
 }
@@ -107,7 +98,7 @@ fn a_study_command_the_learner_types_turns_that_session_on_and_no_other() {
     let typed = |session: &str, id: &str, text: &str| {
         printed(&run_hook_off(
             &e,
-            "user-prompt-submit",
+            "UserPromptSubmit",
             prompt(session, id, text),
         ))
     };
@@ -119,7 +110,7 @@ fn a_study_command_the_learner_types_turns_that_session_on_and_no_other() {
         assert!(on.contains(ON) && !on.contains("with ticket"), "{on}");
     }
     for source in ["compact", "resume"] {
-        let again = printed(&run_hook_off(&e, "session-start", start("study", source)));
+        let again = printed(&run_hook_off(&e, "SessionStart", start("study", source)));
         assert!(again.contains(r#"stage:\"lesson\""#), "{source}: {again}");
     }
     assert!(typed("study", "p3", "and the variance?").contains(ON));
@@ -134,7 +125,7 @@ fn a_link_out_of_the_study_folder_neither_turns_a_session_on_nor_is_written_thro
     use std::os::unix::fs::{PermissionsExt, symlink};
     let e = TestEnvironment::study();
     let learn = prompt("linked", "p1", "/magnesium:learn week 3");
-    assert!(printed(&run_hook_off(&e, "user-prompt-submit", learn)).contains(ON));
+    assert!(printed(&run_hook_off(&e, "UserPromptSubmit", learn)).contains(ON));
     let sessions = e.control("sessions");
     let marker = files(&sessions).pop().unwrap().0;
     let mode = |path: &Path| path.metadata().unwrap().permissions().mode() & 0o777;
@@ -154,7 +145,7 @@ fn a_link_out_of_the_study_folder_neither_turns_a_session_on_nor_is_written_thro
     std::fs::create_dir(&outside).unwrap();
     symlink(&outside, &sessions).unwrap();
     let learn = prompt("new", "p1", "/magnesium:learn PRIVATE");
-    assert_eq!(printed(&run_hook_off(&e, "user-prompt-submit", learn)), "");
+    assert_eq!(printed(&run_hook_off(&e, "UserPromptSubmit", learn)), "");
     assert_eq!(files(&outside), []);
     assert_eq!(v2::count(&e, "messages"), 1);
 }
@@ -163,7 +154,7 @@ fn a_link_out_of_the_study_folder_neither_turns_a_session_on_nor_is_written_thro
 fn each_message_and_reply_is_kept_once_in_its_own_conversation() {
     let e = TestEnvironment::study();
     let send = |session: &str, id: Option<&str>, text: &str| {
-        v2::context(&v2::prompt(&e, "claude", session, id, text))
+        v2::context(&v2::prompt(&e, session, id, text))
     };
     assert!(send("a", Some("p0"), "private coding work").contains("with ticket \""));
     assert_eq!(v2::count(&e, "messages"), 0);
@@ -172,7 +163,7 @@ fn each_message_and_reply_is_kept_once_in_its_own_conversation() {
         for _ in 0..2 {
             assert!(send(session, Some("p2"), "b is fixed").contains(ON));
             let reply = stop(session, "p2", "It labels a fixed quantity.");
-            assert!(run_hook(&e, "stop", reply).status.success());
+            assert!(run_hook(&e, "Stop", reply).status.success());
         }
     }
     for _ in 0..2 {
@@ -208,7 +199,7 @@ fn each_message_and_reply_is_kept_once_in_its_own_conversation() {
 fn a_ticket_opens_the_lesson_only_in_the_conversation_it_was_given_to() {
     let e = TestEnvironment::study();
     let words = "Teach me the meaning of b.";
-    let notice = v2::context(&v2::prompt(&e, "claude", "monday", Some("p1"), words));
+    let notice = v2::context(&v2::prompt(&e, "monday", Some("p1"), words));
     assert!(
         notice.contains("If it is about studying, call turn before you reply")
             && notice.len() <= 512,
@@ -233,7 +224,7 @@ fn a_ticket_opens_the_lesson_only_in_the_conversation_it_was_given_to() {
     own.request(4, "tools/call", said);
     own.close_cleanly();
 
-    let mut nameless = McpClient::spawn(&e, true);
+    let mut nameless = McpClient::spawn(&e, &[]);
     nameless.initialize();
     nameless.call_value(
         2,
@@ -257,7 +248,7 @@ fn a_cleared_conversation_is_refused_until_it_is_resumed_over_claude_codes_own_p
         "io.modelcontextprotocol/clientInfo": {"name": "claude-code", "version": "2.1.293"},
         "io.modelcontextprotocol/clientCapabilities": {"roots": {"listChanged": true}},
     });
-    let mut mcp = McpClient::spawn_claude(&e, &[("CLAUDE_CODE_SESSION_ID", "conv")]);
+    let mut mcp = McpClient::spawn(&e, &[("CLAUDE_CODE_SESSION_ID", "conv")]);
     let found = mcp.request(1, "server/discover", json!({"_meta": meta}));
     assert!(
         found["result"]["supportedVersions"]
@@ -276,17 +267,17 @@ fn a_cleared_conversation_is_refused_until_it_is_resumed_over_claude_codes_own_p
     assert_ne!(query(3)["isError"], true);
     run_hook(
         &e,
-        "session-end",
+        "SessionEnd",
         json!({"session_id": "conv", "reason": "clear"}),
     );
-    run_hook(&e, "session-start", start("conv-2", "clear"));
+    run_hook(&e, "SessionStart", start("conv-2", "clear"));
     let refused = query(4);
     assert_eq!(refused["isError"], true, "{refused}");
     assert!(
         refused.to_string().contains("conversation_changed"),
         "{refused}"
     );
-    run_hook(&e, "session-start", start("conv", "resume"));
+    run_hook(&e, "SessionStart", start("conv", "resume"));
     assert_ne!(query(5)["isError"], true);
     mcp.close_cleanly();
 }
@@ -300,17 +291,17 @@ fn the_marks_claude_code_puts_around_a_paste_are_not_kept_as_the_learners_words(
     let code = "    if x:\n        return x";
     let whole = pasted("c0de", code);
     for (session, echoed) in [("whole", whole.as_str()), ("inner", code)] {
-        let notice = v2::context(&v2::prompt(&e, "claude", session, Some("p1"), &whole));
+        let notice = v2::context(&v2::prompt(&e, session, Some("p1"), &whole));
         let opening =
             json!({"message": "talk", "ticket": v2::ticket(&notice), "learner_text": echoed});
-        let opened = v2::tool(&e, "claude", session, "turn", opening);
+        let opened = v2::tool(&e, session, "turn", opening);
         assert!(opened["turn"].is_string(), "{opened}");
     }
     for text in [
         format!("Also{}\nwhy?", pasted("9bc0", "X = 1")),
         "My own <pasted_content id=\"1\"> stays".to_owned(),
     ] {
-        v2::prompt(&e, "claude", "whole", None, &text);
+        v2::prompt(&e, "whole", None, &text);
     }
     let kept = v2::rows(&e, "SELECT text FROM messages ORDER BY message_no").concat();
     let own = "My own <pasted_content id=\"1\"> stays";

@@ -31,7 +31,7 @@ fn a_store_that_is_a_link_is_refused_and_what_it_points_at_is_left_alone() {
         std::os::unix::fs::symlink(&outside, e.control(name)).unwrap();
         let search = json!({"query": "lesson"});
         let refused = match name.starts_with("index") {
-            true => v2::tool_output(&e, "claude", "s", "search_sources", search),
+            true => v2::tool_output(&e, "s", "search_sources", search),
             false => e.run(&["info", "--json"]),
         };
         assert!(!refused.status.success(), "{name}: {refused:?}");

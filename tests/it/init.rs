@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use crate::support::{TestEnvironment, files_under, repo_root};
 
 fn new_folder() -> TestEnvironment {
-    TestEnvironment::from_fixture("basic").unwrap()
+    TestEnvironment::new()
 }
 
 fn init(e: &TestEnvironment) -> Value {
