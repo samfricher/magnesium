@@ -17,11 +17,11 @@ fn built_program() -> PathBuf {
     let status = Command::new("cargo")
         .current_dir(&root)
         .env("CARGO_TARGET_DIR", root.join("target"))
-        .args(["build", "--release", "--locked", "--bin", "magnesium"])
+        .args(["build", "--locked", "--bin", "magnesium"])
         .status()
         .expect("cargo runs");
     assert!(status.success(), "the runtime did not build");
-    root.join("target/release/magnesium")
+    root.join("target/debug/magnesium")
 }
 
 fn found_by_the_tutor(program: &Path, folder: &Path, query: &str) -> Vec<String> {
