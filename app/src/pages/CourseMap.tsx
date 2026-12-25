@@ -4,7 +4,7 @@ import { carriedBy, carryingWords, detailLines, errorRows, groupsOf, itemName, m
 import { besideName } from "../noticed";
 import { firstRows, pageOf, untriedGroups, untriedWords, whereWords, type UntriedRow } from "../notTried";
 import { setNext } from "../shell";
-import { openBeside, readMap } from "../space";
+import { openBeside, pickTarget } from "../space";
 import { Line } from "../surface/Line";
 import type { CourseMap, Errors, MapItem, NotTried, NoticedBeside } from "../types";
 import { materialTitle, shortDay } from "../words";
@@ -256,10 +256,12 @@ function SlipsAndGaps({ errors }: { errors: Errors }) {
   );
 }
 
+const FILE_PATH = /\/[^/]+\.[a-z][a-z0-9]*$/i;
+
 function CutName({ cut: { title, ref, reason } }: { cut: CourseMap["cuts"][number] }) {
   return (
     <>
-      {title?.includes("/") ? materialTitle(title.split("/").pop()!) : title ? <Line text={title} /> : ref}
+      {title && FILE_PATH.test(title) ? materialTitle(title.split("/").pop()!) : title ? <Line text={title} /> : ref}
       {reason && <span className="map-cut-why">{reason}</span>}
     </>
   );
@@ -294,7 +296,7 @@ export function CourseMapParts({ folder, map }: { folder: string; map: CourseMap
         {others.length > 0 && (
           <p className="mg-controls map-targets">
             {others.map(({ target, label }) => (
-              <Act key={target} drive={`map-target-${target}`} onClick={() => readMap(folder, target)}>
+              <Act key={target} drive={`map-target-${target}`} onClick={() => pickTarget(folder, target)}>
                 {label ?? target}
               </Act>
             ))}
