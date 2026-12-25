@@ -214,7 +214,7 @@ const writes =
     if (cut < reply.length) return;
     await on.say({ type: "text_done", text: reply });
     await on.say({ type: "turn_ended", ok: true, interrupted: false, error: null });
-    await on.say({ type: "open_task", task, posed: task !== null && reply.endsWith(task) });
+    await on.say({ type: "open_task", task: task !== null && reply.endsWith(task) ? reply : task, posed: task !== null && reply.endsWith(task) });
     await on.say({ type: "settled" });
     if (mark) await on.say({ type: "marked", mark: markOf({ ms: Date.now(), session: "now" }, { record: true, ...mark }) });
   };

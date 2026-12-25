@@ -23,9 +23,9 @@ function PassDays({ mark, day }: { mark: Mark; day: number }) {
   );
 }
 
-type MarkProps = { mark: Mark; asked: boolean; onDispute: (mark: Mark) => void };
+type MarkProps = { mark: Mark; asked: boolean; busy: boolean; onDispute: (mark: Mark) => void };
 
-function MarkLine({ mark, asked, onDispute }: MarkProps) {
+function MarkLine({ mark, asked, busy, onDispute }: MarkProps) {
   const day = passDay(mark);
   const spoken = passDaySpoken(mark);
   const pass = passWords(mark);
@@ -44,7 +44,7 @@ function MarkLine({ mark, asked, onDispute }: MarkProps) {
       )}
       {mark.record && (
         <span className="mark-acts">
-          <button type="button" className="plain mark-act" data-drive="dispute" title="Ask the tutor to look at this mark again" onClick={() => onDispute(mark)}>
+          <button type="button" className="plain mark-act" data-drive="dispute" disabled={busy} title={busy ? "Wait until the tutor finishes" : "Ask the tutor to look at this mark again"} onClick={() => onDispute(mark)}>
             Disagree
           </button>
         </span>
@@ -78,14 +78,16 @@ function PlanChange({ change }: { change: PlanDiff }) {
   );
 }
 
-type Props = { turns: LessonTurn[]; asked: string | null; onDispute: (mark: Mark) => void };
+export type AskedMark = { id: string };
 
-export const SessionRecord = memo(function SessionRecord({ turns, asked, onDispute }: Props) {
+type Props = { turns: LessonTurn[]; asked: AskedMark | null; busy: boolean; onDispute: (mark: Mark) => void };
+
+export const SessionRecord = memo(function SessionRecord({ turns, asked, busy, onDispute }: Props) {
   const box = useRef<HTMLElement>(null);
   const kept = turns.filter(({ marks, closing, change }) => [marks, closing, change?.changes].some((each) => each && each.length > 0));
 
   useEffect(() => {
-    if (asked) box.current?.querySelector(`[data-id="${CSS.escape(asked)}"]`)?.scrollIntoView({ block: "nearest" });
+    if (asked) box.current?.querySelector(`[data-id="${CSS.escape(asked.id)}"]`)?.scrollIntoView({ block: "nearest" });
   }, [asked]);
 
   return (
@@ -100,7 +102,7 @@ export const SessionRecord = memo(function SessionRecord({ turns, asked, onDispu
             </p>
           )}
           {marks.map((mark) => (
-            <MarkLine key={mark.id} mark={mark} asked={asked === mark.id} onDispute={onDispute} />
+            <MarkLine key={mark.id} mark={mark} asked={asked?.id === mark.id} busy={busy} onDispute={onDispute} />
           ))}
           {change && <PlanChange change={change} />}
           {closing && (

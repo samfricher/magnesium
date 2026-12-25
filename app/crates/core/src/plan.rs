@@ -23,8 +23,8 @@ pub struct Plan {
     pub text: Option<String>,
 }
 
-pub fn read(folder: &Path) -> Plan {
-    let digest = runtime::digest(folder).unwrap_or_default();
+pub fn read(folder: &Path) -> Result<Plan, String> {
+    let digest = runtime::digest(folder)?;
     let mut plan = Plan {
         goal: runtime::text(&digest["record"]["sessions"][0]["goal"]),
         ..Plan::default()
@@ -38,7 +38,7 @@ pub fn read(folder: &Path) -> Plan {
         plan.title = runtime::text(&chosen["title"]).or(target);
         plan.exam_date = runtime::text(&chosen["date"]);
     }
-    plan
+    Ok(plan)
 }
 
 pub fn nearest(plans: &[serde_json::Value]) -> Option<&serde_json::Value> {
@@ -47,7 +47,7 @@ pub fn nearest(plans: &[serde_json::Value]) -> Option<&serde_json::Value> {
         .filter(|plan| plan["days_left"].as_i64().is_some_and(|days| days >= 0))
         .min_by_key(|plan| plan["days_left"].as_i64())
         .or_else(|| plans.iter().find(|plan| plan["days_left"].is_null()))
-        .or_else(|| plans.last())
+        .or_else(|| plans.iter().max_by_key(|plan| plan["days_left"].as_i64()))
 }
 
 pub fn page(root: &Path, target: &str) -> Option<String> {

@@ -120,7 +120,7 @@ export function useBeside(given: Given) {
     if (!panel) {
       onShowPanel();
       setDocs({ ...docs, lessonFront: false });
-      for (const ms of [80, 400, 1200]) later(toDoc, ms);
+      later(toDoc, 80);
     } else if (docs.expanded && (!covered || docs.lessonFront)) {
       setDocs({ ...docs, lessonFront: !docs.lessonFront });
       later(() => toDocOr(docs.lessonFront), 60);
@@ -167,12 +167,18 @@ export function useBeside(given: Given) {
     return true;
   };
 
+  const showPlan = () => {
+    setDocs({ ...docsNow.current, shown: null, lessonFront: false });
+    onShowPanel();
+  };
+
   return {
     docs,
     fills,
     covered,
     inPanel,
     lessonToFront,
+    showPlan,
     command,
     onSource,
     isPaper,

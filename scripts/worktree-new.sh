@@ -1,6 +1,12 @@
 #!/bin/sh
 set -eu
-BRANCH=${1:?usage: scripts/worktree-new.sh <branch> [base]}
+USAGE="usage: scripts/worktree-new.sh <branch> [base]
+       makes a worktree for a new branch in .worktrees, ready to build, and prints its folder"
+case "${1:-}" in
+  -h|--help) echo "$USAGE"; exit 0 ;;
+  ""|-*) echo "$USAGE" >&2; exit 64 ;;
+esac
+BRANCH=$1
 cd "$(dirname "$0")/.."
 BASE=${2:-origin/$(cat scripts/working-branch)}
 DEST=$PWD/.worktrees/$(printf '%s' "$BRANCH" | tr '/' '-')
@@ -14,11 +20,7 @@ for name in CLAUDE.md AGENTS.md; do
   fi
 done
 clone() {
-  python3 -c 'import ctypes, os, sys; sys.exit(ctypes.CDLL(None).clonefile(os.fsencode(sys.argv[1]), os.fsencode(sys.argv[2]), 0) != 0)' "$1" "$2" 2>/dev/null && return
-  rm -rf "$2"
-  cp -cR "$1" "$2" 2>/dev/null && return
-  rm -rf "$2"
-  return 1
+  python3 -c 'import ctypes, os, sys; sys.exit(ctypes.CDLL(None).clonefile(os.fsencode(sys.argv[1]), os.fsencode(sys.argv[2]), 0) != 0)' "$1" "$2" 2>/dev/null || { rm -rf "$2"; return 1; }
 }
 latest_build() {
   latest="" found=""

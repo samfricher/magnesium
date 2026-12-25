@@ -2,12 +2,7 @@ use crate::support::lesson::Lesson;
 use serde_json::{Value, json};
 
 fn wishes(l: &Lesson, change: &[&str]) -> Vec<Value> {
-    let arguments: Vec<&str> = ["_internal", "standing"]
-        .iter()
-        .chain(change)
-        .copied()
-        .collect();
-    let printed: Value = serde_json::from_str(&l.prints(&arguments)).unwrap();
+    let printed = l.e.json(&[&["_internal", "standing"][..], change].concat());
     printed["standing"].as_array().unwrap().clone()
 }
 
@@ -84,7 +79,7 @@ fn a_long_list_of_requests_still_leaves_what_is_due_in_every_message() {
     for n in 0..12 {
         wishes(
             &l,
-            &["--add", &format!("request {n}: {}", "please ".repeat(30))],
+            &["--add", &format!("request {n}: {}", "please ".repeat(25))],
         );
     }
     l.days(1);
@@ -99,6 +94,11 @@ fn a_long_list_of_requests_still_leaves_what_is_due_in_every_message() {
         state.contains("request 0:") && state.contains("again: a"),
         "{state}"
     );
+    l.asks(&["a"]);
+    let told = l.says("one moment");
+    assert!(told.contains("Open task: "), "{told}");
+    assert!(told.contains("request 11"), "{told}");
+    assert!(!told.contains("Left out for room"), "{told}");
 }
 
 #[test]

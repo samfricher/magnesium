@@ -11,7 +11,7 @@ use super::policy::{ExclusionReason, Policy, SourceKind, kind_to_read};
 use super::read::{Reading, read_file};
 use crate::request::OperationCancellation;
 use crate::sql::Sql;
-use crate::workspace::{decode_native_path, native_path_key, source_index_path};
+use crate::workspace::{decode_native_path, native_path_key, shown_path, source_index_path};
 
 const SECOND_TRY_LIMIT: Duration = Duration::from_millis(150);
 
@@ -140,7 +140,7 @@ impl<'a> Look<'a> {
         }
         self.found.push(Found {
             key,
-            shown: relative.to_string_lossy().into_owned(),
+            shown: shown_path(relative),
             stamp,
             kind: match excluded {
                 Some(reason) => Err(reason),

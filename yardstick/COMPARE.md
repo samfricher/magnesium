@@ -13,7 +13,7 @@ Each command has its own `--help`. Choose the situations and courses your change
 
 What you could not guess:
 
-- A version is a built checkout. `compare.py version <commit>` builds one. A commit from before `app/crates/headless` can only be compared on plans.
+- A version is a built checkout. `compare.py version <commit>` builds one.
 - `--better-means` is what you hope the learner gains, written before you see a result so that it cannot move afterwards. The report shows it. The reviewer never sees it.
 - The ordinary day always runs. Main situations decide. Secondary ones can only warn, and a gain in one situation never pays for a loss in another.
 - Two runs of one version often differ as much as two versions do, so "too close to call" is a common and honest result. About one change in ten that does nothing still gets a verdict, however many runs or situations there are. More runs find smaller differences.

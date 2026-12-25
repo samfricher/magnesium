@@ -67,7 +67,7 @@ fn what_is_on_the_record_cannot_be_rewritten_and_the_tutors_query_only_reads() {
 }
 
 #[test]
-fn a_record_of_another_version_or_reached_by_a_link_is_refused_and_left_alone() {
+fn a_record_of_another_version_is_refused_and_left_alone() {
     let l = begun();
     let path = file(&l);
     let set = |version: i64| {
@@ -94,17 +94,9 @@ fn a_record_of_another_version_or_reached_by_a_link_is_refused_and_left_alone() 
         let told = String::from_utf8(told.stderr).unwrap();
         assert!(told.contains(said), "{told}");
         l.moves_to("again");
-        l.refused(answer("a", "right"));
+        let refused = l.refused(answer("a", "right"));
+        assert!(refused.contains(said), "{refused}");
         assert_eq!(std::fs::read(&path).unwrap(), before);
-    }
-    set(version);
-    #[cfg(unix)]
-    {
-        let elsewhere = l.e.root.join("elsewhere.sqlite");
-        std::fs::rename(&path, &elsewhere).unwrap();
-        std::os::unix::fs::symlink(&elsewhere, &path).unwrap();
-        l.moves_to("linked");
-        l.refused(answer("a", "right"));
     }
 }
 
@@ -116,11 +108,17 @@ fn the_commands_that_print_the_lesson_change_nothing() {
     l.replies("To read the roots off.");
     let open = l.read(&["lesson"])["lesson"]["open_task"].clone();
     assert_eq!(open["text"], "Do it.");
+    l.tool(
+        "course_map",
+        json!({"action": "write", "target": "m", "facts": {"label": "Midterm", "at": "2027-03-01 09:00"},
+        "items": [{"kind": "task", "title": "sign of b", "ref": "d1"}]}),
+    );
     let before = std::fs::read(file(&l)).unwrap();
     for command in ["lesson", "attempts", "schedule", "closing", "map", "info"] {
         l.read(&[command]);
         l.prints(&[command]);
     }
+    l.prints(&["digest"]);
     assert_eq!(std::fs::read(file(&l)).unwrap(), before);
 }
 

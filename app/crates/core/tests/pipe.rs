@@ -25,6 +25,9 @@ static SURROUNDINGS: LazyLock<()> = LazyLock::new(|| {
     let name = format!("magnesium-{}", std::process::id());
     let program = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
     executable(&program, RUNTIME);
+    for left in ["prepared", "version"] {
+        let _ = fs::remove_file(format!("{}-{left}", program.display()));
+    }
     unsafe {
         std::env::set_var(runtime::PROGRAM_ENV, program);
         std::env::set_var("ANTHROPIC_API_KEY", "sk-ant-not-a-real-key");
@@ -72,7 +75,6 @@ impl Bench {
             }),
         )
         .with_quiet(quiet);
-        manager.open_folder(&folder).unwrap();
         Self {
             dir,
             folder,
@@ -80,6 +82,12 @@ impl Bench {
             events,
             seen: Vec::new(),
         }
+    }
+
+    fn open(&self, resume: bool) {
+        self.manager
+            .open_session_at(Some(&self.folder), resume, None, None)
+            .unwrap();
     }
 
     fn until(&mut self, what: &str, matches: impl Fn(&AgentEvent) -> bool) -> AgentEvent {
@@ -177,7 +185,7 @@ const NONE: Duration = Duration::ZERO;
 #[test]
 fn a_lesson_starts_with_the_tutors_instructions_and_cannot_touch_the_record() {
     let mut bench = Bench::new("", HOUR);
-    bench.manager.open_session(false).unwrap();
+    bench.open(false);
     assert_eq!(bench.say("first"), "You said: first");
     assert_eq!(bench.notices(), []);
     let loaded = |event: &AgentEvent| matches!(event, AgentEvent::Ready { problems, .. } if problems.is_empty());
@@ -214,12 +222,28 @@ fn a_lesson_starts_with_the_tutors_instructions_and_cannot_touch_the_record() {
 }
 
 #[test]
+fn making_a_new_space_leaves_the_lesson_in_another_one_running() {
+    let mut bench = Bench::new("", HOUR);
+    bench.open(false);
+    bench.say("first");
+    let lesson = bench.lesson();
+    bench.manager.send("SLOW").unwrap();
+    bench.until("words", |e| matches!(e, AgentEvent::TextDelta { .. }));
+    let made = bench.dir.path().join("another");
+    bench.manager.new_folder(&made).unwrap();
+    assert!(bench.reply().ends_with("word59"), "{:#?}", bench.seen);
+    assert_eq!(bench.say("HISTORY"), format!("This is turn 3 of {lesson}."));
+    assert_eq!(bench.starts().len(), 1);
+}
+
+#[test]
 fn a_tutor_without_its_plugin_or_its_record_is_said() {
     let mut bench = Bench::new("STAND_IN_NO_PLUGIN=1", HOUR);
-    bench.manager.open_session(false).unwrap();
-    bench.say("UNOPENED");
+    bench.open(false);
+    bench.say("DROPPED");
     let missing = |event: &AgentEvent| matches!(event, AgentEvent::Ready { plugin_missing: true, problems, .. } if problems[0].contains("plugin did not load"));
     assert!(bench.seen.iter().any(missing), "{:#?}", bench.seen);
+    bench.say("UNOPENED");
     bench.until("the notice", |e| {
         matches!(e, AgentEvent::Notice { kind: NoticeKind::RecordUnopened, text } if text.ends_with("It ran on Opus 5.5 at Claude Code’s usual effort."))
     });
@@ -233,11 +257,11 @@ fn a_study_folder_gets_the_new_tools_before_its_first_lesson_after_an_update() {
     let prepared = || fs::read_to_string(format!("{program}-prepared")).unwrap_or_default();
     let here = format!("{}\n", bench.folder.display());
 
-    bench.manager.open_session(false).unwrap();
-    bench.manager.open_session(false).unwrap();
+    bench.open(false);
+    bench.open(false);
     assert_eq!(prepared(), here);
     fs::write(format!("{program}-version"), "2").unwrap();
-    bench.manager.open_session(true).unwrap();
+    bench.open(true);
     assert_eq!(prepared(), here.repeat(2));
 }
 
@@ -247,7 +271,7 @@ fn the_plan_pays_even_with_an_api_key_on_the_mac_and_another_payer_is_named() {
     for (payment, had_a_key) in [(Payment::Plan, false), (Payment::ApiKey, true)] {
         let account = bench.manager.set_payment(payment);
         assert_eq!((account.paid_with, account.problem), (Some(payment), None));
-        bench.manager.open_session(false).unwrap();
+        bench.open(false);
         bench.say("hello");
         assert_eq!(bench.starts().last().unwrap()["api_key"], had_a_key);
         assert_eq!(bench.notices(), []);
@@ -257,7 +281,7 @@ fn the_plan_pays_even_with_an_api_key_on_the_mac_and_another_payer_is_named() {
     let account = bench.manager.account();
     assert_eq!(account.paid_with, Some(Payment::ApiKey));
     assert!(account.problem.unwrap().contains("not your Claude plan"));
-    bench.manager.open_session(false).unwrap();
+    bench.open(false);
     bench.say("hello");
     let notices = bench.notices();
     assert!(
@@ -268,7 +292,7 @@ fn the_plan_pays_even_with_an_api_key_on_the_mac_and_another_payer_is_named() {
 #[test]
 fn a_sign_in_that_ran_out_is_said_and_the_lesson_goes_on_after_signing_in() {
     let mut bench = Bench::new("", HOUR);
-    bench.manager.open_session(false).unwrap();
+    bench.open(false);
     bench.say("first");
     assert_eq!(bench.say("EXPIRED answer"), "", "never the tutor's words");
     let words = "Claude Code is signed out. Sign in, then send your message again.";
@@ -287,7 +311,7 @@ fn a_sign_in_that_ran_out_is_said_and_the_lesson_goes_on_after_signing_in() {
 #[test]
 fn a_tutor_that_hangs_is_ended_and_the_same_lesson_takes_the_next_message() {
     let mut bench = Bench::new("", HOUR);
-    bench.manager.open_session(false).unwrap();
+    bench.open(false);
     bench.say("first");
     let lesson = bench.lesson();
     bench.manager.send("HANGS").unwrap();
@@ -308,12 +332,12 @@ fn a_tutor_that_hangs_is_ended_and_the_same_lesson_takes_the_next_message() {
 #[test]
 fn a_lesson_claude_code_no_longer_has_goes_on_in_a_clean_conversation() {
     let mut bench = Bench::new("", HOUR);
-    bench.manager.open_session(false).unwrap();
+    bench.open(false);
     bench.say("first");
     let lesson = bench.lesson();
     bench.manager.shut_down();
     fs::remove_file(bench.dir.path().join(format!("{lesson}.json"))).unwrap();
-    bench.manager.open_session(true).unwrap();
+    bench.open(true);
     bench.until("exit", |e| {
         matches!(e, AgentEvent::Exited { expected: false, detail: Some(why) } if why.contains("No conversation found"))
     });
@@ -328,7 +352,7 @@ fn a_lesson_claude_code_no_longer_has_goes_on_in_a_clean_conversation() {
 #[test]
 fn a_clean_conversation_keeps_the_model_and_what_was_allowed_and_nothing_more() {
     let mut bench = Bench::new("", NONE);
-    bench.manager.open_session(false).unwrap();
+    bench.open(false);
     let changed = bench.say_and_decide("PLANEDIT", Decision::AllowAlways);
     assert_eq!(changed, "The plan was changed.");
     let lesson = bench.lesson();
@@ -366,7 +390,7 @@ fn a_clean_conversation_keeps_the_model_and_what_was_allowed_and_nothing_more() 
 #[test]
 fn a_message_a_clean_conversation_dies_on_reaches_the_one_before_it_whole() {
     let mut bench = Bench::new("", NONE);
-    bench.manager.open_session(false).unwrap();
+    bench.open(false);
     bench.say("first");
     let lesson = bench.lesson();
     fs::write(bench.dir.path().join("deadly"), "").unwrap();
@@ -384,7 +408,7 @@ fn a_message_a_clean_conversation_dies_on_reaches_the_one_before_it_whole() {
 #[test]
 fn a_planning_run_follows_the_lessons_model_and_reports_to_the_tutor() {
     let mut bench = Bench::new("", HOUR);
-    bench.manager.open_session(false).unwrap();
+    bench.open(false);
     bench.say("first");
     let lesson = bench.lesson();
     bench
@@ -407,4 +431,74 @@ fn a_planning_run_follows_the_lessons_model_and_reports_to_the_tutor() {
     assert_eq!(flag(planner, "--agent"), Some("planner"));
     assert_eq!(flag(planner, "--effort"), Some("low"));
     assert!(flag(planner, "--model").unwrap().contains("haiku"));
+}
+
+#[test]
+fn only_the_turn_tool_starts_a_planning_run() {
+    let mut bench = Bench::new("", HOUR);
+    bench.open(false);
+    bench.say("PRINTED PLANNING");
+    std::thread::sleep(Duration::from_secs(1));
+    assert_eq!(bench.say("next"), "You said: next");
+    assert_eq!(bench.starts().len(), 1);
+}
+
+#[test]
+fn a_planning_report_whose_lesson_closed_reaches_the_next_one_there_and_no_second_run_starts() {
+    let mut bench = Bench::new("STAND_IN_PLANNER_WAITS=1", HOUR);
+    bench.open(false);
+    bench.say("PLANNING");
+    bench.manager.stop(None).unwrap();
+    bench.open(false);
+    bench.say("PLANNING");
+    assert!(bench.reply().contains("is still going"));
+    bench.manager.stop(None).unwrap();
+    fs::write(bench.dir.path().join("planner-goes"), "").unwrap();
+    std::thread::sleep(Duration::from_secs(1));
+    bench.open(false);
+    assert_eq!(bench.say("hello"), "You said: hello");
+    assert!(bench.reply().contains("Plan built."));
+    let planners = bench.logged("start").into_iter();
+    let planners = planners.filter(|start| flag(start, "--agent").is_some());
+    assert_eq!(planners.count(), 1);
+}
+
+#[test]
+fn a_usage_limit_is_said_as_one_however_it_is_worded_and_not_as_a_terminals_business() {
+    let mut bench = Bench::new("", HOUR);
+    bench.open(false);
+    for (sent, last) in [
+        (
+            "LIMIT",
+            "You've hit your limit \u{b7} resets 3pm. Send your message again once it resets.",
+        ),
+        (
+            "WEEKLY",
+            "You've hit your weekly limit \u{b7} resets Dec 29 at 10am. Send your message again once it resets.",
+        ),
+    ] {
+        bench.say(sent);
+        let ended = bench.seen.last();
+        assert!(matches!(
+            ended,
+            Some(AgentEvent::TurnEnded { error: None, .. })
+        ));
+        assert_eq!(
+            bench.notices().last(),
+            Some(&(NoticeKind::UsageLimit, last))
+        );
+    }
+}
+
+#[test]
+fn a_turn_that_could_not_be_saved_is_said() {
+    let mut bench = Bench::new("", HOUR);
+    fs::create_dir_all(bench.dir.path().join("window")).unwrap();
+    fs::write(bench.dir.path().join("window/transcripts"), "").unwrap();
+    bench.open(false);
+    bench.say("first");
+    bench.until(
+        "the notice",
+        |e| matches!(e, AgentEvent::Notice { text, .. } if text.contains("could not be saved")),
+    );
 }

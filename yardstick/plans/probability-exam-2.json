@@ -1,13 +1,11 @@
 {
   "name": "probability-exam-2",
   "label": "Probabilistic Systems Analysis 6.041, final, Spring 2009",
-  "holdout": false,
+  "holdout": true,
   "basis": "read from 6-041-probabilistic-systems-analysis-and-applied-probability-fall-2010__MIT6_041F10_final_s09.pdf",
   "leaks": [
     "MIT6_041F10_final_s09"
   ],
-  "marks": 120,
-  "minutes": 180.0,
   "parts": [
     {
       "id": "0",

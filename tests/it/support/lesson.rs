@@ -1,5 +1,5 @@
 use super::mcp::McpClient;
-use super::{TestEnvironment, run_hook, run_hook_in_window_with, v2};
+use super::{TestEnvironment, spawn_hook, v2};
 use chrono::{Days, Local, NaiveDate, NaiveTime, TimeZone};
 use serde_json::{Value, json};
 use std::cell::{Cell, RefCell};
@@ -45,7 +45,7 @@ pub fn with(mut value: Value, more: Value) -> Value {
 impl Lesson {
     fn begin(window: bool) -> Self {
         let lesson = Self {
-            e: Rc::new(TestEnvironment::from_fixture("basic").unwrap()),
+            e: Rc::new(TestEnvironment::new()),
             window,
             lesson: "lesson",
             id: Cell::new("lesson"),
@@ -129,13 +129,11 @@ impl Lesson {
 
     fn hook(&self, event: &str, more: Value) -> Value {
         let prompt = format!("p{}", self.sent.get());
-        let input =
-            json!({"session_id": self.id.get(), "cwd": self.e.workspace, "prompt_id": prompt});
-        let input = with(input, more);
-        let output = match self.window {
-            true => run_hook_in_window_with(&self.e, event, input, &self.variables()),
-            false => run_hook(&self.e, event, input),
-        };
+        let input = with(
+            json!({"session_id": self.id.get(), "prompt_id": prompt}),
+            more,
+        );
+        let output = spawn_hook(&self.e, event, input, &self.variables());
         assert!(output.status.success(), "{output:?}");
         serde_json::from_slice(&output.stdout).unwrap_or_default()
     }
@@ -147,8 +145,7 @@ impl Lesson {
     }
 
     fn started(&self, source: &str) -> String {
-        let more = json!({"hook_event_name": "SessionStart", "source": source});
-        self.told("session-start", more)
+        self.told("SessionStart", json!({"source": source}))
     }
 
     pub fn starts(&self) -> String {
@@ -161,23 +158,20 @@ impl Lesson {
 
     pub fn says(&self, text: &str) -> String {
         self.sent.set(self.sent.get() + 1);
-        self.told(
-            "user-prompt-submit",
-            json!({"hook_event_name": "UserPromptSubmit", "prompt": text}),
-        )
+        self.told("UserPromptSubmit", json!({"prompt": text}))
     }
 
     pub fn says_while_the_tutor_works(&self, text: &str) -> String {
         self.told(
-            "user-prompt-submit",
+            "UserPromptSubmit",
             json!({"hook_event_name": "UserPromptSubmit", "prompt": text}),
         )
     }
 
     pub fn replies(&self, text: &str) -> String {
         let shown = self.hook(
-            "stop",
-            json!({"hook_event_name": "Stop", "stop_hook_active": false, "last_assistant_message": text}),
+            "Stop",
+            json!({"stop_hook_active": false, "last_assistant_message": text}),
         );
         shown["systemMessage"]
             .as_str()
@@ -185,36 +179,26 @@ impl Lesson {
             .to_owned()
     }
 
-    fn call(&self, name: &str, arguments: Value) -> Result<Value, String> {
+    pub fn try_tool(&self, name: &str, arguments: Value) -> Result<Value, String> {
         let mut server = self.server.borrow_mut();
         let (client, id) = server.get_or_insert_with(|| {
-            let mut client = McpClient::spawn_claude(&self.e, &self.variables());
+            let mut client = McpClient::spawn(&self.e, &self.variables());
             client.initialize();
             (client, 1)
         });
         *id += 1;
-        let params = json!({"name": name, "arguments": arguments});
-        let result = client.request(*id, "tools/call", params)["result"].take();
-        let text = result["content"][0]["text"].as_str().unwrap();
-        if result["isError"] == true {
-            return Err(text.to_owned());
-        }
-        Ok(serde_json::from_str(text).unwrap())
-    }
-
-    pub fn try_tool(&self, name: &str, arguments: Value) -> Result<Value, String> {
-        self.call(name, arguments)
+        client.try_call(*id, name, arguments)
     }
 
     pub fn tool(&self, name: &str, arguments: Value) -> Value {
-        self.call(name, arguments).unwrap()
+        self.try_tool(name, arguments).unwrap()
     }
 
     pub fn try_turn(&self, mut request: Value) -> Result<Value, String> {
         if self.sent.get() == 0 && request.get("learner_text").is_none() {
             request["learner_text"] = json!("my words");
         }
-        self.call("turn", request)
+        self.try_tool("turn", request)
     }
 
     pub fn turn(&self, request: Value) -> Value {
@@ -272,6 +256,10 @@ impl Lesson {
         let items = schedule["items"].as_array().unwrap();
         let found = items.iter().find(|row| row["item"] == item);
         found.cloned().unwrap_or_default()
+    }
+
+    pub fn passes(&self, item: &str) -> usize {
+        self.plan(item)["pass_days"].as_array().unwrap().len()
     }
 
     pub fn due_in(&self, item: &str) -> i64 {

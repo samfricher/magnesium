@@ -23,7 +23,7 @@ fn digest_here() -> Result<Value, String> {
         return Ok(json!({"active": false, "reason": "workspace_not_initialized"}));
     };
     let now_ms = crate::study_day::now_ms();
-    let today = crate::study_day::now().date_naive();
+    let today = crate::study_day::local_day(now_ms);
     let map = crate::course_map::current(&workspace)?;
     let sessions = recent_sessions(&workspace, map.as_ref(), now_ms)?;
     let mut plans = Vec::new();

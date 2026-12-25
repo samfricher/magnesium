@@ -75,8 +75,9 @@ impl Course {
                 let _ = sender.lock().unwrap().send(event);
             }),
         );
-        manager.open_folder(&self.folder).unwrap();
-        manager.open_session(true).unwrap();
+        manager
+            .open_session_at(Some(&self.folder), true, None, None)
+            .unwrap();
         (manager, Events(receiver))
     }
 }
@@ -175,6 +176,18 @@ fn every_turn_keeps_its_own_marks_and_task_through_a_torn_file_and_a_restart() {
             ("fourth", marks("a-4"), Some("What is 3 + 3?")),
         ]
     );
+}
+
+#[test]
+fn a_mark_is_shown_though_the_marks_could_not_be_read_when_the_message_was_sent() {
+    let course = Course::new();
+    let (manager, events) = course.manager();
+    fs::remove_file(course.dir.path().join("attempts.json")).unwrap();
+    manager.send("first").unwrap();
+    let mut new = row("a-2");
+    new["answered_at"] = json!("2999-01-01 09:00");
+    course.marks(&[row("a-1"), new]);
+    assert_eq!(events.marked(), ["a-2"]);
 }
 
 #[test]

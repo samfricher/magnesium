@@ -143,6 +143,7 @@ pub(crate) fn stop_hook_lines(workspace: &Workspace, by: &str) -> Option<String>
 
 fn closing_here() -> Result<Value, String> {
     let workspace = Workspace::needed_here()?;
+    workspace.id().map_err(|error| error.to_string())?;
     let now_ms = crate::study_day::now_ms();
     let sitting = crate::sittings::latest(&workspace).ok().flatten();
     Ok(json!({

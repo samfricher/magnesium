@@ -176,10 +176,7 @@ fn a_right_answer_to_a_question_steadies_what_it_uses_and_a_miss_warns_of_what_r
         l.due_in("outline.a") > alone,
         "credit from the question that uses it"
     );
-    assert_eq!(
-        l.plan("outline.a")["pass_days"].as_array().unwrap().len(),
-        1
-    );
+    assert_eq!(l.passes("outline.a"), 1);
     l.days(1);
     l.asks(&["outline.b"]);
     l.wait(5);
@@ -234,10 +231,7 @@ fn an_item_that_becomes_another_takes_its_marks_along_and_a_removed_one_leaves_t
     };
     becomes("outline.a", "outline.d", &["outline.a", "outline.b"]);
     becomes("outline.d", "outline.c", &["outline.d"]);
-    assert_eq!(
-        l.plan("outline.c")["pass_days"].as_array().unwrap().len(),
-        1
-    );
+    assert_eq!(l.passes("outline.c"), 1);
     assert_eq!(
         (l.plan("outline.a"), l.plan("outline.b")),
         (Value::Null, Value::Null)

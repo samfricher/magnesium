@@ -90,7 +90,7 @@ export type Plan = {
 
 export type Choice = { label: string; description: string | null };
 
-export type Question = { question: string; header: string | null; options: Choice[] };
+export type Question = { question: string; header: string | null; options: Choice[]; several: boolean };
 
 export type Decision = "allow_once" | "allow_always" | "refuse";
 

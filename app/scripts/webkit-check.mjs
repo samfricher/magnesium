@@ -8,7 +8,7 @@ import { createServer } from "vite";
 import { play } from "./headless-host.mjs";
 import { sceneOf, SMOKE, VIEWS } from "./scenes.mjs";
 
-const USAGE = `usage: node scripts/webkit-check.mjs [--smoke | --all] [--only <part of a name>] [--scheme light|dark] [--out <folder for pictures>] [--workers <n>]
+const USAGE = `usage: node scripts/webkit-check.mjs [--smoke | --all] [--only <part of a name>] [--scheme light|dark] [--out <folder for pictures>]
        opens the pages in WebKit with no window, each in a known state, and says what is broken, too wide or cut off`;
 const { values: given } = parseArgs({
   options: {
@@ -17,7 +17,6 @@ const { values: given } = parseArgs({
     only: { type: "string" },
     scheme: { type: "string" },
     out: { type: "string" },
-    workers: { type: "string", default: "4" },
     help: { type: "boolean", short: "h" },
   },
 });
@@ -120,7 +119,7 @@ async function look({ name, scene, size, prefs, scheme }) {
 
 const waiting = [...jobs];
 await Promise.all(
-  Array.from({ length: Number(given.workers) }, async () => {
+  Array.from({ length: 4 }, async () => {
     while (waiting.length > 0) await look(waiting.shift());
   }),
 );
