@@ -92,7 +92,10 @@ fn day_set(phrase: &str) -> Option<WeekdaySet> {
 }
 
 fn weekday(word: &str) -> Option<Weekday> {
-    word.trim_end_matches('s').parse().ok()
+    match word.trim_end_matches('s') {
+        "thur" => Some(Weekday::Thu),
+        name => name.parse().ok(),
+    }
 }
 
 fn day_range(first: Weekday, last: Weekday) -> WeekdaySet {

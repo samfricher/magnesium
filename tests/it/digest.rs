@@ -21,6 +21,7 @@ fn the_digest_tells_of_each_target_what_is_planned_today_and_what_is_due() {
         "If I miss one, then I do it the next morning.".to_owned(),
         "Some time next week.".to_owned(),
         format!("If it is {today} at noon, then I eat."),
+        "If it is Thurs at 18:00, then I do a paper.".to_owned(),
         "None planned.".to_owned(),
         format!("- **If it is {today} at 21:30**, then I sleep."),
     ];
