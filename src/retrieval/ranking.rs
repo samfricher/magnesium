@@ -6,27 +6,22 @@ use super::chunking::ChunkDraft;
 use super::chunking::code::words_in_name;
 use super::chunking::html::without_tags;
 use super::policy::has_extension;
+use super::text::one_line;
+use crate::workspace::hex;
 
 const MIN_REPEATED_CHUNKS: usize = 4;
 const REPEATED_CHUNK_PERCENT: usize = 60;
 
 fn normalized_line(line: &str) -> Option<String> {
-    let normalized = line
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
-        .to_lowercase();
+    let normalized = one_line(line).to_lowercase();
     (!normalized.is_empty()).then_some(normalized)
 }
 
-pub(super) fn navigation_lines(bodies: &[&str]) -> HashSet<String> {
-    if bodies.len() < MIN_REPEATED_CHUNKS {
-        return HashSet::new();
-    }
+pub(super) fn navigation_lines(passages: &[ChunkDraft]) -> HashSet<String> {
     let mut counts: HashMap<String, usize> = HashMap::new();
-    for body in bodies {
+    for passage in passages {
         let mut seen = HashSet::new();
-        for line in body.lines() {
+        for line in passage.body.lines() {
             if let Some(normalized) = normalized_line(line)
                 && seen.insert(normalized.clone())
             {
@@ -37,7 +32,7 @@ pub(super) fn navigation_lines(bodies: &[&str]) -> HashSet<String> {
     counts
         .into_iter()
         .filter(|(_, count)| {
-            *count >= MIN_REPEATED_CHUNKS && *count * 100 >= bodies.len() * REPEATED_CHUNK_PERCENT
+            *count >= MIN_REPEATED_CHUNKS && *count * 100 >= passages.len() * REPEATED_CHUNK_PERCENT
         })
         .map(|(line, _)| line)
         .collect()
@@ -74,7 +69,7 @@ pub(super) fn search_words(
     }
     let body = plain_letters(&body).into_owned();
     let title = match passage.structural_path.as_deref() {
-        Some(page) if is_page_number(page) => body
+        Some(page) if page == format!("page {}", passage.line_start) => body
             .lines()
             .map(str::trim)
             .find(|line| line.chars().count() > 2)
@@ -100,12 +95,6 @@ pub(super) fn search_words(
         names,
         symbols,
     }
-}
-
-fn is_page_number(title: &str) -> bool {
-    title.strip_prefix("page ").is_some_and(|number| {
-        !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit())
-    })
 }
 
 pub(crate) fn plain_letters(text: &str) -> Cow<'_, str> {
@@ -155,10 +144,6 @@ pub(super) fn operator_words(text: &str) -> BTreeSet<String> {
                 && !operator.trim_start_matches(&operator[..1]).is_empty()
                 || matches!(*operator, "==" | "++" | "&&" | "||" | "::" | ">>" | "<<")
         })
-        .map(|operator| {
-            operator.bytes().fold("operator".to_owned(), |word, byte| {
-                format!("{word}{byte:02x}")
-            })
-        })
+        .map(|operator| format!("operator{}", hex(operator.as_bytes())))
         .collect()
 }

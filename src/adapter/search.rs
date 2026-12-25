@@ -29,7 +29,6 @@ pub(crate) fn handle_search(cwd: &Path, request: &SearchRequest) -> Result<Value
         .iter()
         .map(|hit| {
             json!({
-                "candidate_id": hit.candidate_id,
                 "path": hit.path,
                 "content_sha256": hit.content_sha256,
                 "anchor_kind": hit.anchor_kind,
@@ -93,8 +92,6 @@ fn files_view(files: &FolderFiles, rechecking: bool) -> Value {
             "folders": group.folders.iter().map(|(folder, files)| json!({"folder": folder, "files": files})).collect::<Vec<_>>(),
             "examples": group.examples,
         })).collect::<Vec<_>>(),
-        "page_code": files.page_code.iter().map(|(folder, files)| json!({"folder": folder, "files": files})).collect::<Vec<_>>(),
-        "page_code_meaning": "folders of web-page code and styles saved with the course pages, not course text; a folder listed in .magnesium/magnesiumignore is left out of search",
     })
 }
 

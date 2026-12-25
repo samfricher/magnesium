@@ -1,6 +1,6 @@
 use std::fs;
 use std::sync::Barrier;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use pdf_extract::{Object, content::Operation};
 use serde_json::{Value, json};
@@ -18,7 +18,7 @@ fn file_states(course: &Course) -> Vec<(String, String, Option<String>)> {
         .index()
         .prepare(
             "SELECT display_path, index_status, exclusion_reason FROM source_manifest
-             WHERE present = 1 ORDER BY display_path",
+             WHERE index_status != 'deleted' ORDER BY display_path",
         )
         .unwrap()
         .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
@@ -226,9 +226,26 @@ fn an_edited_renamed_ignored_or_deleted_file_is_never_answered_from_its_old_text
         ("Case.md", b"a cased otter\n"),
         ("ignored.md", b"an ignored otter\n"),
         ("deleted.md", b"a deleted otter\n"),
+        ("dated.md", b"an old finch\n"),
     ]);
+    let years = |years: u64| Duration::from_secs(years * 31_536_000);
+    let set_date = |course: &Course, date: SystemTime| {
+        let file = fs::File::options()
+            .append(true)
+            .open(course.folder().join("dated.md"));
+        file.unwrap().set_modified(date).unwrap();
+    };
+    set_date(&course, SystemTime::UNIX_EPOCH - years(10));
     course.read_everything();
     assert_eq!(course.found("otter").len(), 5);
+    assert_eq!(course.found("finch"), ["dated.md"]);
+
+    course.write("dated.md", "an old robin\n");
+    set_date(&course, SystemTime::UNIX_EPOCH - years(5));
+    assert_eq!(course.found("robin"), ["dated.md"]);
+    course.write("dated.md", "an old heron\n");
+    set_date(&course, SystemTime::UNIX_EPOCH + years(5));
+    assert_eq!(course.found("heron"), ["dated.md"]);
 
     course.write("edited.md", "a later beaver\n");
     fs::rename(
@@ -513,7 +530,7 @@ fn pdf_text_drawn_flipped_or_turned_keeps_its_words_and_lines() {
     let index = course.index();
     let mut bodies = index
         .prepare(
-            "SELECT body FROM source_candidates WHERE anchor_kind = 'page' ORDER BY anchor_start",
+            "SELECT body FROM source_candidates WHERE chunk_kind = 'page' ORDER BY anchor_start",
         )
         .unwrap();
     let bodies = bodies

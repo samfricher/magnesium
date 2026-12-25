@@ -1,14 +1,14 @@
 use std::collections::HashMap;
 use std::path::Path;
 
-use rusqlite::{OptionalExtension, params};
+use rusqlite::params;
 
 use super::SourceError;
 use super::index::Index;
 use super::policy::{SourceKind, has_extension};
 use crate::request::OperationCancellation;
-use crate::sql::Sql;
-use crate::workspace::native_path_key;
+use crate::sql::{Sql, rows_of};
+use crate::workspace::shown_path;
 
 const SOURCES_EXCERPT_CHAR_CAP: usize = 65_536;
 const MAX_LISTED_SECTIONS: usize = 2_000;
@@ -17,15 +17,26 @@ fn open(index_path: &Path) -> Result<Index, SourceError> {
     Index::open(index_path, &OperationCancellation::none())
 }
 
-pub(crate) struct ManifestRow {
-    manifest_id: i64,
-    pub(crate) display_path: String,
-    pub(crate) source_kind: String,
-    pub(crate) content_sha256: Option<String>,
-    pub(crate) index_status: String,
-    pub(crate) file_size: i64,
-    pub(crate) exclusion_reason: Option<String>,
-    pub(crate) last_error: Option<String>,
+rows_of! {
+    struct ManifestRow {
+        manifest_id: i64,
+        display_path: String,
+        source_kind: String,
+        content_sha256: Option<String>,
+        index_status: String,
+        file_size: i64,
+        exclusion_reason: Option<String>,
+        last_error: Option<String>,
+    }
+    struct IndexedFile {
+        path: String,
+        source_kind: String,
+        index_status: String,
+        exclusion_reason: Option<String>,
+        content_sha256: Option<String>,
+        titled: u32,
+        has_text: bool,
+    }
 }
 
 impl ManifestRow {
@@ -45,26 +56,13 @@ pub(crate) fn manifest_row(
     index: &Index,
     relative: &Path,
 ) -> Result<Option<ManifestRow>, SourceError> {
-    Ok(index
-        .prepare_cached(
-            "SELECT manifest_id, display_path, source_kind,
-                    CASE WHEN index_status != 'pending' THEN content_sha256 END, index_status,
-                    file_size, exclusion_reason, last_error
-             FROM source_manifest WHERE path_key = ?1",
-        )?
-        .query_row([native_path_key(relative)], |row| {
-            Ok(ManifestRow {
-                manifest_id: row.get(0)?,
-                display_path: row.get(1)?,
-                source_kind: row.get(2)?,
-                content_sha256: row.get(3)?,
-                index_status: row.get(4)?,
-                file_size: row.get(5)?,
-                exclusion_reason: row.get(6)?,
-                last_error: row.get(7)?,
-            })
-        })
-        .optional()?)
+    Ok(index.row(
+        "SELECT manifest_id, display_path, source_kind,
+                CASE WHEN index_status != 'pending' THEN content_sha256 END AS content_sha256,
+                index_status, file_size, exclusion_reason, last_error
+         FROM source_manifest WHERE display_path = ?1",
+        [shown_path(relative)],
+    )?)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -196,47 +194,23 @@ pub(crate) fn read_range(
     Ok(facts)
 }
 
-#[derive(Clone, Debug)]
-pub(crate) struct IndexedFile {
-    pub(crate) path: String,
-    pub(crate) source_kind: String,
-    pub(crate) index_status: String,
-    pub(crate) exclusion_reason: Option<String>,
-    pub(crate) content_sha256: Option<String>,
-    pub(crate) titled: usize,
-    pub(crate) has_text: bool,
-}
-
 pub(crate) fn indexed_files(index_path: &Path) -> Result<Vec<IndexedFile>, SourceError> {
     list_files(&open(index_path)?)
 }
 
 fn list_files(index: &Index) -> Result<Vec<IndexedFile>, SourceError> {
-    let files = index
-        .prepare_cached(
-            "SELECT display_path, source_kind, index_status, exclusion_reason,
-                    CASE WHEN index_status != 'pending' THEN content_sha256 END,
-                    (SELECT count(DISTINCT structural_path) FROM source_candidates candidate
-                     WHERE candidate.manifest_id = manifest.manifest_id
-                       AND structural_path != 'page ' || anchor_start),
-                    EXISTS(SELECT 1 FROM source_candidates candidate
-                     WHERE candidate.manifest_id = manifest.manifest_id
-                       AND length(trim(body)) > 0)
-             FROM source_manifest manifest WHERE present = 1 ORDER BY display_path",
-        )?
-        .query_map([], |row| {
-            Ok(IndexedFile {
-                path: row.get(0)?,
-                source_kind: row.get(1)?,
-                index_status: row.get(2)?,
-                exclusion_reason: row.get(3)?,
-                content_sha256: row.get(4)?,
-                titled: row.get::<_, u32>(5)? as usize,
-                has_text: row.get(6)?,
-            })
-        })?
-        .collect::<Result<_, _>>()?;
-    Ok(files)
+    Ok(index.rows(
+        "SELECT display_path AS path, source_kind, index_status, exclusion_reason,
+                CASE WHEN index_status != 'pending' THEN content_sha256 END AS content_sha256,
+                (SELECT count(DISTINCT structural_path) FROM source_candidates candidate
+                 WHERE candidate.manifest_id = manifest.manifest_id
+                   AND structural_path != 'page ' || anchor_start) AS titled,
+                EXISTS(SELECT 1 FROM source_candidates candidate
+                 WHERE candidate.manifest_id = manifest.manifest_id
+                   AND length(trim(body)) > 0) AS has_text
+         FROM source_manifest manifest WHERE index_status != 'deleted' ORDER BY display_path",
+        [],
+    )?)
 }
 
 #[derive(Clone, Debug, Default)]
@@ -247,7 +221,6 @@ pub(crate) struct FolderFiles {
     pub(crate) first_scan_done: bool,
     pub(crate) ignored: usize,
     pub(crate) unreadable: Vec<UnreadableGroup>,
-    pub(crate) page_code: Vec<(String, usize)>,
 }
 
 #[derive(Clone, Debug)]
@@ -271,8 +244,6 @@ const PAGE_CODE_FOLDERS: &[&str] = &["_assets", "site_libs", "libs", "assets", "
 const PRIVATE_GROUPS: &[&str] = &["name_word", "password_like"];
 const LISTED_FOLDERS: usize = 3;
 const LISTED_EXAMPLES: usize = 3;
-const LISTED_PAGE_CODE: usize = 5;
-const PAGE_CODE_FLOOR: usize = 5;
 
 pub(crate) fn parent(path: &str) -> String {
     Path::new(path)
@@ -321,15 +292,10 @@ fn unreadable_group(file: &IndexedFile) -> Option<&'static str> {
     }
 }
 
-fn describe_group(kind: &'static str, paths: Vec<String>) -> UnreadableGroup {
+fn describe_group(kind: &'static str, mut paths: Vec<String>) -> UnreadableGroup {
     let count = paths.len();
     if PRIVATE_GROUPS.contains(&kind) {
-        return UnreadableGroup {
-            kind,
-            count,
-            folders: Vec::new(),
-            examples: Vec::new(),
-        };
+        paths.clear();
     }
     let mut folders: HashMap<String, usize> = HashMap::new();
     for path in &paths {
@@ -358,20 +324,13 @@ pub(crate) fn folder_files(index_path: &Path) -> Result<FolderFiles, SourceError
         ..FolderFiles::default()
     };
     let mut groups: HashMap<&'static str, Vec<String>> = HashMap::new();
-    let mut page_code: HashMap<String, usize> = HashMap::new();
     for file in list_files(&index)? {
         if file.source_kind != "excluded" {
             files.readable += 1;
             files.waiting += usize::from(file.index_status == "pending");
         }
         files.ignored += usize::from(file.exclusion_reason.as_deref() == Some("magnesiumignore"));
-        if file.index_status == "indexed" {
-            files.indexed += 1;
-            if has_extension(Path::new(&file.path), PAGE_CODE_EXTENSIONS) {
-                let folder = page_code_folder(&file.path).unwrap_or_else(|| parent(&file.path));
-                *page_code.entry(folder).or_insert(0) += 1;
-            }
-        }
+        files.indexed += usize::from(file.index_status == "indexed");
         if let Some(group) = unreadable_group(&file) {
             groups.entry(group).or_default().push(file.path);
         }
@@ -383,7 +342,5 @@ pub(crate) fn folder_files(index_path: &Path) -> Result<FolderFiles, SourceError
     files
         .unreadable
         .sort_by(|a, b| b.count.cmp(&a.count).then_with(|| a.kind.cmp(b.kind)));
-    page_code.retain(|_, count| *count >= PAGE_CODE_FLOOR);
-    files.page_code = most_common(page_code, LISTED_PAGE_CODE);
     Ok(files)
 }

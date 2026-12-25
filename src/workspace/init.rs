@@ -63,7 +63,7 @@ pub(crate) fn run_init(path: Option<&PathBuf>, as_json: bool) -> ExitCode {
                 println!("{report}");
             } else {
                 print_report(&report);
-                if indexing == "started" {
+                if indexing {
                     println!("Search: indexing this folder's files in the background");
                 }
             }

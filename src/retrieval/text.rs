@@ -1,4 +1,4 @@
-use std::fs;
+use std::fs::File;
 use std::io::{self, Read};
 use std::path::Path;
 
@@ -7,19 +7,12 @@ const PRINTABLE_PER_CONTROL: usize = 128;
 
 pub(super) fn starts_as_text(path: &Path) -> io::Result<bool> {
     let mut head = Vec::new();
-    let mut options = fs::OpenOptions::new();
-    options.read(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        let flags = rustix::fs::OFlags::NOFOLLOW | rustix::fs::OFlags::NONBLOCK;
-        options.custom_flags(flags.bits() as i32);
-    }
-    let read = options
-        .open(path)?
-        .take(HEAD_BYTES)
-        .read_to_end(&mut head)?;
+    let read = File::open(path)?.take(HEAD_BYTES).read_to_end(&mut head)?;
     Ok(reads_as_text(&head, (read as u64) < HEAD_BYTES))
+}
+
+pub(crate) fn one_line(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 pub(crate) fn decode_text(bytes: Vec<u8>) -> Option<String> {

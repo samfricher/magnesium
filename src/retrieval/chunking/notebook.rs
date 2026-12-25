@@ -14,29 +14,28 @@ struct Notebook<'a> {
 
 #[derive(Deserialize)]
 struct Cell<'a> {
-    #[serde(default)]
     cell_type: Option<String>,
-    #[serde(borrow, default)]
+    #[serde(borrow)]
     source: Option<&'a RawValue>,
-    #[serde(borrow, default)]
+    #[serde(borrow)]
     outputs: Option<Vec<Output<'a>>>,
 }
 
 #[derive(Deserialize)]
 struct Output<'a> {
-    #[serde(borrow, default)]
+    #[serde(borrow)]
     text: Option<&'a RawValue>,
-    #[serde(borrow, default)]
+    #[serde(borrow)]
     data: Option<Data<'a>>,
 }
 
 #[derive(Deserialize)]
 struct Data<'a> {
-    #[serde(borrow, default, rename = "text/markdown")]
+    #[serde(borrow, rename = "text/markdown")]
     markdown: Option<&'a RawValue>,
-    #[serde(borrow, default, rename = "text/latex")]
+    #[serde(borrow, rename = "text/latex")]
     latex: Option<&'a RawValue>,
-    #[serde(borrow, default, rename = "text/plain")]
+    #[serde(borrow, rename = "text/plain")]
     plain: Option<&'a RawValue>,
 }
 
@@ -57,12 +56,7 @@ impl CellText<'_> {
         };
         let before = self.body.len();
         for item in items {
-            let offset = item
-                .get()
-                .as_ptr()
-                .addr()
-                .checked_sub(self.file.as_ptr().addr())
-                .filter(|offset| *offset < self.file.len())?;
+            let offset = item.get().as_ptr().addr() - self.file.as_ptr().addr();
             let piece = serde_json::from_str::<String>(item.get()).ok()?;
             let room = budget.saturating_sub(self.body.len() - before);
             if room == 0 {

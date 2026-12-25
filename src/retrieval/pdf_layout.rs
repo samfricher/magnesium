@@ -1,27 +1,20 @@
 use std::collections::{HashMap, HashSet};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
-use pdf_extract::{Document, MediaBox, OutputDev, OutputError, Transform};
+use pdf_extract::{Document, MediaBox, OutputDev, OutputError, Toc, Transform};
 
 use super::pdf::Page;
+use super::text::one_line;
 
 const TOP_SHARE: f64 = 0.34;
 const KEPT_TOP: f64 = 0.4;
 const MAX_LINES_PER_PAGE: usize = 12;
-const MAX_LINE_CHARS: usize = 200;
 const MAX_TITLE_WORDS: usize = 14;
 const MAX_TITLE_CHARS: usize = 90;
-const MAX_OUTLINE_ENTRIES: usize = 4_096;
 const MIN_REPEATED_PAGES: usize = 3;
 const REPEATED_PAGE_PERCENT: usize = 50;
 const USABLE_PAGE_PERCENT: usize = 50;
 const TITLE_OVER_BODY: f64 = 1.15;
-
-struct OutlineEntry {
-    level: usize,
-    title: String,
-    page: u32,
-}
 
 struct TopLine {
     text: String,
@@ -63,20 +56,11 @@ pub(super) fn read_pdf(bytes: &[u8]) -> Result<Vec<Page>, String> {
     {
         return Err(failure);
     }
-    let mut outline = Vec::new();
-    for entry in document.get_toc().map(|toc| toc.toc).unwrap_or_default() {
-        if outline.len() == MAX_OUTLINE_ENTRIES {
-            break;
-        }
-        let title = clean(&entry.title);
-        if !title.is_empty() && (1..=texts.len()).contains(&entry.page) {
-            outline.push(OutlineEntry {
-                level: entry.level,
-                title,
-                page: entry.page as u32,
-            });
-        }
+    let mut outline = document.get_toc().unwrap_or_default();
+    for entry in &mut outline.toc {
+        entry.title = one_line(&entry.title);
     }
+    outline.toc.retain(|entry| !entry.title.is_empty());
     let titles = page_titles(outline, &tops, weighted_mode(sizes));
     Ok(texts
         .into_iter()
@@ -128,7 +112,7 @@ struct PageText {
 
 impl PageText {
     fn close_line(&mut self) {
-        let text = clean(&self.line);
+        let text = one_line(&self.line);
         let line_sizes = std::mem::take(&mut self.line_sizes);
         for (size, chars) in &line_sizes {
             *self.sizes.entry(*size).or_insert(0) += chars;
@@ -139,11 +123,7 @@ impl PageText {
             && top <= KEPT_TOP
             && self.tops.len() < MAX_LINES_PER_PAGE
         {
-            self.tops.push(TopLine {
-                text: text.chars().take(MAX_LINE_CHARS).collect(),
-                size,
-                top,
-            });
+            self.tops.push(TopLine { text, size, top });
         }
         self.line.clear();
         self.line_top = None;
@@ -244,22 +224,12 @@ fn weighted_mode(weights: HashMap<i64, usize>) -> Option<f64> {
         .map(|(size, _)| size as f64 / 2.0)
 }
 
-fn clean(text: &str) -> String {
-    text.split_whitespace().collect::<Vec<_>>().join(" ")
-}
-
 fn repeat_key(text: &str) -> String {
-    text.chars()
-        .filter(|character| !character.is_ascii_digit())
-        .collect::<String>()
-        .to_lowercase()
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
+    one_line(&text.replace(|c: char| c.is_ascii_digit(), "")).to_lowercase()
 }
 
 fn page_titles(
-    mut outline: Vec<OutlineEntry>,
+    mut outline: Toc,
     tops: &[Vec<TopLine>],
     body_size: Option<f64>,
 ) -> Vec<Option<String>> {
@@ -291,20 +261,17 @@ fn page_titles(
     if titled * 100 < with_text * USABLE_PAGE_PERCENT {
         own.fill(None);
     }
-    outline.sort_by_key(|entry| entry.page);
-    let mut entries = outline.iter().peekable();
-    let mut stack: Vec<&OutlineEntry> = Vec::new();
+    outline.toc.sort_by_key(|entry| entry.page);
+    let mut entries = outline.toc.iter().peekable();
+    let mut stack: Vec<(usize, &str)> = Vec::new();
     own.into_iter()
         .zip(1..)
         .map(|(title, page)| {
             while let Some(entry) = entries.next_if(|entry| entry.page <= page) {
-                stack.retain(|above| above.level < entry.level);
-                stack.push(entry);
+                stack.retain(|(level, _)| *level < entry.level);
+                stack.push((entry.level, &entry.title));
             }
-            let mut path = stack
-                .iter()
-                .map(|entry| entry.title.as_str())
-                .collect::<Vec<_>>();
+            let mut path = stack.iter().map(|(_, title)| *title).collect::<Vec<_>>();
             path.extend(title.filter(|title| {
                 path.last()
                     .is_none_or(|last| repeat_key(last) != repeat_key(title))

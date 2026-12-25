@@ -1,13 +1,12 @@
-use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use notify::{Config, Event, EventKind, EventKindMask, RecommendedWatcher, RecursiveMode, Watcher};
+use notify::{Config, Event, EventKindMask, RecommendedWatcher, RecursiveMode, Watcher};
 
 use super::SourceError;
 use super::index::Index;
@@ -41,7 +40,7 @@ fn catch_up(root: &Path, cancellation: &OperationCancellation) -> Result<bool, S
     let policy = Policy::read(root)?;
     let index = Index::open(&source_index_path(&policy.root), cancellation)?;
     let walked = refresh_folder(&policy, &index, cancellation)?;
-    let (_, settled) = read_pending(&policy, &index, &[], cancellation, |_| true)?;
+    let settled = read_pending(&policy, &index, &[], cancellation, |_| true)?;
     Ok(walked && settled)
 }
 
@@ -152,51 +151,46 @@ struct Worker {
     watcher: Option<RecommendedWatcher>,
 }
 
-struct Workers {
+struct Server {
     stopped: bool,
-    by_root: Option<HashMap<PathBuf, Worker>>,
+    worker: Option<Worker>,
 }
 
-static WORKERS: Mutex<Workers> = Mutex::new(Workers {
+static SERVER: Mutex<Server> = Mutex::new(Server {
     stopped: false,
-    by_root: None,
+    worker: None,
 });
 
-fn with_worker(root: &Path, use_it: impl FnOnce(&Path, &mut Worker)) {
-    let Ok(root) = fs::canonicalize(root) else {
-        return;
-    };
-    let mut workers = WORKERS.lock().unwrap_or_else(PoisonError::into_inner);
-    if workers.stopped {
+fn with_worker(root: &Path, use_it: impl FnOnce(&mut Worker)) {
+    let mut server = SERVER.lock().unwrap_or_else(PoisonError::into_inner);
+    if server.stopped {
         return;
     }
-    let by_root = workers.by_root.get_or_insert_default();
-    if !by_root.contains_key(&root) {
+    if server.worker.is_none() {
         let shared = Arc::new(Shared::new());
         let spawned = thread::Builder::new()
             .name("magnesium-index".to_owned())
             .spawn({
                 let shared = Arc::clone(&shared);
-                let root = root.clone();
+                let root = root.to_path_buf();
                 move || shared.work(&root)
             });
         let Ok(thread) = spawned else {
             return;
         };
-        let worker = Worker {
+        server.worker = Some(Worker {
             shared,
             thread,
             watcher: None,
-        };
-        by_root.insert(root.clone(), worker);
+        });
     }
-    if let Some(worker) = by_root.get_mut(&root) {
-        use_it(&root, worker);
+    if let Some(worker) = &mut server.worker {
+        use_it(worker);
     }
 }
 
 pub(crate) fn start(root: &Path) {
-    with_worker(root, |root, worker| {
+    with_worker(root, |worker| {
         if worker.watcher.is_none() {
             worker.watcher = watch(root, &worker.shared).ok();
         }
@@ -205,7 +199,7 @@ pub(crate) fn start(root: &Path) {
 }
 
 pub(crate) fn schedule(root: &Path) {
-    with_worker(root, |_, worker| {
+    with_worker(root, |worker| {
         if worker.watcher.is_none() {
             worker.shared.work_after(Duration::ZERO);
         }
@@ -233,11 +227,10 @@ fn watch(root: &Path, shared: &Arc<Shared>) -> notify::Result<RecommendedWatcher
 
 fn matters(root: &Path, event: &Event) -> bool {
     event.need_rescan()
-        || !matches!(event.kind, EventKind::Access(_))
-            && event
-                .paths
-                .iter()
-                .any(|path| path.strip_prefix(root).is_ok_and(can_change_what_is_read))
+        || event
+            .paths
+            .iter()
+            .any(|path| path.strip_prefix(root).is_ok_and(can_change_what_is_read))
 }
 
 fn can_change_what_is_read(relative: &Path) -> bool {
@@ -255,16 +248,16 @@ fn can_change_what_is_read(relative: &Path) -> bool {
 
 pub(crate) fn shutdown() {
     let stopping = {
-        let mut workers = WORKERS.lock().unwrap_or_else(PoisonError::into_inner);
-        workers.stopped = true;
-        workers.by_root.take().unwrap_or_default()
+        let mut server = SERVER.lock().unwrap_or_else(PoisonError::into_inner);
+        server.stopped = true;
+        server.worker.take()
     };
-    for worker in stopping.values() {
-        worker.shared.stop();
-    }
+    let Some(worker) = stopping else {
+        return;
+    };
+    worker.shared.stop();
     let deadline = Instant::now() + SHUTDOWN_WAIT;
-    while !stopping.values().all(|worker| worker.thread.is_finished()) && Instant::now() < deadline
-    {
+    while !worker.thread.is_finished() && Instant::now() < deadline {
         thread::sleep(SHUTDOWN_POLL);
     }
 }

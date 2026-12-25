@@ -32,11 +32,8 @@ fn syntax(path: &Path) -> Option<Syntax> {
     })
 }
 
-pub(super) fn is_code(path: &Path) -> bool {
-    syntax(path).is_some()
-}
-
-pub(super) fn chunks(path: &Path, text: &str) -> Vec<ChunkDraft> {
+pub(super) fn chunks(path: &Path, text: &str) -> Option<Vec<ChunkDraft>> {
+    let syntax = syntax(path)?;
     let lines = line_ranges(text);
     let found = if page_code_folder(&path.to_string_lossy()).is_some()
         || lines
@@ -45,7 +42,7 @@ pub(super) fn chunks(path: &Path, text: &str) -> Vec<ChunkDraft> {
     {
         Vec::new()
     } else {
-        definitions(syntax(path).unwrap_or(Syntax::Keyword), text)
+        definitions(syntax, text)
     };
     let blocks = blocks(text, &lines, &found);
     let mut chunks = bounded_lines(text, &lines, ChunkKind::Fallback, None, &blocks);
@@ -56,7 +53,7 @@ pub(super) fn chunks(path: &Path, text: &str) -> Vec<ChunkDraft> {
             .map(|found| found.name.clone())
             .collect();
     }
-    chunks
+    Some(chunks)
 }
 
 struct Found {
@@ -155,7 +152,7 @@ fn haskell(text: &str, names: &mut Names) {
         }
         let indented = code.starts_with(char::is_whitespace);
         let code = code.trim_start();
-        let (first, rest) = haskell_name(code);
+        let (first, rest) = word(code);
         if !indented {
             within = match first {
                 "data" | "newtype" | "type" | "class" => first,
@@ -176,7 +173,7 @@ fn haskell(text: &str, names: &mut Names) {
                         .iter()
                         .find_map(|word| head.strip_prefix(word))
                         .unwrap_or(head);
-                    let (name, after) = haskell_name(head);
+                    let (name, after) = word(head);
                     names.add(name, index, true);
                     after
                 };
@@ -198,16 +195,9 @@ fn haskell(text: &str, names: &mut Names) {
     }
 }
 
-fn haskell_name(code: &str) -> (&str, &str) {
-    let end = code
-        .find(|c: char| !(c.is_alphanumeric() || matches!(c, '_' | '\'')))
-        .unwrap_or(code.len());
-    code.split_at(end)
-}
-
 fn constructors(body: &str, continues: bool, line: usize, names: &mut Names) {
     for (at, piece) in body.split(['=', '|']).enumerate() {
-        let (name, rest) = haskell_name(piece.trim_start());
+        let (name, rest) = word(piece.trim_start());
         let built = at > 0 || continues || rest.trim_start().starts_with("::");
         if built && name.starts_with(char::is_uppercase) {
             names.add(name, line, false);
@@ -219,7 +209,7 @@ fn signatures(body: &str, line: usize, names: &mut Names) {
     for (at, _) in body.match_indices("::") {
         let before = body[..at].rsplit(['{', ';']).next().unwrap_or_default();
         for name in before.rsplit(',').map(str::trim) {
-            let (word, rest) = haskell_name(name);
+            let (word, rest) = word(name);
             if !rest.is_empty() || !word.starts_with(|c: char| c.is_lowercase() || c == '_') {
                 break;
             }

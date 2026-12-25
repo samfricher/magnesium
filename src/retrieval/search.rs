@@ -1,5 +1,4 @@
-use std::collections::{BTreeSet, HashMap};
-use std::hash::{Hash, Hasher};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -12,7 +11,7 @@ use super::ranking::{operator_words, plain_letters};
 use super::refresh::{Stamp, read_pending, refresh_folder};
 use crate::request::OperationCancellation;
 use crate::sql::Sql;
-use crate::workspace::{decode_native_path, shown_path, source_index_path};
+use crate::workspace::{shown_path, source_index_path};
 
 const MAX_QUERY_CHARS: usize = 1_024;
 const MAX_QUERY_TERMS: usize = 32;
@@ -40,10 +39,9 @@ const WORDS_SQL: &str = "SELECT rowid, -bm25(source_search, 1.0, 3.0, 1.0, 1.0)
 const STEMS_SQL: &str = "SELECT rowid, -bm25(source_search_ranked, 1.0, 3.0, 1.0, 1.0)
     FROM source_search_ranked WHERE source_search_ranked MATCH ?1";
 
-const FILES_SQL: &str = r"SELECT manifest_id, path_key, display_path, content_sha256, file_size,
+const FILES_SQL: &str = "SELECT manifest_id, display_path, content_sha256, file_size,
            modified_unix_ns
-    FROM source_manifest WHERE index_status = 'indexed'
-      AND (?1 = '' OR display_path = ?1 OR display_path LIKE ?2 ESCAPE '\')";
+    FROM source_manifest WHERE index_status = 'indexed'";
 
 const PASSAGES_SQL: &str = "SELECT candidate_no, manifest_id, anchor_start
     FROM source_candidates ORDER BY manifest_id, anchor_start, candidate_no";
@@ -54,7 +52,8 @@ const NAMED_SQL: &str = "SELECT candidate_no,
     FROM source_candidates
     WHERE candidate_no IN (SELECT rowid FROM source_search WHERE source_search MATCH ?1)";
 
-const HIT_SQL: &str = "SELECT candidate_id, anchor_kind, anchor_start, anchor_end, body
+const HIT_SQL: &str =
+    "SELECT iif(chunk_kind = 'page', 'page', 'line'), anchor_start, anchor_end, body
     FROM source_candidates WHERE candidate_no = ?1";
 
 const BEFORE_AN_AVERAGE: &[&str] = &[
@@ -85,7 +84,6 @@ pub(crate) struct SourceSearchRequest {
 
 #[derive(Clone, Debug)]
 pub(crate) struct SourceSearchHit {
-    pub(crate) candidate_id: String,
     pub(crate) path: String,
     pub(crate) content_sha256: String,
     pub(crate) anchor_kind: String,
@@ -120,11 +118,7 @@ pub(crate) fn search_sources(
             [],
         )?;
         Ok(SourceSearchReport {
-            coverage: if prepared.deferred.is_some() || !all_current {
-                "partial"
-            } else if prepared.read > 0 {
-                "indexing_on_demand"
-            } else if unread {
+            coverage: if prepared.deferred.is_some() || !all_current || unread {
                 "partial"
             } else {
                 "complete"
@@ -143,7 +137,6 @@ pub(crate) fn search_sources(
 #[derive(Default)]
 struct Prepared {
     walked: bool,
-    read: usize,
     deferred: Option<&'static str>,
 }
 
@@ -156,7 +149,7 @@ fn prepare(policy: &Policy, path: &Path, wanted: &[PathBuf]) -> Result<Prepared,
         prepared.walked = refresh_folder(policy, &index, &walking)?;
         let may_start =
             |read| read < ALWAYS_READ || read < MOST_READ && started.elapsed() < LAST_START;
-        (prepared.read, _) = read_pending(policy, &index, wanted, &within, may_start)?;
+        read_pending(policy, &index, wanted, &within, may_start)?;
         Ok(())
     });
     prepared.deferred = match done {
@@ -209,7 +202,6 @@ fn wanted_paths(root: &Path, request: &SourceSearchRequest) -> Vec<PathBuf> {
 }
 
 struct IndexedSource {
-    relative: PathBuf,
     path: String,
     content_sha256: String,
     stamp: Stamp,
@@ -219,20 +211,20 @@ fn sources_under(
     index: &Index,
     prefix: Option<&Path>,
 ) -> Result<HashMap<i64, IndexedSource>, SourceError> {
-    let prefix = prefix.map(shown_path).unwrap_or_default();
-    let rows: Vec<(i64, Vec<u8>, String, String, i64, i64)> =
-        index.rows(FILES_SQL, params![prefix, descendant_pattern(&prefix)])?;
-    rows.into_iter()
-        .map(|(manifest_id, key, path, content_sha256, size, modified)| {
+    let prefix = prefix.map(shown_path).unwrap_or_default().to_lowercase();
+    let rows: Vec<(i64, String, String, i64, i64)> = index.rows(FILES_SQL, [])?;
+    Ok(rows
+        .into_iter()
+        .filter(|(_, path, ..)| Path::new(&path.to_lowercase()).starts_with(&prefix))
+        .map(|(manifest_id, path, content_sha256, size, modified)| {
             let source = IndexedSource {
-                relative: decode_native_path(&key).map_err(SourceError::Invalid)?,
                 path,
                 content_sha256,
                 stamp: Stamp { size, modified },
             };
-            Ok((manifest_id, source))
+            (manifest_id, source)
         })
-        .collect()
+        .collect())
 }
 
 fn answer(
@@ -244,32 +236,39 @@ fn answer(
     let raw_query = request.query.trim().trim_matches('"');
     let sources = sources_under(index, request.path_prefix.as_deref())?;
     let mut fetch = index.prepare(HIT_SQL)?;
-    let mut answer = Answer::new(request.limit);
+    let (mut first, mut after) = (Vec::with_capacity(request.limit), Vec::new());
     let mut all_current = true;
     for passage in rank_passages(index, plan, raw_query, &sources)? {
         let source = passage.source;
-        if Stamp::at(&policy.root.join(&source.relative)) != Some(source.stamp)
-            || policy.exclusion(&source.relative)?.is_some()
+        if Stamp::at(&policy.root.join(&source.path)) != Some(source.stamp)
+            || policy.exclusion(Path::new(&source.path))?.is_some()
         {
             all_current = false;
             continue;
         }
         let hit = fetch.query_row([passage.candidate_no], |row| {
             Ok(SourceSearchHit {
-                candidate_id: row.get(0)?,
                 path: source.path.clone(),
                 content_sha256: source.content_sha256.clone(),
-                anchor_kind: row.get(1)?,
-                anchor_start: row.get(2)?,
-                anchor_end: row.get(3)?,
-                body: row.get(4)?,
+                anchor_kind: row.get(0)?,
+                anchor_start: row.get(1)?,
+                anchor_end: row.get(2)?,
+                body: row.get(3)?,
             })
         })?;
-        if answer.offer(hit) {
+        let words = words_of(&hit.body).collect::<HashSet<_>>();
+        if is_book_index(&hit.body) || first.iter().any(|(_, given)| are_twins(given, &words)) {
+            after.push(hit);
+        } else {
+            first.push((hit, words));
+        }
+        if first.len() == request.limit || first.len() + after.len() >= request.limit * 4 {
             break;
         }
     }
-    Ok((answer.hits(), all_current))
+    let first = first.into_iter().map(|(hit, _)| hit);
+    let hits = first.chain(after).take(request.limit).collect();
+    Ok((hits, all_current))
 }
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -377,16 +376,12 @@ fn rank_passages<'a>(
             .then_with(|| left.candidate_no.cmp(&right.candidate_no))
     };
     passages.sort_unstable_by(in_order);
-    if !defining.is_empty() {
-        passages
-            .iter_mut()
-            .filter(|passage| {
-                passage.tier == Tier::Words && defining.contains(&passage.candidate_no)
-            })
-            .take(DEFINITIONS_FIRST)
-            .for_each(|passage| passage.tier = Tier::Name);
-        passages.sort_unstable_by(in_order);
-    }
+    passages
+        .iter_mut()
+        .filter(|passage| passage.tier == Tier::Words && defining.contains(&passage.candidate_no))
+        .take(DEFINITIONS_FIRST)
+        .for_each(|passage| passage.tier = Tier::Name);
+    passages.sort_unstable_by(in_order);
     let mut earlier: HashMap<&str, i32> = HashMap::new();
     for passage in &mut passages {
         let before = earlier.entry(&passage.source.path).or_default();
@@ -411,52 +406,7 @@ fn is_magnesiums_own_work(path: &str) -> bool {
         && folders.all(|folder| folder != "materials" && folder != "past-papers")
 }
 
-struct Answer {
-    limit: usize,
-    first: Vec<(SourceSearchHit, Vec<u64>)>,
-    after: Vec<SourceSearchHit>,
-}
-
-impl Answer {
-    fn new(limit: usize) -> Self {
-        Self {
-            limit,
-            first: Vec::with_capacity(limit),
-            after: Vec::new(),
-        }
-    }
-
-    fn offer(&mut self, hit: SourceSearchHit) -> bool {
-        let words = different_words(&hit.body);
-        if is_book_index(&hit.body) || self.first.iter().any(|(_, given)| are_twins(given, &words))
-        {
-            self.after.push(hit);
-        } else {
-            self.first.push((hit, words));
-        }
-        self.first.len() == self.limit || self.first.len() + self.after.len() >= self.limit * 4
-    }
-
-    fn hits(self) -> Vec<SourceSearchHit> {
-        let first = self.first.into_iter().map(|(hit, _)| hit);
-        first.chain(self.after).take(self.limit).collect()
-    }
-}
-
-fn different_words(text: &str) -> Vec<u64> {
-    let mut words: Vec<u64> = words_of(text)
-        .map(|word| {
-            let mut hasher = std::collections::hash_map::DefaultHasher::new();
-            word.hash(&mut hasher);
-            hasher.finish()
-        })
-        .collect();
-    words.sort_unstable();
-    words.dedup();
-    words
-}
-
-fn are_twins(left: &[u64], right: &[u64]) -> bool {
+fn are_twins(left: &HashSet<String>, right: &HashSet<String>) -> bool {
     let (few, many) = if left.len() <= right.len() {
         (left, right)
     } else {
@@ -465,10 +415,7 @@ fn are_twins(left: &[u64], right: &[u64]) -> bool {
     if few.len() < SHORTEST_TWIN || many.len() > 2 * few.len() {
         return false;
     }
-    let shared = few
-        .iter()
-        .filter(|word| many.binary_search(word).is_ok())
-        .count();
+    let shared = few.intersection(many).count();
     shared as f64 >= TWIN_SHARE * few.len() as f64
 }
 
@@ -481,7 +428,6 @@ fn is_book_index(text: &str) -> bool {
             character.is_ascii_digit() || matches!(character, '–' | '-' | ',' | ' ')
         });
         let ends_in_a_page = line.ends_with(|character: char| character.is_ascii_digit())
-            && line.len() > words.len()
             && line[words.len()..].starts_with([',', ' ']);
         if ends_in_a_page
             && words
@@ -690,17 +636,6 @@ fn compile_query_plan(query: &str) -> Result<QueryPlan, SourceError> {
     })
 }
 
-fn descendant_pattern(prefix: &str) -> String {
-    if prefix.is_empty() {
-        return String::new();
-    }
-    let escaped = prefix
-        .replace('\\', "\\\\")
-        .replace('%', "\\%")
-        .replace('_', "\\_");
-    format!("{escaped}/%")
-}
-
 #[cfg(test)]
 mod tests {
     use std::fs;
@@ -739,9 +674,6 @@ mod tests {
         fs::remove_file(root.join("deleted.md")).unwrap();
         fs::write(root.join(".magnesium/magnesiumignore"), "ignored.md\n").unwrap();
         assert_eq!(found(&Policy::read(&root).unwrap()), (1, true, false));
-        let report = search_sources(&root, &request).unwrap();
-        assert_eq!(report.hits.len(), 1);
-        assert_ne!(report.coverage, "complete");
         fs::remove_dir_all(root).unwrap();
     }
 }

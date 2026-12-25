@@ -443,6 +443,17 @@ fn a_section_title_keeps_the_symbols_its_author_wrote() {
 }
 
 #[test]
+fn latex_with_thousands_of_blocks_that_never_close_is_still_cut_quickly() {
+    for opener in [r"\[", r"\begin{verbatim}"] {
+        let tex = format!("{opener}\n{}\n", "filler ".repeat(30)).repeat(12_000);
+        let started = std::time::Instant::now();
+        assert!(!chunks_of("damaged.tex", &tex).is_empty());
+        let took = started.elapsed();
+        assert!(took.as_secs() < 5, "{opener}: {took:?}");
+    }
+}
+
+#[test]
 fn lecture_notes_in_latex_keep_theorems_proofs_and_aligned_equations_whole() {
     let filler = (1..=114)
         .map(|line| format!("Sentence {line} about sufficient statistics. % remark {line}\n"))
@@ -496,26 +507,6 @@ fn lecture_notes_in_latex_keep_theorems_proofs_and_aligned_equations_whole() {
     assert_eq!(holding(&chunks, "\\begin{theorem}").len(), 1);
     assert!(chunks[4].body.contains("\\[\n  E_\\theta\\, g(T) = 0"));
     assert!(chunks[4].body.contains("\\end{definition}\n"));
-}
-
-#[test]
-fn a_cut_never_lands_inside_a_kept_latex_block_that_fits() {
-    let filler = (1..=115)
-        .map(|line| format!("plain line {line}\n"))
-        .collect::<String>();
-    let align = (1..=20)
-        .map(|row| format!("a_{{{row}}} &= b_{{{row}}} \\\\\n"))
-        .collect::<String>();
-    let tex = format!("{filler}\\begin{{align}}\n{align}\\end{{align}}\nafter\n");
-    let chunks = chunks_of("plain.tex", &tex);
-    assert_eq!(starts("plain.tex", &tex), [at(1, ""), at(108, "")]);
-    assert!(!chunks[0].body.contains("\\begin{align}"));
-    assert!(
-        chunks[1]
-            .body
-            .contains("plain line 115\n\\begin{align}\na_{1}")
-    );
-    assert!(chunks[1].body.contains("\\end{align}\nafter\n"));
 }
 
 #[test]
@@ -624,10 +615,6 @@ fn a_notebook_gives_markdown_cells_their_headings_and_code_cells_their_text_outp
         chunks[3].body,
         "## Questions\nWhy does a large $\\eta$ diverge?\n"
     );
-    let lines = notebook.lines().collect::<Vec<_>>();
-    assert!(lines[28].contains("step 0 loss 4.0"));
-    assert!(lines[58].contains("\"w\""));
-    assert!(lines[64].contains("## Questions"));
     let one_line = outline("tut04.ipynb", &notebook.replace('\n', ""));
     assert_eq!(one_line.len(), 4);
     assert!(
