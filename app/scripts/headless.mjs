@@ -208,6 +208,19 @@ await check("a tutor's request waits for the learner's word", async () => {
   await said(/^You chose: .*1\/Vmax/);
 });
 
+await check("a card with several questions goes only when each has an answer", async () => {
+  await send("QUESTIONS for you");
+  await said("How are slopes?");
+  const pick = (label) => page.locator(".in-front .card").getByRole("button", { name: label, exact: true }).click();
+  await pick("Solid");
+  await pick("Shaky");
+  assert.equal(await by("send-choices").isDisabled(), true);
+  await pick("Friday");
+  await pick("Monday");
+  await by("send-choices").click();
+  await said('You chose: {"How are slopes?": "Shaky", "Which days?": "Monday, Friday"}');
+});
+
 await check("a half-typed answer moves to the line when its question gives way to another", async () => {
   await press(by("answer"));
   await page.keyboard.type("rise over");
