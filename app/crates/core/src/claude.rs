@@ -53,8 +53,6 @@ const SIGN_IN: &str = "Claude Code is signed out. Sign in, then send your messag
 const BILLING: &str = "Claude Code reports a billing problem on your account. Fix it in a terminal or on the web, then send your message again.";
 
 pub(crate) fn pick_args(model: Option<&str>, effort: Option<&str>) -> Vec<String> {
-    let model = model.filter(|model| models::usable_model(model));
-    let effort = effort.filter(|effort| models::usable_effort(effort));
     [("--model", model), ("--effort", effort)]
         .into_iter()
         .filter_map(|(flag, value)| Some([flag.to_owned(), value?.to_owned()]))
@@ -90,12 +88,13 @@ pub(crate) fn wait_or_kill(child: &mut Child, limit: Duration) -> Option<ExitSta
     let started = Instant::now();
     while started.elapsed() < limit {
         match child.try_wait() {
-            Ok(None) => thread::sleep(Duration::from_millis(20)),
+            Ok(None) => thread::sleep(Duration::from_millis(10)),
             ended => return ended.ok().flatten(),
         }
     }
     let _ = child.kill();
-    child.wait().ok()
+    let _ = child.wait();
+    None
 }
 
 fn plugin_dir() -> Option<PathBuf> {
@@ -106,25 +105,19 @@ fn plugin_dir() -> Option<PathBuf> {
 }
 
 fn lesson_settings(folder: &Path) -> Value {
-    let rules = |folders: Vec<PathBuf>, inside: &str| -> Vec<String> {
-        asks::with_real(folders)
-            .iter()
-            .flat_map(|folder| {
-                ["Edit", "Write"].map(|tool| format!("{tool}(/{}/{inside})", folder.display()))
-            })
-            .collect()
-    };
-    let root = enclosing_root(folder);
+    let closed: Vec<String> = asks::with_real([folder.to_path_buf(), enclosing_root(folder)])
+        .iter()
+        .flat_map(|folder| {
+            ["Edit", "Write"].map(|tool| format!("{tool}(/{}/.magnesium/**)", folder.display()))
+        })
+        .collect();
     json!({
         "sandbox": {
             "enabled": true,
             "autoAllowBashIfSandboxed": false,
             "allowUnsandboxedCommands": false,
         },
-        "permissions": {
-            "deny": rules(vec![folder.to_path_buf(), root.clone()], ".magnesium/**"),
-            "allow": rules(vec![root], "Study/*/plan.md"),
-        },
+        "permissions": {"deny": closed},
         "enableAllProjectMcpServers": false,
     })
 }
@@ -155,18 +148,10 @@ fn lesson_args(options: &StartOptions, guidance: Option<&str>) -> Vec<String> {
     if let Some(plugin) = plugin_dir() {
         args.extend(["--plugin-dir".to_owned(), plugin.display().to_string()]);
     }
-    if let Some(id) = options.resume.as_deref().filter(|id| is_session_id(id)) {
+    if let Some(id) = &options.resume {
         args.push(format!("--resume={id}"));
     }
     args
-}
-
-fn is_session_id(id: &str) -> bool {
-    (1..=128).contains(&id.len())
-        && !id.starts_with('-')
-        && id
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || "-_".contains(c))
 }
 
 #[derive(Default)]
@@ -446,7 +431,6 @@ impl Shared {
     }
 
     fn read(self: &Arc<Self>, stdout: impl Read) {
-        let started = Instant::now();
         for line in BufReader::new(stdout).split(b'\n').map_while(Result::ok) {
             if let Ok(value) = serde_json::from_slice(&line) {
                 self.handle(&value);
@@ -477,9 +461,6 @@ impl Shared {
         let detail = (!expected).then(|| match (complaints.last(), status) {
             (Some(line), _) => clip(line, 300),
             (None, Some(status)) if !status.success() => format!("It ended with {status}."),
-            _ if started.elapsed() < Duration::from_secs(3) => {
-                "It ended as soon as it started.".to_owned()
-            }
             _ => "It ended without saying why.".to_owned(),
         });
         self.emit(AgentEvent::Exited { expected, detail });
@@ -634,14 +615,6 @@ impl Shared {
         let code = value["error"].as_str();
         if code.is_some() || value["is_api_error_message"] == true {
             self.state().failed_code = code.map(str::to_owned);
-            match code.unwrap_or_default() {
-                "authentication_failed" => self.notice(NoticeKind::SignIn, SIGN_IN),
-                "rate_limit" => self.notice(
-                    NoticeKind::UsageLimit,
-                    "You reached your Claude usage limit.",
-                ),
-                _ => {}
-            }
             return;
         }
         for block in value["message"]["content"].as_array().into_iter().flatten() {
@@ -667,7 +640,6 @@ impl Shared {
                     }
                     self.working(doing(block, &self.folder));
                 }
-                "thinking" => self.working(None),
                 _ => {}
             }
         }
@@ -710,24 +682,21 @@ impl Shared {
     }
 
     fn on_result(&self, result: &Value) {
-        let (interrupted, waiting, trouble, unopened) = {
+        let (interrupted, trouble, unopened) = {
             let mut state = self.state();
             state.turn = Turn::Idle;
             state.turn_calls.clear();
+            state.pending.clear();
             let code = state.failed_code.take().unwrap_or_default();
             let failed = result["is_error"] == true || result["subtype"] != "success";
             let interrupted = std::mem::take(&mut state.interrupting);
             let unopened = !failed && !interrupted && std::mem::take(&mut state.unopened);
             (
                 interrupted,
-                std::mem::take(&mut state.pending),
                 failed.then(|| trouble(result, &code, &state.models)),
                 unopened.then(|| unopened_notice(&state)),
             )
         };
-        for id in waiting.into_keys() {
-            self.emit(AgentEvent::Withdrawn { id });
-        }
         let ok = trouble.is_none() || interrupted;
         let error = match trouble.filter(|_| !interrupted) {
             Some(Trouble::Notice(kind, text)) => {
@@ -933,7 +902,7 @@ fn trouble(result: &Value, code: &str, models: &[ModelOption]) -> Trouble {
                 "Claude couldn’t answer just now. Send your message again in a moment.".into(),
             ),
             "billing_error" | "account_on_hold" => (NoticeKind::SignIn, BILLING.into()),
-            "verification_required" | "oauth_org_not_allowed" => {
+            "authentication_failed" | "verification_required" | "oauth_org_not_allowed" => {
                 (NoticeKind::SignIn, SIGN_IN.into())
             }
             _ if result["subtype"] == "error_max_turns" => {
@@ -1035,16 +1004,9 @@ fn doing(call: &Value, folder: &Path) -> Option<String> {
         }
     };
     let tool = call["name"].as_str()?;
-    if let Some(own) = tool.strip_prefix(OWN_TOOL) {
-        let line = match own {
-            "search_sources" => "searching your material",
-            "sources" => "reading your material",
-            "context" | "record" => "reading your record",
-            "turn" => "saving your work",
-            "compute" => "checking the calculation",
-            _ => return None,
-        };
-        return Some(line.into());
+    if let Some(words) = asks::own_tool(tool) {
+        let (first, rest) = words.split_at(1);
+        return Some(first.to_ascii_lowercase() + rest);
     }
     let command = input["command"].as_str().unwrap_or_default();
     Some(match tool {
@@ -1053,25 +1015,13 @@ fn doing(call: &Value, folder: &Path) -> Option<String> {
         "Grep" | "Glob" => "looking through your files".into(),
         "WebSearch" => "searching the web".into(),
         "WebFetch" => "reading a web page".into(),
-        "Bash"
-            if ["latexmk", "pdflatex", "xelatex", "lualatex", "build.sh"]
-                .iter()
-                .any(|word| command.contains(word)) =>
-        {
-            "building the papers".into()
-        }
+        "Bash" if command.contains("build.sh") => "building the papers".into(),
         _ => return None,
     })
 }
 
 fn file_words(path: &Path, folder: &Path) -> Option<String> {
-    let relative = if path.is_absolute() {
-        asks::with_real([folder.to_path_buf()])
-            .iter()
-            .find_map(|folder| path.strip_prefix(folder).ok())?
-    } else {
-        path
-    };
+    let relative = asks::inside(path, folder).filter(|_| path.file_name().is_some())?;
     let hidden = |part: &OsStr| part.to_string_lossy().starts_with('.');
     if relative.iter().any(hidden) {
         return None;
@@ -1091,7 +1041,6 @@ pub struct Conversation {
 
 impl Conversation {
     pub fn send(&self, text: &str) -> Result<(), String> {
-        self.shared.state().interrupting = false;
         self.shared.say(text)
     }
 

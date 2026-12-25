@@ -16,9 +16,9 @@ const RUNTIME: &str = r#"#!/bin/sh
 case "$1" in
 --version) echo "magnesium $(cat "$0-version" 2>/dev/null || echo 1)" && exit ;;
 init) pwd >> "$0-prepared" && exit ;;
+adapter) echo '{"text":"Teach by asking."}' && exit ;;
 esac
-[ "$2" = mcp-server ] || exit 2
-echo '{"id":2,"result":{"content":[{"text":"{\"text\":\"Teach by asking.\"}"}]}}'
+exit 2
 "#;
 
 static SURROUNDINGS: LazyLock<()> = LazyLock::new(|| {
@@ -213,12 +213,11 @@ fn a_lesson_starts_with_the_tutors_instructions_and_cannot_touch_the_record() {
     assert_eq!(settings["sandbox"]["autoAllowBashIfSandboxed"], false);
     assert_eq!(settings["enableAllProjectMcpServers"], false);
     let folder = bench.folder.display();
-    let rules = |list: &str| settings["permissions"][list].to_string();
+    let denied = settings["permissions"]["deny"].to_string();
     for tool in ["Edit", "Write"] {
-        assert!(rules("deny").contains(&format!("{tool}(/{folder}/.magnesium/**)")));
-        assert_eq!(rules("allow").matches(tool).count(), 1);
-        assert!(rules("allow").contains(&format!("{tool}(/{folder}/Study/*/plan.md)")));
+        assert!(denied.contains(&format!("{tool}(/{folder}/.magnesium/**)")));
     }
+    assert!(settings["permissions"]["allow"].is_null());
 }
 
 #[test]

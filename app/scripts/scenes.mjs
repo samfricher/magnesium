@@ -292,7 +292,7 @@ const SCENES = {
     await on.say({ type: "turn_started" });
     await on.say({ type: "working", doing: "searching your material" });
   }),
-  permission: lesson(asks({ title: "The tutor asks to change your plan", detail: "Midterm 1", always: "Allow changes to files this session" })),
+  permission: lesson(asks({ title: "The tutor asks to change a file in this space", detail: "plan.md", always: "Allow changes to files this session" })),
   "permission-command": lesson(
     asks({ title: "The tutor asks to run a command", detail: "Build the lab report as a PDF", exact: "latexmk -pdf Study/midterm-1/lab-report.tex", always: "Always allow latexmk commands" }),
   ),
