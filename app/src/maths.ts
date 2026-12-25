@@ -354,7 +354,7 @@ function parse(run: Tok[]): { top: N; whole: boolean } {
     at = from;
     const left = attempt(add);
     let clear = false;
-    if (left && endOf(left).t === "post" && !Number.isNaN(value(left)) && !(left.t === "post" && value(left.a) === 0)) {
+    if (left && takesFactorial(left)) {
       at = was.at + 2;
       const right = attempt(add);
       let digits = right?.t === "num" ? right.v : "";
@@ -465,7 +465,7 @@ function parse(run: Tok[]): { top: N; whole: boolean } {
     return { t: "sym", v, kind, accent };
   };
   const bracket = (groups = false): N => {
-    const loose = hugs("{") && toks[at - 1]?.v === "}";
+    const loose = is("{") && toks[at - 1]?.v === "}";
     const open = toks[at++].v;
     const wasInBars = inBars;
     if (open !== "{") inBars = false;
@@ -569,7 +569,8 @@ function parse(run: Tok[]): { top: N; whole: boolean } {
 
 const bare = (node: N): N => (node.t === "group" && node.open !== "[" && node.a.t !== "list" ? node.a : node);
 const lastOf = (node: N): N => (node.t === "mul" ? lastOf(node.b) : node);
-const endOf = (node: N): N => (node.t === "mul" || node.t === "add" || node.t === "frac" ? endOf(node.b) : node);
+const endOf = (node: N): N => (node.t === "mul" || node.t === "add" || node.t === "frac" ? endOf(node.b) : node.t === "neg" ? endOf(node.a) : node);
+const takesFactorial = (left: N): boolean => endOf(left).t === "post" && !Number.isNaN(value(left)) && !(left.t === "post" && value(left.a) === 0);
 const zeroLed = (number: string): string => number.replace(/^\./, "0.");
 
 const tex = (node: N): string => (TEX[node.t] as (node: N) => string)(node);
@@ -632,11 +633,15 @@ type MathsLine = { parts: MathsPart[]; any: boolean; whole: boolean };
 const AFTER_A_VALUE = /^[)\]},;!%°]$/;
 
 function trimmed(run: Placed[], first: boolean, goesOn: boolean): Placed[] {
-  let end = run.length;
+  const closed = (to: number): number => {
+    let end = to;
+    while (end > 0 && run[end - 1].k === "op" && /[,;]/.test(run[end - 1].v) && run.slice(0, end).reduce((depth, tok) => depth + turns(tok), 0) <= 0) end -= 1;
+    return end;
+  };
   const [value, word] = run.slice(-2);
-  const spoken = goesOn && run[end - 4]?.k !== "fn" && word?.k === "sym" && word.sp && !word.accent && /^[aAI]$/.test(word.v) && (value.k === "num" || value.k === "sym" || AFTER_A_VALUE.test(value.v));
-  if (spoken) end -= 1;
-  while (end > 0 && run[end - 1].k === "op" && /[,;]/.test(run[end - 1].v) && run.slice(0, end).reduce((depth, tok) => depth + turns(tok), 0) <= 0) end -= 1;
+  const spoken = goesOn && word?.k === "sym" && word.sp && !word.accent && /^[aAI]$/.test(word.v) && (value.k === "num" || value.k === "sym" || AFTER_A_VALUE.test(value.v));
+  const without = spoken ? closed(run.length - 1) : 0;
+  const end = without > 0 && attempt(() => parse(run.slice(0, without)))?.whole ? without : closed(run.length);
   const [lead, after] = run;
   const article = !first && end > 1 && lead.k === "sym" && !lead.accent && /^[aAI]$/.test(lead.v) && after.sp && after.at !== lead.at;
   return run.slice(article ? 1 : 0, end);
@@ -884,12 +889,17 @@ function inSpan(before: string): boolean {
   return ["$", "`"].some((mark) => line.split(mark).length % 2 === 0);
 }
 
-function lastValue(line: string): number {
+function endsInFactorial(line: string): boolean {
+  if (/(?:^|[\s!])!$/.test(line)) return false;
   const toks = tokens(line);
-  const run = toks.slice(toks.map((tok) => tok.k === "text" || (tok.k === "kw" && /^(?:to|from)$/.test(tok.v))).lastIndexOf(true) + 1);
-  let last = run.length > 0 ? attempt(() => parse(run).top) : null;
-  while (last?.t === "list" || last?.t === "rel") last = (last.t === "list" ? last.items : last.parts).slice(-1)[0];
-  return last ? value(last) : NaN;
+  let from = toks.length;
+  for (let depth = 0; from > 0; from--) {
+    const tok = toks[from - 1];
+    const parts = tok.k === "op" ? RELS[tok.v] !== undefined || /^[,;]$/.test(tok.v) : tok.k === "kw" && /^(?:to|from|given)$/.test(tok.v);
+    if (tok.k === "text" || (depth -= turns(tok)) < 0 || (depth === 0 && parts)) break;
+  }
+  const left = attempt(() => parse(toks.slice(from)).top);
+  return !!left && takesFactorial(left);
 }
 
 function buildStep(before: string): string | null {
@@ -897,7 +907,7 @@ function buildStep(before: string): string | null {
   const last = before[held.length];
   if (inSpan(before) || inSpan(held)) return null;
   const sign = TYPED[before.slice(-2)];
-  if (sign) return before.endsWith("!=") && !Number.isNaN(lastValue(before.slice(before.lastIndexOf("\n") + 1, -2))) ? null : before.slice(0, -2) + sign;
+  if (sign) return before.endsWith("!=") && endsInFactorial(before.slice(before.lastIndexOf("\n") + 1, -1)) ? null : before.slice(0, -2) + sign;
   if (/[\d=_^(]/.test(last) && !/[$`\\]/.test(before) && /(?:^|\s)sum \S*$/.test(before)) return before.replace(/sum (?=\S*$)/, "∑");
   if (/[A-Za-z]/.test(last)) return null;
   const word = /(?<![A-Za-z\\$`])[A-Za-z]+$/.exec(held);
