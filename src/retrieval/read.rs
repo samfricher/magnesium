@@ -1,13 +1,12 @@
-use std::collections::HashSet;
 use std::fs::{self, File};
 use std::io::{Read, Seek, SeekFrom};
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
 use rusqlite::{Transaction, params};
 use sha2::{Digest, Sha256};
 
-use super::chunking::{ChunkDraft, ChunkKind, chunk_text, page_chunks};
+use super::chunking::{ChunkDraft, chunk_text, page_chunks};
 use super::index::Index;
 use super::policy::{Policy, SourceKind};
 use super::ranking::{SearchWords, navigation_lines, search_words};
@@ -15,10 +14,9 @@ use super::refresh::{Stamp, exclude, forget_passages};
 use super::secrets::{passages_have_secret, text_has_secret};
 use super::text::decode_text;
 use super::{SourceError, pdf};
-use crate::adapter::sha256_hex;
 use crate::request::OperationCancellation;
 use crate::sql::Sql;
-use crate::workspace::{hex, native_path_key};
+use crate::workspace::{hex, shown_path};
 
 const WINDOW: usize = 64 * 1024;
 const MAX_DIAGNOSTIC_CHARS: usize = 240;
@@ -43,12 +41,6 @@ struct OpenSource {
 fn open_source(root: &Path, relative: &Path) -> Result<OpenSource, SourceError> {
     let path = root.join(relative);
     let refused = |why: &str| SourceError::Invalid(format!("source {} {why}", path.display()));
-    if relative
-        .components()
-        .any(|component| !matches!(component, Component::Normal(_)))
-    {
-        return Err(refused("is not inside the study folder"));
-    }
     let io = |error| SourceError::io("open source", &path, error);
     let root = fs::canonicalize(root).map_err(io)?;
     if !fs::symlink_metadata(&path).map_err(io)?.is_file() {
@@ -60,35 +52,6 @@ fn open_source(root: &Path, relative: &Path) -> Result<OpenSource, SourceError> 
         return Err(refused("leads out of the study folder"));
     }
     Ok(OpenSource { file, path: real })
-}
-
-fn each_part(
-    source: &mut OpenSource,
-    kind: SourceKind,
-    cancellation: &OperationCancellation,
-    mut see: impl FnMut(&[u8]),
-) -> Result<(), SourceError> {
-    let mut buffer = [0_u8; WINDOW];
-    let mut total = 0;
-    loop {
-        cancellation.check()?;
-        let read = source
-            .file
-            .read(&mut buffer)
-            .map_err(|error| SourceError::io("read source", &source.path, error))?;
-        if read == 0 {
-            return Ok(());
-        }
-        total += read;
-        if total > kind.size_limit() {
-            return Err(SourceError::Invalid(format!(
-                "source {} exceeds the {}-byte limit",
-                source.path.display(),
-                kind.size_limit()
-            )));
-        }
-        see(&buffer[..read]);
-    }
 }
 
 struct Scan {
@@ -103,16 +66,33 @@ fn scan(
 ) -> Result<Scan, SourceError> {
     let mut hasher = Sha256::new();
     let mut text = Vec::new();
-    each_part(source, kind, cancellation, |part| {
-        hasher.update(part);
-        if kind == SourceKind::Text {
-            text.extend_from_slice(part);
+    let mut buffer = [0_u8; WINDOW];
+    let mut total = 0;
+    loop {
+        cancellation.check()?;
+        let read = source
+            .file
+            .read(&mut buffer)
+            .map_err(|error| SourceError::io("read source", &source.path, error))?;
+        if read == 0 {
+            return Ok(Scan {
+                sha256: hex(&hasher.finalize()),
+                text,
+            });
         }
-    })?;
-    Ok(Scan {
-        sha256: hex(&hasher.finalize()),
-        text,
-    })
+        total += read;
+        if total > kind.size_limit() {
+            return Err(SourceError::Invalid(format!(
+                "source {} exceeds the {}-byte limit",
+                source.path.display(),
+                kind.size_limit()
+            )));
+        }
+        hasher.update(&buffer[..read]);
+        if kind == SourceKind::Text {
+            text.extend_from_slice(&buffer[..read]);
+        }
+    }
 }
 
 pub(crate) fn read_unchanged(
@@ -121,16 +101,9 @@ pub(crate) fn read_unchanged(
     kind: SourceKind,
     sha256: &str,
 ) -> Result<Option<Vec<u8>>, SourceError> {
-    let mut hasher = Sha256::new();
-    let mut text = Vec::new();
     let mut source = open_source(root, relative)?;
-    each_part(&mut source, kind, &OperationCancellation::none(), |part| {
-        hasher.update(part);
-        if kind == SourceKind::Text {
-            text.extend_from_slice(part);
-        }
-    })?;
-    Ok((hex(&hasher.finalize()) == sha256).then_some(text))
+    let scan = scan(&mut source, kind, &OperationCancellation::none())?;
+    Ok((scan.sha256 == sha256).then_some(scan.text))
 }
 
 struct Row {
@@ -147,8 +120,8 @@ pub(crate) fn read_file(
 ) -> Result<Reading, SourceError> {
     let row: Option<(i64, Option<String>, String)> = index.row(
         "SELECT manifest_id, content_sha256, source_kind FROM source_manifest
-         WHERE path_key = ?1 AND index_status IN ('pending', 'failed')",
-        [native_path_key(relative)],
+         WHERE display_path = ?1 AND index_status IN ('pending', 'failed')",
+        [shown_path(relative)],
     )?;
     let Some((manifest_id, content_sha256, kind)) = row else {
         return Ok(Reading::Done);
@@ -245,7 +218,7 @@ fn extract(
         }
     };
     let shown = relative.to_string_lossy();
-    Ok(Outcome::Passages(passages(row.manifest_id, &shown, drafts)))
+    Ok(Outcome::Passages(passages(&shown, drafts)))
 }
 
 fn publish(
@@ -298,51 +271,19 @@ fn publish(
 }
 
 struct Passage {
-    id: String,
     draft: ChunkDraft,
     words: SearchWords,
 }
 
-fn passages(manifest_id: i64, shown: &str, drafts: Vec<ChunkDraft>) -> Vec<Passage> {
-    let mut seen = HashSet::new();
-    let drafts = drafts
-        .into_iter()
-        .map(|draft| (passage_id(manifest_id, &draft), draft))
-        .filter(|(id, _)| seen.insert(id.clone()))
-        .collect::<Vec<_>>();
-    let bodies = drafts
-        .iter()
-        .map(|(_, draft)| draft.body.as_str())
-        .collect::<Vec<_>>();
-    let navigation = navigation_lines(&bodies);
+fn passages(shown: &str, drafts: Vec<ChunkDraft>) -> Vec<Passage> {
+    let navigation = navigation_lines(&drafts);
     drafts
         .into_iter()
-        .map(|(id, draft)| Passage {
-            id,
+        .map(|draft| Passage {
             words: search_words(shown, &draft, &navigation),
             draft,
         })
         .collect()
-}
-
-fn anchor_kind(draft: &ChunkDraft) -> &'static str {
-    match draft.kind {
-        ChunkKind::Page => "page",
-        _ => "line",
-    }
-}
-
-fn passage_id(manifest_id: i64, draft: &ChunkDraft) -> String {
-    let identity = format!(
-        "source-candidate\0{manifest_id}\0{}\0{}\0{}\0{}\0{}\0{}",
-        anchor_kind(draft),
-        draft.line_start,
-        draft.line_end,
-        draft.kind.as_str(),
-        draft.structural_path.as_deref().unwrap_or_default(),
-        sha256_hex(draft.body.as_bytes())
-    );
-    sha256_hex(identity.as_bytes())
 }
 
 fn store(
@@ -354,15 +295,12 @@ fn store(
     let words = &passage.words;
     let number: i64 = transaction.value(
         "INSERT INTO source_candidates(
-             candidate_id, manifest_id, anchor_kind, anchor_start, anchor_end, body, chunk_kind,
-             structural_path, defined_names_json, names, ranked_path, ranked_title, ranked_body,
-             ranked_symbols
-         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
+             manifest_id, anchor_start, anchor_end, body, chunk_kind, structural_path,
+             defined_names_json, names, ranked_path, ranked_title, ranked_body, ranked_symbols
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
          RETURNING candidate_no",
         params![
-            passage.id,
             manifest_id,
-            anchor_kind(draft),
             draft.line_start,
             draft.line_end,
             draft.body,

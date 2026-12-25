@@ -8,7 +8,7 @@ use super::index::Index;
 use super::policy::{SourceKind, has_extension};
 use crate::request::OperationCancellation;
 use crate::sql::{Sql, rows_of};
-use crate::workspace::native_path_key;
+use crate::workspace::shown_path;
 
 pub(crate) const SOURCES_EXCERPT_CHAR_CAP: usize = 65_536;
 const MAX_LISTED_SECTIONS: usize = 2_000;
@@ -60,8 +60,8 @@ pub(crate) fn manifest_row(
         "SELECT manifest_id, display_path, source_kind,
                 CASE WHEN index_status != 'pending' THEN content_sha256 END AS content_sha256,
                 index_status, file_size, exclusion_reason, last_error
-         FROM source_manifest WHERE path_key = ?1",
-        [native_path_key(relative)],
+         FROM source_manifest WHERE display_path = ?1",
+        [shown_path(relative)],
     )?)
 }
 
@@ -208,7 +208,7 @@ fn list_files(index: &Index) -> Result<Vec<IndexedFile>, SourceError> {
                 EXISTS(SELECT 1 FROM source_candidates candidate
                  WHERE candidate.manifest_id = manifest.manifest_id
                    AND length(trim(body)) > 0) AS has_text
-         FROM source_manifest manifest WHERE present = 1 ORDER BY display_path",
+         FROM source_manifest manifest WHERE index_status != 'deleted' ORDER BY display_path",
         [],
     )?)
 }

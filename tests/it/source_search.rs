@@ -18,7 +18,7 @@ fn file_states(course: &Course) -> Vec<(String, String, Option<String>)> {
         .index()
         .prepare(
             "SELECT display_path, index_status, exclusion_reason FROM source_manifest
-             WHERE present = 1 ORDER BY display_path",
+             WHERE index_status != 'deleted' ORDER BY display_path",
         )
         .unwrap()
         .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
@@ -522,7 +522,7 @@ fn pdf_text_drawn_flipped_or_turned_keeps_its_words_and_lines() {
     let index = course.index();
     let mut bodies = index
         .prepare(
-            "SELECT body FROM source_candidates WHERE anchor_kind = 'page' ORDER BY anchor_start",
+            "SELECT body FROM source_candidates WHERE chunk_kind = 'page' ORDER BY anchor_start",
         )
         .unwrap();
     let bodies = bodies

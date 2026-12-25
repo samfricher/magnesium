@@ -10,7 +10,7 @@ use crate::request::OperationCancellation;
 use crate::sql::Sql;
 use crate::workspace::{apply_sync_policy, private_database};
 
-const CURRENT: (i64, i64) = (0x4d47_5349, 13);
+const CURRENT: (i64, i64) = (0x4d47_5358, 14);
 const LOCK_WAIT: Duration = Duration::from_secs(2);
 const LOCK_TICK: Duration = Duration::from_millis(10);
 
@@ -23,8 +23,7 @@ INSERT INTO source_index_metadata(singleton, generation) VALUES (1, 0);
 
 CREATE TABLE source_manifest (
     manifest_id INTEGER PRIMARY KEY,
-    path_key BLOB NOT NULL UNIQUE,
-    display_path TEXT NOT NULL,
+    display_path TEXT NOT NULL UNIQUE,
     source_kind TEXT NOT NULL CHECK (source_kind IN ('text', 'pdf', 'excluded')),
     file_size INTEGER NOT NULL,
     modified_unix_ns INTEGER NOT NULL,
@@ -33,15 +32,12 @@ CREATE TABLE source_manifest (
     index_status TEXT NOT NULL CHECK (
         index_status IN ('pending', 'indexed', 'failed', 'excluded', 'deleted')
     ),
-    present INTEGER NOT NULL CHECK (present IN (0, 1)),
     last_error TEXT
 ) STRICT;
 
 CREATE TABLE source_candidates (
     candidate_no INTEGER PRIMARY KEY,
-    candidate_id TEXT NOT NULL UNIQUE,
     manifest_id INTEGER NOT NULL,
-    anchor_kind TEXT NOT NULL CHECK (anchor_kind IN ('line', 'page')),
     anchor_start INTEGER NOT NULL CHECK (anchor_start >= 1),
     anchor_end INTEGER NOT NULL CHECK (anchor_end >= anchor_start),
     chunk_kind TEXT NOT NULL,

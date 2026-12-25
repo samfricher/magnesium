@@ -10,9 +10,7 @@ mod paths;
 mod windows;
 
 pub(crate) use init::run_init;
-pub(crate) use paths::{
-    GlobalPaths, decode_native_path, native_path_key, reject_symlink_components,
-};
+pub(crate) use paths::{GlobalPaths, reject_symlink_components, shown_path};
 
 #[cfg(unix)]
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};

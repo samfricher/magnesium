@@ -17,11 +17,11 @@ fn normalized_line(line: &str) -> Option<String> {
     (!normalized.is_empty()).then_some(normalized)
 }
 
-pub(super) fn navigation_lines(bodies: &[&str]) -> HashSet<String> {
+pub(super) fn navigation_lines(passages: &[ChunkDraft]) -> HashSet<String> {
     let mut counts: HashMap<String, usize> = HashMap::new();
-    for body in bodies {
+    for passage in passages {
         let mut seen = HashSet::new();
-        for line in body.lines() {
+        for line in passage.body.lines() {
             if let Some(normalized) = normalized_line(line)
                 && seen.insert(normalized.clone())
             {
@@ -32,7 +32,7 @@ pub(super) fn navigation_lines(bodies: &[&str]) -> HashSet<String> {
     counts
         .into_iter()
         .filter(|(_, count)| {
-            *count >= MIN_REPEATED_CHUNKS && *count * 100 >= bodies.len() * REPEATED_CHUNK_PERCENT
+            *count >= MIN_REPEATED_CHUNKS && *count * 100 >= passages.len() * REPEATED_CHUNK_PERCENT
         })
         .map(|(line, _)| line)
         .collect()

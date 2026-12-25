@@ -65,37 +65,11 @@ pub(super) fn found(path: &Path) -> io::Result<Option<Metadata>> {
     }
 }
 
-#[cfg(unix)]
-pub(crate) fn native_path_key(path: &Path) -> Vec<u8> {
-    use std::os::unix::ffi::OsStrExt;
-
-    path.as_os_str().as_bytes().to_vec()
-}
-
-#[cfg(unix)]
-pub(crate) fn decode_native_path(bytes: &[u8]) -> Result<PathBuf, String> {
-    use std::os::unix::ffi::OsStrExt;
-
-    Ok(PathBuf::from(std::ffi::OsStr::from_bytes(bytes)))
-}
-
-#[cfg(windows)]
-pub(crate) fn native_path_key(path: &Path) -> Vec<u8> {
-    use std::os::windows::ffi::OsStrExt;
-
-    path.as_os_str()
-        .encode_wide()
-        .flat_map(u16::to_le_bytes)
-        .collect()
-}
-
-#[cfg(windows)]
-pub(crate) fn decode_native_path(bytes: &[u8]) -> Result<PathBuf, String> {
-    use std::os::windows::ffi::OsStringExt;
-
-    let (pairs, []) = bytes.as_chunks::<2>() else {
-        return Err("Windows native path has an odd byte length".to_owned());
-    };
-    let wide: Vec<u16> = pairs.iter().copied().map(u16::from_le_bytes).collect();
-    Ok(PathBuf::from(std::ffi::OsString::from_wide(&wide)))
+pub(crate) fn shown_path(path: &Path) -> String {
+    let path = path.to_string_lossy();
+    if cfg!(windows) {
+        path.replace('\\', "/")
+    } else {
+        path.into_owned()
+    }
 }
