@@ -93,9 +93,9 @@ pub(crate) fn evidence(
     view: Option<&RecordView>,
     target: Option<&str>,
     now_ms: i64,
-) -> Option<RecordEvidence> {
+) -> Result<Option<RecordEvidence>, String> {
     let found = read_with(workspace, view, now_ms, |book| evidence::read(book, target));
-    found.ok()?
+    Ok(found?)
 }
 
 pub(crate) fn errors(workspace: &Workspace, view: Option<&RecordView>) -> Value {
@@ -103,9 +103,9 @@ pub(crate) fn errors(workspace: &Workspace, view: Option<&RecordView>) -> Value 
     found.ok().flatten().unwrap_or_default()
 }
 
-pub(crate) fn plan_evidence(workspace: &Workspace) -> Option<PlanEvidence> {
+pub(crate) fn plan_evidence(workspace: &Workspace) -> Result<Option<PlanEvidence>, String> {
     let found = read_with(workspace, None, now_ms(), |book| adapt::read(book, None));
-    found.ok()?
+    Ok(found?)
 }
 
 pub(crate) fn not_tried(
@@ -127,6 +127,13 @@ pub(crate) fn not_tried(
         let found = empty.and_then(|empty| read_in(&empty, Some(view), now_ms, list));
         found.unwrap_or_default()
     })
+}
+
+pub(crate) fn has_answers(conn: &Connection, id: &str) -> Result<bool, String> {
+    let moves = state::Moves::load(conn).map_err(fail)?;
+    let answered = conn.values::<String>("SELECT DISTINCT item FROM answer_items", []);
+    let answered = answered.map_err(fail)?;
+    Ok(answered.iter().any(|item| moves.home(item) == id))
 }
 
 pub(crate) struct Removal {

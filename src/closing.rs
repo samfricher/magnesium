@@ -164,6 +164,7 @@ fn closing_here() -> Result<Value, String> {
     let Some(workspace) = Workspace::here()? else {
         return Ok(json!({"active": false, "reason": "workspace_not_initialized"}));
     };
+    workspace.id().map_err(|error| error.to_string())?;
     let now_ms = crate::study_day::now_ms();
     let sitting = crate::sittings::latest(&workspace).ok().flatten();
     Ok(json!({

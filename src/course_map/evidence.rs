@@ -37,14 +37,14 @@ impl<'a> Evidence<'a> {
         map: &'a Map,
         view: Option<&RecordView>,
         target: Option<&str>,
-    ) -> Self {
-        let record = crate::record::evidence(workspace, view, target, now_ms());
+    ) -> Result<Self, String> {
+        let record = crate::record::evidence(workspace, view, target, now_ms())?;
         let mut record = record.unwrap_or_default();
-        Self {
+        Ok(Self {
             map,
             marks: Cow::Owned(std::mem::take(&mut record.marks)),
             record,
-        }
+        })
     }
 
     fn of(&self, id: &str) -> Option<&ItemEvidence> {

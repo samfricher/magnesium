@@ -47,7 +47,7 @@ pub fn nearest(plans: &[serde_json::Value]) -> Option<&serde_json::Value> {
         .filter(|plan| plan["days_left"].as_i64().is_some_and(|days| days >= 0))
         .min_by_key(|plan| plan["days_left"].as_i64())
         .or_else(|| plans.iter().find(|plan| plan["days_left"].is_null()))
-        .or_else(|| plans.last())
+        .or_else(|| plans.iter().max_by_key(|plan| plan["days_left"].as_i64()))
 }
 
 pub fn page(root: &Path, target: &str) -> Option<String> {

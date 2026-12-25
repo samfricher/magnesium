@@ -1,10 +1,12 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
 
 use rusqlite::Connection;
 
 use super::request::{ForecastWrite, Quote};
 use super::store::{Json, Table, fill, table};
 use crate::sql::Sql;
+use crate::workspace::shown_path;
 
 table! { "files" File {
     code: String,
@@ -163,6 +165,45 @@ fn pairs(links: &Links) -> impl Iterator<Item = (&String, &String)> {
     links
         .iter()
         .flat_map(|(from, to)| to.iter().map(move |to| (from, to)))
+}
+
+const NAMING: [&str; 7] = [
+    "question", "exercise", "problem", "example", "q", "ex", "no",
+];
+
+fn names_the_number(title: &str, number: &str) -> bool {
+    let title = title.to_lowercase();
+    let plain = number.chars().all(|c| c.is_ascii_digit());
+    title
+        .match_indices(|c: char| c.is_ascii_digit())
+        .any(|(at, _)| {
+            let (before, rest) = title.split_at(at);
+            let word = before.trim_end_matches(|c: char| !c.is_alphanumeric());
+            let word = word.rsplit(|c: char| !c.is_alphabetic()).next();
+            let word = word.unwrap_or_default();
+            let whole = !before.ends_with(|c: char| c.is_numeric() || c == '.')
+                && (word == "q" || !before.ends_with(char::is_alphabetic));
+            whole
+                && after_the_number(rest, number).is_some_and(|after| {
+                    let leads = before.trim().is_empty() && !after.starts_with(' ');
+                    !plain || leads || NAMING.contains(&word)
+                })
+        })
+}
+
+fn after_the_number<'a>(text: &'a str, number: &str) -> Option<&'a str> {
+    let mut rest = text;
+    for part in number.chars() {
+        let open = rest.trim_start_matches([' ', '(', ')', '[', ']']);
+        rest = match open.strip_prefix(part) {
+            Some(after) => after,
+            None if !part.is_alphanumeric() && open.starts_with(char::is_alphabetic) => open,
+            None => return None,
+        };
+    }
+    let more = rest.strip_prefix('.').unwrap_or(rest);
+    let goes_on = rest.starts_with(char::is_alphanumeric) || more.starts_with(char::is_numeric);
+    (!goes_on).then_some(rest)
 }
 
 impl Map {
@@ -352,7 +393,7 @@ impl Map {
     }
 
     pub(crate) fn file_by_ref(&self, reference: &str) -> Option<&File> {
-        let reference = reference.trim().trim_start_matches("./");
+        let reference = shown_path(Path::new(reference.trim().trim_start_matches("./")));
         let code = reference.to_lowercase();
         self.files
             .iter()
@@ -389,7 +430,7 @@ impl Map {
         let reference = item.r#ref.as_deref().unwrap_or_default();
         let number = reference.strip_prefix('q').unwrap_or(reference);
         if !number.starts_with(|c: char| c.is_ascii_digit())
-            || item.title.to_lowercase().contains(reference)
+            || names_the_number(&item.title, number)
         {
             return item.title.clone();
         }
@@ -531,5 +572,44 @@ impl Map {
         }
         titles.truncate(6);
         titles
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_problems_number_is_said_once_and_never_dropped() {
+        for (reference, title, shown) in [
+            ("q2", "Question 2: bias", "Question 2: bias"),
+            ("q2", "Q2 bias", "Q2 bias"),
+            ("q2.a", "Question 2(a): bias", "Question 2(a): bias"),
+            (
+                "8.16b",
+                "Textbook Problem 8.16(b): a smaller formula",
+                "Textbook Problem 8.16(b): a smaller formula",
+            ),
+            ("6.63", "Textbook 6.63: bias", "Textbook 6.63: bias"),
+            ("3", "3. The bias", "3. The bias"),
+            (
+                "3",
+                "MLE from 30 samples",
+                "Question 3: MLE from 30 samples",
+            ),
+            ("3", "MLE from 3 samples", "Question 3: MLE from 3 samples"),
+            ("2", "Problem 2.31 again", "Question 2: Problem 2.31 again"),
+            ("6.6", "Textbook 6.63", "Question 6.6: Textbook 6.63"),
+        ] {
+            let mut map = Map::default();
+            map.add(Item {
+                id: "outline.q".into(),
+                kind: "question".into(),
+                title: title.into(),
+                r#ref: Some(reference.into()),
+                ..Item::default()
+            });
+            assert_eq!(map.title("outline.q"), shown, "{reference}");
+        }
     }
 }

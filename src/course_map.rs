@@ -41,7 +41,7 @@ const TOPICS_LISTED: usize = 40;
 const A_GUESS_WITH_REPAIR: f64 = 1.5;
 
 fn today() -> NaiveDate {
-    crate::study_day::now().date_naive()
+    crate::study_day::local_day(now_ms())
 }
 
 fn now_ms() -> i64 {
@@ -126,7 +126,7 @@ impl<'a> Open<'a> {
         Ok(found.map(|(conn, map)| Self::new(workspace, conn, map)))
     }
 
-    fn evidence(&self, target: Option<&str>) -> Evidence<'_> {
+    fn evidence(&self, target: Option<&str>) -> Result<Evidence<'_>, String> {
         Evidence::on_file(self.workspace, &self.map, Some(&self.view), target)
     }
 
@@ -151,7 +151,8 @@ pub(crate) fn handle(cwd: &Path, mut request: CourseMapRequest) -> Result<Value,
 }
 
 fn act(workspace: &Workspace, request: &CourseMapRequest) -> Result<Value, String> {
-    let slug = request.target.as_deref();
+    let slug = request.target.as_deref().map(valid_slug).transpose()?;
+    let slug = slug.as_deref();
     match request.action {
         MapAction::Inventory => folder::inventory(workspace, request.path_prefix.as_deref()),
         MapAction::AddFiles if request.files.is_empty() => {
@@ -164,7 +165,7 @@ fn act(workspace: &Workspace, request: &CourseMapRequest) -> Result<Value, Strin
                     json!({"map": "none", "note": "No course map yet. A planning run builds it: inventory the folder, add the files in scope, then write items, links, scope and the schedule."}),
                 );
             };
-            let evidence = &open.evidence(slug);
+            let evidence = &open.evidence(slug)?;
             if let Some(item) = &request.item {
                 return views::item_view(evidence, item, slug);
             }
@@ -172,13 +173,13 @@ fn act(workspace: &Workspace, request: &CourseMapRequest) -> Result<Value, Strin
                 return views::file_view(evidence, &open.index, file);
             }
             Ok(match slug {
-                Some(slug) => views::target_view(&open, evidence, &valid_slug(slug)?, false),
+                Some(slug) => views::target_view(&open, evidence, slug, false),
                 None => views::overview(evidence),
             })
         }
         MapAction::Reach => {
             let open = Open::existing(workspace)?.ok_or("no course map yet")?;
-            views::reach(&open.evidence(slug), slug, &request.candidates)
+            views::reach(&open.evidence(slug)?, slug, &request.candidates)
         }
     }
 }
@@ -186,7 +187,7 @@ fn act(workspace: &Workspace, request: &CourseMapRequest) -> Result<Value, Strin
 fn write(workspace: &Workspace, request: &CourseMapRequest) -> Result<Value, String> {
     let mut conn = store::open(workspace)?;
     let now_ms = now_ms();
-    let marks = crate::record::plan_evidence(workspace).unwrap_or_default();
+    let marks = crate::record::plan_evidence(workspace)?.unwrap_or_default();
     let tx = store::begin(&mut conn)?;
     let mut writing = Writing {
         map: store::read(&tx)?,
@@ -238,7 +239,7 @@ fn write(workspace: &Workspace, request: &CourseMapRequest) -> Result<Value, Str
     }
     if let Some(slug) = &request.target {
         let slug = valid_slug(slug)?;
-        let evidence = open.evidence(Some(&slug));
+        let evidence = open.evidence(Some(&slug))?;
         let nothing = Target::default();
         let target = open.map.target(&slug).unwrap_or(&nothing);
         let standing = Standing::new(&evidence, target);
@@ -269,11 +270,11 @@ pub(crate) fn notice_clause(workspace: &Workspace) -> Option<String> {
     let today = today();
     let scoped = open.map.targets.iter().filter(|t| !t.scope.is_empty());
     let target = scoped.min_by_key(|target| match days_left(target.at.as_deref(), today) {
-        Some(days) if days >= 0 => days,
-        Some(_) => i64::MAX - 1,
-        None => i64::MAX,
+        Some(days) if days >= 0 => (0, days),
+        None => (1, 0),
+        Some(days) => (2, -days),
     })?;
-    let evidence = open.evidence(Some(&target.slug));
+    let evidence = open.evidence(Some(&target.slug)).ok()?;
     let counts = views::target_counts(&Standing::new(&evidence, target));
     Some(format!(
         " Course map, {}: {} items in scope, {} never asked, {} asked by no planned task, {} due.",
@@ -285,14 +286,9 @@ pub(crate) fn notice_clause(workspace: &Workspace) -> Option<String> {
     ))
 }
 
-pub(crate) fn print_map(
-    target: Option<&str>,
-    as_of: Option<&str>,
-    as_json: bool,
-    rewrite: bool,
-) -> ExitCode {
+pub(crate) fn print_map(target: Option<&str>, as_of: Option<&str>, as_json: bool) -> ExitCode {
     let cwd = std::env::current_dir().map_err(|e| e.to_string());
-    let value = cwd.and_then(|cwd| told(&Workspace::needed_at(&cwd)?, target, as_of, rewrite));
+    let value = cwd.and_then(|cwd| told(&Workspace::needed_at(&cwd)?, target, as_of));
     match value {
         Ok(value) if as_json => {
             let text = serde_json::to_string_pretty(&value).unwrap_or_default();
@@ -310,32 +306,25 @@ pub(crate) fn print_map(
     }
 }
 
-fn told(
-    workspace: &Workspace,
-    target: Option<&str>,
-    as_of: Option<&str>,
-    rewrite: bool,
-) -> Result<Value, String> {
+fn told(workspace: &Workspace, target: Option<&str>, as_of: Option<&str>) -> Result<Value, String> {
+    workspace.id().map_err(|error| error.to_string())?;
+    let slug = target.map(valid_slug).transpose()?;
     let Some(open) = Open::existing(workspace)? else {
         let map = Map::default();
-        let evidence = Evidence::on_file(workspace, &map, None, None);
+        let evidence = Evidence::on_file(workspace, &map, None, None)?;
         return Ok(json!({"map": "none", "noticed_beside": views::noticed_beside(&evidence)}));
     };
-    let slug = target.map(valid_slug).transpose();
     if let Some(text) = as_of {
         let at = chrono::DateTime::parse_from_rfc3339(text)
             .map_err(|e| format!("--as-of {text}: {e}"))?;
         let mut facts = history::as_of(&open.conn, at.timestamp_millis())?;
-        if let Some(slug) = slug? {
+        if let Some(slug) = &slug {
             facts.retain(|fact| fact["target"] == *slug || fact["target"] == history::FOLDER);
         }
         return Ok(json!({"as_of": text, "facts": facts}));
     }
-    if rewrite && let Some(problem) = pages::write_pages(&open).1.into_iter().next() {
-        return Err(problem);
-    }
-    let evidence = &open.evidence(target);
-    if let Some(slug) = slug? {
+    let evidence = &open.evidence(slug.as_deref())?;
+    if let Some(slug) = slug {
         return Ok(views::target_view(&open, evidence, &slug, true));
     }
     let mut value = views::overview(evidence);
@@ -351,7 +340,8 @@ fn text_view(value: &Value) -> String {
         list.as_array().into_iter().flatten().map(line).collect()
     };
     if value["map"] == "none" {
-        return "No course map in this folder yet.\n".into();
+        let why = value["note"].as_str();
+        return format!("{}\n", why.unwrap_or("No course map in this folder yet."));
     }
     if value["facts"].is_array() {
         let as_of = word(&value["as_of"]);
