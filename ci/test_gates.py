@@ -28,8 +28,9 @@ pulls = json.load(open(os.environ["PULLS"]))
 pull = pulls[number]
 head = git("rev-parse", pull["headRefName"])
 if verb == "view":
-    value = {{"headRefOid": head, "mergeable": "MERGEABLE", **pull}}[option("--json")]
-    print(json.dumps(value) if isinstance(value, bool) else value)
+    known = {{"headRefOid": head, "mergeable": "MERGEABLE", **pull}}
+    for value in map(known.get, option("--json").split(",")):
+        print(json.dumps(value) if isinstance(value, bool) else value)
 else:
     assert option("--match-head-commit") == head
     tree = git("merge-tree", "--write-tree", "rebuild", head).split()[0]
