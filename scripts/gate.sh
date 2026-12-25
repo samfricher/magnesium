@@ -60,7 +60,7 @@ command_of() {
     *" words") echo "python3 ci/check.py yardstick docs" ;;
     *" scripts") echo "python3 ci/check.py scripts" ;;
     *" pages") echo "sh app/scripts/check.sh --pages" ;;
-    *" smoke") echo "node app/scripts/webkit-check.mjs --smoke" ;;
+    *" smoke") echo "node app/scripts/webkit-check.mjs" ;;
     *" rust") echo "sh app/scripts/check.sh --rust" ;;
     "fast core") echo "cargo fmt --all --check && PROPTEST_CASES=16 cargo test --locked --lib" ;;
     *" core") echo "python3 ci/check.py core$(command -v cargo-nextest >/dev/null 2>&1 && echo ' --nextest')" ;;

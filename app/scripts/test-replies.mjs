@@ -58,7 +58,7 @@ const HOSTILE = [
   "```visual\n\"><img src=x onerror='window.ran = 1'>\n```\n\n```steps\n1. <img src=x onerror='window.ran = 1'>\n2. ?\n```",
 ];
 
-const modules = ["render", "blocks"].map((name) => `export * from "${new URL(`../src/${name}.ts`, import.meta.url).pathname}";`);
+const modules = ["render", "blocks", "taskRule"].map((name) => `export * from "${new URL(`../src/${name}.ts`, import.meta.url).pathname}";`);
 const asEntry = { name: "entry", resolveId: (id) => (id.endsWith("/replies") ? id : null), load: (id) => (id.endsWith("/replies") ? modules.join("\n") : null) };
 const built = { write: false, lib: { entry: "replies", formats: ["iife"], name: "replies" } };
 const [{ output }] = await build({ configFile: false, logLevel: "error", build: built, plugins: [asEntry] });
@@ -107,5 +107,24 @@ const streaming = await view.evaluate((whole) => {
   return problems.slice(0, 5);
 }, STREAMED);
 assert.deepEqual(streaming, [], "a reply shows half-written marks, or moves, while it streams");
+
+const FOUND = [
+  ["Good.\n\nIt cancels.\n\n**Task.** Expand $(x+4)(x+5)$.", "Expand $(x + 4)(x + 5)$.", ["Good.", "It cancels."], [2]],
+  ["First.\n\nFind $V_{max}$ from the slope.\n\n## Why it helps\n\nIt reads off.", "Find $V_\\text{max}$ from the slope.", null, [1]],
+  ["Take $x^2+5x+6$ apart.\n\n## Next\n\nRead on.", "5x+6", null, []],
+];
+const found = await view.evaluate((cases) => cases.map(([reply, task]) => {
+  const root = document.createElement("div");
+  root.innerHTML = replies.renderMarkdown(reply);
+  document.body.append(root);
+  const blocks = [...root.querySelectorAll("p, h2")];
+  replies.drawTaskRule(root, task);
+  const [top, height] = ["--task-top", "--task-height"].map((name) => parseFloat(root.style.getPropertyValue(name)));
+  const middles = blocks.map((block) => block.getBoundingClientRect().top + block.offsetHeight / 2 - root.getBoundingClientRect().top);
+  const ruled = middles.flatMap((middle, at) => (middle > top && middle < top + height ? [at] : []));
+  const left = replies.liftTask(root, task) ? blocks.filter((block) => !block.closest("[data-lifted]")).map((block) => block.textContent) : null;
+  return [left, ruled];
+}), FOUND);
+assert.deepEqual(found, FOUND.map(([, , left, ruled]) => [left, ruled]), "only the question goes to the card, and the rule stands beside it");
 await browser.close();
 console.log("replies: ok");

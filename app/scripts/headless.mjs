@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { createWriteStream, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { createWriteStream, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
-import { openPage, scratchCourse } from "./headless-host.mjs";
+import { openPage, scratchCourse, until } from "./headless-host.mjs";
 import { pdf } from "./scenes.mjs";
 
 const { MAGNESIUM_HEADLESS_HOST: host, MAGNESIUM_HEADLESS_DIST: dist, MAGNESIUM_TEST_BINARY: program } = process.env;
@@ -73,12 +73,6 @@ async function launch() {
 
 const by = (name) => page.locator(`.in-front [data-drive="${name}"]`).last();
 const said = (text) => page.getByText(text).filter({ visible: true }).first().waitFor();
-const until = async (what, test) => {
-  for (const began = Date.now(); ; await sleep(50)) {
-    if (await test()) return;
-    if (Date.now() - began > 15_000) throw new Error(`never happened: ${what}`);
-  }
-};
 const press = async (control) => {
   let was = null;
   await until("the page stands still", async () => {
@@ -184,7 +178,6 @@ await check("after the app dies and starts again, the same conversation goes on"
   await launch();
   await said("Not quite");
   await until("the words are back", async () => (await by("composer").innerText()) === "half a thought");
-  await page.keyboard.press("Meta+A");
   await send("HISTORY");
   await said("This is turn 6 of");
 });
@@ -337,8 +330,6 @@ await check("a plan the tutor writes shows beside the lesson, and on the course 
   await said("The plan is ready.");
   await page.keyboard.press("Meta+P");
   await said("Lines and slopes");
-  mkdirSync(join(course, "Study/midterm-1/papers"), { recursive: true });
-  writeFileSync(join(course, "Study/midterm-1/papers/Mock A.pdf"), "%PDF-1.4\n");
   await press(page.locator('[data-drive="crumb"]'));
   await press(by("your-work"));
   await said("Slope from two points");

@@ -8,11 +8,10 @@ import { createServer } from "vite";
 import { play } from "./headless-host.mjs";
 import { sceneOf, SMOKE, VIEWS } from "./scenes.mjs";
 
-const USAGE = `usage: node scripts/webkit-check.mjs [--smoke | --all] [--only <part of a name>] [--scheme light|dark] [--out <folder for pictures>]
+const USAGE = `usage: node scripts/webkit-check.mjs [--all] [--only <part of a name>] [--scheme light|dark] [--out <folder for pictures>]
        opens the pages in WebKit with no window, each in a known state, and says what is broken, too wide or cut off`;
 const { values: given } = parseArgs({
   options: {
-    smoke: { type: "boolean" },
     all: { type: "boolean" },
     only: { type: "string" },
     scheme: { type: "string" },

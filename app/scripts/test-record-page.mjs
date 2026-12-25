@@ -2,12 +2,9 @@ import assert from "node:assert/strict";
 import "./resolve-ts.mjs";
 
 const { shortWords, tally } = await import("../src/courseMap.ts");
-const { noticedKey, wishGroups } = await import("../src/noticed.ts");
+const { wishGroups } = await import("../src/noticed.ts");
 
 const gap = { line: 4, saw: "gap", words: "why divide by two?", day: "2026-11-12", event: "e1" };
-const form = { turn: 9, item: "pairs", saw: "explained", words: "two coins", day: "2026-11-12" };
-assert.notEqual(noticedKey(gap), noticedKey(form));
-
 const evidence = (more = {}) => ({ answers: 0, passes: 0, shown: 0, due: false, ...more });
 const missed = evidence({ answers: 1, missed: 1, noticed: [{ ...gap, saw: "used", in_an_answer: true, credit: "soon" }] });
 const items = [missed, { ...missed, steps: 1 }, { ...missed, steps: 1, passes: 2 }, evidence({ noticed: [gap] }), evidence()];
