@@ -704,7 +704,7 @@ export function readLine(src: string, open = false): MathsLine {
 
 type TexSpan = { from: number; to: number; tex: string };
 
-const SPAN = /\\.|\$\$([^]*?)\$\$|\$(?!\s)((?:\\.|[^\\$\n])*)(?<!\s)\$(?!\d)/g;
+const SPAN = /\\.|\$\$([^]*?)\$\$|\$(?!\s)((?:\\.|[^\\$\n])+)(?<!\s)\$(?!\d)/g;
 
 export function texSpans(src: string): TexSpan[] {
   return Array.from(src.matchAll(SPAN), ({ 0: all, 1: display, 2: inline, index }) => ({ from: index, to: index + all.length, tex: (display ?? inline ?? "").trim() })).filter((span) => span.tex !== "");

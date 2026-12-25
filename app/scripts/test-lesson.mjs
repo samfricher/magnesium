@@ -155,6 +155,7 @@ const ended = { type: "turn_ended", ok: true, interrupted: false, error: null };
   assert.deepEqual(mathsKey({ key: "(" }, "2", { from: 1, to: 1 }, 0), { head: "2(", tail: ")", pairs: 1 });
   assert.equal(mathsKey({ key: "(" }, "cost $x", { from: 7, to: 7 }, 0), null, "nothing is closed inside maths typed by hand");
   for (const before of ["it costs $5\nso f", "use `x` then ", "$a$$b$\nso f", "$a$$b$ so f", "it costs $$ a lot\nso f", "$$x$$\nso f"]) assert.equal(mathsKey({ key: "\\" }, before, { from: before.length, to: before.length }, 0), "find", before);
+  for (const before of ["$$", "$$x", "$$\nx", "so $$x"]) assert.equal(mathsKey({ key: "\\" }, before, { from: before.length, to: before.length }, 0), null, `inside maths typed by hand: ${before}`);
 }
 
 {
