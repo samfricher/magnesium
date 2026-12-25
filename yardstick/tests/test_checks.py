@@ -1,5 +1,6 @@
 import json
 import sqlite3
+import subprocess
 import tempfile
 import unittest
 from contextlib import closing
@@ -11,6 +12,7 @@ import forecast_check
 import lesson_check
 import lesson_faults
 import mark_check
+import model
 from common import load
 from earlier import DAY_TURNS_AT, study_day
 
@@ -110,3 +112,20 @@ class Lessons(unittest.TestCase):
         self.assertEqual(set(spec["replies"]), known)
         for one in spec["planted"]:
             self.assertEqual(spec["replies"][one["moment"]].count(one["was"]), 1, json.dumps(one)[:80])
+
+
+class Judges(unittest.TestCase):
+    def asked(self, code, **said):
+        out = subprocess.CompletedProcess([], code, json.dumps(said) if said else "Claude AI usage limit reached", "")
+        with mock.patch.object(model.subprocess, "run", return_value=out) as run, mock.patch.object(model, "PAUSE", 0):
+            try:
+                return model.ask("judge this", {}), run.call_count
+            except RuntimeError as refused:
+                return refused, run.call_count
+
+    def test_an_answer_about_signing_in_is_an_answer_and_a_refusal_says_why(self):
+        self.assertEqual(self.asked(0, structured_output={"why": "the user is not logged in"}), ({"why": "the user is not logged in"}, 1))
+        self.assertIsInstance(self.asked(1, is_error=True, result="Not logged in")[0], model.SignedOut)
+        refused, calls = self.asked(1)
+        self.assertIn("usage limit reached", str(refused))
+        self.assertEqual(calls, 1)

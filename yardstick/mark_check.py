@@ -22,7 +22,7 @@ from lesson_faults import filled
 
 KNOWN = HERE / "known_passes.json"
 JUDGES = (model.SONNET, model.OPUS)
-FULL, MOST_BEFORE, MOST_PHOTOS = 0.75, 60_000, 8
+FULL, MOST_BEFORE = 0.75, 60_000
 GIVEN = ("none", "taught", "step", "answer")
 VERDICTS = ("holds up", "taught just before", "the step was given", "not a full answer", "judges split", "could not be read")
 SENT = re.compile(r"^(?:(?:Photos?|Files?) of my working: *(.+)|(?:A file|Files) for you to read: *(.+?)\. (?:It|They) may be my working or .+)$", re.M | re.I)
@@ -97,7 +97,7 @@ def case_of(db: sqlite3.Connection, folder: Path, row: sqlite3.Row) -> dict:
     question = "\n\n".join(filter(None, [said[asked]["text"] if asked is not None else "", row["words"] and f"The task as it was recorded: {row['words']}"]))
     photos = [folder / name.strip() for m in between if m["speaker"] == "learner" for one, two in SENT.findall(m["text"]) for name in re.split(r",\s+(?=\S+/)", one or two)]
     return {"item": row["item"], "day": row["day"], "before": spoken(before)[-MOST_BEFORE:], "question": question, "between": spoken(between),
-            "photos": [str(p) for p in photos if p.is_file()][:MOST_PHOTOS], "missing": sum(not p.is_file() for p in photos)}
+            "photos": [str(p) for p in photos if p.is_file()], "missing": sum(not p.is_file() for p in photos)}
 
 
 def spoken(messages: list) -> str:
@@ -157,7 +157,7 @@ def prove(args) -> int:
     cases = load(KNOWN)
     told = [settled(v) for v in model.ask_all(lambda c: judged(c, args.kept), cases)]
     print(table(["Case", "Is", "Judged"], [[c["name"], c["is"], t] for c, t in zip(cases, told)]))
-    wrong = [c["name"] for c, t in zip(cases, told) if (c["is"] == "holds up") != (t == "holds up") and t != "judges split"]
+    wrong = [c["name"] for c, t in zip(cases, told) if t == "could not be read" or (c["is"] == "holds up") != (t == "holds up") and t != "judges split"]
     split = told.count("judges split")
     print(f"\n{len(cases) - len(wrong) - split} of {len(cases)} told apart, {split} split, {len(wrong)} wrong. ${model.SPENT['usd']:.2f}.")
     return 0 if not wrong and split <= len(cases) // 5 else 1
