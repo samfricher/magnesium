@@ -47,7 +47,9 @@ const BOOTSTRAP: &str = r#"def _magnesium_boot():
     def audit(event, args):
         if event.startswith(starts_a_process) or (event == "ctypes.dlsym" and args[1] in c_names):
             raise PermissionError(f"blocked in compute: {event}")
-    def equiv(a, b, tol=1e-9):
+    def equiv(a, b, tol=None):
+        def near(gap, size):
+            return gap <= (max(1e-15, 1e-9 * min(1, size)) if tol is None else tol)
         def turned(x):
             return x.reversed if x.func in (sympy.Lt, sympy.Le) else x
         def same(x, y):
@@ -56,7 +58,7 @@ const BOOTSTRAP: &str = r#"def _magnesium_boot():
             if any(lists):
                 return all(lists) and len(x) == len(y) and all(map(same, x, y))
             if x == y:
-                return True
+                return x is not sympy.nan
             if isinstance(x, sympy.core.relational.Relational) and isinstance(y, sympy.core.relational.Relational):
                 x, y = turned(x), turned(y)
                 if x.func != y.func:
@@ -70,13 +72,17 @@ const BOOTSTRAP: &str = r#"def _magnesium_boot():
             diff = sympy.simplify(x - y)
             if diff == 0:
                 return True
-            return not diff.free_symbols and abs(complex(diff.evalf())) <= tol
+            if diff.free_symbols:
+                return False
+            size = 1 if x.free_symbols else max(abs(complex(v.evalf())) for v in (x, y))
+            return near(abs(complex(diff.evalf())), size)
         try:
             import sympy
             return same(sympy.sympify(a), sympy.sympify(b))
         except Exception:
             try:
-                return abs(complex(a) - complex(b)) <= tol
+                a, b = complex(a), complex(b)
+                return near(abs(a - b), max(abs(a), abs(b)))
             except Exception:
                 return a == b
     sys.addaudithook(audit)
