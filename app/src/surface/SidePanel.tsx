@@ -18,6 +18,7 @@ type Openable = { path: string; title: string; kind: string };
 
 async function openableIn(folder: string): Promise<Openable[]> {
   const [home, material] = await Promise.all([api.home(folder).catch(() => null), api.materialList(folder).catch(() => null)]);
+  if (!home && !material) throw new Error("the space could not be read");
   const papers = (home?.papers ?? []).map(({ path, name }) => ({ path, title: name, kind: "paper" }));
   const notes = (material?.names ?? []).map((name) => ({ path: MATERIAL + name, title: materialTitle(name), kind: materialKind(name) }));
   const others = notes.filter((each) => !papers.some((paper) => paper.path === each.path));
@@ -25,13 +26,13 @@ async function openableIn(folder: string): Promise<Openable[]> {
 }
 
 function Picker({ folder, docs, onOpen, onClose }: { folder: string; docs: Docs; onOpen: (path: string) => void; onClose: () => void }) {
-  const [found, setFound] = useState<Openable[] | null>(null);
-  useEffect(() => void openableIn(folder).then(setFound), []);
-  const rows = (found ?? []).map(({ path, title, kind }): Row => {
+  const [found, setFound] = useState<Openable[] | "failed" | null>(null);
+  useEffect(() => void openableIn(folder).then(setFound, () => setFound("failed")), []);
+  const rows = (found === "failed" ? [] : (found ?? [])).map(({ path, title, kind }): Row => {
     const hint = docs.open.some((doc) => doc.path === path) ? "open" : kind;
     return { id: path, thing: true, label: title, text: `${title} ${kind}`, hint, drive: `open-${title}`, run: () => onOpen(path) };
   });
-  const placeholder = found === null ? "Reading the space…" : found.length === 0 ? "Nothing to open in this space yet" : "A paper or a note";
+  const placeholder = found === null ? "Reading the space…" : found === "failed" ? "This space could not be read" : found.length === 0 ? "Nothing to open in this space yet" : "A paper or a note";
   return <Layer name="Open a document" placeholder={placeholder} rows={rows} onClose={onClose} />;
 }
 
@@ -105,7 +106,17 @@ export function SidePanel({ plan, docs, folder, width, expanded, onDocs, onNote,
 
   const onPlace = (change: Partial<OpenDoc>) => onDocs(withPlace(docsNow.current, shown!.path, change));
   const zoomBy = (by: 1 | -1 | 0) => box.current && zoom !== null && onPlace({ zoom: by === 0 ? "fit" : stepZoom(zoom, by) });
-  const focus = () => box.current?.querySelector<HTMLElement>(".doc-scroll")?.focus({ preventScroll: true });
+  const waitedFrom = useRef<Element | null>(null);
+  const focus = () => {
+    const pages = box.current?.querySelector<HTMLElement>(".doc-scroll");
+    waitedFrom.current = pages ? null : document.activeElement;
+    pages?.focus({ preventScroll: true });
+  };
+  const onReady = () => {
+    const at = document.activeElement;
+    if (waitedFrom.current && (at === waitedFrom.current || at === document.body)) focus();
+    waitedFrom.current = null;
+  };
   useEffect(() => void props.handle(shown && !picture ? { zoom: zoomBy, focus } : null));
 
   const open = (path: string) => {
@@ -205,7 +216,7 @@ export function SidePanel({ plan, docs, folder, width, expanded, onDocs, onNote,
                   </Suspense>
                 </div>
               ) : (
-                <DocView key={shown.path} doc={shown} folder={folder} goTo={props.goTo} find={props.find} onPlace={onPlace} onNote={onNote} onState={setDocState} />
+                <DocView key={shown.path} doc={shown} folder={folder} goTo={props.goTo} find={props.find} onPlace={onPlace} onNote={onNote} onState={setDocState} onReady={onReady} />
               )}
             </div>
           ) : (

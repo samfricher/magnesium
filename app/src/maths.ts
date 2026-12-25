@@ -120,6 +120,7 @@ type Tok = {
   kind?: "letter" | "greek" | "upright" | "sign";
   accent?: string;
   loose?: boolean;
+  bang?: boolean;
 };
 type Placed = Tok & { at: number; end: number };
 
@@ -177,7 +178,7 @@ function wordTokens(word: string): Tok[] | null {
       const found = letters(all, sp, all === word);
       if (!found) return null;
       out.push(...found);
-    } else if (operator) out.push({ k: "op", v: operator === "**" ? "^" : operator, sp });
+    } else if (operator) out.push({ k: "op", v: operator === "**" ? "^" : operator, sp, bang: operator === "!=" });
     else if (MARKS[char]) {
       const last = out[out.length - 1];
       if (last?.k !== "sym" || last.accent) return null;
@@ -186,6 +187,12 @@ function wordTokens(word: string): Tok[] | null {
     else return null;
   }
   return out;
+}
+
+function timesTen(toks: Placed[]): Placed[] {
+  const between = (tok: Placed, n: number) => tok.k === "sym" && /^x$/i.test(tok.v) && !tok.accent && (toks[n - 1]?.k === "num" || (tok.sp && toks[n - 1]?.v === ")")) && toks[n + 1]?.k === "num" && (tok.sp || toks[n + 1].v === "10") && toks[n + 1].sp === tok.sp;
+  const powers = toks.some((tok, n) => between(tok, n) && toks[n + 1].v === "10" && toks[n + 2]?.v === "^" && !toks[n + 2].sp);
+  return toks.map((tok, n) => (powers && between(tok, n) ? { k: "op", v: "*", sp: tok.sp, at: tok.at, end: tok.end } : tok));
 }
 
 const KEPT = "\\$\\$[^]*?\\$\\$|\\$[^$\\n]*\\$|`[^`\\n]*`|\\\\[A-Za-z]+\\S*|https?:\\S+";
@@ -205,7 +212,7 @@ function tokens(src: string): Placed[] {
     for (const tok of made ?? []) out.push({ ...tok, at, end });
     if (end < at + all.length) out.push({ k: "text", v: "", sp: true, at: end, end: at + all.length });
   }
-  return settled(out);
+  return settled(timesTen(out));
 }
 
 function settled(toks: Placed[]): Placed[] {
@@ -265,11 +272,36 @@ const turns = (tok: Tok): number => (tok.k !== "op" ? 0 : "([{".includes(tok.v) 
 const itemsOf = (node: N): N[] => (node.t !== "group" ? [node] : node.a.t === "list" ? node.a.items : [node.a]);
 const asOne = (items: N[]): N => (items.length === 1 ? items[0] : { t: "list", items });
 
-function parse(toks: Tok[]): { top: N; whole: boolean } {
+function value(node: N): number {
+  if (node.t === "num") return Number(node.v);
+  if (node.t === "sym") return node.v === "e" && !node.accent ? Math.E : NaN;
+  if (node.t === "group") return value(node.a);
+  if (node.t === "neg" && node.v === "-") return -value(node.a);
+  if (node.t === "frac") return value(node.a) / value(node.b);
+  if (node.t === "pow") return value(node.a) ** value(node.b);
+  if (node.t === "mul") return value(node.a) * value(node.b);
+  if (node.t === "add" && (node.v === "+" || node.v === "-")) return value(node.a) + (node.v === "+" ? 1 : -1) * value(node.b);
+  if (node.t !== "post" || node.v !== "!") return NaN;
+  const n = value(node.a);
+  return Number.isInteger(n) && n >= 0 && n <= 170 ? Array.from({ length: n }, (_each, k) => k + 1).reduce((a, b) => a * b, 1) : NaN;
+}
+
+function comesTo(left: N, right: N): boolean {
+  const [made, said] = [value(left), value(right)];
+  const lead = right.t === "mul" && right.b.t === "pow" && value(right.b.a) === 10 ? right.a : right;
+  const digits = lead.t === "num" ? lead.v.replace(/[eE].*/, "") : "";
+  const decimals = digits.split(".")[1]?.length ?? 0;
+  const rounds = decimals > 0 && digits.replace(/[0.]*/, "").length > 1 ? (0.5 * 10 ** -decimals * said) / Number(digits) : 0;
+  return Math.abs(made - said) <= Math.abs(rounds) + 1e-9 * Math.abs(made);
+}
+
+function parse(run: Tok[]): { top: N; whole: boolean } {
+  let toks = run;
   let at = 0;
   let holes = 0;
   let inBars = false;
   let inInt = false;
+  let grouped = -1;
 
   const next = (): Tok | undefined => toks[at];
   const done = () => at >= toks.length;
@@ -280,10 +312,9 @@ function parse(toks: Tok[]): { top: N; whole: boolean } {
     holes += 1;
     return { t: "hole" };
   };
-  const differential = () => {
-    const after = toks[at + 1];
-    return inInt && is("d", "sym") && !next()!.accent && after?.k === "sym" && !after.sp && after.kind !== "upright";
-  };
+  const isD = (n: number) => toks[n]?.k === "sym" && toks[n].v === "d" && !toks[n].accent;
+  const dOf = (n: number) => isD(n) && toks[n + 1]?.k === "sym" && !toks[n + 1].sp && toks[n + 1].kind !== "upright";
+  const differential = () => inInt && dOf(at) && !peek(derivative);
   const starts = () => {
     const tok = next();
     if (!tok || tok.k === "text") return false;
@@ -292,6 +323,12 @@ function parse(toks: Tok[]): { top: N; whole: boolean } {
     return !differential();
   };
   const hugged = () => starts() && !next()!.sp && next()!.k !== "op";
+  const peek = <T,>(read: () => T): T => {
+    const was = at;
+    const found = read();
+    at = was;
+    return found;
+  };
   const orHole = (read: () => N) => (starts() ? read() : hole());
   const signed = (read: () => N): N => {
     if (take("-")) return { t: "neg", v: "-", a: read() };
@@ -309,11 +346,41 @@ function parse(toks: Tok[]): { top: N; whole: boolean } {
     const a = rel();
     return take("given", "kw") ? { t: "given", a, b: rel() } : a;
   };
+  const factorial = (from: number): N | null => {
+    const sign = toks[at];
+    if (!sign.bang || sign.sp || toks[at - 1].v === "!") return null;
+    const was = { toks, at, holes, inBars, inInt, grouped };
+    const split = [...toks.slice(0, at), { ...sign, v: "!", bang: false }, { ...sign, v: "=", bang: false }, ...toks.slice(at + 1)];
+    toks = split;
+    at = from;
+    const left = attempt(add);
+    let clear = false;
+    if (left && takesFactorial(left)) {
+      at = was.at + 2;
+      const right = attempt(add);
+      let digits = right?.t === "num" ? right.v : "";
+      while (digits && hugs(",") && /^\d{3}$/.test(toks[at + 1]?.v) && !toks[at + 1].sp) {
+        digits += toks[at + 1].v;
+        at += 2;
+      }
+      const ofFactorials = left.t !== "add" && toks.slice(from, was.at).some((tok) => tok.v === "!");
+      clear = right !== null && (ofFactorials || comesTo(left, right) || (digits !== "" && comesTo(left, { t: "num", v: digits })));
+    }
+    ({ toks, at, holes, inBars, inInt, grouped } = was);
+    if (!clear) return null;
+    toks = split;
+    at += 1;
+    return left;
+  };
   const rel = (): N => {
+    let from = at;
     const parts = [add()];
     const ops: string[] = [];
     while (next()?.k === "op" && RELS[next()!.v]) {
+      const left = factorial(from);
+      if (left) parts[parts.length - 1] = left;
       ops.push(toks[at++].v);
+      from = at;
       parts.push(add());
     }
     return ops.length === 0 ? parts[0] : { t: "rel", ops, parts };
@@ -324,15 +391,43 @@ function parse(toks: Tok[]): { top: N; whole: boolean } {
     return a;
   };
   const mul = (tight = false): N => {
-    let a = factor();
+    const term = () => derivative() ?? (tight ? null : mixed()) ?? factor();
+    let a = term();
     while (!done() && !(tight && next()!.sp)) {
-      if (take("*")) a = { t: "mul", v: "*", a, b: signed(factor) };
+      if (take("*")) a = { t: "mul", v: "*", a, b: signed(term) };
       else if (take("/")) a = { t: "frac", a, b: signed(factor) };
       else if (take("choose", "kw")) a = { t: "binom", a, b: factor() };
-      else if (starts() && !(tight && next()!.k === "op")) a = { t: "mul", v: "", a, b: factor() };
+      else if (starts() && !(tight && next()!.k === "op")) a = { t: "mul", v: "", a, b: term() };
       else break;
     }
     return a;
+  };
+  const change = (): N => {
+    let d = symbol();
+    if (hugs("^") && take("^")) d = { t: "pow", a: d, b: atom() };
+    const tok = next();
+    return tok && !tok.sp && (tok.k === "sym" || tok.v === "(") ? { t: "mul", v: "", a: d, b: factor() } : d;
+  };
+  const derivative = (): N | null => {
+    if (is("df", "sym") && toks[at + 1]?.v === "/" && dOf(at + 2)) {
+      at += 2;
+      const [d, f] = ["d", "f"].map((v): N => ({ t: "sym", v, kind: "letter" }));
+      return { t: "frac", a: { t: "mul", v: "", a: d, b: f }, b: change() };
+    }
+    if (!isD(at)) return null;
+    const was = at;
+    const a = change();
+    if (take("/") && dOf(at)) return { t: "frac", a, b: change() };
+    at = was;
+    return null;
+  };
+  const mixed = (): N | null => {
+    const [whole, top, over, under, after] = toks.slice(at, at + 5);
+    const counts = [whole, top, under].every((tok) => tok?.k === "num" && /^\d+$/.test(tok.v));
+    if (!counts || Number(top.v) >= Number(under.v) || !top.sp || over.v !== "/" || over.sp || under.sp || (after?.v === "^" && !after.sp)) return null;
+    at += 4;
+    const part: N = { t: "frac", a: { t: "num", v: top.v }, b: { t: "num", v: under.v } };
+    return { t: "group", a: { t: "add", v: "+", a: { t: "num", v: whole.v }, b: part }, open: "(", close: ")" };
   };
   const product = (): N => {
     let a = factor();
@@ -346,7 +441,7 @@ function parse(toks: Tok[]): { top: N; whole: boolean } {
     return is("_") ? postfix(raised) : raised;
   };
   const exponent = (): N => {
-    const a = postfix(atom(), false);
+    const a = postfix(atom(true), false);
     return take("^") ? { t: "pow", a, b: signed(exponent) } : a;
   };
   const postfix = (start: N, subs = true): N => {
@@ -360,7 +455,7 @@ function parse(toks: Tok[]): { top: N; whole: boolean } {
     }
   };
   const subscript = (): N => {
-    if (is("(") || is("{") || next()?.k === "num") return atom();
+    if (is("(") || is("{") || next()?.k === "num") return atom(true);
     if (next()?.k !== "sym") return hole();
     let a = symbol();
     while (next()?.k === "sym" && !next()!.sp) a = { t: "mul", v: "", a, b: symbol() };
@@ -370,7 +465,8 @@ function parse(toks: Tok[]): { top: N; whole: boolean } {
     const { v, kind, accent } = toks[at++];
     return { t: "sym", v, kind, accent };
   };
-  const bracket = (): N => {
+  const bracket = (groups = false): N => {
+    const loose = is("{") && grouped === at;
     const open = toks[at++].v;
     const wasInBars = inBars;
     if (open !== "{") inBars = false;
@@ -381,7 +477,10 @@ function parse(toks: Tok[]): { top: N; whole: boolean } {
     const shut = open === "{" ? ["}"] : open === "(" ? [")", "]"] : ["]", ")"];
     const close = shut.find((each) => take(each)) ?? (done() ? shut[0] : unread());
     if (rows.length > 1) return { t: "matrix", rows, open };
-    return { t: "group", a: asOne(rows[0]), open: open === "{" ? "" : open, close };
+    const a = asOne(rows[0]);
+    if (open !== "{" || !(groups || loose)) return { t: "group", a, open, close };
+    grouped = at;
+    return { t: "group", a, open: !groups && ["add", "neg", "rel", "list"].includes(a.t) ? "(" : "", close: ")" };
   };
   const bars = (): N => {
     at += 1;
@@ -391,10 +490,10 @@ function parse(toks: Tok[]): { top: N; whole: boolean } {
     if (!take("|") && !done()) unread();
     return { t: "abs", a };
   };
-  const atom = (): N => {
+  const atom = (groups = false): N => {
     const tok = next();
     if (!tok || !starts()) return hole();
-    if (tok.k === "op") return tok.v === "|" ? bars() : bracket();
+    if (tok.k === "op") return tok.v === "|" ? bars() : bracket(groups);
     if (tok.k === "sym") return named();
     if (tok.k === "fn") return func();
     if (isBig(tok)) return tok.v === "lim" ? limit() : big();
@@ -413,8 +512,8 @@ function parse(toks: Tok[]): { top: N; whole: boolean } {
   const func = (): N => {
     const { v } = toks[at++];
     const base = hugs("_") && take("_") ? subscript() : undefined;
-    const power = hugs("^") && take("^") ? signed(() => postfix(atom())) : undefined;
-    const called = is("(");
+    const power = hugs("^") && take("^") ? signed(() => postfix(atom(true))) : undefined;
+    const called = is("(") || is("{");
     return { t: "fn", v, args: called ? itemsOf(bracket()) : [orHole(product)], called, base, power };
   };
   const reachesTo = (): boolean => {
@@ -428,7 +527,7 @@ function parse(toks: Tok[]): { top: N; whole: boolean } {
   };
   const unit = () => (done() ? hole() : add(true));
   const bound = (read: () => N): N => {
-    if (is("(") || is("{")) return asOne(itemsOf(bracket()));
+    if (is("(") || is("{")) return asOne(itemsOf(bracket(true)));
     const a = read();
     return hugs("=") && take("=") ? { t: "rel", ops: ["="], parts: [a, read()] } : a;
   };
@@ -472,6 +571,8 @@ function parse(toks: Tok[]): { top: N; whole: boolean } {
 
 const bare = (node: N): N => (node.t === "group" && node.open !== "[" && node.a.t !== "list" ? node.a : node);
 const lastOf = (node: N): N => (node.t === "mul" ? lastOf(node.b) : node);
+const endOf = (node: N): N => (node.t === "mul" || node.t === "add" || node.t === "frac" ? endOf(node.b) : node.t === "neg" ? endOf(node.a) : node);
+const takesFactorial = (left: N): boolean => endOf(left).t === "post" && !Number.isNaN(value(left)) && !(left.t === "post" && value(left.a) === 0);
 const zeroLed = (number: string): string => number.replace(/^\./, "0.");
 
 const tex = (node: N): string => (TEX[node.t] as (node: N) => string)(node);
@@ -504,7 +605,7 @@ const TEX: { [K in keyof Nodes]: (node: Nodes[K]) => string } = {
   },
   sub: ({ a, b }) => braced(a.t === "post" ? `{${tex(a)}}_` : `${tex(a)}_`, b),
   given: ({ a, b }) => `${tex(a)} \\mid ${tex(b)}`,
-  group: ({ a, open, close }) => (open ? `\\left${open} ${tex(a)} \\right${close}` : tex(a)),
+  group: ({ a, open, close }) => (open ? `\\left${open === "{" ? "\\{" : open} ${tex(a)} \\right${close === "}" ? "\\}" : close}` : tex(a)),
   list: ({ items }) => items.map(tex).join(", "),
   matrix: ({ rows, open }) => {
     const kind = open === "(" ? "pmatrix" : "bmatrix";
@@ -524,16 +625,25 @@ const TEX: { [K in keyof Nodes]: (node: Nodes[K]) => string } = {
   },
 };
 
-const AS_TYPED = new RegExp(`\\\\(?:(?:Phi|phi|Gamma)'?(?=\\\\left)|left|right|mathrm|cdot|mid|square|%|arc|${[...FUNCS].filter((name) => !ROOTS.has(name)).join("|")})`, "g");
+const AS_TYPED = new RegExp(`\\\\(?:(?:Phi|phi|Gamma)'?(?=\\\\left)|left|right|mathrm|cdot|mid|square|[%{}]|arc|${[...FUNCS].filter((name) => !ROOTS.has(name)).join("|")})`, "g");
 const drawn = (made: string): boolean => /[\\^_]/.test(made.replace(AS_TYPED, ""));
 
 type MathsPart = { from: number; src: string; tex: string | null };
 
 type MathsLine = { parts: MathsPart[]; any: boolean; whole: boolean };
 
-function trimmed(run: Placed[], first: boolean): Placed[] {
-  let end = run.length;
-  while (end > 0 && run[end - 1].k === "op" && /[,;]/.test(run[end - 1].v) && run.slice(0, end).reduce((depth, tok) => depth + turns(tok), 0) <= 0) end -= 1;
+const AFTER_A_VALUE = /^[)\]},;!%°]$/;
+
+function trimmed(run: Placed[], first: boolean, goesOn: boolean): Placed[] {
+  const closed = (to: number): number => {
+    let end = to;
+    while (end > 0 && run[end - 1].k === "op" && /[,;]/.test(run[end - 1].v) && run.slice(0, end).reduce((depth, tok) => depth + turns(tok), 0) <= 0) end -= 1;
+    return end;
+  };
+  const [value, word] = run.slice(-2);
+  const spoken = goesOn && word?.k === "sym" && word.sp && !word.accent && /^[aAI]$/.test(word.v) && (value.k === "num" || value.k === "sym" || AFTER_A_VALUE.test(value.v));
+  const without = spoken ? closed(run.length - 1) : 0;
+  const end = without > 0 && attempt(() => parse(run.slice(0, without)))?.whole ? without : closed(run.length);
   const [lead, after] = run;
   const article = !first && end > 1 && lead.k === "sym" && !lead.accent && /^[aAI]$/.test(lead.v) && after.sp && after.at !== lead.at;
   return run.slice(article ? 1 : 0, end);
@@ -561,7 +671,7 @@ function readOne(src: string, open: boolean): { parts: MathsPart[]; whole: boole
     at = to;
   };
   for (const each of runs) {
-    const run = trimmed(each, each[0]?.at === begins);
+    const run = trimmed(each, each[0]?.at === begins, each.length > 0 && each[each.length - 1].end < end);
     const read = run.length > 0 ? attempt(() => parse(run)) : null;
     if (!read || saysNoMaths(run, read.top)) continue;
     if (!read.whole && !(open && each[each.length - 1].end >= end)) continue;
@@ -642,7 +752,7 @@ const TEX_READS = table(
   Object.fromEntries(SIGNS.map(({ tex, put }) => [tex.slice(1), STANDS.includes(put) ? ` ${put}` : ` ${put} `])),
   Object.fromEntries([...Object.keys(GREEK), ...FUNCS].map((name) => [name, ` ${name} `])),
   {
-    le: "<=", ge: ">=", ne: "!=", approx: "~~", sim: "~", to: "->", pm: "+-", cdot: "*", div: "/", infty: " inf ", lbrack: "[", rbrack: "]", vert: "|",
+    le: "<=", ge: ">=", ne: "≠", approx: "~~", sim: "~", to: "->", pm: "+-", cdot: "*", div: "/", infty: " inf ", lbrack: "[", rbrack: "]", lbrace: "{", rbrace: "}", vert: "|",
     lparen: "(", rparen: ")", differentialD: "d", exponentialE: "e", imaginaryI: "i", sum: " sum", prod: " prod", int: " int", lim: " lim",
     quad: " ", displaystyle: "", left: "", right: "", placeholder: "",
   },
@@ -722,7 +832,7 @@ function fromTex(given: string): string {
   const one = (): string => {
     const [all, name, mark] = eat(/\\([A-Za-z]+)|\\([^])|[A-Za-z]+|[^]/y)!;
     if (name) return command(name);
-    if (mark) return ",;!: ".includes(mark) ? " " : "%|".includes(mark) ? mark : unread();
+    if (mark) return ",;!: ".includes(mark) ? " " : "%|{}".includes(mark) ? mark : unread();
     if (/[A-Za-z]/.test(all)) return (all.length <= 2 ? all : Array.from(all).join(" ")) + (/\d/.test(src[at] ?? "") ? "*" : "");
     if (all === "{") {
       at -= 1;
@@ -745,6 +855,7 @@ function fromTex(given: string): string {
 export function fieldMaths(latex: string): string {
   return latex
     .replace(/\\placeholder(\[[^\]]*\])?\{[^}]*\}/g, "\\square ")
+    .replace(/(\\[A-Za-z]+)(?=\\(?:differentialD|exponentialE|imaginaryI)(?![A-Za-z]))/g, "$1 ")
     .replace(/\\(?:differential(D)|exponential(E)|imaginary(I))(?![A-Za-z])/g, (_all, ...letter) => letter.slice(0, 3).join("").toLowerCase())
     .trim();
 }
@@ -780,12 +891,25 @@ function inSpan(before: string): boolean {
   return ["$", "`"].some((mark) => line.split(mark).length % 2 === 0);
 }
 
+function endsInFactorial(line: string): boolean {
+  if (/(?:^|[\s!])!$/.test(line)) return false;
+  const toks = tokens(line);
+  let from = toks.length;
+  for (let depth = 0; from > 0; from--) {
+    const tok = toks[from - 1];
+    const parts = tok.k === "op" ? RELS[tok.v] !== undefined || /^[,;]$/.test(tok.v) : tok.k === "kw" && /^(?:to|from|given)$/.test(tok.v);
+    if (tok.k === "text" || (depth -= turns(tok)) < 0 || (depth === 0 && parts)) break;
+  }
+  const left = attempt(() => parse(toks.slice(from)).top);
+  return !!left && takesFactorial(left);
+}
+
 function buildStep(before: string): string | null {
   const held = before.slice(0, -1);
   const last = before[held.length];
   if (inSpan(before) || inSpan(held)) return null;
   const sign = TYPED[before.slice(-2)];
-  if (sign) return before.slice(0, -2) + sign;
+  if (sign) return before.endsWith("!=") && endsInFactorial(before.slice(before.lastIndexOf("\n") + 1, -1)) ? null : before.slice(0, -2) + sign;
   if (/[\d=_^(]/.test(last) && !/[$`\\]/.test(before) && /(?:^|\s)sum \S*$/.test(before)) return before.replace(/sum (?=\S*$)/, "∑");
   if (/[A-Za-z]/.test(last)) return null;
   const word = /(?<![A-Za-z\\$`])[A-Za-z]+$/.exec(held);

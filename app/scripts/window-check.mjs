@@ -63,7 +63,7 @@ function open(...folder) {
 }
 async function quit() {
   await ask({ op: "quit" });
-  assert.ok(await Promise.race([exited, sleep(10_000)]), "the window did not quit");
+  assert.ok(await Promise.race([exited, sleep(10_000, false, { ref: false })]), "the window did not quit");
   assert.equal(spawnSync("pgrep", ["-f", work]).stdout.toString(), "", "a program the window started is still running");
 }
 

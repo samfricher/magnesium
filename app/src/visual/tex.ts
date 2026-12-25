@@ -1,5 +1,13 @@
 const CODE = /\/\/.*|\/\*[^]*?\*\/|String\.raw`|(?:return|typeof|case)\b\s*|[\w$.)\]]+\s*(?:\/(?![/*]))?|\/(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\\n[])+\/[a-z]*|[^]/y;
-const COMMAND = /\\(?=[a-z])(?!u[0-9a-f]{4}|u\{)/iy;
+const ESCAPE_LIKE = [
+  "bar beta beth because begin between bf big bigcap bigcup bigg biggl biggr bigl bigoplus bigotimes bigr bigsqcup bigvee bigwedge binom bm bmod boldsymbol bot bowtie boxed bullet",
+  "fbox flat forall frac frown",
+  "nabla natural ncong ne nearrow neg neq newline nexists ngeq ni nleq nmid nonumber not notin nparallel nsubseteq nu nwarrow",
+  "rVert rangle rbrace rbrack rceil rfloor rho right rightarrow rightharpoonup rightleftharpoons rm root rtimes rvert",
+  "tag tan tanh tau tbinom text textbf textit textrm texttt tfrac therefore theta thickapprox thinspace tilde times to top triangle triangleq",
+  "vDash varepsilon varkappa varnothing varphi varpi varrho varsigma vartheta vdash vdots vec vee vert vphantom vspace",
+].join(" ").replaceAll(" ", "|");
+const COMMAND = new RegExp(`\\\\(?=[A-Za-z])(?!u[0-9A-Fa-f]{4}|u\\{)(?:(?![bfnrtv])|(?=(?:${ESCAPE_LIKE})(?![A-Za-z])))`, "y");
 const LETTER = /\\[^]|[^]/y;
 
 export function wholeTex(source: string): string {

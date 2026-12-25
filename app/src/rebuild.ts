@@ -7,7 +7,7 @@ import type { PlanDiff } from "./words";
 export type PageStart = { open: string | null; beforeMs: number | null };
 
 export function rebuild(saved: SavedTurn[], marks: Mark[] | null, session: string | null, start: PageStart = { open: null, beforeMs: null }): LessonTurn[] {
-  const saids = saved.map((turn): Said | undefined => (turn.signals?.answer ? "answer" : undefined) ?? (opening(turn.learner) ? "opening" : undefined));
+  const saids = saved.map((turn): Said | undefined => (turn.signals?.answer ? "answer" : undefined) ?? (!turn.signals && opening(turn.learner) ? "opening" : undefined));
   const owned = marksOfTurns(saved, marks ?? [], (at) => saids[at] === "answer" || saids[at] === undefined, start.beforeMs);
   const changeOf = session ? changesOf(session) : null;
   const out: LessonTurn[] = [];
