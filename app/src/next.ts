@@ -1,9 +1,5 @@
-import type { Home, LessonInfo, PlanItem } from "./types";
-import { sessionName, shortDay } from "./words";
-
-export function namedSessions(sessions: LessonInfo[], goal: string | null): { info: LessonInfo; title: string }[] {
-  return sessions.map((info) => ({ info, title: sessionName(info, info.current ? goal : null) }));
-}
+import type { Home, PlanItem } from "./types";
+import { shortDay } from "./words";
 
 export function startsOn(
   home: Pick<Home, "next_up" | "checks_due"> | null,

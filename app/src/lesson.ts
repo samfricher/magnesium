@@ -239,16 +239,9 @@ export function openingWords(last: { stoppedAt: string | null; studiedBefore: bo
   return `Let's work on ${last.title}.`;
 }
 
-const OPENING = /^(?:I'm back\. Let's continue\.(?: I stopped at: ([\s\S]+))?|No checks right now\. Let's continue where I stopped\.|Let's work on ([\s\S]+)\.)$/;
+const OPENING = /^(?:I'm back\. Let's continue\.(?: I stopped at: [\s\S]+)?|No checks right now\. Let's continue where I stopped\.|Let's work on [\s\S]+\.)$/;
 
-export function opening(text: string): { stoppedAt: string | null; topic: string | null } | null {
-  const found = OPENING.exec(text.trim());
-  return found ? { stoppedAt: found[1]?.trim() || null, topic: found[2]?.trim() || null } : null;
-}
-
-export function saidByTheWindow(text: string): boolean {
-  return opening(text) !== null;
-}
+export const opening = (text: string): boolean => OPENING.test(text.trim());
 
 export function withQuote(quote: string, words: string): string {
   return `> ${quote}\n\n${words}`;
@@ -260,8 +253,7 @@ export function splitQuote(text: string): { quote: string | null; text: string }
 }
 
 export function disputeWords(mark: { label: string }): string {
-  const what = mark.label.trim();
-  return what === "" ? "I think this mark is wrong." : `I think this mark is wrong: ${what}.`;
+  return `I think this mark is wrong: ${mark.label.trim()}.`;
 }
 
 export function pickedWords(answers: Answer[]): string {

@@ -1,4 +1,3 @@
-import { opening, saidByTheWindow } from "./lesson";
 import type { Mark, Plan } from "./types";
 
 export function displayName(name: string): string {
@@ -34,21 +33,12 @@ export function markWords(mark: Mark): string {
       return `Marked partly right${on}${help}.`;
     case "wrong":
       return `Not right yet${on}.`;
-    case "declined":
-      return "Left for another day.";
-    default:
-      return `Marked ${mark.mark}${on}.`;
   }
 }
 
 const ORDINALS = ["First", "Second", "Third"];
 
 export const isoDay = (date: Date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
-
-function fromToday(day: string, now = new Date()): "past" | "tomorrow" | "later" {
-  if (day <= isoDay(now)) return "past";
-  return day === isoDay(new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1)) ? "tomorrow" : "later";
-}
 
 export function passDay(mark: Mark): number | null {
   return mark.mark === "right" && mark.help === "none" && mark.pass && mark.pass >= 1 ? mark.pass : null;
@@ -59,7 +49,6 @@ export function passDaysNeeded(mark: Mark): number {
 }
 
 function dayWords(mark: Mark, pass: number): string {
-  if (mark.settled) return "Settled.";
   const needed = passDaysNeeded(mark);
   return pass <= needed ? `${ORDINALS[pass - 1]} of ${needed === 2 ? "two" : "three"} days.` : `Pass day ${pass}.`;
 }
@@ -68,8 +57,8 @@ export function passWords(mark: Mark, now = new Date()): string | null {
   const pass = passDay(mark);
   if (pass === null) return slipWords(mark);
   if (!mark.next_day) return dayWords(mark, pass);
-  const from = fromToday(mark.next_day, now);
-  const when = from === "past" ? "today" : from === "tomorrow" ? "from tomorrow" : `from ${shortDay(mark.next_day)}`;
+  const tomorrow = isoDay(new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1));
+  const when = mark.next_day <= isoDay(now) ? "today" : mark.next_day === tomorrow ? "from tomorrow" : `from ${shortDay(mark.next_day)}`;
   return `${mark.settled ? "Settled. " : ""}The next check can count ${when}${mark.new_setting ? ", on a problem you have not seen" : ""}.`;
 }
 
@@ -144,22 +133,12 @@ export function openedDay(ms: number, now = new Date()): string {
   return then.getFullYear() === now.getFullYear() ? short : `${short} ${then.getFullYear()}`;
 }
 
-export function sessionName(info: { title: string | null; opening: string }, fallback: string | null): string {
-  if (info.title) return info.title;
-  const topic = opening(info.opening)?.topic;
-  if (topic) return topic.replace(/^[a-z]/, (letter) => letter.toUpperCase());
-  const plain = info.opening.trim();
-  if (plain && !saidByTheWindow(plain)) return firstWords(plain, 80);
-  return fallback ?? "A session";
-}
-
 const SEGMENT = String.raw`[^\s/"'“”,;:()<>]+`;
 const ABSOLUTE = new RegExp(String.raw`(?:~|/(?:Users|private|var|tmp|Volumes|Library|opt|usr|home))(?:/${SEGMENT})+`, "g");
 const IN_FOLDER = new RegExp(String.raw`(?:\.\./)*\b(?:Study|\.magnesium)(?:/${SEGMENT})+`, "g");
 
 export function withoutPaths(text: string): string {
   return text
-    .replace(/\bin \.magnesium\/backups\b/g, "as a backup")
     .replace(/\b(?:in|to) Study\/materials(?=[.\s]|$)/g, (found) => `${found.split(" ")[0]} the material`)
     .replace(ABSOLUTE, (path) => path.split("/").pop() ?? path)
     .replace(IN_FOLDER, (path) => path.split("/").pop() ?? path);
