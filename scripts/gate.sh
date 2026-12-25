@@ -83,9 +83,9 @@ LOGS=$(mktemp -d "${TMPDIR:-/tmp}/mg-gate.XXXXXX")
 
 conditions() {
   set +e
-  sw_vers; uname -mrs; rustc -vV; cargo nextest --version; cc --version; node -v; git --version; tectonic --version
+  command -v python3; sw_vers; uname -mrs; rustc -vV; cargo nextest --version; cc --version; node -v; git --version; tectonic --version
   for python in $({ ls /usr/local/bin/python3 /opt/homebrew/bin/python3 /usr/bin/python3; which -a python3; } | sort -u); do
-    "$python" -I -c 'import sys, importlib.metadata as m; print(sys.version, sorted(str((d.metadata["Name"], d.version)) for d in m.distributions()))'
+    "$python" -E -c 'import sys, importlib.metadata as m; print(sys.version, sorted(str((d.metadata["Name"], d.version)) for d in m.distributions()))'
   done
   cat "${CARGO_HOME:-$HOME/.cargo}/config.toml" app/node_modules/.package-lock.json
   env | grep -E '^((CARGO|RUST|PROPTEST|NEXTEST|NODE|NPM|npm|PYTHON|VITE|TAURI|PLAYWRIGHT|MAGNESIUM|MACOSX|LC)_?[A-Za-z0-9_]*|CC|CXX|[A-Z]*FLAGS|SDKROOT|LANG|TZ)=' | grep -Ev '^[A-Z_]*(JOBS|THREADS)=' | sort
