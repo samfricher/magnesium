@@ -35,7 +35,7 @@ jobs:
         with:
           python-version: "3.13"
       - name: Run Python and documentation checks
-        run: python ci/check.py scripts yardstick docs
+        run: python ci/check.py python docs
 
   core:
     name: "Core (${{ matrix.label }})"
