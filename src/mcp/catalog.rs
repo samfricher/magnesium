@@ -1,6 +1,6 @@
 use rmcp::model::{JsonObject, Tool, ToolAnnotations};
 use schemars::JsonSchema;
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::sync::Arc;
 
 pub(crate) const TOOLS: [&str; 7] = [
@@ -26,7 +26,7 @@ pub(crate) fn guided_by_the_window() -> bool {
 pub(crate) fn get_tool(name: &str) -> Option<Tool> {
     let (description, schema) = match name {
         "context" => (
-            "Load Magnesium instructions: {\"action\":\"instructions\",\"host\":\"claude\",\"stage\":\"lesson\"|\"window\"|\"planning\"}.".to_owned(),
+            "Load Magnesium instructions: {\"stage\":\"lesson\"|\"window\"|\"planning\"}.".to_owned(),
             schema_of::<crate::adapter::InstructionRequest>(),
         ),
         "search_sources" => (
@@ -55,108 +55,13 @@ pub(crate) fn get_tool(name: &str) -> Option<Tool> {
         ),
         _ => return None,
     };
-    let tool = Tool::new(name.to_owned(), description, schema).annotate(
-        ToolAnnotations::new()
-            .read_only(!matches!(name, "course_map" | "turn" | "compute"))
-            .destructive(false),
-    );
-    Some(match output_schema(name) {
-        Some(output) => tool.with_raw_output_schema(output),
-        None => tool,
-    })
-}
-
-const TURN_OUTPUT: &[(&str, &str)] = &[
-    ("turn", "string"),
-    ("replayed", "string"),
-    ("guidance", "string"),
-    ("state", "array"),
-    ("checks", "array"),
-    ("recorded", "array"),
-    ("answer", "string"),
-    ("answers", "array"),
-    ("corrected", "array"),
-    ("disputed", "object"),
-    ("tell_learner", "string"),
-    ("hypercorrection", "array"),
-    ("foundation_risk", "array"),
-    ("exam_wrapper", "object"),
-    ("open_task", "string"),
-    ("items", "object"),
-    ("written", "object"),
-    ("opening", "string"),
-    ("standing", "array"),
-    ("skipped", "string"),
-    ("plan_written", "string"),
-    ("planning", "object"),
-    ("reply", "string"),
-    ("warnings", "array"),
-    ("sitting_ended", "string"),
-    ("closing", "string"),
-];
-const COMPUTE_OUTPUT: &[(&str, &str)] = &[
-    ("ok", "boolean"),
-    ("exit_code", "integer?"),
-    ("stdout", "string"),
-    ("stderr", "string"),
-    ("timed_out", "boolean"),
-    ("truncated", "boolean"),
-    ("libraries", "array"),
-];
-
-fn output_fields(name: &str) -> Option<&'static [(&'static str, &'static str)]> {
-    match name {
-        "turn" => Some(TURN_OUTPUT),
-        "compute" => Some(COMPUTE_OUTPUT),
-        _ => None,
-    }
-}
-
-fn output_schema(name: &str) -> Option<Arc<JsonObject>> {
-    let mut properties: JsonObject = output_fields(name)?
-        .iter()
-        .map(|(field, kind)| {
-            let kind = match kind.strip_suffix('?') {
-                Some(kind) => json!([kind, "null"]),
-                None => json!(kind),
-            };
-            ((*field).to_owned(), json!({"type": kind}))
-        })
-        .collect();
-    properties.insert("other".to_owned(), json!({"type": "object"}));
-    Some(object(json!({
-        "type": "object",
-        "additionalProperties": false,
-        "properties": properties,
-    })))
-}
-
-fn fits(kind: &str, value: &Value) -> bool {
-    match value {
-        Value::Null => kind.ends_with('?'),
-        Value::Bool(_) => kind == "boolean",
-        Value::Number(number) => kind == "integer?" && !number.is_f64(),
-        Value::String(_) => kind == "string",
-        Value::Array(_) => kind == "array",
-        Value::Object(_) => kind == "object",
-    }
-}
-
-pub(crate) fn structured(name: &str, value: &Value) -> Option<Value> {
-    let fields = output_fields(name)?;
-    let (mut kept, other): (JsonObject, JsonObject) = value
-        .as_object()?
-        .clone()
-        .into_iter()
-        .partition(|(key, value)| {
-            fields
-                .iter()
-                .any(|(field, kind)| field == key && fits(kind, value))
-        });
-    if !other.is_empty() {
-        kept.insert("other".to_owned(), Value::Object(other));
-    }
-    Some(Value::Object(kept))
+    Some(
+        Tool::new(name.to_owned(), description, schema).annotate(
+            ToolAnnotations::new()
+                .read_only(!matches!(name, "course_map" | "turn" | "compute"))
+                .destructive(false),
+        ),
+    )
 }
 
 fn compute_description() -> String {
@@ -207,6 +112,3 @@ fn schema_of<T: JsonSchema>() -> Arc<JsonObject> {
     without_empty_defaults(&mut schema);
     object(schema)
 }
-
-#[cfg(test)]
-mod tests;

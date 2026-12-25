@@ -24,12 +24,10 @@ fn the_server_offers_its_seven_tools_and_each_stage_of_guidance_and_nothing_else
     for tool in tools {
         let writes = ["course_map", "turn", "compute"].contains(&tool["name"].as_str().unwrap());
         assert_eq!(tool["annotations"]["readOnlyHint"], !writes, "{tool}");
-        let shown = ["turn", "compute"].contains(&tool["name"].as_str().unwrap());
-        assert_eq!(tool.get("outputSchema").is_some(), shown, "{tool}");
         assert_eq!(tool["inputSchema"]["type"], "object", "{tool}");
     }
     for stage in ["lesson", "window", "planning"] {
-        let served = c.call_value(3, "context", json!({"host": "claude", "stage": stage}));
+        let served = c.call_value(3, "context", json!({"stage": stage}));
         assert_eq!(served["status"], "served", "{stage}: {served}");
         assert!(served["text"].as_str().is_some_and(|text| text.len() > 500));
     }

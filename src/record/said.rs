@@ -3,7 +3,7 @@ use rusqlite::Connection;
 use super::log;
 use super::turn::{Dispute, SourceState, TurnRequest};
 use crate::adapter::native_capture;
-use crate::message::{HostContext, MessageIntent, WindowSaid};
+use crate::message::{MessageIntent, WindowSaid};
 
 const ASSENT: &str = "ok okay k kk yes yep yeah ya y sure right alright cool nice great good perfect thanks thank you thx ty got it i see gotcha understood makes sense that next continue go on ahead keep going done";
 
@@ -25,12 +25,7 @@ pub(crate) struct Said {
 }
 
 impl Said {
-    pub(super) fn of(
-        conn: &Connection,
-        host: &HostContext,
-        captured: &Captured,
-        request: &TurnRequest,
-    ) -> Self {
+    pub(super) fn of(conn: &Connection, captured: &Captured, request: &TurnRequest) -> Self {
         let newest = captured.event.as_deref();
         let events = || {
             newest
@@ -46,7 +41,7 @@ impl Said {
         let earlier = answering_event(conn, &own).filter(|_| !request.answers.is_empty());
         let event = earlier.or(newest);
         let chosen = match pasted {
-            Some(text) => native_capture::said(host, text),
+            Some(text) => native_capture::said(text),
             None => event.and_then(in_window),
         };
         let mut said = chosen.map(Self::chosen).unwrap_or_else(|| {
@@ -95,7 +90,7 @@ impl Said {
             let word = value.to_ascii_lowercase();
             if name.eq_ignore_ascii_case("source") {
                 if said.source != Some(SourceState::Peeked) {
-                    said.source = read(&word).or(said.source);
+                    said.source = serde_json::from_value(word.into()).ok().or(said.source);
                 }
             } else if name == "Mark disputed"
                 && let Some((answer, item)) = value.split_once(':')
@@ -110,10 +105,6 @@ impl Said {
         }
         said
     }
-}
-
-fn read<T: serde::de::DeserializeOwned>(word: &str) -> Option<T> {
-    serde_json::from_value(word.into()).ok()
 }
 
 fn disputes(chosen: WindowSaid) -> impl Iterator<Item = Dispute> {

@@ -253,7 +253,7 @@ pub fn teaching(program: &Path, folder: &Path) -> Option<String> {
         json!({"jsonrpc": "2.0", "method": "notifications/initialized"}),
         json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {
             "name": "context",
-            "arguments": {"action": "instructions", "host": "claude", "stage": "window"},
+            "arguments": {"stage": "window"},
         }}),
     ]
     .map(|line| format!("{line}\n"))

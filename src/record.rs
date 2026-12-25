@@ -439,7 +439,7 @@ pub(crate) fn turn_facts(
     host: &HostContext,
     now_ms: i64,
     room: usize,
-) -> Vec<(&'static str, String)> {
+) -> Vec<String> {
     let found = read(workspace, now_ms, |book| {
         let thread = thread_key(host);
         let target = current_target(book, Some(&thread));

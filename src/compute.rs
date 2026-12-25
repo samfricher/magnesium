@@ -19,7 +19,6 @@ const MAX_CODE_BYTES: usize = 16 * 1024;
 const MAX_OUTPUT_BYTES: usize = 16 * 1024;
 const MAX_DRAIN_BYTES: usize = 256 * 1024;
 const TIMEOUT: Duration = Duration::from_secs(5);
-const PYTHON_ENV_OVERRIDE: &str = "MAGNESIUM_COMPUTE_PYTHON";
 const MATH_LIBS: usize = 4;
 const ONE_THREAD_EACH: [&str; 4] = [
     "OPENBLAS_NUM_THREADS",
@@ -124,10 +123,6 @@ pub(crate) fn available_libraries() -> Vec<String> {
 
 fn python() -> Result<Python, String> {
     static DISCOVERED: OnceLock<Option<Python>> = OnceLock::new();
-    if let Some(path) = env::var_os(PYTHON_ENV_OVERRIDE) {
-        let failed = || format!("compute: {PYTHON_ENV_OVERRIDE} ({path:?}) failed to start");
-        return probe(Path::new(&path)).ok_or_else(failed);
-    }
     DISCOVERED
         .get_or_init(discover)
         .clone()
@@ -328,7 +323,6 @@ fn run(code: String, limit: Duration) -> Result<Value, String> {
         .env_clear()
         .envs(["HOME", "TMPDIR", "TEMP", "TMP"].map(|name| (name, &scratch.0)))
         .envs([("LC_ALL", "C.UTF-8"), ("LANG", "C.UTF-8")])
-        .env("PYTHONHASHSEED", "0")
         .envs(ONE_THREAD_EACH.map(|name| (name, "1")))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -370,7 +364,6 @@ fn run(code: String, limit: Duration) -> Result<Value, String> {
         "stderr": stderr,
         "timed_out": timed_out,
         "truncated": longest > MAX_OUTPUT_BYTES,
-        "libraries": python.libraries,
     }))
 }
 

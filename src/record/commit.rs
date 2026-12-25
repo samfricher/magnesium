@@ -228,7 +228,7 @@ fn capture(
     let text = kept_words(learner_text)
         .and(learner_text)
         .ok_or(NO_MESSAGE)?;
-    let words = native_capture::learner_text(host, text);
+    let words = native_capture::learner_text(text);
     let words = kept_words(Some(&words)).map_or(text, |_| &words);
     let message = NewMessage {
         key: format!("turn:{turn_id}"),
@@ -835,7 +835,7 @@ fn record(
     let sent = Sent {
         thread: &thread,
         request,
-        said: Said::of(&conn, host, &captured, request),
+        said: Said::of(&conn, &captured, request),
         target,
         id,
         event: captured.event.as_deref(),
@@ -846,9 +846,7 @@ fn record(
     let mut committed = write(&conn, &view, rows, sent)?;
     let carried_on = hosts::process_host_identity()
         .filter(|found| found.stored_session_id() == host.host_thread_id)
-        .filter(|found| {
-            hosts::still_to_be(workspace, found, hosts::Carried::Taught).unwrap_or(false)
-        });
+        .filter(|found| hosts::still_to_be(workspace, found, hosts::TAUGHT).unwrap_or(false));
     committed.first |= carried_on.is_some();
     committed.warnings.extend(unplaced);
     cut_from_plans(workspace, &mut committed);
@@ -890,7 +888,7 @@ fn record(
         }));
     }
     if let Some(conversation) = &carried_on {
-        let _ = hosts::mark_carried(workspace, conversation, hosts::Carried::Taught);
+        let _ = hosts::mark_carried(workspace, conversation, hosts::TAUGHT);
     }
     if request.reply.is_none() && !request.end_sitting {
         out["reply"] = json!(NO_REPLY);

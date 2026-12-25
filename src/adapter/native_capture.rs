@@ -1,19 +1,15 @@
 use super::host;
 use crate::message::{
-    HostContext, MESSAGE, MessageIntent, Metadata, NewMessage, Speaker, TEXT_BYTES, WindowDispute,
-    WindowSaid,
+    HostContext, MESSAGE, MessageIntent, Metadata, NewMessage, Speaker, WindowDispute, WindowSaid,
 };
 use crate::workspace::{Workspace, os_random_hex};
-use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
-const TTL_MS: i64 = 30 * 60 * 1000;
-const NOT_THIS_TICKET: &str = "invalid_native_capture: use the current unexpired native ticket and exact learner text, or explicit model-reported fallback. Copy the whole ticket character for character from this conversation's latest Magnesium prompt notice; it is long hexadecimal, so do not retype or shorten it";
+const NOT_THIS_TICKET: &str = "invalid_native_capture: use the current native ticket and exact learner text, or explicit model-reported fallback. Copy the whole ticket character for character from this conversation's latest Magnesium prompt notice; it is long hexadecimal, so do not retype or shorten it";
 
 #[derive(Serialize, Deserialize)]
 struct Issued {
     message_key: String,
-    expires_ms: i64,
     proof: String,
 }
 
@@ -21,13 +17,13 @@ pub(crate) fn event_key(stored_turn_id: &str) -> String {
     format!("native:{}", super::sha256_hex(stored_turn_id.as_bytes()))
 }
 
-pub(crate) fn learner_message(host: &HostContext, key: String, text: &str) -> NewMessage {
-    let block = block_of(host, text);
+pub(crate) fn learner_message(key: String, text: &str) -> NewMessage {
+    let block = window_block(text);
     NewMessage {
         key,
         speaker: Speaker::Learner,
         kind: MESSAGE.into(),
-        text: learner_text(host, text),
+        text: learner_text(text),
         metadata: Metadata {
             intent: block.as_ref().and_then(|block| block.intent),
             said: block.map(|block| block.said),
@@ -46,15 +42,10 @@ pub(crate) fn issue(
     workspace: &Workspace,
     host: &HostContext,
     message: &NewMessage,
-    now_ms: i64,
 ) -> Result<String, String> {
-    if message.text.len() > TEXT_BYTES {
-        return Err(NOT_THIS_TICKET.into());
-    }
     let ticket = os_random_hex(16).map_err(|error| error.to_string())?;
     let issued = Issued {
         message_key: message.key.clone(),
-        expires_ms: now_ms + TTL_MS,
         proof: proof(&ticket, message)?,
     };
     let issued = serde_json::to_string(&issued).map_err(|error| error.to_string())?;
@@ -67,24 +58,20 @@ pub(crate) fn verify(
     host: &HostContext,
     ticket: &str,
     text: &str,
-    now_ms: i64,
 ) -> Result<NewMessage, String> {
     let path = host::session_file(workspace, &host.host_thread_id, host::TICKET)?;
     let issued: Issued = std::fs::read(path)
         .ok()
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
         .ok_or(NOT_THIS_TICKET)?;
-    let message = learner_message(host, issued.message_key, text);
-    if now_ms > issued.expires_ms || proof(ticket, &message)? != issued.proof {
+    let message = learner_message(issued.message_key, text);
+    if proof(ticket, &message)? != issued.proof {
         return Err(NOT_THIS_TICKET.into());
     }
     Ok(message)
 }
 
-pub(crate) fn learner_text(host: &HostContext, text: &str) -> String {
-    if host.host_kind != "claude" {
-        return text.to_owned();
-    }
+pub(crate) fn learner_text(text: &str) -> String {
     let words = window_block(text).map_or(text, |block| block.words);
     without_magnesium_command(&without_paste_tags(words)).to_owned()
 }
@@ -97,14 +84,8 @@ struct WindowBlock<'a> {
     intent: Option<MessageIntent>,
 }
 
-fn block_of<'a>(host: &HostContext, text: &'a str) -> Option<WindowBlock<'a>> {
-    (host.host_kind == "claude")
-        .then(|| window_block(text))
-        .flatten()
-}
-
-pub(crate) fn said(host: &HostContext, text: &str) -> Option<WindowSaid> {
-    block_of(host, text).map(|block| block.said)
+pub(crate) fn said(text: &str) -> Option<WindowSaid> {
+    window_block(text).map(|block| block.said)
 }
 
 fn window_block(text: &str) -> Option<WindowBlock<'_>> {
@@ -121,7 +102,7 @@ fn window_block(text: &str) -> Option<WindowBlock<'_>> {
         let (name, value) = line.split_once(": ").unwrap_or((line, ""));
         match (name, value.trim()) {
             ("", _) | ("Picture", _) | ("Sent from", "the line") => {}
-            ("Source", word) => said.source = Some(choice(word)?),
+            ("Source", word) => said.source = Some(serde_json::from_value(word.into()).ok()?),
             ("Sent as", "answer") => intent = Some(MessageIntent::Answer),
             ("Mark disputed", mark) => {
                 let (answer, item) = mark.split_once(':')?;
@@ -139,10 +120,6 @@ fn window_block(text: &str) -> Option<WindowBlock<'_>> {
         said,
         intent,
     })
-}
-
-fn choice<T: DeserializeOwned>(word: &str) -> Option<T> {
-    serde_json::from_value(word.into()).ok()
 }
 
 pub(crate) fn from_claude_code(text: &str) -> bool {
