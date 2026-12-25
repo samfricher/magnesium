@@ -67,7 +67,7 @@ fn what_is_on_the_record_cannot_be_rewritten_and_the_tutors_query_only_reads() {
 }
 
 #[test]
-fn a_record_of_another_version_or_reached_by_a_link_is_refused_and_left_alone() {
+fn a_record_of_another_version_is_refused_and_left_alone() {
     let l = begun();
     let path = file(&l);
     let set = |version: i64| {
@@ -96,15 +96,6 @@ fn a_record_of_another_version_or_reached_by_a_link_is_refused_and_left_alone() 
         l.moves_to("again");
         l.refused(answer("a", "right"));
         assert_eq!(std::fs::read(&path).unwrap(), before);
-    }
-    set(version);
-    #[cfg(unix)]
-    {
-        let elsewhere = l.e.root.join("elsewhere.sqlite");
-        std::fs::rename(&path, &elsewhere).unwrap();
-        std::os::unix::fs::symlink(&elsewhere, &path).unwrap();
-        l.moves_to("linked");
-        l.refused(answer("a", "right"));
     }
 }
 

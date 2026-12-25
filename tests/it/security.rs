@@ -78,7 +78,9 @@ fn a_store_that_is_a_link_is_refused_and_what_it_points_at_is_left_alone() {
         };
         assert!(!refused.status.success(), "{name}: {refused:?}");
         let said = [refused.stdout, refused.stderr].concat();
-        assert!(!holds(&said, "PRIVATE_OUTSIDE"), "{name}");
+        let said = String::from_utf8_lossy(&said);
+        assert!(said.contains("symbolic link"), "{name}: {said}");
+        assert!(!said.contains("PRIVATE_OUTSIDE"), "{name}");
         assert_eq!(fs::read(&outside).unwrap(), b"PRIVATE_OUTSIDE", "{name}");
         assert!(e.control(name).is_symlink(), "{name}");
     }
