@@ -289,9 +289,13 @@ fn end_in_course(conn: &Connection, no: i64, now_ms: i64) -> rusqlite::Result<us
 
 fn called(conn: &Connection, id: &str) -> Result<Wish, String> {
     let id = id.trim().to_lowercase();
-    let mut kept = all(Some(conn))?.into_iter();
-    kept.find(|wish| wish.id() == id)
-        .ok_or_else(|| format!("no standing request {id} is kept now"))
+    let named = |kept: Vec<Wish>| kept.into_iter().find(|wish| wish.id() == id);
+    match named(shared()) {
+        Some(wish) => Ok(wish),
+        None => {
+            named(of_course(conn)?).ok_or_else(|| format!("no standing request {id} is kept now"))
+        }
+    }
 }
 
 #[must_use]
