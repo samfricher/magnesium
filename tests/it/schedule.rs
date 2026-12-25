@@ -384,6 +384,28 @@ fn an_item_that_moved_keeps_what_was_shown_put_aside_and_marked_under_its_old_id
 }
 
 #[test]
+fn a_mark_corrected_under_the_id_two_items_became_is_corrected_on_both() {
+    let l = course(
+        30,
+        &[("idea", "a"), ("idea", "b"), ("idea", "c")],
+        json!({}),
+    );
+    l.asks(&["outline.a", "outline.b"]);
+    let wrong = |item: &str| json!({"item": item, "mark": "wrong"});
+    let both = json!({"items": [wrong("outline.a"), wrong("outline.b")], "help": "none", "source": "closed"});
+    let marked = l.answers(both);
+    for from in ["outline.a", "outline.b"] {
+        l.tool("course_map", json!({"action": "write", "target": "m", "move_items": {from: "outline.c"}, "remove_items": [from]}));
+    }
+    let fix = json!({"answer": marked["answer"], "item": "outline.c", "mark": "right"});
+    l.turn(json!({"message": "talk", "correct": [fix]}));
+    assert_eq!(
+        [l.outcome("outline.a"), l.outcome("outline.b")],
+        ["pass", "pass"]
+    );
+}
+
+#[test]
 fn a_missed_idea_is_not_put_off_with_the_task_the_tutor_worked() {
     let l = two_topics(20);
     l.answers_alone("outline.a", "wrong");
