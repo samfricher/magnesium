@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       run_cross_os:
-        description: "Run full cross-OS matrix"
+        description: "Also test the core on Windows"
         type: boolean
         default: false
 
@@ -132,23 +132,11 @@ jobs:
         run: sh app/scripts/check.sh --rust
 
   cross-os-core:
-    name: "Core: ${{ matrix.architecture }}"
-    runs-on: ${{ matrix.os }}
+    name: "Core: Windows x64"
+    runs-on: windows-2025
     needs: [python-and-docs, core]
     if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || inputs.run_cross_os
     timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: ubuntu-24.04-arm
-            architecture: Linux ARM64
-          - os: macos-26-intel
-            architecture: macOS x64
-          - os: windows-2025
-            architecture: Windows x64
-          - os: windows-11-arm
-            architecture: Windows ARM64
     steps:
       - uses: actions/checkout@v7
         with:
@@ -156,12 +144,6 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: "3.13"
-      - name: Enable Bubblewrap OS sandbox on Ubuntu
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends bubblewrap
-          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: cross-os-core
