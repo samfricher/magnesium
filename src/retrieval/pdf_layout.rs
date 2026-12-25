@@ -51,6 +51,7 @@ pub(super) fn read_pdf(bytes: &[u8]) -> Result<Vec<Page>, String> {
         texts.push(page.text);
     }
     if read == 0
+        && texts.iter().all(|text| text.trim().is_empty())
         && let Some(failure) = last_failure
     {
         return Err(failure);
