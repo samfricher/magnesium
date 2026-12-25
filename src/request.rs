@@ -16,23 +16,8 @@ thread_local! {
         const { RefCell::new(None) };
 }
 
-pub(crate) struct RequestCancellationScope {
-    previous: Option<OperationCancellation>,
-}
-
-impl Drop for RequestCancellationScope {
-    fn drop(&mut self) {
-        REQUEST_CANCELLATION.with(|slot| {
-            *slot.borrow_mut() = self.previous.take();
-        });
-    }
-}
-
-pub(crate) fn enter_request_cancellation(
-    cancellation: &OperationCancellation,
-) -> RequestCancellationScope {
-    let previous = REQUEST_CANCELLATION.with(|slot| slot.replace(Some(cancellation.clone())));
-    RequestCancellationScope { previous }
+pub(crate) fn enter_request_cancellation(cancellation: &OperationCancellation) {
+    REQUEST_CANCELLATION.set(Some(cancellation.clone()));
 }
 
 impl OperationCancellation {
@@ -47,11 +32,10 @@ impl OperationCancellation {
         }
     }
 
-    pub(crate) fn with_earlier_deadline(&self, deadline: Instant) -> Self {
-        let deadline = self.deadline.map_or(deadline, |set| set.min(deadline));
+    pub(crate) fn until(deadline: Instant) -> Self {
         Self {
             deadline: Some(deadline),
-            ..self.clone()
+            ..Self::default()
         }
     }
 

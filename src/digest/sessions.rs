@@ -1,16 +1,6 @@
 use chrono::{Datelike, NaiveDate, NaiveTime, Weekday, WeekdaySet};
 
-const DAY_NAMES: [(&str, Weekday); 7] = [
-    ("monday", Weekday::Mon),
-    ("tuesday", Weekday::Tue),
-    ("wednesday", Weekday::Wed),
-    ("thursday", Weekday::Thu),
-    ("friday", Weekday::Fri),
-    ("saturday", Weekday::Sat),
-    ("sunday", Weekday::Sun),
-];
-
-const NOT_A_SESSION: &str = "the line is not a session (\"If it is <days> at HH:MM, then I ...\"), a backup (\"If I miss ...\") or \"none planned\"";
+const NOT_A_SESSION: &str = "the line is not a session (\"If it is <days> at HH:MM, then I ...\") or a backup (\"If I miss ...\")";
 const NO_THEN: &str = "the line has no \", then I ...\" after the days and start time";
 const BAD_DAYS: &str =
     "the days are not day names, a range such as Monday to Friday, a list, weekdays or the weekend";
@@ -25,15 +15,11 @@ pub(super) struct PlannedSessions<'a> {
 pub(super) fn read(lines: &[String], today: NaiveDate) -> PlannedSessions<'_> {
     let mut found = PlannedSessions::default();
     for text in lines {
-        let line = text
-            .replace(['*', '_'], "")
-            .replace(['–', '—'], "-")
-            .to_lowercase();
-        let line = line.trim().trim_start_matches('-').trim_start();
-        if line.trim_end_matches('.') == "none planned" || line.starts_with("if i miss") {
+        let line = text.replace(['–', '—'], "-").to_lowercase();
+        if line.starts_with("if i miss") {
             continue;
         }
-        match planned_session(line) {
+        match planned_session(&line) {
             Ok((days, start)) if days.contains(today.weekday()) => {
                 found.today.push(start.format("%H:%M").to_string());
             }
@@ -102,13 +88,7 @@ fn day_set(phrase: &str) -> Option<WeekdaySet> {
 }
 
 fn weekday(word: &str) -> Option<Weekday> {
-    let named = |word: &str| {
-        DAY_NAMES
-            .iter()
-            .find(|(name, _)| word.len() >= 3 && name.starts_with(word))
-            .map(|(_, day)| *day)
-    };
-    named(word).or_else(|| named(word.strip_suffix('s')?))
+    word.trim_end_matches('s').parse().ok()
 }
 
 fn day_range(first: Weekday, last: Weekday) -> WeekdaySet {

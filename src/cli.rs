@@ -80,11 +80,10 @@ fn public() -> [Command; 9] {
         Command::new("schedule")
             .about("Show the ask-again list for a test or goal: what is due, each item's passes and last result, and the order they are asked in")
             .arg(target())
-            .arg(option("as-of", "TIME", AS_OF))
             .arg(json("Print the schedule as JSON, with every item, instead of text")),
         Command::new("closing")
             .about("Show what today earned and when each skill answered today can count next, as a sitting's end shows it")
-            .arg(json("Print the lines, their facts and the current sitting as JSON instead of text")),
+            .arg(json("Print the lines and the current sitting as JSON instead of text")),
         Command::new("searchable")
             .about("Report whether the tutor's source search will read each named file, and why not")
             .arg(
@@ -168,7 +167,7 @@ pub fn run() -> ExitCode {
             json(),
             given.get_flag("write-pages"),
         ),
-        "schedule" => record::print_schedule(text("target"), text("as-of"), json()),
+        "schedule" => record::print_schedule(text("target"), json()),
         "closing" => closing::print_closing(json()),
         "searchable" => {
             let paths: Vec<PathBuf> = given

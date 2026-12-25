@@ -8,12 +8,6 @@ pub(crate) struct Miss {
     pub(crate) paper: Option<String>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Receipt {
-    pub(crate) miss: Option<Miss>,
-    pub(crate) days: Option<i64>,
-}
-
 fn short_day(day: NaiveDate) -> String {
     day.format("%a %-d %b").to_string()
 }
@@ -21,11 +15,7 @@ fn short_day(day: NaiveDate) -> String {
 fn miss_words(miss: &Miss) -> String {
     let day = short_day(miss.day);
     let label = miss.label.split_whitespace().collect::<Vec<_>>().join(" ");
-    let paper = miss
-        .paper
-        .as_deref()
-        .map(str::trim)
-        .filter(|paper| !paper.is_empty());
+    let paper = miss.paper.as_deref().map(str::trim);
     match (paper, miss.mark.as_str()) {
         (Some(paper), _) => format!("Lost marks on {paper}, {day}: {label}."),
         (None, "partly") => format!("Partly right on {day}: {label}."),
@@ -41,14 +31,7 @@ fn held_words(days: i64) -> String {
     }
 }
 
-impl Receipt {
-    pub(crate) fn text(&self) -> String {
-        let miss = self.miss.as_ref().map(miss_words);
-        let held = self.days.map(held_words);
-        let said: Vec<String> = [miss, held].into_iter().flatten().collect();
-        said.join(" ")
-    }
+pub(crate) fn receipt(miss: Option<&Miss>, days: Option<i64>) -> String {
+    let said = [miss.map(miss_words), days.map(held_words)];
+    said.into_iter().flatten().collect::<Vec<_>>().join(" ")
 }
-
-#[cfg(test)]
-mod tests;

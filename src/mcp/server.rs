@@ -104,7 +104,7 @@ impl ServerHandler for MagnesiumServer {
 }
 
 fn answer(name: &str, arguments: Value, cancellation: &OperationCancellation) -> CallToolResponse {
-    let _scope = enter_request_cancellation(cancellation);
+    enter_request_cancellation(cancellation);
     let cwd = match std::env::current_dir() {
         Ok(cwd) => cwd,
         Err(error) => {
