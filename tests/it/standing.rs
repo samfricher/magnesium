@@ -100,3 +100,10 @@ fn a_long_list_of_requests_still_leaves_what_is_due_in_every_message() {
         "{state}"
     );
 }
+
+#[test]
+fn a_request_put_back_by_hand_still_keeps_review_checks_out() {
+    let l = Lesson::new();
+    let kept = wishes(&l, &["--add", "no review checks", "--no-checks"]);
+    assert_eq!(kept[0]["no_checks"], true, "{kept:?}");
+}

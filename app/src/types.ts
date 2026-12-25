@@ -206,9 +206,9 @@ export type NoticedLine = {
 
 export type NoticedBeside = { id: string; title: string | null; noticed: NoticedLine[] };
 
-export type StandingWish = { id: string; words: string; every_course: boolean; at_ms: number };
+export type StandingWish = { id: string; words: string; every_course: boolean; no_checks: boolean; at_ms: number };
 
-export type StandingChange = { add?: string; end?: string; move?: string; every_course?: boolean };
+export type StandingChange = { add?: string; end?: string; move?: string; every_course?: boolean; no_checks?: boolean };
 
 export type LoggedMessage = { speaker: string; text: string };
 

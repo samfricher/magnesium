@@ -178,6 +178,8 @@ pub struct StandingChange {
     moved: Option<String>,
     #[serde(default)]
     every_course: bool,
+    #[serde(default)]
+    no_checks: bool,
 }
 
 pub fn standing(folder: &Path, change: &StandingChange) -> Result<Value, String> {
@@ -190,7 +192,8 @@ pub fn standing(folder: &Path, change: &StandingChange) -> Result<Value, String>
         .into_iter()
         .filter_map(|(name, value)| Some(format!("--{name}={}", value.as_ref()?)));
     let everywhere = change.every_course.then(|| "--every-course".to_owned());
-    let mut kept = by_hand(folder, "standing", named.chain(everywhere))?;
+    let no_checks = change.no_checks.then(|| "--no-checks".to_owned());
+    let mut kept = by_hand(folder, "standing", named.chain(everywhere).chain(no_checks))?;
     Ok(kept["standing"].take())
 }
 
