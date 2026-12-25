@@ -376,13 +376,13 @@ pub(crate) fn state_lines(schedule: &Schedule, thread: &str) -> Vec<String> {
     let choices = latest_choices(book);
     let answered_since = |chosen: &Chosen| {
         let mut marks = book.marks();
-        marks.any(|(a, part)| part.item == chosen.item && a.at > chosen.at && !a.guess)
+        marks.any(|(a, part)| part.home == chosen.home && a.at > chosen.at && !a.guess)
     };
     let aside = choices
         .iter()
         .filter(|chosen| chosen.choice == Choice::SetAside);
     let aside = aside.filter(|chosen| !answered_since(chosen));
-    let aside: Vec<&str> = aside.map(|chosen| &*chosen.item).take(LISTED).collect();
+    let aside: Vec<&str> = aside.map(|chosen| &*chosen.home).take(LISTED).collect();
     if !aside.is_empty() {
         lines.push(format!("Set aside, to come back to: {}.", aside.join(", ")));
     }
@@ -394,7 +394,7 @@ pub(crate) fn state_lines(schedule: &Schedule, thread: &str) -> Vec<String> {
 fn latest_choices<'a>(book: &'a Book) -> Vec<&'a Chosen> {
     let mut seen = BTreeSet::new();
     let newest = book.choices.iter().rev();
-    newest.filter(|chosen| seen.insert(&chosen.item)).collect()
+    newest.filter(|chosen| seen.insert(&chosen.home)).collect()
 }
 
 fn cut_with_no_test_named(schedule: &Schedule, choices: &[&Chosen]) -> Vec<String> {
@@ -408,9 +408,9 @@ fn cut_with_no_test_named(schedule: &Schedule, choices: &[&Chosen]) -> Vec<Strin
     let mut lines: Vec<String> = choices
         .iter()
         .filter(|chosen| chosen.choice == Choice::Cut && chosen.target.is_none())
-        .filter(|chosen| !target.cut.contains(&chosen.item) && in_scope(&chosen.item))
+        .filter(|chosen| !target.cut.contains(&chosen.home) && in_scope(&chosen.home))
         .take(LISTED)
-        .map(|chosen| format!("- {}: {}", view.named(&chosen.item), cut_words(chosen)))
+        .map(|chosen| format!("- {}: {}", view.named(&chosen.home), cut_words(chosen)))
         .collect();
     if !lines.is_empty() {
         lines.insert(0, format!(

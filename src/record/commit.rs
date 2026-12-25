@@ -5,7 +5,7 @@ use rusqlite::{Connection, Transaction, TransactionBehavior, params};
 use serde_json::{Value, json};
 
 use super::book::{self, Answer, Book, Rows, Task};
-use super::rules::{FOREVER, Fix, NO_ANSWER, Past, Verdict};
+use super::rules::{FOREVER, Fix, Past, Verdict};
 use super::said::{Captured, Said};
 use super::schedule::{Schedule, current_target, only_test_to_come};
 use super::shape::{SAT_ON_DAY, check_shape, place_items};
@@ -473,14 +473,23 @@ fn correct(
     let mut ids = BTreeMap::new();
     let mut fixes = Vec::new();
     for fix in &sent.request.correct {
-        let (id, item) = (fix.answer.trim(), fix.item.trim());
+        let (id, sent_as) = (fix.answer.trim(), fix.item.trim());
         let Some(answer) = book.answers.iter().find(|answer| answer.id == id) else {
             return Err(format!("turn: no answer {} to correct", fix.answer).into());
         };
-        let marked = "SELECT EXISTS(SELECT 1 FROM answer_items WHERE answer_no = ?1 AND item = ?2)";
-        if !tx.value::<bool>(marked, params![answer.no, item])? {
-            return Err(format!("turn: answer {} did not use {item}", fix.answer).into());
-        }
+        let used: Vec<String> = tx.values(
+            "SELECT item FROM answer_items WHERE answer_no = ?1 ORDER BY item = ?2 DESC, item",
+            params![answer.no, sent_as],
+        )?;
+        let moved = |item: &&String| *item == sent_as || book.moves.home(item) == sent_as;
+        let Some(item) = used.iter().find(moved) else {
+            return Err(format!(
+                "turn: answer {} did not use {sent_as}; it used {}",
+                fix.answer,
+                used.join(", ")
+            )
+            .into());
+        };
         ids.insert(answer.no, id);
         fixes.push(Fix {
             answer: answer.no,
@@ -518,30 +527,28 @@ fn correct(
     Ok(corrected)
 }
 
-fn dispute(tx: &Connection, sent: &Dispute, turn_no: i64, now_ms: i64) -> Done<Option<Disputed>> {
-    let item = sent.item.trim();
-    let found = tx.row::<(i64, _, _, _)>(
-        "SELECT a.answer_no, a.answer_id, m.mark, coalesce(
-                  (SELECT c.note FROM corrections c WHERE c.answer_no = a.answer_no AND c.item = m.item
-                    ORDER BY c.correction_no DESC LIMIT 1),
-                  (SELECT n.text FROM notes n WHERE n.answer_no = a.answer_no AND n.item = m.item))
-           FROM marks m JOIN answers a ON a.answer_no = m.answer_no
-          WHERE m.item = ?1 AND (?2 IS NULL OR a.answer_id = ?2) AND m.why <> ?3
-          ORDER BY a.answer_no DESC LIMIT 1",
-        params![item, kept_words(sent.answer.as_deref()), NO_ANSWER],
-    )?;
-    let Some((answer_no, answer, mark, note)) = found else {
+fn dispute(
+    tx: &Connection,
+    book: &Book,
+    sent: &Dispute,
+    turn_no: i64,
+    now_ms: i64,
+) -> Done<Option<Disputed>> {
+    let named = kept_words(sent.answer.as_deref());
+    let mut marks = book.on(sent.item.trim());
+    let found = marks.rfind(|(answer, _)| named.is_none_or(|named| answer.id == named));
+    let Some((answer, part)) = found else {
         return Ok(None);
     };
     tx.execute(
         "INSERT INTO disputes(turn_no, answer_no, item, at_ms) VALUES(?1, ?2, ?3, ?4)",
-        params![turn_no, answer_no, item, now_ms],
+        params![turn_no, answer.no, part.item, now_ms],
     )?;
     Ok(Some(Disputed {
-        answer,
-        item: item.to_owned(),
-        mark,
-        note,
+        answer: answer.id.clone(),
+        item: part.item.clone(),
+        mark: wire(&part.mark),
+        note: part.fix_note.clone().or_else(|| part.note.clone()),
     }))
 }
 
@@ -636,7 +643,7 @@ pub(crate) fn write(
     });
     let mut disputed = Vec::new();
     for sent in request.dispute.iter().chain(by_window) {
-        match dispute(&tx, sent, turn.no, now_ms)? {
+        match dispute(&tx, &book, sent, turn.no, now_ms)? {
             Some(found) => disputed.push(found),
             None => warnings.push(format!(
                 "the disputed mark on {} was not recorded: no answer marked on it was found",

@@ -410,7 +410,7 @@ impl Schedule<'_> {
         let mut answered: BTreeMap<&str, i64> = BTreeMap::new();
         for (answer, part) in self.book.marks() {
             if answer.day == today && part.mark != Mark::Blank {
-                let first = answered.entry(&part.item).or_insert(answer.at);
+                let first = answered.entry(&part.home).or_insert(answer.at);
                 *first = answer.at.min(*first);
             }
         }

@@ -67,7 +67,7 @@ pub(super) fn rows(book: &Book) -> Done<Vec<Value>> {
         row["error"] = json!(part.error);
         row["pass"] = json!(pass);
         row["corrected"] = json!(part.corrected);
-        let earlier = before.entry(&part.item).or_default();
+        let earlier = before.entry(&part.home).or_default();
         if pass.is_some() {
             passes.entry(&part.home).or_default().push(rows.len());
             let days = earlier

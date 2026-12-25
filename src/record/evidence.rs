@@ -77,15 +77,9 @@ pub(crate) fn read(book: &Book, viewed: Option<&str>) -> Evidence {
     }
     let mut shown: BTreeMap<&str, (usize, i64)> = BTreeMap::new();
     for touch in &book.touches {
-        let (count, last) = shown.entry(&touch.item).or_default();
-        *count += 1;
-        *last = book.turn(touch.turn).at.max(*last);
-    }
-    for (item, (count, last)) in shown {
-        let entry = evidence.items.entry(book.moves.home(item)).or_default();
-        entry.shown += count;
-        entry.last_shown_ms = entry.last_shown_ms.max(Some(last));
-        entry.first_ms = earlier(entry.first_ms, last);
+        let entry = evidence.items.entry(touch.home.clone()).or_default();
+        entry.shown += 1;
+        entry.last_shown_ms = entry.last_shown_ms.max(Some(book.turn(touch.turn).at));
     }
     for chosen in &book.choices {
         let entry = evidence.items.entry(chosen.home.clone()).or_default();
