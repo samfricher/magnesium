@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
-import { createWriteStream, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { createWriteStream, mkdtempSync, rmSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
-import { basename, join } from "node:path";
+import { join } from "node:path";
 
 import { openPage, play, scratchCourse } from "./headless-host.mjs";
 
@@ -82,7 +82,7 @@ visual({ title: "Shapes", controls: { n: [0, 3, 0, 1] }, draw: ({ n }) => shapes
   controls: { pick: ["Pick", ["first", "second"]], on: true },
   draw: ({ pick }) => [
     row(
-      plot({ x: [0, 4] }, area((x) => x, 0, 2, "area"), bars([1, 2, 3], "bars"), path([[0, 1], [2, 3]]), vline(2, "vline"), hline(1, "hline"), note(3, 3, "a note")),
+      plot({ x: [0, 4] }, area((x) => x, 0, 2, "area"), bars([1, 2, 3], "bars"), path([[0, 1], [2, 3]]), vline(2, "vline"), hline(1, "hline")),
       box("a box", tape("0110", { head: 2, state: "q1" }), stack(["top", "bottom"], "stack")),
     ),
     graph({ nodes: ["a1", { id: "b", accept: true }, { id: "c", start: true }], edges: [["a1", "b", "ab"], ["b", "b", "loop"], ["b", "c", { dashed: true }]], directed: true }),
@@ -98,18 +98,16 @@ while (true) {}`,
 };
 
 const work = mkdtempSync(join(tmpdir(), "mg-pictures-"));
-const { course, env } = scratchCourse(work, runtime);
-const said = { session: "pictures", ms: Date.now(), learner: "Show me", tutor: Object.values(PICTURES).map((code) => `\`\`\`visual\n${code}\n\`\`\`\n`).join("\nThen:\n\n"), interrupted: false };
-const hash = Buffer.from(course).reduce((so, byte) => ((so ^ BigInt(byte)) * 0x100000001b3n) & 0xffffffffffffffffn, 0xcbf29ce484222325n);
-const transcripts = join(env.MAGNESIUM_APP_HOME, "transcripts");
-mkdirSync(transcripts, { recursive: true });
-writeFileSync(join(transcripts, `${basename(course)}-${hash.toString(16).padStart(16, "0")}.jsonl`), `${JSON.stringify(said)}\n`);
+const { env } = scratchCourse(work, runtime);
+const said = { ms: Date.now(), learner: "Show me", tutor: Object.values(PICTURES).map((code) => `\`\`\`visual\n${code}\n\`\`\`\n`).join("\nThen:\n\n"), interrupted: false };
 
 let memory = () => 100;
 let hear = null;
 const heard = new Promise((done) => (hear = done));
 const played = {
   open_session: () => null,
+  lessons: () => [{ session: "pictures", title: "Pictures", opened_ms: said.ms }],
+  lesson_page: () => ({ total: 1, from: 0, turns: [said] }),
   visual_memory: () => memory() * 2 ** 20,
   send: ({ signals }) => hear(signals.picture) ?? null,
 };
@@ -167,7 +165,7 @@ await check("a point is drawn where its axes say", async () => {
 });
 
 await check("every kind of piece is drawn", async () => {
-  await reads("kinds", "a note");
+  await reads("kinds", "a box");
   await control("kinds", "pick-second").click();
   await reads("kinds", "second");
   const drawn = (await card("kinds").innerText()).replace(/\s+/g, " ");

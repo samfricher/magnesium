@@ -1,9 +1,9 @@
-export type Look = { label?: string; tone?: string; on?: boolean; dashed?: boolean; note?: string };
+export type Look = { label?: string; tone?: string; on?: boolean; dashed?: boolean };
 export type Layer = Look & { layer: string; points?: (number | null)[][]; x?: number; y?: number; under?: number };
-export type PlotPiece = { kind: "plot"; x: [number, number]; y: [number, number]; xlabel?: string; ylabel?: string; height?: number; ticks?: (number | [number, string])[]; layers: Layer[] };
+export type PlotPiece = { kind: "plot"; x: [number, number]; y: [number, number]; xlabel?: string; ylabel?: string; layers: Layer[] };
 export type GraphNode = Look & { id: string; label: string; at?: [number, number]; accept?: boolean; start?: boolean };
 export type GraphEdge = Look & { from: string; to: string };
-export type GraphPiece = { kind: "graph"; nodes: GraphNode[]; edges: GraphEdge[]; directed?: boolean; layout?: string };
+export type GraphPiece = { kind: "graph"; nodes: GraphNode[]; edges: GraphEdge[]; directed?: boolean };
 export type Branch = Look & { label: string; children: Branch[] };
 export type TreePiece = { kind: "tree"; root: Branch };
 export type TapePiece = { kind: "tape"; cells: string[]; head?: number; state?: string; label?: string; on?: number | number[] };

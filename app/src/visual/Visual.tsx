@@ -1,6 +1,7 @@
 import { Component, memo, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode, type RefObject } from "react";
 
-import { names, Pieces, useWidth, Words } from "./Pieces";
+import { useWidth } from "../stable";
+import { names, Pieces, Words } from "./Pieces";
 import { isMoved, LEFT, pathOf, visualOf, type Shown, type Visual as Held } from "./store";
 import type { Control, Value } from "./read";
 import "../styles/visual.css";
