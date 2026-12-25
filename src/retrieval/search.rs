@@ -12,7 +12,7 @@ use super::ranking::{operator_words, plain_letters};
 use super::refresh::{Stamp, read_pending, refresh_folder};
 use crate::request::OperationCancellation;
 use crate::sql::Sql;
-use crate::workspace::{decode_native_path, source_index_path};
+use crate::workspace::{decode_native_path, shown_path, source_index_path};
 
 const MAX_QUERY_CHARS: usize = 1_024;
 const MAX_QUERY_TERMS: usize = 32;
@@ -111,7 +111,7 @@ pub(crate) fn search_sources(
     let path = source_index_path(&policy.root);
     let prepared = prepare(&policy, &path, &wanted_paths(&policy.root, request))?;
     let caller = OperationCancellation::none();
-    let within = caller.with_earlier_deadline(Instant::now() + QUERY_LIMIT);
+    let within = OperationCancellation::until(Instant::now() + QUERY_LIMIT);
     let answered = Index::open(&path, &within).and_then(|index| {
         let _snapshot = index.unchecked_transaction()?;
         let (hits, all_current) = answer(&policy, &index, request, &plan)?;
@@ -151,9 +151,8 @@ struct Prepared {
 
 fn prepare(policy: &Policy, path: &Path, wanted: &[PathBuf]) -> Result<Prepared, SourceError> {
     let started = Instant::now();
-    let caller = OperationCancellation::none();
-    let walking = caller.with_earlier_deadline(started + WALK_LIMIT);
-    let within = caller.with_earlier_deadline(started + PREPARE_LIMIT);
+    let walking = OperationCancellation::until(started + WALK_LIMIT);
+    let within = OperationCancellation::until(started + PREPARE_LIMIT);
     let mut prepared = Prepared::default();
     let done = Index::open(path, &within).and_then(|index| {
         prepared.walked = refresh_folder(policy, &index, &walking)?;
@@ -222,7 +221,7 @@ fn sources_under(
     index: &Index,
     prefix: Option<&Path>,
 ) -> Result<HashMap<i64, IndexedSource>, SourceError> {
-    let prefix = prefix.map(Path::to_string_lossy).unwrap_or_default();
+    let prefix = prefix.map(shown_path).unwrap_or_default();
     let rows: Vec<(i64, Vec<u8>, String, String, i64, i64)> =
         index.rows(FILES_SQL, params![prefix, descendant_pattern(&prefix)])?;
     rows.into_iter()
@@ -701,8 +700,7 @@ fn descendant_pattern(prefix: &str) -> String {
         .replace('\\', "\\\\")
         .replace('%', "\\%")
         .replace('_', "\\_");
-    let separator = std::path::MAIN_SEPARATOR_STR.replace('\\', "\\\\");
-    format!("{escaped}{separator}%")
+    format!("{escaped}/%")
 }
 
 #[cfg(test)]

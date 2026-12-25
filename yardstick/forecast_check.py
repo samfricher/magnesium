@@ -2,10 +2,8 @@
 from __future__ import annotations
 
 import argparse
-import itertools
 import json
 import math
-import random
 import shutil
 import sqlite3
 import subprocess
@@ -18,12 +16,12 @@ from contextlib import closing
 from datetime import datetime
 from pathlib import Path
 
-from common import RESULTS, save, table
+from common import RESULTS, luck, save, table
 from earlier import complete, study_day
 
 STORE = ("record.sqlite", "record.sqlite-wal", "map.sqlite", "map.sqlite-wal", "config.toml")
 MARKS = ("right", "partly", "wrong", "blank")
-CLEAR, EXACT, DRAWS = 0.1, 14, 20_000
+CLEAR = 0.1
 
 
 def copied(folder: Path, into: Path) -> Path:
@@ -41,7 +39,7 @@ def copied(folder: Path, into: Path) -> Path:
 
 def later_day_answers(store: Path) -> list[dict]:
     with closing(sqlite3.connect(store / "record.sqlite")) as db:
-        moves = dict(db.execute("SELECT item, moved_to FROM item_moves ORDER BY move_no")) if has(db, "item_moves") else {}
+        moves = dict(db.execute("SELECT item, moved_to FROM item_moves ORDER BY move_no"))
         events = [(at, 1, day, item, None) for at, day, item in db.execute("SELECT t.at_ms, t.day, x.item FROM touches x JOIN turns t USING(turn_no)")]
         for at, day, item, mark, helped, source, guess in db.execute(
                 "SELECT a.at_ms, a.day, m.item, m.mark, a.help, m.source, a.guess FROM answers a JOIN marks m USING(answer_no) WHERE m.why <> 'taken out: it was no answer'"):
@@ -67,7 +65,7 @@ def has(db: sqlite3.Connection, name: str) -> bool:
 
 def home(moves: dict[str, str], item: str) -> str:
     seen = set()
-    while item in moves and item not in seen:
+    while moves.get(item) and item not in seen:
         seen.add(item)
         item = moves[item]
     return item
@@ -117,19 +115,13 @@ def odds(rows: list[dict], one: str, other: str) -> tuple[float, float]:
     for r in rows:
         days[(r["course"], r["day"])] += loss(r[one], r["right"]) - loss(r[other], r["right"])
     gaps = [g for g in days.values() if abs(g) > 1e-12]
-    whole = abs(sum(gaps))
-    if len(gaps) <= EXACT:
-        signs = list(itertools.product((1, -1), repeat=len(gaps)))
-    else:
-        dice = random.Random(1)
-        signs = [[dice.choice((1, -1)) for _ in gaps] for _ in range(DRAWS)]
-    return sum(days.values()) / len(rows), sum(abs(sum(g * s for g, s in zip(gaps, row))) >= whole - 1e-9 for row in signs) / len(signs)
+    return sum(days.values()) / len(rows), luck(gaps)
 
 
 def verdict(rows: list[dict], one: str, other: str, names: dict[str, str]) -> str:
-    gap, luck = odds(rows, one, other)
-    word = "Not settled." if luck > CLEAR else f"{names[one][0].upper()}{names[one][1:]} is closer." if gap < 0 else f"{names[other][0].upper()}{names[other][1:]} is closer."
-    return f"{names[one]} against {names[other]}: {gap:+.3f} a answer. Luck alone does this {100 * luck:.0f}% of the time. {word}".replace(" a answer", " an answer")
+    gap, chance = odds(rows, one, other)
+    word = "Not settled." if chance > CLEAR else f"{names[one][0].upper()}{names[one][1:]} is closer." if gap < 0 else f"{names[other][0].upper()}{names[other][1:]} is closer."
+    return f"{names[one]} against {names[other]}: {gap:+.3f} a answer. Luck alone does this {100 * chance:.0f}% of the time. {word}".replace(" a answer", " an answer")
 
 
 def text(rows: list[dict], sides: list[str]) -> str:

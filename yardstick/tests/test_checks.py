@@ -1,5 +1,6 @@
 import json
 import sqlite3
+import subprocess
 import tempfile
 import unittest
 from contextlib import closing
@@ -11,6 +12,7 @@ import forecast_check
 import lesson_check
 import lesson_faults
 import mark_check
+import model
 from common import load
 from earlier import DAY_TURNS_AT, study_day
 
@@ -25,6 +27,7 @@ CREATE TABLE task_words(task_no INTEGER PRIMARY KEY, text TEXT);
 CREATE TABLE answers(answer_no INTEGER PRIMARY KEY, task_no INTEGER, turn_no INTEGER, day TEXT, at_ms INTEGER, help TEXT, guess INTEGER DEFAULT 0);
 CREATE TABLE marks(answer_no INTEGER, item TEXT, outcome TEXT, mark TEXT, source TEXT DEFAULT 'closed', why TEXT DEFAULT '');
 CREATE TABLE touches(turn_no INTEGER, item TEXT, how TEXT);
+CREATE TABLE item_moves(move_no INTEGER PRIMARY KEY, item TEXT, moved_to TEXT);
 """
 
 
@@ -46,6 +49,19 @@ class Forecasts(unittest.TestCase):
         self.assertEqual(self.found([first, morning, (101, "2027-01-02", "wrong", "none")]), [("2027-01-02", True)])
         self.assertEqual(self.found([first, (100, "2027-01-02", "right", "hint"), (101, "2027-01-02", "right", "none")]), [])
         self.assertEqual(self.found([first, morning], touches=[(99, "2027-01-02")]), [])
+
+    def test_an_answer_kept_in_the_old_tables_is_a_first_meeting(self):
+        with tempfile.TemporaryDirectory() as root:
+            store, later = Path(root), int(datetime(2027, 1, 5, 12).timestamp() * 1000)
+            with closing(sqlite3.connect(store / "record.sqlite")) as db, db:
+                db.executescript(SCHEMA + "CREATE TABLE earlier_answers(answer TEXT, answered_ms INTEGER);")
+                db.execute("INSERT INTO earlier_answers VALUES ('old', ?)", (later - 48 * HOUR,))
+                db.execute("INSERT INTO answers VALUES (1, 1, 1, '2027-01-05', ?, 'none', 0)", (later,))
+                db.execute("INSERT INTO marks(answer_no, item, mark) VALUES (1, 'rate', 'right')")
+            with closing(sqlite3.connect(store / "map.sqlite")) as db, db:
+                db.execute("CREATE TABLE earlier_placements(answer TEXT, item TEXT)")
+                db.execute("INSERT INTO earlier_placements VALUES ('old', 'rate')")
+            self.assertEqual([a["day"] for a in forecast_check.later_day_answers(store)], ["2027-01-05"])
 
     def test_the_closer_scheduler_is_named_and_two_mornings_settle_nothing(self):
         def said(days):
@@ -71,7 +87,7 @@ class Marks(unittest.TestCase):
                 db.executemany("INSERT INTO answers(answer_no, task_no, turn_no, day, at_ms, help) VALUES (?, 1, 2, 'd', ?, ?)", [(n, 102 * HOUR, "hint" if n == 2 else "none") for n in (1, 2, 3)])
                 db.executemany("INSERT INTO marks(answer_no, item, outcome) VALUES (?, ?, ?)", [(1, "rate", "pass"), (2, "helped", "pass"), (3, "missed", "miss")])
             with closing(sqlite3.connect(store / "map.sqlite")) as db, db:
-                db.execute("CREATE TABLE items(id TEXT, title TEXT, parent TEXT)")
+                db.executescript("CREATE TABLE items(id TEXT, title TEXT, parent TEXT); CREATE TABLE targets(slug TEXT);")
                 db.executemany("INSERT INTO items VALUES (?, ?, ?)", [("top", "Rates", None), ("rate", "Find one", "top")])
             return mark_check.passes(Path(root))
 
@@ -89,8 +105,7 @@ class Marks(unittest.TestCase):
 
 class Lessons(unittest.TestCase):
     def row(self, side, moment, upheld):
-        return {"side": side, "moment": moment, "title": moment, "run": 1, "turns": [{"learner": "hello", "tutor": "A reply."}],
-                "faults": [[{"kind": "false", "quote": "q", "why": "w", "upheld": n < upheld} for n in range(max(upheld, 1))]]}
+        return {"side": side, "moment": moment, "faults": [[{"upheld": n < upheld} for n in range(max(upheld, 1))]]}
 
     def test_only_upheld_faults_count_and_the_same_slip_counts_once(self):
         fault = {"kind": "false", "quote": "6.2", "why": "Linearizability is section 7.2"}
@@ -109,4 +124,23 @@ class Lessons(unittest.TestCase):
         spec, known = load(lesson_check.PLANTED), {scene["id"] for scene in load(lesson_check.BOOKS)["scenes"]}
         self.assertEqual(set(spec["replies"]), known)
         for one in spec["planted"]:
-            self.assertEqual(spec["replies"][one["moment"]].count(one["was"]), 1, json.dumps(one)[:80])
+            reply = spec["replies"][one["moment"]]
+            self.assertEqual(reply.count(one.get("was", reply)), 1, json.dumps(one)[:80])
+            self.assertNotEqual(reply.replace(one.get("was", reply), one["now"]), reply, json.dumps(one)[:80])
+
+
+class Judges(unittest.TestCase):
+    def asked(self, code, **said):
+        out = subprocess.CompletedProcess([], code, json.dumps(said) if said else "Claude AI usage limit reached", "")
+        with mock.patch.object(model.subprocess, "run", return_value=out) as run, mock.patch.object(model, "PAUSE", 0):
+            try:
+                return model.ask("judge this", {}), run.call_count
+            except RuntimeError as refused:
+                return refused, run.call_count
+
+    def test_an_answer_about_signing_in_is_an_answer_and_a_refusal_says_why(self):
+        self.assertEqual(self.asked(0, structured_output={"why": "the user is not logged in"}), ({"why": "the user is not logged in"}, 1))
+        self.assertIn("Claude Code is signed out", str(self.asked(1, is_error=True, result="Not logged in")[0]))
+        refused, calls = self.asked(1)
+        self.assertIn("usage limit reached", str(refused))
+        self.assertEqual(calls, 1)

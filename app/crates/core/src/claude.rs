@@ -14,11 +14,11 @@ use serde_json::{Value, json};
 
 use crate::account::payment_notice;
 use crate::agent::{
-    AgentError, AgentEvent, AgentResult, Answer, Applied, Decision, EventSink, NoticeKind, Payment,
-    Permissions, Question, StartOptions, clip, lock,
+    AgentEvent, Answer, Applied, Decision, EventSink, NoticeKind, Payment, Permissions, Question,
+    StartOptions, clip, lock,
 };
 use crate::asks;
-use crate::helpers::{Helpers, Picked};
+use crate::helpers::{Helpers, Picked, Planning};
 use crate::models::{self, ModelOption};
 use crate::paths;
 use crate::runtime;
@@ -53,8 +53,6 @@ const SIGN_IN: &str = "Claude Code is signed out. Sign in, then send your messag
 const BILLING: &str = "Claude Code reports a billing problem on your account. Fix it in a terminal or on the web, then send your message again.";
 
 pub(crate) fn pick_args(model: Option<&str>, effort: Option<&str>) -> Vec<String> {
-    let model = model.filter(|model| models::usable_model(model));
-    let effort = effort.filter(|effort| models::usable_effort(effort));
     [("--model", model), ("--effort", effort)]
         .into_iter()
         .filter_map(|(flag, value)| Some([flag.to_owned(), value?.to_owned()]))
@@ -90,12 +88,13 @@ pub(crate) fn wait_or_kill(child: &mut Child, limit: Duration) -> Option<ExitSta
     let started = Instant::now();
     while started.elapsed() < limit {
         match child.try_wait() {
-            Ok(None) => thread::sleep(Duration::from_millis(20)),
+            Ok(None) => thread::sleep(Duration::from_millis(10)),
             ended => return ended.ok().flatten(),
         }
     }
     let _ = child.kill();
-    child.wait().ok()
+    let _ = child.wait();
+    None
 }
 
 fn plugin_dir() -> Option<PathBuf> {
@@ -106,25 +105,19 @@ fn plugin_dir() -> Option<PathBuf> {
 }
 
 fn lesson_settings(folder: &Path) -> Value {
-    let rules = |folders: Vec<PathBuf>, inside: &str| -> Vec<String> {
-        asks::with_real(folders)
-            .iter()
-            .flat_map(|folder| {
-                ["Edit", "Write"].map(|tool| format!("{tool}(/{}/{inside})", folder.display()))
-            })
-            .collect()
-    };
-    let root = enclosing_root(folder);
+    let closed: Vec<String> = asks::with_real([folder.to_path_buf(), enclosing_root(folder)])
+        .iter()
+        .flat_map(|folder| {
+            ["Edit", "Write"].map(|tool| format!("{tool}(/{}/.magnesium/**)", folder.display()))
+        })
+        .collect();
     json!({
         "sandbox": {
             "enabled": true,
             "autoAllowBashIfSandboxed": false,
             "allowUnsandboxedCommands": false,
         },
-        "permissions": {
-            "deny": rules(vec![folder.to_path_buf(), root.clone()], ".magnesium/**"),
-            "allow": rules(vec![root], "Study/*/plan.md"),
-        },
+        "permissions": {"deny": closed},
         "enableAllProjectMcpServers": false,
     })
 }
@@ -155,51 +148,38 @@ fn lesson_args(options: &StartOptions, guidance: Option<&str>) -> Vec<String> {
     if let Some(plugin) = plugin_dir() {
         args.extend(["--plugin-dir".to_owned(), plugin.display().to_string()]);
     }
-    if let Some(id) = options.resume.as_deref().filter(|id| is_session_id(id)) {
+    if let Some(id) = &options.resume {
         args.push(format!("--resume={id}"));
     }
     args
 }
 
-fn is_session_id(id: &str) -> bool {
-    (1..=128).contains(&id.len())
-        && !id.starts_with('-')
-        && id
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || "-_".contains(c))
-}
-
 #[derive(Default)]
 pub struct ClaudeCode {
     program: Option<PathBuf>,
+    planning: Mutex<HashMap<PathBuf, Arc<Planning>>>,
 }
 
 impl ClaudeCode {
-    pub fn new() -> Self {
-        Self::default()
-    }
-
     pub fn with_program(program: PathBuf) -> Self {
         Self {
             program: Some(program),
+            ..Self::default()
         }
     }
 
-    pub(crate) fn locate(&self) -> AgentResult<PathBuf> {
+    pub(crate) fn locate(&self) -> Result<PathBuf, String> {
         let named = || env::var_os(PROGRAM_ENV).filter(|name| !name.is_empty());
         match self.program.clone().or_else(|| named().map(PathBuf::from)) {
             Some(program) => Some(program).filter(|program| program.is_file()),
             None => paths::find_program("claude"),
         }
         .ok_or_else(|| {
-            AgentError(
-                "Claude Code is not installed, or the window cannot find it. Install it, then check again from the start screen."
-                    .into(),
-            )
+            "Claude Code is not installed, or the window cannot find it. Install it, then check again from the start screen.".to_owned()
         })
     }
 
-    pub fn start(&self, options: StartOptions, sink: EventSink) -> AgentResult<Conversation> {
+    pub fn start(&self, options: StartOptions, sink: EventSink) -> Result<Conversation, String> {
         let program = self.locate()?;
         let runtime = runtime::program();
         let guidance = runtime
@@ -227,22 +207,23 @@ impl ClaudeCode {
             .stderr(Stdio::piped());
         let mut child = command
             .spawn()
-            .map_err(|e| AgentError(format!("The window could not start Claude Code: {e}.")))?;
+            .map_err(|e| format!("The window could not start Claude Code: {e}."))?;
         let stdin = child.stdin.take();
         let (Some(stdout), Some(stderr)) = (child.stdout.take(), child.stderr.take()) else {
-            return Err(AgentError("Claude Code gave no output pipe.".into()));
+            return Err("Claude Code gave no output pipe.".to_owned());
         };
+        let root = enclosing_root(&options.folder);
         let helpers = runtime.map(|runtime| Helpers {
             claude: program,
             runtime,
-            root: enclosing_root(&options.folder),
+            course: Arc::clone(lock(&self.planning).entry(root.clone()).or_default()),
+            root,
             folder: options.folder.clone(),
             payment: options.payment,
             pick: Arc::new(Mutex::new(Picked {
                 model: options.model,
                 effort: options.effort.clone(),
             })),
-            going: Arc::default(),
         });
         let shared = Arc::new(Shared {
             sink,
@@ -317,6 +298,7 @@ struct State {
     closing: bool,
     ready: bool,
     unopened: bool,
+    turn_calls: HashSet<String>,
     pending: HashMap<String, Pending>,
     carried: HashSet<String>,
     granted: HashSet<String>,
@@ -364,17 +346,17 @@ impl Shared {
         }
     }
 
-    fn write(&self, value: &Value) -> AgentResult<()> {
+    fn write(&self, value: &Value) -> Result<(), String> {
         let mut stdin = lock(&self.stdin);
         let stdin = stdin
             .as_mut()
-            .ok_or_else(|| AgentError("The tutor is not running.".into()))?;
+            .ok_or_else(|| "The tutor is not running.".to_owned())?;
         stdin
             .write_all(format!("{value}\n").as_bytes())
-            .map_err(|e| AgentError(format!("The tutor stopped listening: {e}.")))
+            .map_err(|e| format!("The tutor stopped listening: {e}."))
     }
 
-    fn say(&self, text: &str) -> AgentResult<()> {
+    fn say(&self, text: &str) -> Result<(), String> {
         self.write(&user_message(text))?;
         let mut state = self.state();
         if state.turn == Turn::Idle {
@@ -387,7 +369,7 @@ impl Shared {
         &self,
         request: Value,
         reply: impl FnOnce(Result<Value, String>) + Send + 'static,
-    ) -> AgentResult<()> {
+    ) -> Result<(), String> {
         let id = format!("req_{}", self.requests.fetch_add(1, Ordering::SeqCst));
         lock(&self.asked).insert(id.clone(), Box::new(reply));
         self.write(&control_request(&id, request))
@@ -397,8 +379,7 @@ impl Shared {
         let (tell, answer) = channel();
         self.request(request, move |reply| {
             let _ = tell.send(reply);
-        })
-        .map_err(|why| why.0)?;
+        })?;
         answer.recv_timeout(ASK_LIMIT).unwrap_or_else(|why| {
             Err(match why {
                 RecvTimeoutError::Timeout => "it did not answer in time".into(),
@@ -407,12 +388,8 @@ impl Shared {
         })
     }
 
-    fn applied(&self) -> AgentResult<Applied> {
-        let unsaid = |why: String| {
-            AgentError(format!(
-                "Claude Code did not say which model it runs on{why}."
-            ))
-        };
+    fn applied(&self) -> Result<Applied, String> {
+        let unsaid = |why: String| format!("Claude Code did not say which model it runs on{why}.");
         let settings = self
             .ask(json!({"subtype": "get_settings"}))
             .map_err(|why| unsaid(format!(": {why}")))?;
@@ -426,14 +403,14 @@ impl Shared {
         })
     }
 
-    fn respond(&self, id: &str, response: Value) -> AgentResult<()> {
+    fn respond(&self, id: &str, response: Value) -> Result<(), String> {
         self.write(&json!({
             "type": "control_response",
             "response": {"subtype": "success", "request_id": id, "response": response},
         }))
     }
 
-    fn interrupt(&self) -> AgentResult<()> {
+    fn interrupt(&self) -> Result<(), String> {
         self.request(
             json!({"subtype": "interrupt", "cancel_queued": true}),
             |_| {},
@@ -454,7 +431,6 @@ impl Shared {
     }
 
     fn read(self: &Arc<Self>, stdout: impl Read) {
-        let started = Instant::now();
         for line in BufReader::new(stdout).split(b'\n').map_while(Result::ok) {
             if let Ok(value) = serde_json::from_slice(&line) {
                 self.handle(&value);
@@ -485,9 +461,6 @@ impl Shared {
         let detail = (!expected).then(|| match (complaints.last(), status) {
             (Some(line), _) => clip(line, 300),
             (None, Some(status)) if !status.success() => format!("It ended with {status}."),
-            _ if started.elapsed() < Duration::from_secs(3) => {
-                "It ended as soon as it started.".to_owned()
-            }
             _ => "It ended without saying why.".to_owned(),
         });
         self.emit(AgentEvent::Exited { expected, detail });
@@ -642,14 +615,6 @@ impl Shared {
         let code = value["error"].as_str();
         if code.is_some() || value["is_api_error_message"] == true {
             self.state().failed_code = code.map(str::to_owned);
-            match code.unwrap_or_default() {
-                "authentication_failed" => self.notice(NoticeKind::SignIn, SIGN_IN),
-                "rate_limit" => self.notice(
-                    NoticeKind::UsageLimit,
-                    "You reached your Claude usage limit.",
-                ),
-                _ => {}
-            }
             return;
         }
         for block in value["message"]["content"].as_array().into_iter().flatten() {
@@ -665,24 +630,35 @@ impl Shared {
                         .as_str()
                         .and_then(|name| name.strip_prefix(OWN_TOOL));
                     if matches!(own, Some("turn" | "context")) {
-                        self.state().unopened = false;
+                        let mut state = self.state();
+                        state.unopened = false;
+                        if own == Some("turn")
+                            && let Some(id) = block["id"].as_str()
+                        {
+                            state.turn_calls.insert(id.to_owned());
+                        }
                     }
                     self.working(doing(block, &self.folder));
                 }
-                "thinking" => self.working(None),
                 _ => {}
             }
         }
     }
 
     fn on_tool_results(self: &Arc<Self>, value: &Value) {
-        let results: Vec<Value> = value["message"]["content"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter(|part| part["type"] == "tool_result")
-            .flat_map(|part| tool_values(&part["content"]))
-            .collect();
+        let parts = value["message"]["content"].as_array().into_iter().flatten();
+        let results: Vec<Value> = {
+            let calls = &mut self.state().turn_calls;
+            parts
+                .filter(|part| part["type"] == "tool_result")
+                .filter(|part| {
+                    part["tool_use_id"]
+                        .as_str()
+                        .is_some_and(|id| calls.remove(id))
+                })
+                .flat_map(|part| tool_values(&part["content"]))
+                .collect()
+        };
         if results
             .iter()
             .any(|result| result["sitting_ended"].is_string())
@@ -693,28 +669,34 @@ impl Shared {
             for result in &results {
                 let lesson = Arc::clone(self);
                 helpers.after_turn(result, move |report| {
-                    let _ = lesson.say(&report);
+                    lesson.say(&report).map_err(|_| report)
                 });
             }
         }
     }
 
+    fn tell_what_was_unheard(&self) {
+        if let Some(helpers) = &self.helpers {
+            lock(&helpers.course.unheard).retain(|report| self.say(report).is_err());
+        }
+    }
+
     fn on_result(&self, result: &Value) {
-        let (interrupted, waiting, trouble, unopened) = {
+        let (interrupted, trouble, unopened) = {
             let mut state = self.state();
             state.turn = Turn::Idle;
+            state.turn_calls.clear();
+            state.pending.clear();
             let code = state.failed_code.take().unwrap_or_default();
             let failed = result["is_error"] == true || result["subtype"] != "success";
+            let interrupted = std::mem::take(&mut state.interrupting);
+            let unopened = !failed && !interrupted && std::mem::take(&mut state.unopened);
             (
-                std::mem::take(&mut state.interrupting),
-                std::mem::take(&mut state.pending),
+                interrupted,
                 failed.then(|| trouble(result, &code, &state.models)),
-                std::mem::take(&mut state.unopened).then(|| unopened_notice(&state)),
+                unopened.then(|| unopened_notice(&state)),
             )
         };
-        for id in waiting.into_keys() {
-            self.emit(AgentEvent::Withdrawn { id });
-        }
         let ok = trouble.is_none() || interrupted;
         let error = match trouble.filter(|_| !interrupted) {
             Some(Trouble::Notice(kind, text)) => {
@@ -724,7 +706,6 @@ impl Shared {
             Some(Trouble::Error(text)) => Some(text),
             None => None,
         };
-        let unopened = unopened.filter(|_| ok && !interrupted);
         self.emit(AgentEvent::TurnEnded {
             ok,
             interrupted,
@@ -732,6 +713,9 @@ impl Shared {
         });
         if let Some((kind, text)) = unopened {
             self.notice(kind, text);
+        }
+        if ok && !interrupted {
+            self.tell_what_was_unheard();
         }
     }
 
@@ -792,7 +776,6 @@ impl Shared {
             title: ask.title,
             detail: ask.detail,
             exact: ask.exact,
-            can_always: always.is_some(),
             always,
         });
     }
@@ -906,7 +889,7 @@ fn trouble(result: &Value, code: &str, models: &[ModelOption]) -> Trouble {
     let said = what_went_wrong(result);
     let (kind, text) = if result["api_error_status"] == 401 || looks_signed_out(&said) {
         (NoticeKind::SignIn, SIGN_IN.to_owned())
-    } else if looks_like_a_limit(&said) {
+    } else if code == "rate_limit" || looks_like_a_limit(&said) {
         (NoticeKind::UsageLimit, limit_words(&said))
     } else {
         match code {
@@ -919,7 +902,7 @@ fn trouble(result: &Value, code: &str, models: &[ModelOption]) -> Trouble {
                 "Claude couldn’t answer just now. Send your message again in a moment.".into(),
             ),
             "billing_error" | "account_on_hold" => (NoticeKind::SignIn, BILLING.into()),
-            "verification_required" | "oauth_org_not_allowed" => {
+            "authentication_failed" | "verification_required" | "oauth_org_not_allowed" => {
                 (NoticeKind::SignIn, SIGN_IN.into())
             }
             _ if result["subtype"] == "error_max_turns" => {
@@ -976,13 +959,24 @@ fn looks_like_a_limit(text: &str) -> bool {
 }
 
 fn limit_words(said: &str) -> String {
-    let said = clip(said, 200);
+    let lower = said.to_ascii_lowercase();
+    let next = if lower.contains("credit balance") {
+        "Fix it in a terminal, then send your message again."
+    } else if lower.contains("reset") {
+        "Send your message again once it resets."
+    } else {
+        "Send your message again later."
+    };
+    let said = match said {
+        "" => "You reached your Claude usage limit.".to_owned(),
+        said => clip(said, 200),
+    };
     let stop = if said.ends_with(['.', '!', '?']) {
         ""
     } else {
         "."
     };
-    format!("{said}{stop} Fix it in a terminal, then send your message again.")
+    format!("{said}{stop} {next}")
 }
 
 pub(crate) fn what_went_wrong(result: &Value) -> String {
@@ -1010,16 +1004,9 @@ fn doing(call: &Value, folder: &Path) -> Option<String> {
         }
     };
     let tool = call["name"].as_str()?;
-    if let Some(own) = tool.strip_prefix(OWN_TOOL) {
-        let line = match own {
-            "search_sources" => "searching your material",
-            "sources" => "reading your material",
-            "context" | "record" => "reading your record",
-            "turn" => "saving your work",
-            "compute" => "checking the calculation",
-            _ => return None,
-        };
-        return Some(line.into());
+    if let Some(words) = asks::own_tool(tool) {
+        let (first, rest) = words.split_at(1);
+        return Some(first.to_ascii_lowercase() + rest);
     }
     let command = input["command"].as_str().unwrap_or_default();
     Some(match tool {
@@ -1028,25 +1015,13 @@ fn doing(call: &Value, folder: &Path) -> Option<String> {
         "Grep" | "Glob" => "looking through your files".into(),
         "WebSearch" => "searching the web".into(),
         "WebFetch" => "reading a web page".into(),
-        "Bash"
-            if ["latexmk", "pdflatex", "xelatex", "lualatex", "build.sh"]
-                .iter()
-                .any(|word| command.contains(word)) =>
-        {
-            "building the papers".into()
-        }
+        "Bash" if command.contains("build.sh") => "building the papers".into(),
         _ => return None,
     })
 }
 
 fn file_words(path: &Path, folder: &Path) -> Option<String> {
-    let relative = if path.is_absolute() {
-        asks::with_real([folder.to_path_buf()])
-            .iter()
-            .find_map(|folder| path.strip_prefix(folder).ok())?
-    } else {
-        path
-    };
+    let relative = asks::inside(path, folder).filter(|_| path.file_name().is_some())?;
     let hidden = |part: &OsStr| part.to_string_lossy().starts_with('.');
     if relative.iter().any(hidden) {
         return None;
@@ -1065,12 +1040,11 @@ pub struct Conversation {
 }
 
 impl Conversation {
-    pub fn send(&self, text: &str) -> AgentResult<()> {
-        self.shared.state().interrupting = false;
+    pub fn send(&self, text: &str) -> Result<(), String> {
         self.shared.say(text)
     }
 
-    pub fn interrupt(&self) -> AgentResult<()> {
+    pub fn interrupt(&self) -> Result<(), String> {
         let mine = {
             let mut state = self.shared.state();
             if state.turn == Turn::Idle {
@@ -1101,10 +1075,10 @@ impl Conversation {
         Ok(())
     }
 
-    pub fn decide(&self, id: &str, decision: Decision) -> AgentResult<()> {
+    pub fn decide(&self, id: &str, decision: Decision) -> Result<(), String> {
         let mut state = self.shared.state();
         let Some(Pending::Permission { input, rules }) = state.pending.remove(id) else {
-            return Err(AgentError("That request is no longer waiting.".into()));
+            return Err("That request is no longer waiting.".to_owned());
         };
         let always = decision == Decision::AllowAlways && !rules.is_empty();
         if always && rules.iter().all(|rule| rule["destination"] == "session") {
@@ -1122,10 +1096,10 @@ impl Conversation {
         self.shared.respond(id, response)
     }
 
-    pub fn answer(&self, id: &str, answers: &[Answer]) -> AgentResult<()> {
+    pub fn answer(&self, id: &str, answers: &[Answer]) -> Result<(), String> {
         let waiting = self.shared.state().pending.remove(id);
         let Some(Pending::Question { mut input }) = waiting else {
-            return Err(AgentError("That question is no longer waiting.".into()));
+            return Err("That question is no longer waiting.".to_owned());
         };
         input["answers"] = answers
             .iter()
@@ -1135,12 +1109,12 @@ impl Conversation {
         self.shared.respond(id, allowed(&input, &[]))
     }
 
-    pub fn change_model(&self, model: &str, effort: Option<&str>) -> AgentResult<Applied> {
+    pub fn change_model(&self, model: &str, effort: Option<&str>) -> Result<Applied, String> {
         let shared = &self.shared;
         let ask = |what: &str, request: Value| {
             shared
                 .ask(request)
-                .map_err(|why| AgentError(format!("Claude Code did not change the {what}: {why}.")))
+                .map_err(|why| format!("Claude Code did not change the {what}: {why}."))
         };
         ask("model", json!({"subtype": "set_model", "model": model}))?;
         ask(
@@ -1149,10 +1123,10 @@ impl Conversation {
         )?;
         let now = shared.applied()?;
         if let Some(wanted) = effort.filter(|wanted| now.effort.as_deref() != Some(*wanted)) {
-            return Err(AgentError(format!(
+            return Err(format!(
                 "Claude Code runs this session at {}, not {wanted}.",
                 now.effort.as_deref().unwrap_or("no effort level")
-            )));
+            ));
         }
         let mut state = shared.state();
         state.model = Some(now.model.clone());
@@ -1167,18 +1141,18 @@ impl Conversation {
         Ok(now)
     }
 
-    pub fn applied(&self) -> AgentResult<Applied> {
+    pub fn applied(&self) -> Result<Applied, String> {
         self.shared.applied()
     }
 
-    pub fn set_permissions(&self, permissions: Permissions) -> AgentResult<()> {
+    pub fn set_permissions(&self, permissions: Permissions) -> Result<(), String> {
         let mode = match permissions {
             Permissions::Auto => "auto",
             Permissions::Ask => "default",
         };
         self.shared
             .ask(json!({"subtype": "set_permission_mode", "mode": mode}))
-            .map_err(|why| AgentError(format!("Claude Code did not change who decides: {why}.")))?;
+            .map_err(|why| format!("Claude Code did not change who decides: {why}."))?;
         self.shared.state().permissions = permissions;
         Ok(())
     }

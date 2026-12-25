@@ -6,13 +6,7 @@ pub struct Request {
     pub method: String,
     pub path: String,
     pub body: Vec<u8>,
-    headers: HashMap<String, String>,
-}
-
-impl Request {
-    pub fn header(&self, name: &str) -> Option<&String> {
-        self.headers.get(name)
-    }
+    pub headers: HashMap<String, String>,
 }
 
 pub fn read(stream: &TcpStream) -> io::Result<Request> {

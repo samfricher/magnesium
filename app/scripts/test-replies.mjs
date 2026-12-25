@@ -4,6 +4,7 @@ import { build } from "vite";
 
 const { answerLabel, stepsOf } = await import("../src/formats.ts");
 const { citedIn } = await import("../src/cite.ts");
+const { pageSizes } = await import("../src/pdf.ts");
 const { SHOWN, sourceRef } = await import("../src/sources.ts");
 const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
 
@@ -24,6 +25,11 @@ assert.equal(sourceRef("labs/run.command"), null);
 const page = ["The covariance, then the vari", "ance of ", "X. A sec-", "ond line"];
 assert.deepEqual(citedIn(page, "Variance of X"), { first: { piece: 0, from: 25, to: 26 }, last: { piece: 2, from: 0, to: 1 }, words: 3, whole: true });
 assert.equal(citedIn(page, "the second line of it")?.words, 2);
+const slide = { width: 960, height: 540 };
+const damaged = { numPages: 3, getPage: async (n) => (n === 2 ? Promise.reject(new Error("damaged")) : { getViewport: () => slide }) };
+assert.deepEqual(await pageSizes(damaged), [slide, slide, slide], "one damaged page does not stop the others");
+assert.equal(citedIn(["the Poincare\u0301 map"], "Poincaré map")?.whole, true);
+assert.deepEqual(["50%%20rule.png", "a%23b.png"].map((href) => sourceRef(href).path), ["50% rule.png", "a#b.png"]);
 assert.equal(citedIn(page, "nothing like this"), null);
 
 if (process.platform !== "darwin") {

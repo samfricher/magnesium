@@ -1,13 +1,10 @@
 {
   "name": "biology-exam",
   "label": "Introductory Biology 7.016, Exam 3, Fall 2018",
-  "holdout": false,
   "basis": "read from 7-016-introductory-biology-fall-2018__MIT7_016F18exam3_soln.pdf",
   "leaks": [
     "MIT7_016F18exam3"
   ],
-  "marks": 100,
-  "minutes": 50.0,
   "parts": [
     {
       "id": "1a",

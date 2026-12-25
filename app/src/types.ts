@@ -4,9 +4,9 @@ export type Paper = { name: string; path: string; minutes: number | null; sat: b
 export type Home = {
   folder: string;
   name: string;
-  state: "ready" | "empty" | "not_set_up" | "no_runtime" | "unreadable";
+  state: "ready" | "not_set_up" | "unreadable";
   message: string | null;
-  last: { goal: string; stopped_at: string | null } | null;
+  last: { goal: string } | null;
   checks_due: number | null;
   next_up: { name: string; day: string | null; block: string | null } | null;
   papers: Paper[];
@@ -36,7 +36,6 @@ export type Turn = {
 };
 
 export type LessonPage = {
-  total: number;
   from: number;
   turns: Turn[];
   before_ms?: number;
@@ -46,7 +45,6 @@ export type LessonPage = {
 
 export type LessonInfo = {
   session: string;
-  turns: number;
   opening: string;
   current: boolean;
   title: string | null;
@@ -83,14 +81,13 @@ export type PlanItem = {
 export type Plan = {
   title: string | null;
   exam_date: string | null;
-  goal: string | null;
   items: PlanItem[];
   text: string | null;
 };
 
 export type Choice = { label: string; description: string | null };
 
-export type Question = { question: string; header: string | null; options: Choice[] };
+export type Question = { question: string; header: string | null; options: Choice[]; several: boolean };
 
 export type Decision = "allow_once" | "allow_always" | "refuse";
 
@@ -104,7 +101,7 @@ export type AgentEvent =
   | { type: "text_delta"; text: string }
   | { type: "text_done"; text: string }
   | { type: "working"; doing: string | null }
-  | { type: "permission"; id: string; title: string; detail: string; exact?: string | null; can_always: boolean; always?: string | null }
+  | { type: "permission"; id: string; title: string; detail: string; exact?: string | null; always?: string | null }
   | { type: "question"; id: string; questions: Question[] }
   | { type: "withdrawn"; id: string }
   | { type: "turn_ended"; ok: boolean; interrupted: boolean; error: string | null }
@@ -113,12 +110,10 @@ export type AgentEvent =
   | { type: "plan_changed" }
   | { type: "marked"; mark: Mark; quiet?: boolean }
   | { type: "unmarked"; id: string }
-  | { type: "open_task"; task: string | null; posed: boolean; fallback?: boolean; check?: boolean }
+  | { type: "open_task"; task: string | null; posed: boolean; check?: boolean }
   | { type: "closing"; lines: string[] }
   | { type: "settled" };
 
-
-export type Added = { saved: string[]; keys: number; lines: string[] };
 
 export type Mark = {
   id: string;
@@ -136,14 +131,12 @@ export type Mark = {
   error?: "slip" | "gap" | string | null;
   source?: "closed" | "open" | "peeked" | string | null;
   receipt?: string | null;
-  record?: boolean;
   corrected?: boolean;
 };
 
 export type Materials = { names: string[]; files: number; keys: number };
 
 export type Source = {
-  name: string;
   kind: "pdf" | "text" | "image";
   text: string | null;
   truncated: boolean;
@@ -153,12 +146,9 @@ export type Source = {
 export type Payment = "plan" | "api_key";
 
 export type Account = {
-  name: string;
   installed: boolean;
   signed_in: boolean;
-  detail: string | null;
   problem: string | null;
-  install_page: string | null;
 };
 
 export type RuntimeSetup = {
@@ -206,9 +196,9 @@ export type NoticedLine = {
 
 export type NoticedBeside = { id: string; title: string | null; noticed: NoticedLine[] };
 
-export type StandingWish = { id: string; words: string; every_course: boolean; at_ms: number };
+export type StandingWish = { id: string; words: string; every_course: boolean; no_checks: boolean; at_ms: number };
 
-export type StandingChange = { add?: string; end?: string; move?: string; every_course?: boolean };
+export type StandingChange = { add?: string; end?: string; move?: string; every_course?: boolean; no_checks?: boolean };
 
 export type LoggedMessage = { speaker: string; text: string };
 
@@ -229,7 +219,6 @@ export type MapItem = {
 export type NotTriedItem = {
   item: string;
   title: string;
-  kind: string;
   idea: string | null;
   section: { id: string; title: string } | null;
   file: string | null;
@@ -249,7 +238,6 @@ export type CourseMap = {
   beside_scope?: { count: number; files: string[] };
   targets: { target: string; label: string | null }[];
   sureness?: Sureness[];
-  sure_later?: SureLater | null;
   carrying?: Carrying[];
   not_tried?: NotTried | null;
   noticed_beside?: NoticedBeside[] | null;
@@ -258,6 +246,5 @@ export type CourseMap = {
 
 export type Errors = { slips: number; gaps: number; unsaid: number; latest_slips: { item: string; title: string | null; note: string | null; day: string }[] };
 
-export type SureLater = { asked: number; held: number };
 export type Carrying = { task: string; title: string; carries: { item: string; title: string }[] };
 export type Sureness = { said: "sure" | "unsure" | "guess"; parts: number; right: number; asked_later: number; held: number };

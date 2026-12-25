@@ -60,6 +60,20 @@ assert.equal(state.tabs.length, 3, "a lesson that is open is not opened twice");
 await shell.closeTab(state.active);
 assert.deepEqual([shown(), shell.frontTab().kind], [["home -", "session /c/Algebra c"], "home"]);
 
+shell.openSession("/c/Stats", "a", "Intervals");
+shell.goWorkspace(null);
+shell.openSettings();
+await shell.closeTab("settings");
+assert.equal(shell.frontTab().kind, "home", "closing Settings goes back to the tab its button names");
+
+shell.saveOpen();
+const savedOnce = saved().seen_ms;
+const { now } = Date;
+Date.now = () => now() + 10 * 60 * 1000;
+shell.saveOpen();
+Date.now = now;
+assert.ok(saved().seen_ms > savedOnce, "a long sitting in one tab is still a recent one");
+
 shell.prefer({ size: 21 });
 assert.deepEqual([loadPrefs().size, loadPrefs().measure], [21, 66], "a chosen setting is kept and the rest stay usual");
 

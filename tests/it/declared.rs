@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 fn what_turn_and_compute_answer_fits_the_shape_they_declare() {
     let l = Lesson::new();
     l.says("/magnesium:learn means");
-    let mut client = McpClient::spawn_claude(&l.e, &[("CLAUDE_CODE_SESSION_ID", "lesson")]);
+    let mut client = McpClient::spawn(&l.e, &[("CLAUDE_CODE_SESSION_ID", "lesson")]);
     client.initialize();
     let listed = client.request(2, "tools/list", json!({}))["result"]["tools"].take();
     let tools = listed.as_array().unwrap();
@@ -16,7 +16,7 @@ fn what_turn_and_compute_answer_fits_the_shape_they_declare() {
         .collect();
     assert_eq!(declares.len(), 2, "turn and compute");
     let task = json!({"ref": "q", "items": ["mean"], "posed": "as_source"});
-    let turn = json!({"message": "talk", "reply": {"explained": ["mode"], "task": task}});
+    let turn = json!({"message": "talk", "reply": {"explained": [{"item": "mode", "form": ""}], "task": task}});
     for (tool, arguments) in declares
         .into_iter()
         .zip([turn, json!({"code": "print(6 * 7)"})])

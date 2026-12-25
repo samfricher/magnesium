@@ -46,7 +46,7 @@ export function Requests({ folder, front }: { folder: string; front: boolean }) 
     line.current?.focus();
   };
   const remove = (wish: StandingWish) => change({ end: wish.id }, () => setGone((was) => [...was, wish]));
-  const back = (wish: StandingWish) => change({ add: wish.words, every_course: wish.every_course }, () => setGone((was) => was.filter((each) => each.id !== wish.id)));
+  const back = (wish: StandingWish) => change({ add: wish.words, every_course: wish.every_course, no_checks: wish.no_checks }, () => setGone((was) => was.filter((each) => each.id !== wish.id)));
   return (
     <Part head="Your requests" className="space-part requests">
       <p className="mg-cue">How you want to be taught. The tutor gets these with every message, until you remove them.</p>

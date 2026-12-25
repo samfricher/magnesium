@@ -1,4 +1,4 @@
-import type { Carrying, CourseMap, Errors, MapEvidence, MapItem, SureLater, Sureness } from "./types";
+import type { Carrying, CourseMap, Errors, MapEvidence, MapItem, Sureness } from "./types";
 import { dateOf, isoDay, MONTHS } from "./words";
 
 type ItemState = "cut" | "aside" | "passed" | "practised" | "missed" | "test" | "shown" | "noticed" | "new";
@@ -125,12 +125,6 @@ const SAID = { sure: "Sure", unsure: "Unsure", guess: "Guess" };
 export function surenessRow(row: Sureness): { name: string; end: string } {
   const later = row.asked_later > 0 ? `${row.held} of ${row.asked_later} held on a later day` : "none asked again yet";
   return { name: SAID[row.said], end: `${row.right} of ${row.parts} right then; ${later}` };
-}
-
-export function sureLaterWords(later: SureLater | null | undefined): string | null {
-  if (!later || later.asked <= 0) return null;
-  const right = later.held === later.asked ? `all ${later.asked}` : later.held === 0 ? "none" : later.held;
-  return `You were sure on ${later.asked} answers that came up again on a later day, and right on ${right} of them with no help.`;
 }
 
 export function carryingWords({ title, carries }: Carrying): string {

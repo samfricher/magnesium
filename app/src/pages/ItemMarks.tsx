@@ -9,7 +9,7 @@ const MARKS_SHOWN = 3;
 
 export function ItemMarks({ folder, item }: { folder: string; item: string }) {
   const [marks, setMarks] = useState<Mark[]>([]);
-  const rows = marks.filter((mark) => mark.record && mark.id.slice(mark.id.indexOf(":") + 1) === item).reverse();
+  const rows = marks.filter((mark) => mark.id.slice(mark.id.indexOf(":") + 1) === item).reverse();
   const { shown, long, ...more } = useFirst(rows, MARKS_SHOWN, 1);
   useEffect(() => {
     let alive = true;

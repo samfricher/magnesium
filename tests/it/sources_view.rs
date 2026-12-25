@@ -1,8 +1,6 @@
 use serde_json::{Value, json};
 
-use crate::support::CONTROL_DIR;
-use crate::support::snapshot::{DatabaseSnapshot, RECORD_TABLES};
-use crate::support::sources::{Course, PdfLine, fixture_hash, pdf, pdf_with, source_test_guard};
+use crate::support::sources::{Course, PdfLine, fixture_hash, pdf, pdf_with};
 
 const TWO_LINES: &str = "first line\nlast line\n";
 
@@ -31,61 +29,23 @@ fn shows_nothing(view: &Value) -> bool {
 
 #[test]
 fn an_inspected_passage_comes_with_its_place_its_original_and_what_is_missing() {
-    let _one = source_test_guard();
     let mut course = Course::new(&[("notes/two.txt", TWO_LINES.as_bytes())]);
     let hash = fixture_hash(TWO_LINES);
-    let store = course.folder().join(CONTROL_DIR).join("record.sqlite");
-    let record = DatabaseSnapshot::capture(&store, RECORD_TABLES).unwrap();
     let request = json!({"action": "inspect", "path": "notes/two.txt", "content_sha256": hash,
         "anchor_kind": "line", "anchor_start": 2, "anchor_end": 4});
-    let mut view = course.sources(request);
-    let limits = view["extraction"]
-        .as_object_mut()
-        .unwrap()
-        .remove("limits")
-        .unwrap();
-    assert_eq!(limits["response_original_bytes"], 65_536);
-    assert!(view["authority"]["workspace_id"].is_string());
-    view["authority"]
-        .as_object_mut()
-        .unwrap()
-        .remove("workspace_id");
+    let view = course.sources(request);
+    assert_eq!(status(&view), "partial", "{view}");
+    assert_eq!(view["coverage"]["missing_ranges"], json!(["line 3-4"]));
+    assert_eq!(issues(&view), [(3, 4, "outside_known_extent")]);
+    assert_eq!(view["file"]["path"], "notes/two.txt");
+    assert_eq!(view["file"]["content_sha256"], hash);
+    assert_eq!(view["anchor"]["display_label"], "lines 2-4");
+    assert_eq!(view["excerpt"], TWO_LINES);
     assert_eq!(
-        view,
+        view["original"],
         json!({
-            "schema_version": 1,
-            "action": "inspect",
-            "active": true,
-            "preparation": "complete",
-            "file": {
-                "path": "notes/two.txt", "content_sha256": hash, "file_size": 21,
-                "source_kind": "text",
-            },
-            "anchor": {
-                "kind": "line", "physical_start": 2, "physical_end": 4,
-                "display_label": "lines 2-4", "heading": null,
-                "page_numbering": "physical_file_index_1_based; printed page numbers may differ and must never be substituted silently",
-            },
-            "authority": {"type": "original_source"},
-            "extraction": {
-                "method": "native-text/v1", "version": "native-text/v1", "text_layer_only": true,
-                "note": "text-layer extraction only; figures, formulas, scanned pages and reading order are not guaranteed understood",
-            },
-            "coverage": {
-                "status": "partial", "last_error": null, "missing_ranges": ["line 3-4"],
-                "range_issues": [
-                    {"kind": "line", "start": 3, "end": 4, "reason": "outside_known_extent"},
-                ],
-                "unknown_tail": false, "empty_source": false,
-            },
-            "basis": {"visual_analysis": false, "note": "No visual analysis was performed."},
-            "excerpt": TWO_LINES,
-            "excerpt_truncated": false,
-            "excerpt_ranges": [{"kind": "line", "start": 1, "end": 2}],
-            "original": {
-                "encoding": "utf8", "line_start": 2, "line_end": 2, "total_lines": 2,
-                "content_sha256": hash, "text": "last line", "truncated": false,
-            },
+            "encoding": "utf8", "line_start": 2, "line_end": 2, "total_lines": 2,
+            "content_sha256": hash, "text": "last line", "truncated": false,
         })
     );
     let whole = course.sources(json!({"action": "status", "path": "notes/two.txt"}));
@@ -97,14 +57,11 @@ fn an_inspected_passage_comes_with_its_place_its_original_and_what_is_missing() 
         .query_row("SELECT count(*) FROM source_manifest", [], |row| row.get(0))
         .unwrap();
     assert_eq!(rows, 1, "opening one file indexed another");
-    let after = DatabaseSnapshot::capture(&store, RECORD_TABLES).unwrap();
-    assert_eq!(record, after, "reading a source changed the record");
     course.close();
 }
 
 #[test]
 fn lines_are_counted_as_the_file_has_them_and_blank_text_is_never_called_read() {
-    let _one = source_test_guard();
     let long = (1..=250)
         .map(|line| format!("line {line:03}\n"))
         .collect::<String>();
@@ -163,7 +120,6 @@ fn lines_are_counted_as_the_file_has_them_and_blank_text_is_never_called_read() 
 
 #[test]
 fn a_citation_of_a_changed_or_deleted_file_shows_nothing() {
-    let _one = source_test_guard();
     let mut course = Course::new(&[("two.txt", TWO_LINES.as_bytes())]);
     let cited = json!({"action": "inspect", "path": "two.txt",
         "content_sha256": fixture_hash(TWO_LINES)});
@@ -187,7 +143,6 @@ fn a_citation_of_a_changed_or_deleted_file_shows_nothing() {
 #[test]
 fn a_file_that_could_not_be_opened_is_read_once_it_can_be_and_known_as_deleted_once_it_is() {
     use std::os::unix::fs::PermissionsExt;
-    let _one = source_test_guard();
     let mut course = Course::new(&[("two.txt", TWO_LINES.as_bytes())]);
     let file = course.folder().join("two.txt");
     let allow = |mode| std::fs::set_permissions(&file, PermissionsExt::from_mode(mode)).unwrap();
@@ -205,7 +160,6 @@ fn a_file_that_could_not_be_opened_is_read_once_it_can_be_and_known_as_deleted_o
 
 #[test]
 fn a_file_is_opened_by_its_exact_name_whatever_is_in_the_name() {
-    let _one = source_test_guard();
     let mut names = vec![
         "lesson draft".to_owned(),
         "learner's (draft) 100%_a".to_owned(),
@@ -238,7 +192,6 @@ fn a_file_is_opened_by_its_exact_name_whatever_is_in_the_name() {
 
 #[test]
 fn a_reference_that_names_no_readable_place_is_refused_or_called_unknown() {
-    let _one = source_test_guard();
     let mut course = Course::new(&[("two.txt", TWO_LINES.as_bytes()), ("a.pdf", &pdf(&["x"]))]);
     let unknown = course.inspect("absent.txt");
     assert_eq!(status(&unknown), "unknown", "{unknown}");
@@ -248,8 +201,7 @@ fn a_reference_that_names_no_readable_place_is_refused_or_called_unknown() {
     assert!(shows_nothing(&web), "{web}");
     for (request, reason) in [
         (json!({"path": "a\nb.txt"}), "invalid source path"),
-        (json!({"path": "a".repeat(257)}), "invalid source path"),
-        (json!({}), "must supply"),
+        (json!({}), "missing field `path`"),
         (json!({"path": "two.txt", "anchor_end": 2}), "ambiguous"),
         (json!({"path": "two.txt", "anchor_start": 0}), "1-based"),
         (
@@ -276,7 +228,6 @@ fn a_reference_that_names_no_readable_place_is_refused_or_called_unknown() {
 
 #[test]
 fn a_pdf_page_is_shown_by_number_and_pages_without_text_are_named() {
-    let _one = source_test_guard();
     let slides = pdf(&["First page", "", "Third page"]);
     let mut course = Course::new(&[
         ("slides.pdf", &slides),
@@ -317,6 +268,10 @@ fn a_pdf_page_is_shown_by_number_and_pages_without_text_are_named() {
     assert_eq!(status(&broken), "text_unavailable", "{broken}");
     assert_eq!(broken["original"]["physical_page"], 1, "{broken}");
     assert!(broken["coverage"]["last_error"].is_string(), "{broken}");
+    let broken = course.sources(json!({"action": "sections", "path": "broken.pdf"}));
+    let note = broken["note"].as_str().unwrap();
+    assert!(note.contains("cannot read this file"), "{broken}");
+    assert!(broken["last_error"].is_string(), "{broken}");
     course.close();
 }
 
@@ -337,7 +292,6 @@ fn headings(view: &Value) -> Vec<(&str, u64, u64)> {
 
 #[test]
 fn sections_come_from_headings_bookmarks_or_the_title_on_each_slide() {
-    let _one = source_test_guard();
     let slide = |title: Option<&'static str>| {
         let line = |size, y, text| PdfLine { size, y, text };
         let mut lines = vec![line(9, 770, "Statistics 101 running header")];

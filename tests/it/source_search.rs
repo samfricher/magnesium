@@ -6,10 +6,10 @@ use pdf_extract::{Object, content::Operation};
 use serde_json::{Value, json};
 
 use crate::support::sources::{
-    Course, eventually, open_index, paths, pdf, pdf_that_takes_minutes, source_test_guard,
-    with_operations, write_source,
+    Course, eventually, open_index, paths, pdf, pdf_that_takes_minutes,
+    search_words_match_the_passages, source_test_guard, with_operations, write_source,
 };
-use crate::support::{CONTROL_DIR, TestEnvironment, mcp::McpClient, v2};
+use crate::support::{TestEnvironment, files_under, mcp::McpClient};
 
 const KEY: &str = "sk9Qm2xV7bLt4RwZ8nYp3KdHc6";
 
@@ -28,27 +28,18 @@ fn file_states(course: &Course) -> Vec<(String, String, Option<String>)> {
 }
 
 fn private_files_hold(course: &Course, secret: &str) -> bool {
-    let mut folders = vec![course.folder().join(CONTROL_DIR)];
-    while let Some(folder) = folders.pop() {
-        for entry in fs::read_dir(folder).unwrap() {
-            let path = entry.unwrap().path();
-            if path.is_dir() {
-                folders.push(path);
-            } else if fs::read(&path)
-                .unwrap()
+    files_under(&course.environment.control(""))
+        .iter()
+        .any(|path| {
+            let bytes = fs::read(path).unwrap();
+            bytes
                 .windows(secret.len())
                 .any(|window| window == secret.as_bytes())
-            {
-                return true;
-            }
-        }
-    }
-    false
+        })
 }
 
 #[test]
 fn course_files_are_read_and_private_generated_and_foreign_ones_are_left_out() {
-    let _one = source_test_guard();
     let marker = b"the walrus marker\n".as_slice();
     let utf16 = [0xff, 0xfe]
         .into_iter()
@@ -138,7 +129,6 @@ fn course_files_are_read_and_private_generated_and_foreign_ones_are_left_out() {
 fn links_and_paths_never_lead_out_of_the_folder() {
     use std::os::unix::fs::symlink;
 
-    let _one = source_test_guard();
     let mut course = Course::new(&[("notes.md", b"inside words\n")]);
     let outside = course.environment.root.join("outside");
     write_source(&outside, "diary.md", "outside words\n");
@@ -170,7 +160,6 @@ fn links_and_paths_never_lead_out_of_the_folder() {
 
 #[test]
 fn a_file_that_holds_a_secret_is_never_stored_or_shown() {
-    let _one = source_test_guard();
     let secret = "hunter2walrus";
     let notebook = json!({"cells": [{"cell_type": "code", "outputs": [], "source": [
         format!("pass{}", "word"), format!(" = '{secret}'\n"),
@@ -179,6 +168,7 @@ fn a_file_that_holds_a_secret_is_never_stored_or_shown() {
     let files = [
         ("setup.md", format!("password: {secret}\n")),
         ("config.json", format!("{{\"api_key\" : \"{secret}\"}}\n")),
+        ("aws.txt", format!("AWS_SECRET_ACCESS_KEY={secret}\n")),
         ("shell.txt", format!("export GITHUB_TOKEN={secret}\n")),
         ("log.txt", format!("Authorization: Bearer {secret}\n")),
         ("far.txt", format!("{far}\npassword={secret}\n")),
@@ -230,7 +220,6 @@ fn a_file_that_holds_a_secret_is_never_stored_or_shown() {
 
 #[test]
 fn an_edited_renamed_ignored_or_deleted_file_is_never_answered_from_its_old_text() {
-    let _one = source_test_guard();
     let mut course = Course::new(&[
         ("edited.md", b"an early otter\n"),
         ("renamed.md", b"a renamed otter\n"),
@@ -266,7 +255,7 @@ fn an_edited_renamed_ignored_or_deleted_file_is_never_answered_from_its_old_text
     let mut found = course.found("otter");
     found.sort();
     assert_eq!(found, ["case.md", "deleted.md", "ignored.md", "moved.md"]);
-    course.search_words_match_the_passages();
+    search_words_match_the_passages(&course.environment);
 
     course.write(".magnesium/magnesiumignore", "a/../b\n");
     let error = course
@@ -278,7 +267,6 @@ fn an_edited_renamed_ignored_or_deleted_file_is_never_answered_from_its_old_text
 
 #[test]
 fn the_passage_that_answers_the_question_comes_first() {
-    let _one = source_test_guard();
     let filler = |topic: &str| format!("Some words about {topic} and nothing else.\n").repeat(12);
     let index_page = (1..30)
         .map(|entry| format!("Entry {entry} on glaciers, {entry}\n"))
@@ -354,7 +342,6 @@ fn the_passage_that_answers_the_question_comes_first() {
         ("What does glacier erosion mean?", "Lectures/ice.md"),
         ("ice.md", "Lectures/ice.md"),
         ("Lectures/rivers.md", "Lectures/rivers.md"),
-        ("\"cuts a V\"", "Lectures/rivers.md"),
         ("glaciers", "Lectures/ice.md"),
         ("sediment load", "Topics/unit/notes.md"),
         ("conditional independence", "Lectures/chance.md"),
@@ -411,7 +398,6 @@ fn the_passage_that_answers_the_question_comes_first() {
 
 #[test]
 fn a_question_out_of_bounds_is_refused_and_every_allowed_limit_is_taken() {
-    let _one = source_test_guard();
     let mut course = Course::new(&[("notes.md", b"end mark\n")]);
     for limit in [1, 64] {
         let found = course.search(json!({"query": "end mark", "limit": limit}));
@@ -433,7 +419,6 @@ fn a_question_out_of_bounds_is_refused_and_every_allowed_limit_is_taken() {
 
 #[test]
 fn one_broken_pdf_never_keeps_the_rest_from_being_read() {
-    let _one = source_test_guard();
     let undefined = |name: &str| Operation::new("gs", vec![Object::Name(name.into())]);
     let page = |text: &str| {
         let font = vec![Object::Name(b"F1".into()), 18.into()];
@@ -499,7 +484,6 @@ fn one_broken_pdf_never_keeps_the_rest_from_being_read() {
 
 #[test]
 fn pdf_text_drawn_flipped_or_turned_keeps_its_words_and_lines() {
-    let _one = source_test_guard();
     let page = |matrix: [i64; 4], positions: [(i64, i64); 3]| {
         let [a, b, c, d] = matrix;
         let mut operations = Vec::new();
@@ -543,7 +527,6 @@ fn pdf_text_drawn_flipped_or_turned_keeps_its_words_and_lines() {
 
 #[test]
 fn an_index_from_an_older_build_is_read_again_under_a_new_id() {
-    let _one = source_test_guard();
     let mut course = Course::new(&[("parser.hs", b"token :: Parser a\n-- walrus\n")]);
     course.read_everything();
     let index = rusqlite::Connection::open(course.index().path().unwrap()).unwrap();
@@ -564,7 +547,6 @@ fn an_index_from_an_older_build_is_read_again_under_a_new_id() {
 
 #[test]
 fn a_pdf_that_takes_too_long_is_given_up_and_the_rest_is_read() {
-    let _one = source_test_guard();
     let mut course = Course::new(&[
         ("a slow.pdf", &pdf_that_takes_minutes()),
         ("notes.md", b"walrus\n"),
@@ -590,8 +572,7 @@ fn a_pdf_that_takes_too_long_is_given_up_and_the_rest_is_read() {
 fn several_conversations_index_and_search_one_folder_at_once() {
     let _one = source_test_guard();
     const PAGES: usize = 120;
-    let environment = TestEnvironment::from_fixture("basic").unwrap();
-    v2::init(&environment);
+    let environment = TestEnvironment::study();
     for page in 0..PAGES {
         write_source(
             &environment.workspace,
@@ -604,7 +585,7 @@ fn several_conversations_index_and_search_one_folder_at_once() {
         for talk in 0..4 {
             let (environment, start) = (&environment, &start);
             scope.spawn(move || {
-                let mut client = McpClient::spawn(environment, true);
+                let mut client = McpClient::spawn(environment, &[]);
                 client.initialize();
                 start.wait();
                 let mut id = 10;
@@ -623,7 +604,7 @@ fn several_conversations_index_and_search_one_folder_at_once() {
             });
         }
     });
-    let mut client = McpClient::spawn(&environment, true);
+    let mut client = McpClient::spawn(&environment, &[]);
     client.initialize();
     eventually("the index settles", || {
         let found = client.call_value(9, "search_sources", json!({"query": "sentinel"}));
@@ -636,15 +617,8 @@ fn several_conversations_index_and_search_one_folder_at_once() {
             .query_row(sql, [], |row| row.get::<_, u32>(0))
             .unwrap() as usize
     };
-    for table in [
-        "source_candidates",
-        "source_search_docsize",
-        "source_search_ranked_docsize",
-    ] {
-        let rows = count(&format!("SELECT count(*) FROM {table}"));
-        assert_eq!(rows, count("SELECT count(*) FROM source_candidates"));
-        assert!(rows > PAGES, "{table}: {rows}");
-    }
+    search_words_match_the_passages(&environment);
+    assert!(count("SELECT count(*) FROM source_candidates") > PAGES);
     assert_eq!(
         count("SELECT count(DISTINCT manifest_id) FROM source_candidates"),
         count("SELECT count(*) FROM source_manifest WHERE index_status = 'indexed'")

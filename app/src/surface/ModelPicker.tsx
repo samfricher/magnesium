@@ -187,7 +187,8 @@ export function useModelPicker({ at, onClose }: Props): ModelPicker {
   const onKeyDown = (event: React.KeyboardEvent) => {
     if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
     const stops = [...(box.current?.querySelectorAll<HTMLElement>("[data-nav]") ?? [])];
-    const here = stops.indexOf(document.activeElement as HTMLElement);
+    const at = document.activeElement;
+    const here = stops.indexOf((at?.closest(".model-effort")?.previousElementSibling ?? at) as HTMLElement);
     const next = stops[Math.min(stops.length - 1, Math.max(0, here + (event.key === "ArrowDown" ? 1 : -1)))];
     if (!next) return;
     event.preventDefault();

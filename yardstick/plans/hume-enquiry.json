@@ -1,115 +1,54 @@
 {
- "name": "hume-enquiry",
- "label": "Hume, An Enquiry Concerning Human Understanding",
+ "holdout": true,
+ "source": "https://plato.stanford.edu/entries/hume/",
  "ideas": [
   {
-   "id": "copy-principle",
    "says": "Every simple idea is copied from an earlier impression, so a word whose idea can be traced to no impression has no clear meaning",
-   "rests_on": [],
-   "misreading": "An impression is a vague feeling and an idea is an accurate thought",
-   "source": "https://plato.stanford.edu/entries/hume/"
+   "misreading": "An impression is a vague feeling and an idea is an accurate thought"
   },
   {
-   "id": "relations-and-facts",
    "says": "What reason can study divides into relations of ideas, whose denial is a contradiction, and matters of fact, whose denial can always be conceived",
-   "rests_on": [],
-   "misreading": "A matter of fact is something proved beyond doubt, and a relation of ideas is only an opinion",
-   "source": "https://plato.stanford.edu/entries/hume/"
+   "misreading": "A matter of fact is something proved beyond doubt, and a relation of ideas is only an opinion"
   },
   {
-   "id": "cause-from-experience",
    "says": "All reasoning about unobserved matters of fact rests on cause and effect, and no effect can be read off its cause by reason before experience",
-   "rests_on": [
-    "relations-and-facts"
-   ],
-   "misreading": "An intelligent enough person could work out from the look of a new object what it will do",
-   "source": "https://plato.stanford.edu/entries/hume/"
+   "misreading": "An intelligent enough person could work out from the look of a new object what it will do"
   },
   {
-   "id": "induction-problem",
    "says": "The step from what has been observed to what has not assumes that the future will resemble the past, and no argument supports this without already using it",
-   "rests_on": [
-    "cause-from-experience",
-    "relations-and-facts"
-   ],
-   "misreading": "Hume shows that we should stop trusting experience, or that it has worked so far and so is justified",
-   "source": "https://plato.stanford.edu/entries/hume/"
+   "misreading": "Hume shows that we should stop trusting experience, or that it has worked so far and so is justified"
   },
   {
-   "id": "custom",
    "says": "Custom, and not reasoning, carries the mind from a repeated conjunction to an expectation, and we could not live without it",
-   "rests_on": [
-    "induction-problem"
-   ],
-   "misreading": "Custom means social convention or upbringing",
-   "source": "https://plato.stanford.edu/entries/hume/"
+   "misreading": "Custom means social convention or upbringing"
   },
   {
-   "id": "belief",
    "says": "Belief differs from imagining by the force and steadiness with which an idea is felt, which custom gives it, and not by any extra idea added to it",
-   "rests_on": [
-    "custom",
-    "copy-principle"
-   ],
-   "misreading": "To believe something is to decide that it is true",
-   "source": "https://plato.stanford.edu/entries/hume/"
+   "misreading": "To believe something is to decide that it is true"
   },
   {
-   "id": "necessary-connection",
    "says": "No single case of causing shows a power or a tie; the idea of necessity is copied from the felt passage of the mind after many like cases",
-   "rests_on": [
-    "copy-principle",
-    "custom"
-   ],
-   "misreading": "Hume says that nothing causes anything",
-   "source": "https://plato.stanford.edu/entries/hume/"
+   "misreading": "Hume says that nothing causes anything"
   },
   {
-   "id": "two-definitions",
    "says": "A cause can be defined by the constant conjunction of like objects, or by the passage of the mind from one to the idea of the other, and each looks outside the cause itself",
-   "rests_on": [
-    "necessary-connection"
-   ],
-   "misreading": "The two definitions say the same thing in different words",
-   "source": "https://plato.stanford.edu/entries/hume/"
+   "misreading": "The two definitions say the same thing in different words"
   },
   {
-   "id": "liberty-necessity",
    "says": "Liberty is acting according to one's will, and it is opposed to constraint and not to necessity, so blame needs both liberty and causes in character",
-   "rests_on": [
-    "necessary-connection"
-   ],
-   "misreading": "If our actions have causes, then we are never free and never to blame",
-   "source": "https://plato.stanford.edu/entries/hume/"
+   "misreading": "If our actions have causes, then we are never free and never to blame"
   },
   {
-   "id": "miracles",
    "says": "Testimony is evidence of the same kind as other experience, so a miracle is to be believed only if the falsehood of the testimony would be a greater miracle",
-   "rests_on": [
-    "cause-from-experience",
-    "custom"
-   ],
-   "misreading": "Hume proves that miracles are impossible",
-   "source": "https://plato.stanford.edu/entries/hume/"
+   "misreading": "Hume proves that miracles are impossible"
   },
   {
-   "id": "design-limits",
    "says": "From an effect we may infer only a cause just sufficient for it, so the order of the world supports no further claims about its maker or about a future state",
-   "rests_on": [
-    "cause-from-experience"
-   ],
-   "misreading": "Hume argues that there is no God",
-   "source": "https://plato.stanford.edu/entries/hume/"
+   "misreading": "Hume argues that there is no God"
   },
   {
-   "id": "mitigated-scepticism",
    "says": "Extreme doubt cannot be refuted by argument nor lived with, and its use is to make us modest and to keep inquiry to number and to experience",
-   "rests_on": [
-    "induction-problem",
-    "custom"
-   ],
-   "misreading": "Hume ends as a sceptic who holds that nothing can be known",
-   "source": "https://plato.stanford.edu/entries/hume/"
+   "misreading": "Hume ends as a sceptic who holds that nothing can be known"
   }
  ]
 }

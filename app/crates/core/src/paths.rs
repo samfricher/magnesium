@@ -1,11 +1,17 @@
 use std::env;
 use std::ffi::OsString;
-use std::io::{Read, Write};
+use std::io::{ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
-use std::sync::OnceLock;
-use std::thread::{self, JoinHandle};
+use std::sync::mpsc::{Receiver, channel};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::thread;
 use std::time::{Duration, Instant};
+
+use crate::agent::lock;
+use crate::claude::wait_or_kill;
+
+const LAST_WORDS: Duration = Duration::from_secs(1);
 
 pub fn home() -> PathBuf {
     env::var_os("HOME")
@@ -25,7 +31,13 @@ fn usual_folders() -> Vec<PathBuf> {
     ];
     if let Ok(entries) = std::fs::read_dir(home.join(".nvm/versions/node")) {
         let mut versions: Vec<PathBuf> = entries.filter_map(Result::ok).map(|e| e.path()).collect();
-        versions.sort();
+        versions.sort_by_cached_key(|folder| {
+            let name = folder.file_name().unwrap_or_default().to_string_lossy();
+            let parts = name.trim_start_matches('v').split('.');
+            parts
+                .map(|part| part.parse().unwrap_or(0))
+                .collect::<Vec<u32>>()
+        });
         if let Some(newest) = versions.last() {
             folders.push(newest.join("bin"));
         }
@@ -146,28 +158,54 @@ pub fn run_to_end(
     thread::spawn(move || stdin.map(|mut stdin| stdin.write_all(told.as_bytes())));
     let out = read_all(child.stdout.take());
     let err = read_all(child.stderr.take());
-    let status = loop {
-        match child.try_wait().map_err(|e| e.to_string())? {
-            Some(status) => break status,
-            None if started.elapsed() > limit => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err("it took too long".into());
-            }
-            None => thread::sleep(Duration::from_millis(10)),
-        }
-    };
-    let out = out.join().unwrap_or_default();
-    let err = err.join().unwrap_or_default();
-    Ok((status, out, err))
+    let status = wait_or_kill(&mut child, limit).ok_or("it took too long")?;
+    let until = Instant::now() + limit.saturating_sub(started.elapsed()).max(LAST_WORDS);
+    Ok((status, out.by(until), err.by(until)))
 }
 
-fn read_all(pipe: Option<impl Read + Send + 'static>) -> JoinHandle<String> {
+struct Reading {
+    bytes: Arc<Mutex<Vec<u8>>>,
+    ended: Receiver<()>,
+}
+
+impl Reading {
+    fn by(&self, until: Instant) -> String {
+        let left = until.saturating_duration_since(Instant::now());
+        let _ = self.ended.recv_timeout(left);
+        String::from_utf8_lossy(&lock(&self.bytes)).into_owned()
+    }
+}
+
+fn read_all(pipe: Option<impl Read + Send + 'static>) -> Reading {
+    let bytes = Arc::<Mutex<Vec<u8>>>::default();
+    let kept = Arc::clone(&bytes);
+    let (end, ended) = channel::<()>();
     thread::spawn(move || {
-        let mut text = String::new();
-        if let Some(mut pipe) = pipe {
-            let _ = pipe.read_to_string(&mut text);
+        let _end = end;
+        let mut pipe = pipe?;
+        let mut some = [0; 16 * 1024];
+        loop {
+            match pipe.read(&mut some) {
+                Ok(0) => return Some(()),
+                Ok(n) => lock(&kept).extend_from_slice(&some[..n]),
+                Err(e) if e.kind() == ErrorKind::Interrupted => {}
+                Err(_) => return None,
+            }
         }
-        text
-    })
+    });
+    Reading { bytes, ended }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_program_that_leaves_another_running_is_heard_within_the_limit() {
+        let mut command = Command::new("/bin/sh");
+        command.args(["-c", "sleep 20 & echo said"]);
+        let started = Instant::now();
+        assert_eq!(run(command, Duration::from_secs(1)).unwrap(), "said\n");
+        assert!(started.elapsed() < Duration::from_secs(10));
+    }
 }

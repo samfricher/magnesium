@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Component, Path, PathBuf};
 
 use rusqlite::{Connection, params};
 use serde_json::{Value, json};
@@ -21,8 +22,14 @@ const COMMON: &[&str] = &[
 pub(crate) fn kept_private(reason: Option<&str>) -> bool {
     matches!(
         reason,
-        Some("sensitive" | "sensitive_content" | "magnesiumignore" | "symlink")
+        Some("sensitive" | "sensitive_content" | "magnesiumignore" | "symlink" | "built_in")
     )
+}
+
+pub(crate) fn inside(path: &str, folder: &str) -> bool {
+    let parts = Path::new(folder.trim()).components();
+    let folder: PathBuf = parts.filter(|part| *part != Component::CurDir).collect();
+    Path::new(path).starts_with(folder)
 }
 
 fn words_of(query: &str) -> Vec<String> {
@@ -101,16 +108,12 @@ pub(crate) fn found_on_the_map(
         .filter(|file| !kept_private(file.exclusion_reason.as_deref()))
         .map(|file| file.path)
         .collect();
-    let prefix = path_prefix.unwrap_or("");
-    let inside = |path: &str| {
-        let rest = path.strip_prefix(prefix);
-        prefix.is_empty() || rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
-    };
+    let folder = path_prefix.unwrap_or("");
     let items = map
         .items
         .iter()
         .filter_map(|item| Some((item, map.file_of(item)?)))
-        .filter(|(_, file)| open.contains(&file.path) && inside(&file.path))
+        .filter(|(_, file)| open.contains(&file.path) && inside(&file.path, folder))
         .collect::<Vec<_>>();
     let said = items
         .iter()

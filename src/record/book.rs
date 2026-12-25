@@ -32,6 +32,8 @@ rows_of! {
         turn: i64,
         item: String,
         how: String,
+    } and {
+        home: String,
     }
 
     struct Task {
@@ -206,6 +208,9 @@ impl Rows {
             if let Some(at) = rows.task_at(task) {
                 rows.tasks[at].items.insert(item);
             }
+        }
+        for touch in &mut rows.touches {
+            touch.home = rows.moves.home(&touch.item);
         }
         for part in rows.answers.iter_mut().flat_map(|answer| &mut answer.parts) {
             part.home = rows.moves.home(&part.item);

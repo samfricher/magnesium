@@ -7,13 +7,10 @@ fn ran(code: &str) -> Value {
 #[test]
 fn it_prints_exact_results_and_tells_each_right_typed_answer_from_a_wrong_one() {
     let result = ran(
-        "from fractions import Fraction\nprint(Fraction(1, 3) + Fraction(1, 6), equiv('0.5', 0.5), equiv(1, 2))",
+        "from fractions import Fraction\nprint(Fraction(1, 3) + Fraction(1, 6), equiv('1/2', '0.5'), equiv(1, 2))",
     );
     assert_eq!(result["stdout"], "1/2 True False\n", "{result}");
     assert_eq!(result["ok"], true, "{result}");
-    if !result["libraries"].to_string().contains("sympy") {
-        return;
-    }
     for (typed, key, wrong) in [
         ("1/(1 + 1/x)", "x/(x + 1)", "x/(x - 1)"),
         (
@@ -29,7 +26,7 @@ fn it_prints_exact_results_and_tells_each_right_typed_answer_from_a_wrong_one() 
         ),
         (
             "Eq(betahat_1, S_xy/S_xx)",
-            "Eq(betahat_1, S_xy/S_xx)",
+            "Eq(S_xy/S_xx, betahat_1 + 0)",
             "Eq(betahat_1, S_xx/S_xy)",
         ),
         (
@@ -38,17 +35,40 @@ fn it_prints_exact_results_and_tells_each_right_typed_answer_from_a_wrong_one() 
             "P(Abs(X - mu) >= k*sigma) <= 1/k",
         ),
         (
-            "Matrix([[1, 2], [3, 4]])",
-            "Matrix([[1, 2], [3, 4]])",
-            "Matrix([[1, 3], [2, 4]])",
+            "Matrix([[1,2],[3,x+x]])",
+            "Matrix([[1.0, 2], [3, 2*x]])",
+            "Matrix([[1, 3], [2, 2*x]])",
         ),
+        ("x > 3", "3 < x", "x < 3"),
+        ("-x <= 1", "x + 1 >= 0", "x + 1 > 0"),
+        ("(1,1/2)", "(1, 0.5)", "(0.5, 1)"),
+        ("[1,x+x]", "[1, 2*x]", "[1, 2*x, 3]"),
         ("0.0228", "228/10000", "0.228"),
+        ("2e-12", "2/10**12", "0"),
+        ("2e-12", "2/10**12", "3e-12"),
+        ("0.1 + 0.2 - 0.3", "0", "1e-12"),
+        ("x + 0.1 + 0.2", "x + 0.3", "x + 0.4"),
+        (
+            "1.0",
+            "sin(t)**2 + cos(t)**2 + 1e-12",
+            "sin(t)**2 + cos(t)**2 + 1",
+        ),
+        ("x == 2", "2 == x", "x == 3"),
+        ("x == 1, y == 2", "x == 1, y == 2", "x == 3, y == 4"),
+        ("oo", "oo", "-oo"),
     ] {
         let result = ran(&format!(
             "print(equiv({typed:?}, {key:?}), equiv({typed:?}, {wrong:?}))"
         ));
         assert_eq!(result["stdout"], "True False\n", "{typed}: {result}");
     }
+    let result = ran(
+        "print(equiv(0.0228, 0.023, 0.001), equiv('2.718', 'exp(x)/exp(x - 1)', 0.001), equiv('Eq(x, 1)', 'Eq(1.0001, x)', 0.001))\nprint(equiv('nan', 'nan'), equiv('1/0', '2/0'), equiv('x == 1', False))",
+    );
+    assert_eq!(
+        result["stdout"], "True True True\nFalse False False\n",
+        "{result}"
+    );
 }
 
 #[test]
@@ -56,6 +76,12 @@ fn a_snippet_that_runs_on_or_floods_is_stopped_and_an_oversized_one_never_starts
     let result = run("while True: pass".into(), Duration::from_millis(300)).unwrap();
     assert_eq!(result["timed_out"], true, "{result}");
     assert_eq!(result["ok"], false, "{result}");
+    let result = ran("import os\nos.kill(os.getpid(), 9)");
+    assert_eq!(result["ok"], false, "{result}");
+    assert!(
+        result["stderr"].as_str().unwrap().contains("ended early"),
+        "{result}"
+    );
     let result = ran("print('a' * 400000)");
     assert_eq!(result["truncated"], true, "{result}");
     assert_eq!(result["ok"], false, "{result}");
