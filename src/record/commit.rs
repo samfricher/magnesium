@@ -449,40 +449,43 @@ fn correct(
 ) -> Done<Vec<(String, Marked)>> {
     let mut ids = BTreeMap::new();
     let mut fixes = Vec::new();
+    let mut notes = Vec::new();
     for fix in &sent.request.correct {
         let (id, sent_as) = (fix.answer.trim(), fix.item.trim());
         let Some(answer) = book.answers.iter().find(|answer| answer.id == id) else {
             return Err(format!("turn: no answer {} to correct", fix.answer).into());
         };
         let used: Vec<String> = tx.values(
-            "SELECT item FROM answer_items WHERE answer_no = ?1 ORDER BY item = ?2 DESC, item",
-            params![answer.no, sent_as],
+            "SELECT item FROM answer_items WHERE answer_no = ?1 ORDER BY item",
+            params![answer.no],
         )?;
-        let moved = |item: &&String| *item == sent_as || book.moves.home(item) == sent_as;
-        let Some(item) = used.iter().find(moved) else {
+        let moved = |item: &&String| book.moves.home(item) == sent_as;
+        let named: Vec<&String> = match used.iter().find(|item| *item == sent_as) {
+            Some(item) => vec![item],
+            None => used.iter().filter(moved).collect(),
+        };
+        if named.is_empty() {
             return Err(format!(
                 "turn: answer {} did not use {sent_as}; it used {}",
                 fix.answer,
                 used.join(", ")
             )
             .into());
-        };
+        }
         ids.insert(answer.no, id);
-        fixes.push(Fix {
-            answer: answer.no,
-            item: item.to_owned(),
-            mark: fix.mark,
-            no_answer: fix.no_answer,
-            error: fix.error,
-            source: fix.source,
-        });
+        for item in named {
+            fixes.push(Fix {
+                answer: answer.no,
+                item: item.to_owned(),
+                mark: fix.mark,
+                no_answer: fix.no_answer,
+                error: fix.error,
+                source: fix.source,
+            });
+            notes.push(kept_words(fix.note.as_deref()));
+        }
     }
-    let notes = sent
-        .request
-        .correct
-        .iter()
-        .map(|fix| kept_words(fix.note.as_deref()));
-    let notes = notes.chain(std::iter::repeat(None));
+    let notes = notes.into_iter().chain(std::iter::repeat(None));
     let mut corrected = Vec::new();
     for ((fix, verdict), note) in past.correct(&fixes, sent.now_ms).into_iter().zip(notes) {
         tx.execute(
@@ -614,7 +617,8 @@ pub(crate) fn write(
         }));
     }
     let by_window = said.disputes.iter().filter(|chosen| {
-        let named = |sent: &Dispute| sent.item.trim() == chosen.item.trim();
+        let home = |sent: &Dispute| book.moves.home(sent.item.trim());
+        let named = |sent: &Dispute| home(sent) == home(chosen);
         sent.adds_to.is_none() && !request.dispute.iter().any(named)
     });
     let mut disputed = Vec::new();

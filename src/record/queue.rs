@@ -322,7 +322,8 @@ impl Waiting<'_> {
             });
         }
         for entry in fresh.iter_mut().filter(|entry| entry.tries.is_empty()) {
-            let asked_in = |one: &&mut Entry| one.form_in.as_ref() == Some(&entry.item);
+            let asked_in =
+                |one: &&mut Entry| one.form_in.as_ref().or(one.form.as_ref()) == Some(&entry.item);
             if let Some(form) = again.iter_mut().find(asked_in) {
                 form.carries.append(&mut entry.carries);
             }

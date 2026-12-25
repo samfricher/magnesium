@@ -283,3 +283,14 @@ fn a_reply_is_never_credited_to_a_turn_that_was_cut_short_before_it() {
     let replied = l.rows("SELECT m.text FROM turns t LEFT JOIN messages m ON m.event_id = t.reply_event ORDER BY t.turn_no");
     assert_eq!(replied, [[json!(null)], [json!("Good.")]]);
 }
+
+#[test]
+fn a_reply_to_a_prompt_claude_code_sent_is_never_shown_as_the_open_task() {
+    let l = Lesson::new();
+    l.says("/magnesium:learn limits");
+    l.asks(&["a"]);
+    l.says("<task-notification>\n<status>completed</status>\n</task-notification>");
+    l.replies("The planner has finished.");
+    let open = &l.read(&["lesson"])["lesson"]["open_task"];
+    assert!(open.is_null(), "{open}");
+}
