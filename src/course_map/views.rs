@@ -517,7 +517,6 @@ fn everything(open: &Open<'_>, standing: &Standing<'_>) -> Value {
         "items": items.map(item).collect::<Vec<_>>(),
         "noticed_beside": noticed_beside(evidence),
         "not_tried": crate::record::not_tried(workspace, &after_answers, slug, now_ms()),
-        "sure_later": crate::record::sure_later(&sureness),
         "sureness": sureness,
         "carrying": carrying.collect::<Vec<_>>(),
         "errors": crate::record::errors(workspace, Some(&open.view)),

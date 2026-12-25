@@ -21,14 +21,13 @@ macro_rules! plugin_files {
     };
 }
 
-const PLUGIN_FILES: [(&str, &str); 15] = plugin_files![
+const PLUGIN_FILES: [(&str, &str); 14] = plugin_files![
     ".claude-plugin/marketplace.json",
     ".claude-plugin/plugin.json",
     ".mcp.json",
     "hooks/hooks.json",
     "skills/learn/SKILL.md",
     "skills/papers/SKILL.md",
-    "skills/papers/templates/drills.md",
     "skills/papers/templates/past-papers-README.md",
     "skills/papers/templates/preamble.tex",
     "skills/papers/templates/build.sh",
@@ -74,7 +73,7 @@ pub(crate) fn run_init(path: Option<&PathBuf>, as_json: bool) -> ExitCode {
             if as_json {
                 println!("{}", json!({"ok": false, "error": error}));
             }
-            eprintln!("magnesium init failed: {error}");
+            eprintln!("magnesium: {error}");
             if !as_json {
                 eprintln!("Fix the reported path and rerun `magnesium init` to resume.");
             }

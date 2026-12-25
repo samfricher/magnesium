@@ -14,22 +14,7 @@ pub struct McpClient {
 }
 
 impl McpClient {
-    pub fn spawn(environment: &TestEnvironment, initialized: bool) -> Self {
-        Self::spawn_with_env(environment, initialized, &[])
-    }
-
-    pub fn spawn_claude(environment: &TestEnvironment, variables: &[(&str, &str)]) -> Self {
-        Self::spawn_with_env(environment, true, variables)
-    }
-
-    pub fn spawn_with_env(
-        environment: &TestEnvironment,
-        initialized: bool,
-        variables: &[(&str, &str)],
-    ) -> Self {
-        if initialized {
-            assert!(environment.workspace.join(super::CONTROL_DIR).is_dir());
-        }
+    pub fn spawn(environment: &TestEnvironment, variables: &[(&str, &str)]) -> Self {
         let mut command = environment.command();
         command
             .envs(variables.iter().copied())
@@ -78,6 +63,16 @@ impl McpClient {
         )
         .expect("tool result JSON");
         value
+    }
+
+    pub fn try_call(&mut self, id: u64, name: &str, arguments: Value) -> Result<Value, String> {
+        let params = json!({"name": name, "arguments": arguments});
+        let result = self.request(id, "tools/call", params)["result"].take();
+        let text = result["content"][0]["text"].as_str().unwrap();
+        if result["isError"] == true {
+            return Err(text.to_owned());
+        }
+        Ok(serde_json::from_str(text).unwrap())
     }
 
     pub fn request(&mut self, id: u64, method: &str, params: Value) -> Value {

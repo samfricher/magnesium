@@ -24,6 +24,8 @@ struct Input {
     event: Event,
 }
 
+const NOT_KEPT: &str = "Magnesium. This message could not be kept. If a lesson is active or it is about studying, call turn before you reply, with learner_text set to the learner's exact words.";
+
 #[derive(Deserialize)]
 #[serde(tag = "hook_event_name")]
 enum Event {
@@ -89,7 +91,6 @@ pub(crate) fn run() -> ExitCode {
 }
 
 fn handle(input: &Input, workspace: &Workspace) -> Result<Option<Value>, String> {
-    let _once = crate::record::OpenedOnce::begin();
     let host = HostIdentity::new(&input.session_id)?.in_this_process();
     let session = host.stored_session_id();
     match &input.event {
@@ -112,7 +113,11 @@ fn handle(input: &Input, workspace: &Workspace) -> Result<Option<Value>, String>
     let notice = match &input.event {
         Event::SessionStart => notices::session_start(workspace, &host)?,
         Event::UserPromptSubmit { prompt, prompt_id } => {
-            prompted(workspace, &host, transcript, prompt, prompt_id.as_deref())?
+            let told = prompted(workspace, &host, transcript, prompt, prompt_id.as_deref());
+            told.unwrap_or_else(|_| {
+                record_hook_error(workspace, input.event.name(), "PromptNotKept");
+                NOT_KEPT.to_owned()
+            })
         }
         Event::Stop {
             prompt_id,

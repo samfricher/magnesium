@@ -2,12 +2,7 @@ use crate::support::lesson::Lesson;
 use serde_json::{Value, json};
 
 fn wishes(l: &Lesson, change: &[&str]) -> Vec<Value> {
-    let arguments: Vec<&str> = ["_internal", "standing"]
-        .iter()
-        .chain(change)
-        .copied()
-        .collect();
-    let printed: Value = serde_json::from_str(&l.prints(&arguments)).unwrap();
+    let printed = l.e.json(&[&["_internal", "standing"][..], change].concat());
     printed["standing"].as_array().unwrap().clone()
 }
 
@@ -103,4 +98,44 @@ fn a_long_list_of_requests_still_leaves_what_is_due_in_every_message() {
     let told = l.says("one moment");
     assert!(told.contains("Open task: "), "{told}");
     assert!(told.contains("request 11"), "{told}");
+}
+
+#[test]
+fn a_request_put_back_by_hand_still_keeps_review_checks_out() {
+    let l = Lesson::new();
+    let kept = wishes(&l, &["--add", "no review checks", "--no-checks"]);
+    assert_eq!(kept[0]["no_checks"], true, "{kept:?}");
+}
+
+#[test]
+fn requests_kept_before_no_checks_was_stored_are_told_again_and_only_a_new_one_adds_the_column() {
+    let l = Lesson::new();
+    l.says("/magnesium:learn limits");
+    wishes(&l, &["--add", "use the course's notation"]);
+    let path = l.e.control("record.sqlite");
+    let record = rusqlite::Connection::open(path).unwrap();
+    record
+        .execute_batch("ALTER TABLE standing DROP COLUMN no_checks")
+        .unwrap();
+    let columns = || -> i64 {
+        let count = "SELECT count(*) FROM pragma_table_info('standing')";
+        record.query_row(count, [], |row| row.get(0)).unwrap()
+    };
+    let told = l.says("next");
+    assert!(told.contains("s1 \"use the course's notation\""), "{told}");
+    assert_eq!(wishes(&l, &[])[0]["no_checks"], false);
+    assert_eq!(columns(), 4);
+    let adding = ["no review checks", "short answers"].map(|words| {
+        let mut command = l.e.command();
+        command.args(["_internal", "standing", "--add", words, "--no-checks"]);
+        command.stdout(std::process::Stdio::null()).spawn().unwrap()
+    });
+    for mut one in adding {
+        assert!(one.wait().unwrap().success());
+    }
+    assert_eq!(columns(), 5);
+    let kept = wishes(&l, &[]);
+    assert_eq!(kept.len(), 3, "{kept:?}");
+    let first = kept.iter().find(|wish| wish["id"] == "s1").unwrap();
+    assert_eq!(first["no_checks"], false, "{kept:?}");
 }

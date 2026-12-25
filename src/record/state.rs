@@ -111,7 +111,6 @@ pub(crate) struct ItemState {
     pub(crate) passes: Vec<(NaiveDate, bool)>,
     pub(crate) rights: u32,
     pub(crate) reset: bool,
-    pub(crate) slips: u32,
     pub(crate) sure_wrong: bool,
     pub(crate) unaided_right: Option<bool>,
     pub(crate) anchor: Option<NaiveDate>,
@@ -175,9 +174,6 @@ pub(crate) fn write_moves(
 ) -> Done {
     let mut moves = Moves::load(conn)?;
     for (item, to) in rows {
-        if to.as_deref() == Some(item.as_str()) {
-            return Err(fail(format!("{item} cannot move into itself")).into());
-        }
         moves.0.insert(item.clone(), to.clone());
     }
     for (item, to) in rows {
@@ -229,7 +225,6 @@ fn fold(list: &[Event], seen: &[Row]) -> ItemState {
             state.unaided_right = Some(right);
         }
         state.sure_wrong |= event.sure == Some(Sureness::Sure) && !right && !event.slip;
-        state.slips += u32::from(event.slip);
         match event.kind {
             Kind::Pass => {
                 state.sure_wrong = false;
@@ -262,7 +257,7 @@ fn fold(list: &[Event], seen: &[Row]) -> ItemState {
     state.earlier_at = marked.map(|event| event.at).max();
     state.memory = Memory::after(
         list.iter()
-            .filter_map(|event| Some((event.rating()?, event.day, event.at))),
+            .filter_map(|event| Some((event.rating()?, event.day))),
     );
     noticed::gaps(seen, list, &mut state);
     state

@@ -1,7 +1,5 @@
 use super::host;
-use crate::message::{
-    HostContext, MESSAGE, MessageIntent, Metadata, NewMessage, Speaker, WindowDispute, WindowSaid,
-};
+use crate::message::{Dispute, HostContext, MESSAGE, Metadata, NewMessage, Speaker, WindowSaid};
 use crate::workspace::{Workspace, os_random_hex};
 use serde::{Deserialize, Serialize};
 
@@ -25,9 +23,8 @@ pub(crate) fn learner_message(key: String, text: &str) -> NewMessage {
         kind: MESSAGE.into(),
         text: learner_text(text),
         metadata: Metadata {
-            intent: block.as_ref().and_then(|block| block.intent),
+            intent: block.as_ref().and_then(|block| block.intent.clone()),
             said: block.map(|block| block.said),
-            ..Default::default()
         },
     }
 }
@@ -81,7 +78,7 @@ const WINDOW_SAYS: &str = "(Study window)";
 struct WindowBlock<'a> {
     words: &'a str,
     said: WindowSaid,
-    intent: Option<MessageIntent>,
+    intent: Option<String>,
 }
 
 pub(crate) fn said(text: &str) -> Option<WindowSaid> {
@@ -103,14 +100,15 @@ fn window_block(text: &str) -> Option<WindowBlock<'_>> {
         match (name, value.trim()) {
             ("", _) | ("Picture", _) | ("Sent from", "the line") => {}
             ("Source", word) => said.source = Some(serde_json::from_value(word.into()).ok()?),
-            ("Sent as", "answer") => intent = Some(MessageIntent::Answer),
+            ("Sent as", "answer") => intent = Some("answer".to_owned()),
             ("Mark disputed", mark) => {
                 let (answer, item) = mark.split_once(':')?;
                 let (answer, item) = (answer.trim().to_owned(), item.trim().to_owned());
                 if answer.is_empty() || item.is_empty() {
                     return None;
                 }
-                said.disputes.push(WindowDispute { answer, item });
+                let answer = Some(answer);
+                said.disputes.push(Dispute { item, answer });
             }
             _ => return None,
         }

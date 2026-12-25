@@ -11,9 +11,10 @@ from pathlib import Path
 
 DAY_TURNS_AT = timedelta(hours=4)
 ISO_DAY = re.compile(r"\b20\d\d-\d\d-\d\d\b")
-NAMED_DAY = re.compile(r"\b(?:(Mon|Tue|Wed|Thu|Fri|Sat|Sun)([a-z]*)(,? ))?(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)([a-z]*) (\d{1,2})\b")
-NEWER_TABLES = {"rolled": "target, task, from_block, closed, at_ms", "left_out": "target, item, what, from_block, at_ms", "takes": "task, minutes"}
-DATED_TEXT = {"targets": ("at", "words", "sessions"), "blocks": ("title", "opens_with", "note", "done")}
+NAMED_DAY = re.compile(r"\b(?:(Mon|Tue|Wed|Thu|Fri|Sat|Sun)([a-z]*)(,? ))?(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)"
+                       r"((?<=Jan)uary|(?<=Feb)ruary|(?<=Mar)ch|(?<=Apr)il|(?<=Jun)e|(?<=Jul)y|(?<=Aug)ust|(?<=Sep)t(?:ember)?|(?<=Oct)ober|(?<=Nov)ember|(?<=Dec)ember|) (\d{1,2})\b")
+DATED_TEXT = {"targets": ("at", "words", "sessions"), "blocks": ("title", "opens_with", "note", "done"),
+              "rolled": ("from_block", "closed"), "left_out": ("from_block",)}
 
 
 def study_day(moment: datetime) -> date:
@@ -27,14 +28,12 @@ def mover(at: datetime, now: datetime):
     room = min(1.0, max(0.0, (now - opens) / max(at - opened, timedelta(seconds=1))))
 
     def moved(ms):
-        if ms is None:
-            return None
         then = datetime.fromtimestamp(ms / 1000, at.tzinfo)
         moment = then + timedelta(days=days) if study_day(then) < study_day(at) else now - (at - then) * room
         return int(moment.timestamp() * 1000)
 
     def day(text):
-        return None if text is None else (date.fromisoformat(text) + timedelta(days=days)).isoformat()
+        return (date.fromisoformat(text) + timedelta(days=days)).isoformat()
 
     def words(value):
         if isinstance(value, dict):
@@ -62,8 +61,7 @@ def complete(map_file: Path):
     with closing(sqlite3.connect(map_file)) as db, db:
         if "forecast" not in {column for _, column, *_ in db.execute("PRAGMA table_info(targets)")}:
             db.execute("ALTER TABLE targets ADD COLUMN forecast ANY")
-        for table, columns in NEWER_TABLES.items():
-            db.execute(f"CREATE TABLE IF NOT EXISTS {table}({columns})")
+        db.execute("CREATE TABLE IF NOT EXISTS takes(task, minutes)")
 
 
 def put(source: Path, to: Path, at: datetime, now: datetime):
@@ -102,13 +100,11 @@ class Chat:
         self.rows: list[dict] = []
         self.started = datetime.now(timezone.utc)
 
-    def add(self, row: dict) -> str:
-        key = str(uuid.uuid4())
+    def add(self, row: dict):
         stamp = self.started + timedelta(milliseconds=len(self.rows))
-        self.rows.append({"parentUuid": self.rows[-1]["uuid"] if self.rows else None, "isSidechain": False, **row, "uuid": key,
+        self.rows.append({"parentUuid": self.rows[-1]["uuid"] if self.rows else None, "isSidechain": False, **row, "uuid": str(uuid.uuid4()),
                           "timestamp": stamp.isoformat(timespec="milliseconds").replace("+00:00", "Z"), "userType": "external",
                           "entrypoint": "sdk-cli", "cwd": str(self.folder), "sessionId": self.conversation, "version": "2.1.326", "gitBranch": "HEAD"})
-        return key
 
     def context(self, event: str, text: str):
         if text:
@@ -138,8 +134,7 @@ class Chat:
     def tutor(self, text: str):
         self.says([{"type": "text", "text": text}], "end_turn")
 
-    def save(self, home: Path) -> Path:
+    def save(self, home: Path):
         path = home / ".claude" / "projects" / re.sub(r"[^A-Za-z0-9]", "-", str(self.folder)) / f"{self.conversation}.jsonl"
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("".join(json.dumps(row, ensure_ascii=False) + "\n" for row in self.rows), encoding="utf-8")
-        return path

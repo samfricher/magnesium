@@ -32,7 +32,6 @@ pub enum AgentEvent {
         detail: String,
         #[serde(skip_serializing_if = "Option::is_none")]
         exact: Option<String>,
-        can_always: bool,
         #[serde(skip_serializing_if = "Option::is_none")]
         always: Option<String>,
     },
@@ -68,7 +67,6 @@ pub enum AgentEvent {
     OpenTask {
         task: Option<String>,
         posed: bool,
-        fallback: bool,
         check: bool,
     },
     Closing {
@@ -105,32 +103,7 @@ pub struct Signals {
 
 pub const WINDOW_SAYS: &str = "(Study window)";
 
-fn is_one_line(text: Option<&String>, limit: usize) -> bool {
-    text.is_none_or(|text| {
-        !text.trim().is_empty() && text.len() <= limit && !text.contains(char::is_control)
-    })
-}
-
 impl Signals {
-    pub fn check(&self) -> AgentResult<()> {
-        let refuse = |why: &str| Err(AgentError(why.into()));
-        if !is_one_line(self.picture.as_ref(), 4000) {
-            return refuse(
-                "What the picture showed cannot go with the message: it is not one short line.",
-            );
-        }
-        let names_a_mark = |mark: &String| {
-            !mark.contains(char::is_control)
-                && mark.split_once(':').is_some_and(|(answer, item)| {
-                    !answer.trim().is_empty() && !item.trim().is_empty()
-                })
-        };
-        if !self.dispute.as_ref().is_none_or(names_a_mark) {
-            return refuse("That mark cannot be disputed: it has no id.");
-        }
-        Ok(())
-    }
-
     pub fn after(&self, words: &str) -> String {
         let source = self.source.map(|seen| match seen {
             SourceSeen::Closed => "closed",
@@ -172,6 +145,8 @@ pub struct Question {
     pub header: Option<String>,
     #[serde(default)]
     pub options: Vec<Choice>,
+    #[serde(default, alias = "multiSelect")]
+    pub several: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -212,13 +187,9 @@ pub enum Permissions {
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Account {
-    pub name: String,
     pub installed: bool,
     pub signed_in: bool,
-    pub paid_with: Option<Payment>,
-    pub detail: Option<String>,
     pub problem: Option<String>,
-    pub install_page: Option<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -241,18 +212,7 @@ pub struct Applied {
 
 pub type EventSink = Arc<dyn Fn(AgentEvent) + Send + Sync>;
 
-#[derive(Debug)]
-pub struct AgentError(pub String);
-
-impl std::fmt::Display for AgentError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.0)
-    }
-}
-
-pub type AgentResult<T> = Result<T, AgentError>;
-
-pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+pub fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())

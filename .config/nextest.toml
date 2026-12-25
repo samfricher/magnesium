@@ -3,15 +3,7 @@ python = { max-threads = 1 }
 sources = { max-threads = 1 }
 
 [[profile.default.overrides]]
-filter = '''
-test(/^compute::tests::/)
-| test(/^record::check::tests::/)
-| (binary(it) & (
-    test(/^checks::/)
-    | test(/^mcp_headless::compute_/)
-    | test(/^carried_on::/)
-))
-'''
+filter = 'test(/^compute::tests::/)'
 test-group = "python"
 
 [[profile.default.overrides]]

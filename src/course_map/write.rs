@@ -13,8 +13,7 @@ use super::request::{
     ScopeState, ScopeWrite, SlotWrite, TargetFacts, TraceWrite, word,
 };
 use super::store::Json;
-use crate::ids::TargetSlug;
-use crate::record::store::{Record, open_read};
+use crate::record::store::open_read;
 use crate::record::{PlanEvidence, day_in, is_problem};
 use crate::sql::Sql;
 use crate::workspace::Workspace;
@@ -77,10 +76,6 @@ fn cleaned(text: Option<&str>, limit: usize) -> Option<String> {
     (!text.is_empty()).then_some(text)
 }
 
-pub(crate) fn valid_slug(slug: &str) -> Result<String, String> {
-    TargetSlug::parse(slug).map(|slug| slug.to_string())
-}
-
 fn valid_ref(text: &str) -> Result<String, String> {
     let cleaned = text.trim().to_lowercase().replace(' ', "");
     let plain = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '.' || c == '-';
@@ -127,7 +122,7 @@ const FORM_NEEDS_ITS_IDEA: &str = "a form needs parent: the idea it is one way o
 
 impl Writing<'_> {
     pub(crate) fn apply(&mut self, request: &CourseMapRequest) -> Result<(), String> {
-        let slug = request.target.as_deref().map(valid_slug).transpose()?;
+        let slug = request.target.clone();
         let revision = self.map.revision;
         if let Some(base) = request.base_revision.filter(|base| *base != revision) {
             return Err(format!(
@@ -351,7 +346,7 @@ impl Writing<'_> {
         after + 1
     }
 
-    fn record(&self) -> Result<Option<Record>, String> {
+    fn record(&self) -> Result<Option<rusqlite::Connection>, String> {
         Ok(open_read(self.workspace)?)
     }
 

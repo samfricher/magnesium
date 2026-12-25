@@ -21,10 +21,12 @@ fn the_digest_tells_of_each_target_what_is_planned_today_and_what_is_due() {
         "If I miss one, then I do it the next morning.".to_owned(),
         "Some time next week.".to_owned(),
         format!("If it is {today} at noon, then I eat."),
+        "If it is Thurs at 18:00, then I do a paper.".to_owned(),
+        "None planned.".to_owned(),
+        format!("- **If it is {today} at 21:30**, then I sleep."),
     ];
     v2::tool(
         &e,
-        "claude",
         "plan",
         "course_map",
         json!({
@@ -62,28 +64,21 @@ fn the_digest_tells_of_each_target_what_is_planned_today_and_what_is_due() {
         ("target", json!("final")),
         ("title", json!("Final exam")),
         ("date", json!("2999-01-02")),
-        ("blocks", json!(["Section A"])),
-        ("planned_sessions_today", json!(["07:30", "18:00", "20:15"])),
+        ("blocks", json!([{"title": "Section A", "done": false}])),
+        (
+            "planned_sessions_today",
+            json!(["07:30", "18:00", "20:15", "21:30"]),
+        ),
         ("checks_due", json!(1)),
         ("first_check", first),
     ] {
         assert_eq!(plan[field], value, "{field}: {plan}");
     }
     assert!(plan["days_left"].as_i64().unwrap() > 300_000, "{plan}");
-    let page = fs::read_to_string(e.workspace.join("Study/final/plan.md")).unwrap();
-    let unreadable: Vec<&str> = plan["unreadable"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|row| {
-            let line = row["line"].as_u64().unwrap() as usize;
-            page.lines().nth(line - 1).unwrap()
-        })
-        .collect();
-    assert_eq!(
-        unreadable,
-        [&sessions[5], &sessions[6]].map(|line| format!("- {line}"))
-    );
+    assert_eq!(plan["unreadable"].as_array().unwrap().len(), 2, "{plan}");
+    for (row, session) in [(0, 5), (1, 6)] {
+        assert_eq!(plan["unreadable"][row]["session"], sessions[session]);
+    }
     let session = &digest["record"]["sessions"][0];
     assert_eq!(plan["session"], *session);
     assert_eq!(
@@ -94,7 +89,7 @@ fn the_digest_tells_of_each_target_what_is_planned_today_and_what_is_due() {
 
 #[test]
 fn the_digest_of_an_empty_folder_is_empty_and_of_any_other_folder_says_so() {
-    let e = TestEnvironment::from_fixture("basic").unwrap();
+    let e = TestEnvironment::new();
     assert_eq!(
         e.json(&["digest"]),
         json!({"active": false, "reason": "workspace_not_initialized"})

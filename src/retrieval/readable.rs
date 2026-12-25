@@ -5,12 +5,13 @@ use std::process::ExitCode;
 
 use serde_json::{Value, json};
 
-use super::chunking::chunk_text;
+use super::chunking::{chunk_text, page_chunks};
 use super::pdf;
 use super::policy::{
-    ExclusionReason, SourceKind, is_a_note, key_word_in_note_name, kind_to_read, source_exclusion,
+    ExclusionReason, SourceKind, has_extension, is_a_note, key_word_in_note_name, kind_to_read,
+    source_exclusion,
 };
-use super::secrets::{has_real_key, has_secret, text_has_secret};
+use super::secrets::{has_real_key, passages_have_secret, text_has_secret};
 use super::text::decode_text;
 use crate::request::OperationCancellation;
 use crate::workspace::Workspace;
@@ -112,6 +113,11 @@ fn left_out(shown: &str, relative: &Path, reason: ExclusionReason) -> Verdict {
                 )
             }
         }
+        ExclusionReason::Sensitive(None) if has_extension(relative, &["key"]) => Verdict::no(
+            shown,
+            "private_name",
+            "Search leaves out .key files, because most of them hold a private key. If this one is a Keynote deck, export it as a PDF to search it.",
+        ),
         ExclusionReason::Sensitive(None) => Verdict::no(
             shown,
             "private_name",
@@ -159,11 +165,15 @@ fn check_text(shown: &str, full: &Path) -> Verdict {
     if read.is_err() {
         return Verdict::no(shown, "unreadable", "The file could not be read.");
     }
-    let has_password = has_secret(&bytes);
-    let text = decode_text(bytes);
-    if let Some(text) = &text
-        && let Some(word) = key_word_in_note_name(full)
-        && has_real_key(full, text)
+    let Some(text) = decode_text(bytes) else {
+        return Verdict::no(
+            shown,
+            "unreadable",
+            "Its text could not be read, so it cannot be searched.",
+        );
+    };
+    if let Some(word) = key_word_in_note_name(full)
+        && has_real_key(full, &text)
     {
         return Verdict {
             word: Some(word),
@@ -176,21 +186,11 @@ fn check_text(shown: &str, full: &Path) -> Verdict {
             )
         };
     }
-    let text_has_password = text
-        .as_ref()
-        .is_some_and(|text| text_has_secret(full, text, &chunk_text(full, text)));
-    if has_password || text_has_password {
+    if text_has_secret(full, &text, &chunk_text(full, &text)) {
         return Verdict::no(
             shown,
             "secret_content",
             "Search leaves it out, because its text looks like it holds a password or key.",
-        );
-    }
-    if text.is_none() {
-        return Verdict::no(
-            shown,
-            "unreadable",
-            "Its text could not be read, so it cannot be searched.",
         );
     }
     Verdict::yes(shown)
@@ -207,14 +207,17 @@ fn check_pdf(shown: &str, full: &Path) -> Verdict {
             "Its text could not be read, so it cannot be searched.",
         );
     };
-    let pages = pages.into_iter().map(|page| page.text).collect::<Vec<_>>();
-    let without_text = pages.iter().filter(|page| page.trim().is_empty()).count();
+    let pages = page_chunks(pages);
+    let without_text = pages
+        .iter()
+        .filter(|page| page.body.trim().is_empty())
+        .count();
     let counts = |verdict: Verdict| Verdict {
         pages: Some(pages.len()),
         pages_without_text: Some(without_text),
         ..verdict
     };
-    if pages.iter().any(|page| has_secret(page.as_bytes())) {
+    if passages_have_secret(&pages) {
         return counts(Verdict::no(
             shown,
             "secret_content",
@@ -262,10 +265,10 @@ fn from_root(root: &Path, cwd: &Path, given: &Path) -> Option<PathBuf> {
         }
     }
     let normal: PathBuf = parts.into_iter().collect();
-    let canonical_root = fs::canonicalize(root).ok();
-    [Some(root), canonical_root.as_deref()]
+    let shown_root = root.to_string_lossy();
+    let shown_root = Path::new(shown_root.strip_prefix(r"\\?\").unwrap_or(&shown_root));
+    [root, shown_root]
         .into_iter()
-        .flatten()
         .find_map(|base| normal.strip_prefix(base).ok())
         .map(Path::to_path_buf)
         .filter(|relative| !relative.as_os_str().is_empty())
@@ -305,7 +308,9 @@ fn render(verdicts: &[Verdict]) -> String {
 
 pub(crate) fn run(paths: &[PathBuf], as_json: bool) -> ExitCode {
     let result = (|| -> Result<Vec<Verdict>, String> {
-        let cwd = std::env::current_dir().map_err(|error| error.to_string())?;
+        let cwd = std::env::current_dir()
+            .and_then(fs::canonicalize)
+            .map_err(|error| error.to_string())?;
         let root = match Workspace::discover(&cwd).map_err(|error| error.to_string())? {
             Some(workspace) => workspace.root().to_path_buf(),
             None => cwd.clone(),

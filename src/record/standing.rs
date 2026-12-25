@@ -1,5 +1,5 @@
 use std::collections::BTreeSet;
-use std::fs::{File, OpenOptions};
+use std::fs::File;
 use std::io::{Read, Write};
 use std::path::PathBuf;
 
@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use unicode_segmentation::UnicodeSegmentation;
 
-use super::store::Done;
+use super::store::{Done, fail};
 use super::turn::{StandingWish, kept_words};
 use crate::sql::Sql;
 
@@ -16,8 +16,7 @@ pub(crate) const FILE: &str = "standing.jsonl";
 pub(crate) const WORDS_BYTES: usize = 300;
 pub(crate) const AT_MOST: usize = 12;
 pub(crate) const MESSAGE_BYTES: usize = 900;
-pub(crate) const MAX_FILE_BYTES: u64 = 4 * 1024 * 1024;
-const ROOM_TO_END: u64 = 64 * 1024;
+const UNREAD_HERE: &str = "This course's standing requests could not be read from its record, so ask the learner before you go against one.";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Wish {
@@ -52,48 +51,22 @@ struct Line {
     at_ms: i64,
 }
 
-fn shared_folder() -> Option<PathBuf> {
-    let folder = crate::workspace::shared_folder().ok();
-    folder.filter(|_| !cfg!(test))
-}
-
 fn unread(error: impl std::fmt::Display) -> String {
     format!("the requests kept for every course could not be opened: {error}")
 }
 
-fn open_shared(write: bool) -> Result<Option<File>, String> {
-    let Some(folder) = shared_folder() else {
-        return if write {
-            Err(unread("this computer gave no folder for them"))
-        } else {
-            Ok(None)
-        };
-    };
+fn shared_path() -> Result<PathBuf, String> {
+    let folder = crate::workspace::shared_folder().ok();
+    let folder = folder.filter(|_| !cfg!(test));
+    let folder = folder.ok_or_else(|| unread("this computer gave no folder for them"))?;
     let path = folder.join(FILE);
     crate::workspace::reject_symlink_components(&path, &folder).map_err(unread)?;
-    let mut options = OpenOptions::new();
-    options.read(true);
-    if write {
-        crate::workspace::create_private_dir_all(&folder).map_err(unread)?;
-        options.append(true).create(true);
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-        options.custom_flags(rustix::fs::OFlags::NOFOLLOW.bits() as i32);
-    }
-    match options.open(&path) {
-        Ok(file) => Ok(Some(file)),
-        Err(error) if !write && error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(unread(error)),
-    }
+    Ok(path)
 }
 
-fn text_of(file: &File) -> Result<String, String> {
+fn text_of(mut file: &File) -> Result<String, String> {
     let mut bytes = Vec::new();
-    let mut within = file.take(MAX_FILE_BYTES + ROOM_TO_END);
-    within.read_to_end(&mut bytes).map_err(unread)?;
+    file.read_to_end(&mut bytes).map_err(unread)?;
     Ok(String::from_utf8_lossy(&bytes).into_owned())
 }
 
@@ -118,7 +91,7 @@ fn live(lines: &[Line]) -> Vec<Wish> {
 }
 
 fn shared() -> Vec<Wish> {
-    let Ok(Some(file)) = open_shared(false) else {
+    let Some(file) = shared_path().ok().and_then(|path| File::open(path).ok()) else {
         return Vec::new();
     };
     let _ = file.lock_shared();
@@ -127,14 +100,10 @@ fn shared() -> Vec<Wish> {
 }
 
 fn add_line(
-    largest: u64,
     then: impl FnOnce(&[Line]) -> Result<Option<Line>, String>,
 ) -> Result<Vec<Line>, String> {
-    let mut file = open_shared(true)?.ok_or_else(|| unread("no file"))?;
+    let mut file = crate::workspace::open_private_lock(&shared_path()?).map_err(unread)?;
     file.lock().map_err(unread)?;
-    if file.metadata().map_err(unread)?.len() >= largest {
-        return Err(unread("it is full"));
-    }
     let text = text_of(&file)?;
     let mut lines = lines_of(&text);
     if let Some(line) = then(&lines)? {
@@ -149,11 +118,24 @@ fn add_line(
     Ok(lines)
 }
 
-fn of_course(conn: &Connection) -> Vec<Wish> {
+fn lacks_no_checks(conn: &Connection) -> rusqlite::Result<bool> {
+    conn.value(
+        "SELECT NOT EXISTS(SELECT 1 FROM pragma_table_info('standing') WHERE name = 'no_checks')",
+        [],
+    )
+}
+
+fn of_course(conn: &Connection) -> Result<Vec<Wish>, String> {
+    let no_checks = match lacks_no_checks(conn).map_err(fail)? {
+        true => "0",
+        false => "no_checks",
+    };
     let kept = conn.rows::<(i64, String, bool, i64)>(
-        "SELECT standing_no, text, no_checks, at_ms FROM standing s
-          WHERE NOT EXISTS (SELECT 1 FROM standing_ends e WHERE e.standing_no = s.standing_no)
-          ORDER BY standing_no",
+        &format!(
+            "SELECT standing_no, text, {no_checks}, at_ms FROM standing s
+              WHERE NOT EXISTS (SELECT 1 FROM standing_ends e WHERE e.standing_no = s.standing_no)
+              ORDER BY standing_no"
+        ),
         [],
     );
     let wish = |(no, words, no_checks, at_ms)| Wish {
@@ -163,51 +145,29 @@ fn of_course(conn: &Connection) -> Vec<Wish> {
         no_checks,
         at_ms,
     };
-    kept.unwrap_or_default().into_iter().map(wish).collect()
+    let kept = kept.map_err(fail)?;
+    Ok(kept.into_iter().map(wish).collect())
 }
 
-pub(crate) fn all(conn: Option<&Connection>) -> Vec<Wish> {
-    let mut found = conn.map(of_course).unwrap_or_default();
+pub(crate) fn all(conn: Option<&Connection>) -> Result<Vec<Wish>, String> {
+    let mut found = conn.map(of_course).transpose()?.unwrap_or_default();
     found.extend(shared());
-    found
+    Ok(found)
 }
 
 pub(crate) fn no_checks(conn: &Connection) -> bool {
-    all(Some(conn)).iter().any(|wish| wish.no_checks)
-}
-
-const QUOTES: [(char, char); 5] = [
-    ('"', '"'),
-    ('\'', '\''),
-    ('\u{201c}', '\u{201d}'),
-    ('\u{2018}', '\u{2019}'),
-    ('\u{ab}', '\u{bb}'),
-];
-
-fn unquoted(words: &str) -> &str {
-    let words = words.trim();
-    let one_quote = |inside: &str, marks: [char; 2]| {
-        let within_a_word = |at: usize, mark: char| {
-            inside[..at].ends_with(char::is_alphanumeric)
-                && inside[at + mark.len_utf8()..].starts_with(char::is_alphanumeric)
-        };
-        inside
-            .char_indices()
-            .all(|(at, c)| !marks.contains(&c) || within_a_word(at, c))
-    };
-    QUOTES
-        .iter()
-        .find_map(|(open, close)| {
-            words
-                .strip_prefix(*open)?
-                .strip_suffix(*close)
-                .filter(|inside| one_quote(inside, [*open, *close]))
-        })
-        .unwrap_or(words)
+    let kept = all(Some(conn)).unwrap_or_else(|_| shared());
+    kept.iter().any(|wish| wish.no_checks)
 }
 
 fn one_line(words: &str) -> String {
-    let words = unquoted(words).split_whitespace();
+    let whole = words.trim();
+    let quoted = |open: char, close: char| {
+        let inside = whole.strip_prefix(open)?.strip_suffix(close)?;
+        (!inside.contains([open, close])).then_some(inside)
+    };
+    let words = quoted('"', '"').or_else(|| quoted('\u{201c}', '\u{201d}'));
+    let words = words.unwrap_or(whole).split_whitespace();
     words.collect::<Vec<_>>().join(" ")
 }
 
@@ -238,7 +198,7 @@ pub(crate) fn add(
         found => Ok(found.cloned()),
     };
     if every_course {
-        let lines = add_line(MAX_FILE_BYTES, |lines| {
+        let lines = add_line(|lines| {
             let before = replaced(&live(lines))?;
             if before.as_ref().is_some_and(says_it_all) {
                 return Ok(None);
@@ -255,9 +215,14 @@ pub(crate) fn add(
         let written = live(&lines).into_iter().find(same);
         return Ok(written.ok_or_else(|| unread("the request was not written"))?);
     }
-    let before = replaced(&of_course(conn))?;
+    let before = replaced(&of_course(conn)?)?;
     if let Some(wish) = before.clone().filter(says_it_all) {
         return Ok(wish);
+    }
+    if lacks_no_checks(conn)? {
+        conn.execute_batch(
+            "ALTER TABLE standing ADD COLUMN no_checks INTEGER NOT NULL DEFAULT 0 CHECK (no_checks IN (0,1))",
+        )?;
     }
     conn.execute(
         "INSERT INTO standing(turn_no, text, at_ms, no_checks) VALUES(?1, ?2, ?3, ?4)",
@@ -285,9 +250,13 @@ fn end_in_course(conn: &Connection, no: i64, now_ms: i64) -> rusqlite::Result<us
 
 fn called(conn: &Connection, id: &str) -> Result<Wish, String> {
     let id = id.trim().to_lowercase();
-    let mut kept = all(Some(conn)).into_iter();
-    kept.find(|wish| wish.id() == id)
-        .ok_or_else(|| format!("no standing request {id} is kept now"))
+    let named = |kept: Vec<Wish>| kept.into_iter().find(|wish| wish.id() == id);
+    match named(shared()) {
+        Some(wish) => Ok(wish),
+        None => {
+            named(of_course(conn)?).ok_or_else(|| format!("no standing request {id} is kept now"))
+        }
+    }
 }
 
 #[must_use]
@@ -299,7 +268,7 @@ impl Ending {
         let Some(wish) = self.0 else {
             return Ok(());
         };
-        let ended = add_line(u64::MAX, |lines| {
+        let ended = add_line(|lines| {
             let kept = live(lines).iter().any(|kept| kept.no == wish.no);
             Ok(kept.then(|| Line {
                 ends: Some(wish.no),
@@ -343,11 +312,6 @@ pub(crate) fn rescope(
     Ok(end(conn, id, now_ms)?.1)
 }
 
-fn word_of(text: &str) -> Option<String> {
-    let word = text.trim_matches(['\'', '\u{2019}']);
-    (!word.is_empty()).then(|| word.to_lowercase().replace('\u{2019}', "'"))
-}
-
 struct Said<'a> {
     words: Vec<(String, usize, std::ops::Range<usize>)>,
     sentences: Vec<(usize, &'a str)>,
@@ -360,11 +324,10 @@ fn words_of(text: &str) -> Said<'_> {
     };
     for (from, sentence) in text.split_sentence_bound_indices() {
         for (at, word) in sentence.unicode_word_indices() {
-            if let Some(found) = word_of(word) {
-                let at = from + at;
-                said.words
-                    .push((found, said.sentences.len(), at..at + word.len()));
-            }
+            let found = word.to_lowercase().replace('\u{2019}', "'");
+            let at = from + at;
+            said.words
+                .push((found, said.sentences.len(), at..at + word.len()));
         }
         said.sentences.push((from, sentence));
     }
@@ -453,11 +416,7 @@ pub(crate) fn from_turn(
     let mut ended = Vec::new();
     let keep = |wish: &StandingWish, words: &str| -> Done<String> {
         let words = sentences_holding(words, message.unwrap_or_default())?;
-        let StandingWish {
-            every_course,
-            no_checks,
-            ..
-        } = *wish;
+        let (every_course, no_checks) = (wish.every_course, wish.no_checks);
         let kept = add(tx, Some(turn_no), &words, every_course, no_checks, now_ms)?;
         let course = if kept.every_course {
             "every course"
@@ -507,11 +466,17 @@ pub(crate) fn finish(
     }
 }
 
-fn newest_first(conn: Option<&Connection>) -> Vec<Wish> {
-    let mut found = all(conn);
+fn newest_first(mut found: Vec<Wish>) -> Vec<Wish> {
     found.reverse();
     found.sort_by_key(|wish| std::cmp::Reverse(wish.at_ms));
     found
+}
+
+fn told(conn: Option<&Connection>) -> (Vec<Wish>, Option<&'static str>) {
+    match all(conn) {
+        Ok(found) => (newest_first(found), None),
+        Err(_) => (newest_first(shared()), Some(UNREAD_HERE)),
+    }
 }
 
 fn newest_within(found: &[Wish], room: usize, where_older: &str) -> (String, usize) {
@@ -534,44 +499,40 @@ fn newest_within(found: &[Wish], room: usize, where_older: &str) -> (String, usi
 }
 
 pub(crate) fn line(conn: Option<&Connection>, room: usize) -> Option<String> {
-    let found = newest_first(conn);
-    (!found.is_empty()).then(|| newest_within(&found, room, "listed when the conversation began").0)
+    let (found, unread) = told(conn);
+    let room = room.saturating_sub(unread.map_or(0, |unread| unread.len() + 1));
+    let kept = (!found.is_empty())
+        .then(|| newest_within(&found, room, "listed when the conversation began").0);
+    let lines: Vec<String> = kept.into_iter().chain(unread.map(str::to_owned)).collect();
+    (!lines.is_empty()).then(|| lines.join(" "))
 }
 
 pub(crate) fn opening(conn: &Connection) -> (Option<String>, Vec<String>) {
-    let found = newest_first(Some(conn));
+    let (found, unread) = told(Some(conn));
+    let unread = unread.map(str::to_owned);
     if found.is_empty() {
-        return (None, Vec::new());
+        return (unread, Vec::new());
     }
     let (first, shown) = newest_within(&found, MESSAGE_BYTES, "further down");
     let older = &found[shown..];
     let head = (!older.is_empty())
         .then(|| "Older standing requests, to follow in the same way:".to_owned());
     let each = older.iter().map(|wish| format!("- {}", wish.quoted()));
-    (Some(first), head.into_iter().chain(each).collect())
+    (
+        Some(first),
+        unread.into_iter().chain(head).chain(each).collect(),
+    )
 }
 
-pub(crate) fn to_json(conn: Option<&Connection>) -> Value {
-    let said_in = |wish: &Wish| {
-        let turn = conn.filter(|_| !wish.every_course)?.row(
-            "SELECT t.learner_event, t.thread FROM standing s JOIN turns t ON t.turn_no = s.turn_no
-              WHERE s.standing_no = ?1",
-            [wish.no],
-        );
-        turn.ok().flatten()
-    };
-    let told = newest_first(conn).into_iter().map(|wish| {
-        let (event, thread): (Option<String>, Option<String>) = said_in(&wish).unwrap_or_default();
+pub(crate) fn to_json(conn: Option<&Connection>) -> Result<Value, String> {
+    let told = newest_first(all(conn)?).into_iter().map(|wish| {
         json!({
             "id": wish.id(),
             "words": wish.words,
             "every_course": wish.every_course,
             "no_checks": wish.no_checks,
-            "day": crate::study_day::local_day(wish.at_ms).to_string(),
             "at_ms": wish.at_ms,
-            "event": event,
-            "thread": thread,
         })
     });
-    told.collect()
+    Ok(told.collect())
 }

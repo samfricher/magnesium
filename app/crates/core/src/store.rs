@@ -3,18 +3,17 @@ use std::env;
 use std::fs;
 use std::io::{ErrorKind, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, MutexGuard};
+use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::agent::{Payment, Permissions, Signals};
+use crate::agent::{Payment, Permissions, Signals, lock};
 use crate::clock::now_ms;
 use crate::models::{self, ModelOption, Pick};
 use crate::paths;
 
 const MOST_SPACES: usize = 24;
-const MOST_TURNS: usize = 400;
 
 pub const HOME_ENV: &str = "MAGNESIUM_APP_HOME";
 
@@ -22,8 +21,6 @@ pub const HOME_ENV: &str = "MAGNESIUM_APP_HOME";
 #[serde(default)]
 pub struct FolderState {
     pub session_id: Option<String>,
-    pub stopped_at: Option<String>,
-    pub stopped_ms: Option<i64>,
     pub prepared_by: Option<String>,
     pub opened_ms: Option<i64>,
     pub sessions: BTreeMap<String, SessionNote>,
@@ -65,7 +62,7 @@ impl SessionNote {
     pub fn is_over(&self, lesson: &str, last_turn_ms: Option<i64>, quiet_ms: i64) -> bool {
         let began = self.conversations.last().map_or(0, |later| later.began_ms);
         self.over.as_deref() == Some(self.conversation(lesson))
-            || last_turn_ms.is_some_and(|last| now_ms() - last.max(began) > quiet_ms)
+            || last_turn_ms.is_some_and(|last| now_ms() - last.max(began) >= quiet_ms)
     }
 }
 
@@ -104,7 +101,6 @@ pub struct NotedTask {
 
 #[derive(Clone, Debug, Serialize)]
 pub struct LessonPage {
-    pub total: usize,
     pub from: usize,
     pub turns: Vec<Turn>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -215,12 +211,8 @@ impl Store {
         }
     }
 
-    fn data(&self) -> MutexGuard<'_, Data> {
-        self.data.lock().unwrap_or_else(|p| p.into_inner())
-    }
-
     fn change<T>(&self, change: impl FnOnce(&mut Data) -> T) -> T {
-        let mut data = self.data();
+        let mut data = lock(&self.data);
         let changed = change(&mut data);
         if let Err(error) = self.save(&data) {
             eprintln!("the window's state was not saved: {error}");
@@ -236,7 +228,7 @@ impl Store {
     }
 
     pub fn recent(&self) -> Vec<String> {
-        let mut recent = self.data().recent.clone();
+        let mut recent = lock(&self.data).recent.clone();
         recent.retain(|folder| Path::new(folder).is_dir());
         recent
     }
@@ -253,6 +245,9 @@ impl Store {
 
     pub fn add_folders(&self, folders: &[PathBuf]) -> usize {
         self.change(|data| {
+            if data.recent.len() + folders.len() > MOST_SPACES {
+                data.recent.retain(|folder| Path::new(folder).is_dir());
+            }
             let before = data.recent.len();
             for key in folders.iter().map(|folder| key(folder)) {
                 if data.recent.len() < MOST_SPACES && !data.recent.contains(&key) {
@@ -269,7 +264,7 @@ impl Store {
     }
 
     pub fn folder(&self, folder: &Path) -> FolderState {
-        let data = self.data();
+        let data = lock(&self.data);
         data.folders.get(&key(folder)).cloned().unwrap_or_default()
     }
 
@@ -297,7 +292,7 @@ impl Store {
     }
 
     pub fn settings(&self) -> Settings {
-        self.data().settings.clone()
+        lock(&self.data).settings.clone()
     }
 
     pub fn set(&self, change: impl FnOnce(&mut Settings)) {
@@ -305,7 +300,7 @@ impl Store {
     }
 
     pub fn models(&self) -> ModelList {
-        self.data().models.clone()
+        lock(&self.data).models.clone()
     }
 
     pub fn received_models(&self, received: Option<Vec<ModelOption>>) {
@@ -341,7 +336,7 @@ impl Store {
         String::from_utf8_lossy(&saved).into_owned()
     }
 
-    fn append(&self, folder: &Path, said: &impl Serialize) -> std::io::Result<()> {
+    pub fn append(&self, folder: &Path, said: &impl Serialize) -> std::io::Result<()> {
         fs::create_dir_all(self.root.join("transcripts"))?;
         let mut file = fs::OpenOptions::new()
             .create(true)
@@ -355,12 +350,6 @@ impl Store {
         let cut_short = if last == [b'\n'] { "" } else { "\n" };
         let line = serde_json::to_string(said)?;
         file.write_all(format!("{cut_short}{line}\n").as_bytes())
-    }
-
-    pub fn append_turn(&self, folder: &Path, turn: &Turn) {
-        if let Err(error) = self.append(folder, turn) {
-            eprintln!("a turn was not saved: {error}");
-        }
     }
 
     pub fn note_turn(&self, folder: &Path, session: &str, ms: i64, mut found: Value) {
@@ -404,7 +393,6 @@ impl Store {
                 turn.add(said);
             }
         }
-        turns.drain(..turns.len().saturating_sub(MOST_TURNS));
         turns
     }
 
@@ -416,15 +404,13 @@ impl Store {
         limit: usize,
     ) -> LessonPage {
         let mut turns = self.turns(folder, session);
-        let total = turns.len();
         let end = before
             .and_then(|ms| turns.iter().position(|turn| turn.ms >= ms))
-            .unwrap_or(total);
+            .unwrap_or(turns.len());
         let from = end.saturating_sub(limit);
         let last_noted = turns.iter().rfind(|turn| turn.noted);
         let noted_before = turns[..from].iter().rfind(|turn| turn.noted);
         LessonPage {
-            total,
             from,
             before_ms: from.checked_sub(1).map(|at| turns[at].ms),
             open_task: noted_before.and_then(|turn| turn.task.clone()),

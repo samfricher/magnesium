@@ -8,7 +8,7 @@ export const DRAWN_AT_MOST = 150;
 const KEPT_MS = 5000;
 const read = new Map<string, { at: number; page: Promise<LessonPage> }>();
 const keyOf = (folder: string, session: string) => `${folder}\u0000${session}`;
-const empty = (): LessonPage => ({ total: 0, from: 0, turns: [] });
+const empty = (): LessonPage => ({ from: 0, turns: [] });
 
 export function readAheadTurns(folder: string, session: string): void {
   const key = keyOf(folder, session);

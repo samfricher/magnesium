@@ -123,6 +123,7 @@
   const dist = {
     normal: (mean = 0, sd = 1) => {
       needs("normal", sd >= 0, mean, sd);
+      if (sd === 0) return law({ density: (x) => (x === mean ? Infinity : 0), below: (x) => Number(x >= mean), mean, sd });
       const at = (x) => (x - mean) / sd;
       return law({ density: (x) => Math.exp(-0.5 * at(x) ** 2) / (sd * Math.sqrt(2 * Math.PI)), below: (x) => 0.5 + 0.5 * (Math.sign(at(x)) * lowerGamma(0.5, at(x) ** 2 / 2)), mean, sd });
     },

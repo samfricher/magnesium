@@ -124,7 +124,6 @@ impl<'a> Evidence<'a> {
             "missed": d.missed,
             "shown": d.shown,
             "tests": d.tests.iter().map(|(test, mark, at)| json!({"test": test, "mark": mark, "day": day(*at)})).collect::<Vec<_>>(),
-            "first_day": d.first_ms.map(day),
             "last_day": d.last_ms.map(day),
             "last_shown_day": d.last_shown_ms.map(day),
             "choice": d.choice,

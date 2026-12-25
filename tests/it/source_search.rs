@@ -2,13 +2,14 @@ use std::fs;
 use std::sync::Barrier;
 use std::time::{Duration, Instant};
 
+use pdf_extract::{Object, content::Operation};
 use serde_json::{Value, json};
 
 use crate::support::sources::{
-    Course, eventually, open_index, paths, pdf, pdf_that_takes_minutes, source_test_guard,
-    write_source,
+    Course, eventually, open_index, paths, pdf, pdf_that_takes_minutes,
+    search_words_match_the_passages, source_test_guard, with_operations, write_source,
 };
-use crate::support::{CONTROL_DIR, TestEnvironment, mcp::McpClient, v2};
+use crate::support::{TestEnvironment, files_under, mcp::McpClient};
 
 const KEY: &str = "sk9Qm2xV7bLt4RwZ8nYp3KdHc6";
 
@@ -27,27 +28,18 @@ fn file_states(course: &Course) -> Vec<(String, String, Option<String>)> {
 }
 
 fn private_files_hold(course: &Course, secret: &str) -> bool {
-    let mut folders = vec![course.folder().join(CONTROL_DIR)];
-    while let Some(folder) = folders.pop() {
-        for entry in fs::read_dir(folder).unwrap() {
-            let path = entry.unwrap().path();
-            if path.is_dir() {
-                folders.push(path);
-            } else if fs::read(&path)
-                .unwrap()
+    files_under(&course.environment.control(""))
+        .iter()
+        .any(|path| {
+            let bytes = fs::read(path).unwrap();
+            bytes
                 .windows(secret.len())
                 .any(|window| window == secret.as_bytes())
-            {
-                return true;
-            }
-        }
-    }
-    false
+        })
 }
 
 #[test]
 fn course_files_are_read_and_private_generated_and_foreign_ones_are_left_out() {
-    let _one = source_test_guard();
     let marker = b"the walrus marker\n".as_slice();
     let utf16 = [0xff, 0xfe]
         .into_iter()
@@ -137,7 +129,6 @@ fn course_files_are_read_and_private_generated_and_foreign_ones_are_left_out() {
 fn links_and_paths_never_lead_out_of_the_folder() {
     use std::os::unix::fs::symlink;
 
-    let _one = source_test_guard();
     let mut course = Course::new(&[("notes.md", b"inside words\n")]);
     let outside = course.environment.root.join("outside");
     write_source(&outside, "diary.md", "outside words\n");
@@ -169,7 +160,6 @@ fn links_and_paths_never_lead_out_of_the_folder() {
 
 #[test]
 fn a_file_that_holds_a_secret_is_never_stored_or_shown() {
-    let _one = source_test_guard();
     let secret = "hunter2walrus";
     let notebook = json!({"cells": [{"cell_type": "code", "outputs": [], "source": [
         format!("pass{}", "word"), format!(" = '{secret}'\n"),
@@ -178,9 +168,11 @@ fn a_file_that_holds_a_secret_is_never_stored_or_shown() {
     let files = [
         ("setup.md", format!("password: {secret}\n")),
         ("config.json", format!("{{\"api_key\" : \"{secret}\"}}\n")),
+        ("aws.txt", format!("AWS_SECRET_ACCESS_KEY={secret}\n")),
         ("shell.txt", format!("export GITHUB_TOKEN={secret}\n")),
         ("log.txt", format!("Authorization: Bearer {secret}\n")),
         ("far.txt", format!("{far}\npassword={secret}\n")),
+        ("marked.txt", format!("\u{feff}password: {secret}\n")),
         ("page.html", format!("<p>password: <b>{secret}</b></p>\n")),
         ("lab.ipynb", notebook.to_string()),
         (
@@ -192,7 +184,13 @@ fn a_file_that_holds_a_secret_is_never_stored_or_shown() {
     let mut course = Course::new(&[
         ("plain.md", b"A password is a secret word; walrus.\n"),
         ("key terms.md", b"Keyword: primary key. walrus\n"),
+        ("parser.hs", b"token :: Parser a -> Parser a\n-- walrus\n"),
+        ("lab.py", b"token = IDX[\"<BOS>\"]\n# walrus\n"),
     ]);
+    course.write(
+        "boundary.py",
+        format!("{} let token = 'walrus9';\n", "x".repeat(64 * 1024 - 133)),
+    );
     for (path, text) in &files {
         course.write(path, text);
     }
@@ -200,7 +198,8 @@ fn a_file_that_holds_a_secret_is_never_stored_or_shown() {
     course.read_everything();
     let mut found = course.found("walrus");
     found.sort();
-    assert_eq!(found, ["key terms.md", "plain.md"]);
+    assert_eq!(found, ["key terms.md", "lab.py", "parser.hs", "plain.md"]);
+    assert_eq!(course.found("walrus9"), ["boundary.py"]);
     for path in files.iter().map(|(path, _)| *path).chain(["slides.pdf"]) {
         let view = course.inspect(path);
         assert_eq!(view["coverage"]["status"], "excluded", "{view}");
@@ -212,14 +211,15 @@ fn a_file_that_holds_a_secret_is_never_stored_or_shown() {
     assert!(!private_files_hold(&course, KEY));
 
     course.write("plain.md", format!("token = {secret}\n"));
-    assert_eq!(course.found("walrus"), ["key terms.md"]);
+    let mut found = course.found("walrus");
+    found.sort();
+    assert_eq!(found, ["key terms.md", "lab.py", "parser.hs"]);
     assert!(course.found(secret).is_empty());
     course.close();
 }
 
 #[test]
 fn an_edited_renamed_ignored_or_deleted_file_is_never_answered_from_its_old_text() {
-    let _one = source_test_guard();
     let mut course = Course::new(&[
         ("edited.md", b"an early otter\n"),
         ("renamed.md", b"a renamed otter\n"),
@@ -255,7 +255,7 @@ fn an_edited_renamed_ignored_or_deleted_file_is_never_answered_from_its_old_text
     let mut found = course.found("otter");
     found.sort();
     assert_eq!(found, ["case.md", "deleted.md", "ignored.md", "moved.md"]);
-    course.search_words_match_the_passages();
+    search_words_match_the_passages(&course.environment);
 
     course.write(".magnesium/magnesiumignore", "a/../b\n");
     let error = course
@@ -267,7 +267,6 @@ fn an_edited_renamed_ignored_or_deleted_file_is_never_answered_from_its_old_text
 
 #[test]
 fn the_passage_that_answers_the_question_comes_first() {
-    let _one = source_test_guard();
     let filler = |topic: &str| format!("Some words about {topic} and nothing else.\n").repeat(12);
     let index_page = (1..30)
         .map(|entry| format!("Entry {entry} on glaciers, {entry}\n"))
@@ -311,7 +310,7 @@ fn the_passage_that_answers_the_question_comes_first() {
         ),
         (
             "code/ops.hs",
-            "apply f x = f <$> x\ncompose = (>>=)\n".to_owned(),
+            "apply f x = f <$> x\nboth f x = f <*> x\ncompose = (>>=)\n".to_owned(),
         ),
         (
             "Lectures/office.md",
@@ -343,13 +342,15 @@ fn the_passage_that_answers_the_question_comes_first() {
         ("What does glacier erosion mean?", "Lectures/ice.md"),
         ("ice.md", "Lectures/ice.md"),
         ("Lectures/rivers.md", "Lectures/rivers.md"),
-        ("\"cuts a V\"", "Lectures/rivers.md"),
         ("glaciers", "Lectures/ice.md"),
         ("sediment load", "Topics/unit/notes.md"),
         ("conditional independence", "Lectures/chance.md"),
         ("insert_sorted", "code/tree.py"),
         ("insert sorted", "code/tree.py"),
         ("<$>", "code/ops.hs"),
+        ("<*>", "code/ops.hs"),
+        ("\"<*>\"", "code/ops.hs"),
+        ("what does <*> do", "code/ops.hs"),
         ("first difference efficiency", "Lectures/office.md"),
         ("losing marks", "Assignments/a1.md"),
         ("plucki*", "Lectures/ice.md"),
@@ -368,6 +369,14 @@ fn the_passage_that_answers_the_question_comes_first() {
     assert_eq!(course.found("glaciers").last().unwrap(), "Books/index.txt");
     let scoped = course.search(json!({"query": "glacier", "path_prefix": "Books"}));
     assert_eq!(paths(&scoped), ["Books/index.txt"]);
+    let scoped = course.search(json!({"query": "glacier", "path_prefix": "Books/"}));
+    assert_eq!(paths(&scoped), ["Books/index.txt"]);
+    assert!(course.found("z*").is_empty());
+    let long = (0..40).map(|at| format!("word{at} ")).collect::<String>();
+    assert_eq!(
+        course.found(&format!("\"cuts a V\" {long}")),
+        ["Lectures/rivers.md"]
+    );
     assert!(course.found("zeppelin").is_empty());
 
     let hit = &course.search(json!({"query": "glacier erosion", "limit": 1}))["hits"][0];
@@ -389,7 +398,6 @@ fn the_passage_that_answers_the_question_comes_first() {
 
 #[test]
 fn a_question_out_of_bounds_is_refused_and_every_allowed_limit_is_taken() {
-    let _one = source_test_guard();
     let mut course = Course::new(&[("notes.md", b"end mark\n")]);
     for limit in [1, 64] {
         let found = course.search(json!({"query": "end mark", "limit": limit}));
@@ -411,14 +419,39 @@ fn a_question_out_of_bounds_is_refused_and_every_allowed_limit_is_taken() {
 
 #[test]
 fn one_broken_pdf_never_keeps_the_rest_from_being_read() {
-    let _one = source_test_guard();
+    let undefined = |name: &str| Operation::new("gs", vec![Object::Name(name.into())]);
+    let page = |text: &str| {
+        let font = vec![Object::Name(b"F1".into()), 18.into()];
+        [
+            Operation::new("BT", vec![]),
+            Operation::new("Tf", font),
+            Operation::new("Td", vec![72.into(), 720.into()]),
+            Operation::new("Tj", vec![Object::string_literal(text)]),
+            Operation::new("ET", vec![]),
+        ]
+    };
+    let fault = |text| [&page(text)[..], &[undefined("Missing")]].concat();
+    let faulty = with_operations(
+        &pdf(&["", "", ""]),
+        &[
+            &page("an early narwhal"),
+            &fault("a cut narwhal"),
+            &page("a late narwhal"),
+        ],
+    );
+    let all_faulty = with_operations(
+        &pdf(&["", ""]),
+        &[&fault("an alpha gannet"), &fault("a beta gannet")],
+    );
     let mut course = Course::new(&[
+        ("all faulty.pdf", &all_faulty),
         (
             "a broken.pdf",
             b"%PDF-1.4 no parser accepts this ((((\x00\x01",
         ),
         ("b empty.pdf", b""),
         ("c bytes.md", b"caf\xe9 \xff\xfe\n"),
+        ("faulty page.pdf", &faulty),
         ("lecture.pdf", &pdf(&["cover", "the walrus theorem"])),
         ("notes.md", b"walrus\n"),
     ]);
@@ -435,12 +468,85 @@ fn one_broken_pdf_never_keeps_the_rest_from_being_read() {
         .unwrap();
     assert_eq!(failed["count"], 3, "{found}");
     assert_eq!(failed["examples"][0], "a broken.pdf", "{found}");
+    let found = course.search(json!({"query": "narwhal"}));
+    assert_eq!(paths(&found), ["faulty page.pdf"]);
+    let mut pages = found["hits"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|hit| hit["anchor_start"].as_u64().unwrap())
+        .collect::<Vec<_>>();
+    pages.sort_unstable();
+    assert_eq!(pages, [1, 2, 3], "{found}");
+    assert_eq!(course.found("gannet"), ["all faulty.pdf"]);
+    course.close();
+}
+
+#[test]
+fn pdf_text_drawn_flipped_or_turned_keeps_its_words_and_lines() {
+    let page = |matrix: [i64; 4], positions: [(i64, i64); 3]| {
+        let [a, b, c, d] = matrix;
+        let mut operations = Vec::new();
+        for ((x, y), word) in positions.into_iter().zip(["sample", "mean", "second"]) {
+            let place = [a, b, c, d, x, y].map(Object::from).to_vec();
+            operations.extend([
+                Operation::new("BT", vec![]),
+                Operation::new("Tf", vec![Object::Name(b"F1".into()), 10.into()]),
+                Operation::new("Tm", place),
+                Operation::new("Tj", vec![Object::string_literal(word)]),
+                Operation::new("ET", vec![]),
+            ]);
+        }
+        operations
+    };
+    let pages = [
+        page([1, 0, 0, 1], [(100, 700), (150, 700), (100, 680)]),
+        page([1, 0, 0, -1], [(100, 700), (150, 700), (100, 680)]),
+        page([0, 1, -1, 0], [(100, 200), (100, 250), (120, 200)]),
+        page([-1, 0, 0, -1], [(500, 100), (450, 100), (500, 120)]),
+        page([0, -1, 1, 0], [(100, 500), (100, 450), (80, 500)]),
+    ];
+    let pages = pages.iter().map(Vec::as_slice).collect::<Vec<_>>();
+    let mut course = Course::new(&[]);
+    course.write("old.pdf", with_operations(&pdf(&[""; 5]), &pages));
+    course.read_everything();
+    let index = course.index();
+    let mut bodies = index
+        .prepare(
+            "SELECT body FROM source_candidates WHERE anchor_kind = 'page' ORDER BY anchor_start",
+        )
+        .unwrap();
+    let bodies = bodies
+        .query_map([], |row| row.get::<_, String>(0))
+        .unwrap()
+        .map(|body| body.unwrap().trim().to_owned())
+        .collect::<Vec<_>>();
+    assert_eq!(bodies, ["sample mean\n\nsecond"; 5]);
+    course.close();
+}
+
+#[test]
+fn an_index_from_an_older_build_is_read_again_under_a_new_id() {
+    let mut course = Course::new(&[("parser.hs", b"token :: Parser a\n-- walrus\n")]);
+    course.read_everything();
+    let index = rusqlite::Connection::open(course.index().path().unwrap()).unwrap();
+    index
+        .execute_batch(
+            "DELETE FROM source_candidates;
+             UPDATE source_manifest SET source_kind = 'excluded', index_status = 'excluded',
+                 content_sha256 = NULL, exclusion_reason = 'sensitive_extracted'
+             WHERE display_path = 'parser.hs';
+             PRAGMA application_id = 0x4d475349;
+             PRAGMA user_version = 99;",
+        )
+        .unwrap();
+    drop(index);
+    assert_eq!(course.found("walrus"), ["parser.hs"]);
     course.close();
 }
 
 #[test]
 fn a_pdf_that_takes_too_long_is_given_up_and_the_rest_is_read() {
-    let _one = source_test_guard();
     let mut course = Course::new(&[
         ("a slow.pdf", &pdf_that_takes_minutes()),
         ("notes.md", b"walrus\n"),
@@ -466,8 +572,7 @@ fn a_pdf_that_takes_too_long_is_given_up_and_the_rest_is_read() {
 fn several_conversations_index_and_search_one_folder_at_once() {
     let _one = source_test_guard();
     const PAGES: usize = 120;
-    let environment = TestEnvironment::from_fixture("basic").unwrap();
-    v2::init(&environment);
+    let environment = TestEnvironment::study();
     for page in 0..PAGES {
         write_source(
             &environment.workspace,
@@ -480,7 +585,7 @@ fn several_conversations_index_and_search_one_folder_at_once() {
         for talk in 0..4 {
             let (environment, start) = (&environment, &start);
             scope.spawn(move || {
-                let mut client = McpClient::spawn(environment, true);
+                let mut client = McpClient::spawn(environment, &[]);
                 client.initialize();
                 start.wait();
                 let mut id = 10;
@@ -499,7 +604,7 @@ fn several_conversations_index_and_search_one_folder_at_once() {
             });
         }
     });
-    let mut client = McpClient::spawn(&environment, true);
+    let mut client = McpClient::spawn(&environment, &[]);
     client.initialize();
     eventually("the index settles", || {
         let found = client.call_value(9, "search_sources", json!({"query": "sentinel"}));
@@ -512,15 +617,8 @@ fn several_conversations_index_and_search_one_folder_at_once() {
             .query_row(sql, [], |row| row.get::<_, u32>(0))
             .unwrap() as usize
     };
-    for table in [
-        "source_candidates",
-        "source_search_docsize",
-        "source_search_ranked_docsize",
-    ] {
-        let rows = count(&format!("SELECT count(*) FROM {table}"));
-        assert_eq!(rows, count("SELECT count(*) FROM source_candidates"));
-        assert!(rows > PAGES, "{table}: {rows}");
-    }
+    search_words_match_the_passages(&environment);
+    assert!(count("SELECT count(*) FROM source_candidates") > PAGES);
     assert_eq!(
         count("SELECT count(DISTINCT manifest_id) FROM source_candidates"),
         count("SELECT count(*) FROM source_manifest WHERE index_status = 'indexed'")

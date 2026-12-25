@@ -1,5 +1,7 @@
 use std::path::Path;
 
+use super::pdf::Page;
+
 const MAX_CHUNK_BYTES: usize = 16 * 1024;
 const MAX_CHUNK_LINES: usize = 120;
 const OVERLAP_LINES: usize = 8;
@@ -109,12 +111,15 @@ fn json_strings(value: &serde_json::Value, strings: &mut Vec<String>) {
     }
 }
 
-pub(super) fn page_chunk(page: u32, body: String, title: Option<String>) -> ChunkDraft {
-    let title = title.map_or_else(
-        || format!("page {page}"),
-        |title| bounded_text(&title, MAX_STRUCTURAL_PATH_BYTES),
-    );
-    draft(ChunkKind::Page, page, page, body, Some(title))
+pub(super) fn page_chunks(pages: Vec<Page>) -> Vec<ChunkDraft> {
+    let page_chunk = |(page, number): (Page, u32)| {
+        let title = page.title.map_or_else(
+            || format!("page {number}"),
+            |title| bounded_text(&title, MAX_STRUCTURAL_PATH_BYTES),
+        );
+        draft(ChunkKind::Page, number, number, page.text, Some(title))
+    };
+    pages.into_iter().zip(1..).map(page_chunk).collect()
 }
 
 type Heading = Option<(usize, String)>;
@@ -352,7 +357,7 @@ fn bounded_text(value: &str, max_bytes: usize) -> String {
 }
 
 pub(crate) mod code;
-mod html;
+pub(super) mod html;
 mod latex;
 mod markdown;
 mod notebook;

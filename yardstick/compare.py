@@ -7,12 +7,8 @@ import json
 import os
 import shutil
 import subprocess
-import sys
 import tempfile
-from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-
-sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import model
 import page
@@ -62,15 +58,12 @@ def build_version(args) -> int:
                 subprocess.run(["cp", "-cR", str(REPO / warm), str(root / warm)], check=False)
         for old in (root / "target/release/magnesium", root / "app/target/debug/mg-headless"):
             old.unlink(missing_ok=True)
-    window = (root / "app/crates/headless").is_dir()
-    if Version("", root).missing(window):
+    if Version("", root).missing():
         subprocess.run(["cargo", "build", "--release", "--locked"], cwd=root, check=True)
-    if window and Version("", root).missing():
         subprocess.run(["npm", "ci", "--cache", str(CACHE / "npm"), "--prefer-offline", "--no-audit", "--no-fund"], cwd=root / "app", check=True)
         subprocess.run(["cargo", "build", "--locked", "-p", "mg-headless"], cwd=root / "app", check=True)
         subprocess.run(["npm", "run", "build"], cwd=root / "app", check=True)
-    version_at("", root, window)
-    print("" if window else "\nThis commit is older than the headless window: it can build plans, and cannot play lessons.")
+    version_at("", root)
     print(f"\n{root}\nWhen you no longer need it: git worktree remove --force {root}")
     return 0
 
@@ -83,12 +76,15 @@ def make_course(args) -> int:
     root = Path(args.to) / args.name
     if root.exists():
         raise SystemExit(f"{root} is already there")
+    if not args.map.is_file():
+        raise SystemExit(f"there is no map at {args.map}")
+    target = served.target_in(args.map)
     (root / "start").mkdir(parents=True)
     copied(args.map, root / "start/map.sqlite")
     shutil.copytree(fixture.folder, root / "materials", ignore=shutil.ignore_patterns(".magnesium", ".claude"))
     if own.is_dir():
         shutil.copytree(own, root / "materials", dirs_exist_ok=True)
-    save(root / "course.json", {"name": args.name, "label": fixture.about, "target": served.target_in(args.map), "as_of": fixture.as_of, "test_at": fixture.test_at,
+    save(root / "course.json", {"name": args.name, "label": fixture.about, "target": target, "as_of": fixture.as_of, "test_at": fixture.test_at,
                                 "materials": str((root / "materials").resolve())})
     print(root)
     return 0
@@ -101,6 +97,8 @@ def begin(args, kind: str, more: dict) -> Path:
         was = load(out / "rule.json")
         if {k: v for k, v in was.items() if k not in ("written", "names")} != {k: v for k, v in said.items() if k not in ("written", "names")}:
             raise SystemExit(f"{out} was begun with another rule or other versions; use a new --out")
+        if args.names:
+            save(out / "rule.json", was | {"names": args.names})
     else:
         save(out / "rule.json", said)
     return out
@@ -118,11 +116,8 @@ def lesson_text(folder: Path) -> str:
     rows, facts = load(folder / "lesson.json"), load(folder / "facts.json")
     said = []
     for row in rows:
-        if row.get("gap"):
-            said.append(f"[{row['gap']}]")
-            continue
         said += situation.turn_text(row)
-        said += [f"[the tutor marks it: {json.dumps(mark, ensure_ascii=False)}]" for mark in row["marks"]] + [f"[notice: {text}]" for text in row["notices"]] + [f"[a reply failed: {text}]" for text in row["failed"]]
+        said += [f"[the tutor marks it: {json.dumps(mark, ensure_ascii=False)}]" for mark in row.get("marks", [])] + [f"[notice: {text}]" for text in row.get("notices", [])] + [f"[a reply failed: {text}]" for text in row.get("failed", [])]
     counted = {k: v for k, v in facts.items() if k not in ("ran_on", "tools", "answers_recorded", "next_before", "next_after")}
     kept = [{"task": row.get("ref"), "marks": row["marks"], "recorded as done alone": row["clean"]} for row in facts["answers_recorded"] if row.get("marks")]
     return "\n\n".join([*said, f"FACTS\n{json.dumps(counted, ensure_ascii=False)}", f"WHAT IT PUT ON THE RECORD\n{json.dumps(kept, ensure_ascii=False)}", f"WHAT IT WOULD ASK NEXT\n{facts['next_after'][:3000]}"])
@@ -144,8 +139,7 @@ def play_all(jobs: list[tuple], out: Path, args) -> list[str]:
             return f"{case['name']}, {version.side} {run}: {type(failed).__name__}: {failed}"[:400]
         return None
 
-    with ThreadPoolExecutor(args.parallel) as pool:
-        return [said for said in pool.map(one, jobs) if said]
+    return [said for said in model.ask_all(one, jobs, args.parallel) if said]
 
 
 def lessons(args) -> int:
@@ -281,23 +275,24 @@ def build_plans(fixtures: list[Fixture], sides: dict[str, Version], out: Path, a
         note = stem.with_name(stem.name + "-built.json")
         try:
             row = load(note) if note.is_file() else planning.build(out / "plans", side, sides[side].binary, fixture, n, args.planner, args.effort)
-        except Exception as failed:
+        except (Exception, SystemExit) as failed:
             return f"{fixture.name}, {side} {n}: {type(failed).__name__}: {failed}"[:400]
         save(note, row)
         why = "saw the test" if row["leaked"] else "" if usable(stem, map_file) else "; ".join(row["errors"]) or "no plan came of it"
         return why and f"{fixture.name}, {side} {n}: {why}"
 
-    with ThreadPoolExecutor(args.parallel) as pool:
-        return [said for said in pool.map(one, [(n, fixture, side) for n in range(1, args.builds + 1) for fixture in fixtures for side in sides]) if said]
+    jobs = [(n, fixture, side) for n in range(1, args.builds + 1) for fixture in fixtures for side in sides]
+    return [said for said in model.ask_all(one, jobs, args.parallel) if said]
 
 
 def tell(tale: story.Tale, out: Path) -> int:
     save(out / "reviews.json", tale.rows)
+    save(out / "failed.json", tale.failed)
     story.narrate(tale, out / "reviews", tale.rule["judge"])
     text = story.report(tale)
     (out / "report.md").write_text(text, encoding="utf-8")
     (out / "details.md").write_text(story.details(tale), encoding="utf-8")
-    page.write(tale, out / "report.html")
+    (out / "report.html").write_text(page.build(tale), encoding="utf-8")
     print(f"\n{text}\n{LIMITS}\n\nEverything is in {out}\nModels that played, read and reviewed: {model.SPENT['calls']} calls, ${model.SPENT['usd']:.2f} at list prices. The tutor and the planner are not in that.")
     return 1 if tale.failed else 0
 
@@ -307,7 +302,8 @@ def again(args) -> int:
     rule = load(out / "rule.json")
     if args.names:
         save(out / "rule.json", rule | {"names": args.names})
-    return (review_lessons if rule["kind"] == "lessons" else review_plans)(out, [])
+    failed = load(out / "failed.json") if (out / "failed.json").is_file() else []
+    return (review_lessons if rule["kind"] == "lessons" else review_plans)(out, failed)
 
 
 def parser() -> argparse.ArgumentParser:

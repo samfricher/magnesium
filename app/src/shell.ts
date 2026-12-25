@@ -4,7 +4,7 @@ import { applyPrefs, panelWidthKept, placeKey, savePrefs, type Prefs } from "./p
 import { widenPanel } from "./space";
 import { attempt, change, note, state, type HomeTab, type LessonNow, type Tab } from "./state";
 import type { SessionHandle, SessionTab } from "./surface/Session";
-import type { Account, Added, AgentEvent, MenuChoice, Payment, Permissions, Setup, Workspace } from "./types";
+import type { Account, AgentEvent, MenuChoice, Payment, Permissions, Setup, Workspace } from "./types";
 import { displayName } from "./words";
 
 const NEW_TITLE = "New session";
@@ -155,7 +155,8 @@ export async function closeTab(key: string): Promise<void> {
   if (state.live === key) change({ live: null });
   onBusy(key, false);
   if (state.tabs.length === 1) return closeWindow();
-  if (state.active === key) activate((state.tabs[at - 1] ?? state.tabs[at + 1]).key);
+  const back = key === "settings" ? tabOf(beforeSettings) : undefined;
+  if (state.active === key) activate((back ?? state.tabs[at - 1] ?? state.tabs[at + 1]).key);
   change({ tabs: state.tabs.filter((tab) => tab.key !== key) });
   void loadSpaces();
 }
@@ -211,9 +212,9 @@ export const forgetFolder = (folder: string) =>
     goWorkspace(null);
   });
 
-export const addMaterial = (adding: () => Promise<Added>) =>
+export const addMaterial = (adding: () => Promise<string[]>) =>
   attempt(async () => {
-    (await adding()).lines.forEach(note);
+    (await adding()).forEach(note);
     change({ readAgain: state.readAgain + 1 });
   });
 
@@ -278,7 +279,7 @@ export async function choosePayment(payment: Payment): Promise<void> {
 
 export function choosePermissions(permissions: Permissions): void {
   change({ setup: { ...state.setup!, permissions } });
-  void api.setPermissions(permissions).catch(() => {});
+  void api.setPermissions(permissions).catch(note);
 }
 
 export const tellLesson = (key: string, now: LessonNow) => change({ lessons: { ...state.lessons, [key]: now } });
@@ -339,16 +340,20 @@ function dropped(paths: string[]): void {
 
 type Saved = { tabs: Tab[]; active: number; panel: boolean; seen_ms: number };
 
+const SAVED_AGAIN_MS = 5 * 60 * 1000;
 let savedAs = "";
+let savedMs = 0;
 let leaving = false;
 
 export function saveOpen(): void {
   const { tabs } = state;
   const open = { tabs, active: tabs.findIndex((tab) => tab.key === state.active), panel: state.panel };
   const as = JSON.stringify(open);
-  if (leaving || as === savedAs) return;
+  const seen_ms = Date.now();
+  if (leaving || (as === savedAs && seen_ms - savedMs < SAVED_AGAIN_MS)) return;
   savedAs = as;
-  void api.setWindowState({ ...open, seen_ms: Date.now() }).catch(() => {});
+  savedMs = seen_ms;
+  void api.setWindowState({ ...open, seen_ms }).catch(() => {});
 }
 
 async function closeWindow(): Promise<void> {

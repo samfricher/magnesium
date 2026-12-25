@@ -27,7 +27,7 @@ pub(crate) fn page_code(path: &str) -> bool {
 fn kind_of(file: &IndexedFile) -> &'static str {
     let is = |extensions| has_extension(Path::new(&file.path), extensions);
     match (file.source_kind.as_str(), file.exclusion_reason.as_deref()) {
-        (_, Some("sensitive" | "sensitive_content" | "sensitive_extracted")) => "private",
+        (_, Some("sensitive" | "sensitive_content")) => "private",
         ("pdf", _) => "pdf",
         ("text", _) => "text",
         _ if is(IMAGE_EXTENSIONS) => "image",

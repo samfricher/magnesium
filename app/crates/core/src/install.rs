@@ -1,4 +1,3 @@
-use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -7,8 +6,6 @@ use std::time::Duration;
 use serde::Serialize;
 
 use crate::{paths, runtime};
-
-pub const TARGET_ENV: &str = "MAGNESIUM_APP_INSTALL_TO";
 
 #[derive(Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -25,10 +22,7 @@ pub struct RuntimeSetup {
 }
 
 fn target() -> PathBuf {
-    env::var_os(TARGET_ENV)
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(|| paths::home().join(".local/bin/magnesium"))
+    paths::home().join(".local/bin/magnesium")
 }
 
 pub fn check() -> RuntimeSetup {
@@ -67,10 +61,7 @@ fn install(source: &Path, target: &Path) -> std::io::Result<()> {
 }
 
 fn clear_download_flag(path: &Path) {
-    let xattr = Path::new("/usr/bin/xattr");
-    if cfg!(target_os = "macos") && xattr.is_file() {
-        let mut command = Command::new(xattr);
-        command.args(["-d", "com.apple.quarantine"]).arg(path);
-        let _ = paths::run(command, Duration::from_secs(5));
-    }
+    let mut command = Command::new("/usr/bin/xattr");
+    command.args(["-d", "com.apple.quarantine"]).arg(path);
+    let _ = paths::run(command, Duration::from_secs(5));
 }

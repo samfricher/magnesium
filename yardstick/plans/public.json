@@ -8,8 +8,6 @@
     "label": "the final exam in Principles of Microeconomics",
     "at": "2026-12-06T09:00:00-05:00"
    },
-   "folder": "folder",
-   "target": "Study/final",
    "hours": 10,
    "web": [
     "public"
@@ -107,9 +105,6 @@
   "licence": "Martin Kleppmann, Concurrent and Distributed Systems lecture notes, CC BY-SA 4.0",
   "fixture": {
    "name": "systems-book",
-   "as_of": "2026-12-01T09:00:00-05:00",
-   "folder": "folder",
-   "target": null,
    "hours": 8,
    "ideas": [
     "systems-book.json"
@@ -129,9 +124,6 @@
   "licence": "Project Gutenberg 5682, public domain in the USA",
   "fixture": {
    "name": "dense-philosophy",
-   "as_of": "2026-12-01T09:00:00-05:00",
-   "folder": "folder",
-   "target": null,
    "hours": 8,
    "ideas": [
     "dense-philosophy.json"
@@ -156,8 +148,6 @@
     "label": "the third exam in Introductory Biology (7.016)",
     "at": "2026-12-06T09:00:00-05:00"
    },
-   "folder": "folder",
-   "target": "Study/exam-3",
    "hours": 8,
    "web": [
     "public"
@@ -369,8 +359,6 @@
     "label": "the final exam in Mathematics for Computer Science (6.042J)",
     "at": "2026-12-07T09:00:00-05:00"
    },
-   "folder": "folder",
-   "target": "Study/final",
    "hours": 12,
    "web": [
     "public"
@@ -708,8 +696,6 @@
     "label": "the final exam in Introduction to Algorithms (6.006)",
     "at": "2026-12-07T09:00:00-05:00"
    },
-   "folder": "folder",
-   "target": "Study/final",
    "hours": 12,
    "web": [
     "public"
@@ -1078,8 +1064,6 @@
     "label": "the final exam in Probabilistic Systems Analysis (6.041)",
     "at": "2026-12-07T09:00:00-05:00"
    },
-   "folder": "folder",
-   "target": "Study/final",
    "hours": 12,
    "web": [
     "public"
@@ -1498,9 +1482,6 @@
   "licence": "Project Gutenberg 9662, public domain in the USA",
   "fixture": {
    "name": "hume-enquiry",
-   "as_of": "2026-12-01T09:00:00-05:00",
-   "folder": "folder",
-   "target": null,
    "hours": 8,
    "hidden": true,
    "ideas": [

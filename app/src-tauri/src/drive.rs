@@ -6,7 +6,7 @@ use block2::RcBlock;
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2::{class, msg_send, MainThreadOnly};
-use objc2_app_kit::{NSApplication, NSEventModifierFlags, NSMenu};
+use objc2_app_kit::{NSApplication, NSMenu};
 use objc2_foundation::NSString;
 use serde_json::{json, Value};
 use tauri::{App, AppHandle, WebviewWindow};
@@ -17,9 +17,7 @@ const LOOK_EVERY: Duration = Duration::from_millis(20);
 const RUN_AT_MOST: Duration = Duration::from_secs(60);
 
 pub fn folder() -> Option<PathBuf> {
-    std::env::var_os("MAGNESIUM_APP_DRIVE")
-        .filter(|folder| !folder.is_empty())
-        .map(PathBuf::from)
+    std::env::var_os("MAGNESIUM_APP_DRIVE").map(PathBuf::from)
 }
 
 pub fn start(app: &App) {
@@ -33,8 +31,6 @@ pub fn start(app: &App) {
 }
 
 fn answer_all(app: &AppHandle, window: &WebviewWindow, folder: &Path) {
-    let _ = std::fs::create_dir_all(folder.join("in"));
-    let _ = std::fs::create_dir_all(folder.join("out"));
     for n in 1.. {
         let answer = folder.join(format!("out/{n}.json"));
         if answer.exists() {
@@ -107,22 +103,15 @@ fn on_menu(
     let answer = webkit::ask_view(window, |view| {
         work(NSApplication::sharedApplication(view.mtm()).mainMenu()?)
     });
-    Some(json!({"ok": true, "value": answer.ok()??}))
+    Some(json!({"ok": true, "value": answer??}))
 }
 
 fn items(menu: &NSMenu) -> Value {
     let shown = menu.itemArray();
     let shown = shown.iter().filter(|item| !item.isHidden());
     let described = shown.map(|item| {
-        let held = item.keyEquivalentModifierMask();
         json!({
             "title": item.title().to_string(),
-            "key": item.keyEquivalent().to_string(),
-            "command": held.contains(NSEventModifierFlags::Command),
-            "shift": held.contains(NSEventModifierFlags::Shift),
-            "option": held.contains(NSEventModifierFlags::Option),
-            "control": held.contains(NSEventModifierFlags::Control),
-            "enabled": item.isEnabled(),
             "items": item.submenu().map(|menu| items(&menu)),
         })
     });

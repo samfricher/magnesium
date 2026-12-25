@@ -15,13 +15,7 @@ const CONSIDERED: usize = 40;
 pub(crate) fn kept_private(reason: Option<&str>) -> bool {
     matches!(
         reason,
-        Some(
-            "sensitive"
-                | "sensitive_content"
-                | "sensitive_extracted"
-                | "magnesiumignore"
-                | "built_in"
-        )
+        Some("sensitive" | "sensitive_content" | "magnesiumignore" | "built_in")
     )
 }
 

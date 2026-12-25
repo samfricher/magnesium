@@ -1,13 +1,11 @@
 {
   "name": "algorithms-exam",
   "label": "Introduction to Algorithms 6.006, final, Spring 2020",
-  "holdout": false,
+  "holdout": true,
   "basis": "read from 6-006-introduction-to-algorithms-spring-2020__MIT6_006S20_final_sol.pdf",
   "leaks": [
     "MIT6_006S20_final"
   ],
-  "marks": 180,
-  "minutes": 180.0,
   "parts": [
     {
       "id": "1a",

@@ -4,6 +4,7 @@ use std::path::Path;
 
 use super::chunking::ChunkDraft;
 use super::chunking::code::words_in_name;
+use super::chunking::html::without_tags;
 use super::policy::has_extension;
 
 const MIN_REPEATED_CHUNKS: usize = 4;
@@ -99,29 +100,6 @@ pub(super) fn search_words(
         names,
         symbols,
     }
-}
-
-fn without_tags(text: &str) -> String {
-    let mut plain = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some(open) = rest.find('<') {
-        plain.push_str(&rest[..open]);
-        let tag = &rest[open..];
-        let starts_a_tag = tag[1..]
-            .starts_with(|next: char| next.is_ascii_alphabetic() || matches!(next, '/' | '!'));
-        match tag.find('>') {
-            Some(close) if starts_a_tag => {
-                plain.push(' ');
-                rest = &tag[close + 1..];
-            }
-            _ => {
-                plain.push('<');
-                rest = &tag[1..];
-            }
-        }
-    }
-    plain.push_str(rest);
-    plain
 }
 
 fn is_page_number(title: &str) -> bool {

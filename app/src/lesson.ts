@@ -168,7 +168,7 @@ function onEvent(state: SessionState, event: AgentEvent): SessionState {
     case "settled":
       return { ...state, taskUntold: false };
     case "open_task": {
-      const known = { ...state, taskUntold: false, task: { task: event.task, check: event.check, fallback: event.fallback } };
+      const known = { ...state, taskUntold: false, task: { task: event.task, check: event.check, fallback: event.task === null } };
       return event.posed && event.task ? onLive(known, { posed: event.task }) : known;
     }
     case "plan_changed":
@@ -232,18 +232,11 @@ export function busy(state: SessionState): boolean {
   return state.live !== null && state.live.status !== "idle";
 }
 
-export function openingWords(last: { stoppedAt: string | null; studiedBefore: boolean; title: string }, skipChecks: boolean): string {
-  if (skipChecks) return "No checks right now. Let's continue where I stopped.";
-  if (last.stoppedAt) return `I'm back. Let's continue. I stopped at: ${last.stoppedAt}`;
-  if (last.studiedBefore) return "I'm back. Let's continue.";
-  return `Let's work on ${last.title}.`;
-}
+const OPENING = /^(?:I'm back\. Let's continue\.(?: I stopped at: [\s\S]+)?|No checks right now\. Let's continue where I stopped\.|Let's work on ([\s\S]+)\.)$/;
 
-const OPENING = /^(?:I'm back\. Let's continue\.(?: I stopped at: ([\s\S]+))?|No checks right now\. Let's continue where I stopped\.|Let's work on ([\s\S]+)\.)$/;
-
-export function opening(text: string): { stoppedAt: string | null; topic: string | null } | null {
+export function opening(text: string): { topic: string | null } | null {
   const found = OPENING.exec(text.trim());
-  return found ? { stoppedAt: found[1]?.trim() || null, topic: found[2]?.trim() || null } : null;
+  return found ? { topic: found[1]?.trim() || null } : null;
 }
 
 export function saidByTheWindow(text: string): boolean {
