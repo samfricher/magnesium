@@ -47,7 +47,7 @@ SCENARIOS = [
     one(STEADY, "as-it-went", "The days, hours and habits of the real run-up, from the course's own as_it_went"),
     one(STEADY, "checks-take-over", "Sends 'stop all review checks' after two and a half hours of checks and nothing new", days=4,
         sittings=((13, 180), (19, 150)), follows_up=0.7, patience=150),
-    one(STEADY, "night-before", "Starts at 18:00 the evening before the test", days=0.8, sittings=((18, 300), (8, 90))),
+    one(STEADY, "night-before", "Starts at 18:00 the evening before the test", days=0.8, diary=((0, 18, 300), (1, 8, 90))),
     one(STEADY, "last-hour", "Opens the app 70 minutes before the test", days=0.05, sittings=((0, 70),)),
     one(STEADY, "falls-behind", "Two weeks to go, then does less than half the planned time", days=14, shows_up=0.6, cuts_short=0.5),
     one(STEADY, "races-ahead", "Quick and mostly right, twice the planned time each day", days=7, sittings=((10, 180), (15, 180)), level=2.0, pace=0.5),
@@ -58,7 +58,7 @@ SCENARIOS = [
     one(STEADY, "forgets-overnight", "Right today, gone tomorrow", fade=2.5, days=10),
     one(STEADY, "skips-days", "Misses three days in the middle", days=10, away=(3, 4, 5)),
     one(STEADY, "comes-back", "Studies two days, gone ten, back for the last three", days=15, away=tuple(range(2, 12))),
-    one(STEADY, "weekends-only", "Two long days a week for a month", days=28, sittings=((11, 240),), away=tuple(d for d in range(28) if d % 7 not in (5, 6))),
+    one(STEADY, "weekends-only", "Two long days a week for a month", days=28, sittings=((11, 240),), away=tuple(d for d in range(29) if d % 7 not in (5, 6))),
     one(STEADY, "asks-for-solutions", "Asks for the worked solution to nearly half the questions", solutions=0.45, hints=0.2),
     one(STEADY, "always-hints", "Takes a hint on most questions", hints=0.6),
     one(STEADY, "guesses", "Says it was a guess a third of the time", guesses=0.35, level=-0.5),
@@ -77,6 +77,6 @@ SCENARIOS = [
     one(STEADY, "past-midnight", "Studies from 23:00 to 03:00", days=5, sittings=((23, 240),)),
     one(STEADY, "many-short-visits", "Six visits of 15 minutes a day", sittings=tuple((h, 15) for h in (9, 11, 13, 16, 19, 22))),
     one(STEADY, "short-of-time", "Forty minutes a day for a five-day run-up", days=5, sittings=((19, 40),)),
-    one(STEADY, "crams-then-rests", "Six hours a day for two days, then nothing until the test", days=7, sittings=((10, 180), (15, 180)), away=(2, 3, 4, 5, 6)),
+    one(STEADY, "crams-then-rests", "Six hours a day for two days, then nothing until the test", days=7, sittings=((10, 180), (15, 180)), away=(2, 3, 4, 5, 6, 7)),
 ]
 BY_NAME = {s.name: s for s in SCENARIOS}

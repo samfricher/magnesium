@@ -209,7 +209,8 @@ def uneven(tale: Tale, case: str) -> str:
     for run, lost in beaten.items():
         mates = [other for other in lost if other.startswith(run[:3])]
         rivals = [other for other in lost if other.startswith(lead)]
-        if not run.startswith(lead) and rivals and len(mates) > 1:
+        others = [other for other in tale.runs[case] if other.startswith(run[:3]) and other != run and other not in told.out]
+        if not run.startswith(lead) and rivals and len(mates) > 1 and set(mates) == set(others):
             return f"One {tale.version(run).lower()} {tale.noun}, number {run.split('-')[1]}, was better than the other {number(len(mates))}, and also better than {listed([tale.label(r).lower() for r in rivals])}."
     return ""
 

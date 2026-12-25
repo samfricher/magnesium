@@ -83,12 +83,15 @@ def make_course(args) -> int:
     root = Path(args.to) / args.name
     if root.exists():
         raise SystemExit(f"{root} is already there")
+    if not args.map.is_file():
+        raise SystemExit(f"there is no map at {args.map}")
+    target = served.target_in(args.map)
     (root / "start").mkdir(parents=True)
     copied(args.map, root / "start/map.sqlite")
     shutil.copytree(fixture.folder, root / "materials", ignore=shutil.ignore_patterns(".magnesium", ".claude"))
     if own.is_dir():
         shutil.copytree(own, root / "materials", dirs_exist_ok=True)
-    save(root / "course.json", {"name": args.name, "label": fixture.about, "target": served.target_in(args.map), "as_of": fixture.as_of, "test_at": fixture.test_at,
+    save(root / "course.json", {"name": args.name, "label": fixture.about, "target": target, "as_of": fixture.as_of, "test_at": fixture.test_at,
                                 "materials": str((root / "materials").resolve())})
     print(root)
     return 0
@@ -101,6 +104,8 @@ def begin(args, kind: str, more: dict) -> Path:
         was = load(out / "rule.json")
         if {k: v for k, v in was.items() if k not in ("written", "names")} != {k: v for k, v in said.items() if k not in ("written", "names")}:
             raise SystemExit(f"{out} was begun with another rule or other versions; use a new --out")
+        if args.names:
+            save(out / "rule.json", was | {"names": args.names})
     else:
         save(out / "rule.json", said)
     return out
@@ -281,7 +286,7 @@ def build_plans(fixtures: list[Fixture], sides: dict[str, Version], out: Path, a
         note = stem.with_name(stem.name + "-built.json")
         try:
             row = load(note) if note.is_file() else planning.build(out / "plans", side, sides[side].binary, fixture, n, args.planner, args.effort)
-        except Exception as failed:
+        except (Exception, SystemExit) as failed:
             return f"{fixture.name}, {side} {n}: {type(failed).__name__}: {failed}"[:400]
         save(note, row)
         why = "saw the test" if row["leaked"] else "" if usable(stem, map_file) else "; ".join(row["errors"]) or "no plan came of it"
@@ -293,6 +298,7 @@ def build_plans(fixtures: list[Fixture], sides: dict[str, Version], out: Path, a
 
 def tell(tale: story.Tale, out: Path) -> int:
     save(out / "reviews.json", tale.rows)
+    save(out / "failed.json", tale.failed)
     story.narrate(tale, out / "reviews", tale.rule["judge"])
     text = story.report(tale)
     (out / "report.md").write_text(text, encoding="utf-8")
@@ -307,7 +313,8 @@ def again(args) -> int:
     rule = load(out / "rule.json")
     if args.names:
         save(out / "rule.json", rule | {"names": args.names})
-    return (review_lessons if rule["kind"] == "lessons" else review_plans)(out, [])
+    failed = load(out / "failed.json") if (out / "failed.json").is_file() else []
+    return (review_lessons if rule["kind"] == "lessons" else review_plans)(out, failed)
 
 
 def parser() -> argparse.ArgumentParser:
