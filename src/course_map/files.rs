@@ -3,12 +3,13 @@ use std::path::{Component, Path, PathBuf};
 
 use serde_json::json;
 
-use super::find::kept_private;
-use super::folder::page_code;
+use super::find::{inside, kept_private};
+use super::folder::{is_a_page_of, page_code};
 use super::map::{File, Item};
 use super::store::fail;
 use super::write::{MAX_TITLE, Writing, clean_text};
 use crate::retrieval::{ExclusionReason, ManifestRow, SectionFact};
+use crate::workspace::shown_path;
 
 type ByPath = BTreeMap<Vec<String>, Vec<String>>;
 
@@ -18,14 +19,20 @@ impl Writing<'_> {
             return Ok(None);
         }
         let found = crate::retrieval::sections_at(&self.index, path).map_err(fail)?;
-        Ok(found.map(|(row, found)| (row, found.sections)))
+        let here = found.filter(|(row, _)| row.index_status != "deleted");
+        Ok(here.map(|(row, found)| (row, found.sections)))
     }
 
     pub(crate) fn add_file(&mut self, path: &str, code: Option<&str>) -> Result<String, String> {
-        let path = path.trim().trim_start_matches("./");
+        let path = &shown_path(Path::new(path.trim().trim_start_matches("./")));
         if let Some(file) = self.map.file_by_ref(path) {
-            let (code, mapped) = (file.code.clone(), file.content_sha256.clone());
-            self.refresh_file(&code, path, mapped)?;
+            let File {
+                code,
+                path,
+                content_sha256: mapped,
+                ..
+            } = file.clone();
+            self.refresh_file(&code, &path, mapped)?;
             return Ok(code);
         }
         let relative = relative_path(path)
@@ -47,7 +54,7 @@ impl Writing<'_> {
         };
         if private {
             return Err(format!(
-                "{path:?} is left out of reading for privacy or by the folder's ignore list, so Magnesium does not put it on the map"
+                "{path:?} is left out of reading for privacy, by the folder's ignore list or as a program's own file, so Magnesium does not put it on the map"
             ));
         }
         let wanted = match code {
@@ -258,23 +265,28 @@ impl Writing<'_> {
     }
 
     pub(crate) fn add_folder(&mut self, folder: &str) -> Result<Vec<String>, String> {
-        let folder = folder.trim().trim_start_matches("./").trim_end_matches('/');
-        let prefix = format!("{folder}/");
         let files = if self.index.is_file() {
             crate::retrieval::indexed_files(&self.index).map_err(fail)?
         } else {
             Vec::new()
         };
-        let inside = files.iter().filter(|file| {
-            file.path.starts_with(&prefix)
-                && !page_code(&file.path)
+        let open = files.iter().filter(|file| {
+            inside(&file.path, folder)
+                && !is_a_page_of(&self.map, &file.path)
                 && !kept_private(file.exclusion_reason.as_deref())
         });
-        let codes = inside
+        let (page_files, open): (Vec<_>, Vec<_>) = open.partition(|file| page_code(&file.path));
+        let codes = open
+            .into_iter()
             .map(|file| self.add_file(&file.path, None))
             .collect::<Result<Vec<_>, _>>()?;
         if codes.is_empty() {
-            let warning = format!("no files under {prefix} in the index yet");
+            let warning = match page_files.len() {
+                0 => format!("no files under {folder} in the index yet"),
+                skipped => format!(
+                    "the {skipped} files under {folder} are web-page code, so none was put on the map: name one by its own path to add it"
+                ),
+            };
             self.report.list("warnings", warning);
         }
         Ok(codes)
@@ -324,7 +336,7 @@ fn anchor_kind(row: &ManifestRow) -> Option<&'static str> {
 }
 
 fn relative_path(path: &str) -> Option<PathBuf> {
-    if path.is_empty() || path.chars().count() > 256 || path.chars().any(char::is_control) {
+    if path.is_empty() || path.chars().any(char::is_control) {
         return None;
     }
     let relative = PathBuf::from(path);
