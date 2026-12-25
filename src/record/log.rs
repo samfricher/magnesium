@@ -3,8 +3,7 @@ use rusqlite::{Connection, Transaction, TransactionBehavior, params};
 use super::store::{self, Done, fail};
 use super::turn::thread_key;
 use crate::message::{
-    ASIDE, DELIVERY, HostContext, KEY_BYTES, METADATA_BYTES, Metadata, NewMessage, Origin, Speaker,
-    TEXT_BYTES, WindowSaid,
+    ASIDE, DELIVERY, HostContext, Metadata, NewMessage, Origin, Speaker, TEXT_BYTES, WindowSaid,
 };
 use crate::sql::{Sql, rows_of};
 use crate::study_day::{local_day, now_ms};
@@ -45,8 +44,7 @@ pub(crate) fn kept(conn: &Connection, event: &str) -> Option<Kept> {
 }
 
 fn metadata_of(text: &str) -> Option<Metadata> {
-    let read = serde_json::from_str::<Option<Metadata>>(text);
-    read.ok().map(Option::unwrap_or_default)
+    serde_json::from_str(text).ok()
 }
 
 pub(crate) fn text(conn: &Connection, event: &str) -> Option<String> {
@@ -58,8 +56,7 @@ pub(crate) fn metadata(conn: &Connection, event: &str) -> Option<Metadata> {
 }
 
 pub(crate) fn lesson_open(conn: &Connection, host: &HostContext) -> Result<bool, String> {
-    let open = "SELECT EXISTS(SELECT 1 FROM threads WHERE thread = ?1)
-                    OR EXISTS(SELECT 1 FROM turns WHERE thread = ?1)";
+    let open = "SELECT EXISTS(SELECT 1 FROM threads WHERE thread = ?1)";
     conn.value(open, [thread_key(host)]).map_err(fail)
 }
 
@@ -90,14 +87,13 @@ pub(crate) fn capture(
     conn: &Connection,
     host: &HostContext,
     message: &NewMessage,
-    origin: Origin,
     now_ms: i64,
 ) -> Result<String, String> {
     in_one_step(conn, |tx| {
         if !lesson_open(tx, host)? {
             return Err(INACTIVE.into());
         }
-        keep(tx, host, message, origin, now_ms)
+        keep(tx, host, message, Origin::HostObserved, now_ms)
     })
 }
 
@@ -107,14 +103,14 @@ pub(crate) fn capture_prompt(
     message: &NewMessage,
     now_ms: i64,
 ) -> Result<String, String> {
-    match capture(conn, host, message, Origin::HostObserved, now_ms) {
+    match capture(conn, host, message, now_ms) {
         Err(error) if error.starts_with(ALREADY_KEPT) => {
             let said = serde_json::to_vec(&(&message.text, &message.metadata)).map_err(fail)?;
             let queued = NewMessage {
                 key: format!("{}:{}", message.key, crate::adapter::sha256_hex(&said)),
                 ..message.clone()
             };
-            capture(conn, host, &queued, Origin::HostObserved, now_ms)
+            capture(conn, host, &queued, now_ms)
         }
         kept => kept,
     }
@@ -154,20 +150,12 @@ fn keep(
     now_ms: i64,
 ) -> Done<String> {
     let metadata = serde_json::to_string(&message.metadata)?;
-    for (field, length, limit) in [
-        ("text", message.text.len(), TEXT_BYTES),
-        ("key", message.key.len(), KEY_BYTES),
-        ("metadata", metadata.len(), METADATA_BYTES),
-    ] {
-        if length > limit {
-            return Err(format!(
-                "field_too_large: {field} is {length} bytes, over its limit of {limit}"
-            )
-            .into());
-        }
-    }
-    if origin != Origin::HostObserved && message.metadata != Metadata::default() {
-        return Err("invalid_message: what the learner chose in the study window and how a message was sent come from the host alone, never with a reported message".into());
+    let length = message.text.len();
+    if length > TEXT_BYTES {
+        return Err(format!(
+            "field_too_large: text is {length} bytes, over its limit of {TEXT_BYTES}"
+        )
+        .into());
     }
     let held = tx.row::<Kept>(
         "SELECT event_id, speaker, origin, text, metadata, captured_ms AS at FROM messages
@@ -180,9 +168,7 @@ fn keep(
         ],
     );
     if let Some(held) = held? {
-        let same = held.speaker == message.speaker.as_str()
-            && held.origin == origin.as_str()
-            && held.text == message.text
+        let same = held.text == message.text
             && metadata_of(&held.metadata).as_ref() == Some(&message.metadata);
         return match same {
             true => Ok(held.event_id),
@@ -267,24 +253,20 @@ pub(crate) fn spoken(conn: &Connection, thread: &str, after: Option<&str>) -> Ve
     spoken.collect()
 }
 
-fn tutor_said(key: String, kind: &str, text: &str, delivery: Option<&str>) -> NewMessage {
+fn tutor_said(key: String, kind: &str, text: &str) -> NewMessage {
     NewMessage {
         key,
         speaker: Speaker::Tutor,
         kind: kind.into(),
         text: text.to_owned(),
-        metadata: Metadata {
-            delivery: delivery.map(str::to_owned),
-            ..Metadata::default()
-        },
+        metadata: Metadata::default(),
     }
 }
 
-fn in_lesson(workspace: &Workspace, host: &HostContext) -> Result<Option<store::Record>, String> {
-    if store::open_read(workspace)?.is_none() {
+fn in_lesson(workspace: &Workspace, host: &HostContext) -> Result<Option<Connection>, String> {
+    let Some(conn) = store::open_read(workspace)? else {
         return Ok(None);
-    }
-    let conn = store::open(workspace)?;
+    };
     Ok(lesson_open(&conn, host)?.then_some(conn))
 }
 
@@ -297,8 +279,8 @@ pub(crate) fn keep_reply(
     let Some(conn) = in_lesson(workspace, host)? else {
         return Ok(());
     };
-    let reply = tutor_said(key.to_owned(), DELIVERY, text, Some("observed"));
-    let event = match capture(&conn, host, &reply, Origin::HostObserved, now_ms()) {
+    let reply = tutor_said(key.to_owned(), DELIVERY, text);
+    let event = match capture(&conn, host, &reply, now_ms()) {
         Err(error) if error.starts_with(ALREADY_KEPT) => {
             return aside(&conn, host, key, text, now_ms());
         }
@@ -337,8 +319,8 @@ fn aside(
             1 => key.to_owned(),
             nth => format!("{key}:{nth}"),
         };
-        let words = tutor_said(key, ASIDE, text, None);
-        match capture(conn, host, &words, Origin::HostObserved, at_ms) {
+        let words = tutor_said(key, ASIDE, text);
+        match capture(conn, host, &words, at_ms) {
             Err(error) if error.starts_with(ALREADY_KEPT) => {}
             kept => return kept.map(drop),
         }

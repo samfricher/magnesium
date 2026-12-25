@@ -115,10 +115,7 @@ fn the_commands_that_print_the_lesson_change_nothing() {
     l.turn(json!({"message": "question"}));
     l.replies("To read the roots off.");
     let open = l.read(&["lesson"])["lesson"]["open_task"].clone();
-    assert_eq!(
-        (&open["text"], &open["kind"]),
-        (&json!("Do it."), &json!("task"))
-    );
+    assert_eq!(open["text"], "Do it.");
     let before = std::fs::read(file(&l)).unwrap();
     for command in ["lesson", "attempts", "schedule", "closing", "map", "info"] {
         l.read(&[command]);
@@ -179,26 +176,5 @@ fn a_new_sitting_is_told_the_latest_misses_what_kind_of_knowledge_each_needs_and
             .unwrap()
             .starts_with("skill; "),
         "{told}"
-    );
-}
-
-#[test]
-fn a_program_that_replies_before_it_records_is_given_the_sittings_facts_with_the_message() {
-    let mut l = course(30, &[("idea", "a")], json!({}));
-    l.opens_the_window();
-    let told = l.says_to_the_windows_engine("/magnesium:learn");
-    assert!(told.contains("Target: Midterm (m)"), "{told}");
-    l.asks(&["outline.a"]);
-    l.replies("Do it.");
-    let told = l.says_to_the_windows_engine("x = 2");
-    assert!(
-        !told.contains("Target: Midterm"),
-        "the short notice: {told}"
-    );
-    l.days(1);
-    let told = l.says_to_the_windows_engine("hello again");
-    assert!(
-        told.contains("Target: Midterm (m)") && told.contains("Do it."),
-        "a new sitting, with its open task: {told}"
     );
 }

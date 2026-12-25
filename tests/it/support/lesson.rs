@@ -1,7 +1,5 @@
 use super::mcp::McpClient;
-use super::{
-    TestEnvironment, run_hook, run_hook_for_the_windows_engine, run_hook_in_window_with, v2,
-};
+use super::{TestEnvironment, run_hook, run_hook_in_window_with, v2};
 use chrono::{Days, Local, NaiveDate, NaiveTime, TimeZone};
 use serde_json::{Value, json};
 use std::cell::{Cell, RefCell};
@@ -174,17 +172,6 @@ impl Lesson {
             "user-prompt-submit",
             json!({"hook_event_name": "UserPromptSubmit", "prompt": text}),
         )
-    }
-
-    pub fn says_to_the_windows_engine(&self, text: &str) -> String {
-        self.sent.set(self.sent.get() + 1);
-        let input = json!({"session_id": self.id.get(), "cwd": self.e.workspace, "hook_event_name": "UserPromptSubmit",
-            "prompt": text, "prompt_id": format!("p{}", self.sent.get())});
-        v2::context(&run_hook_for_the_windows_engine(
-            &self.e,
-            "user-prompt-submit",
-            input,
-        ))
     }
 
     pub fn replies(&self, text: &str) -> String {

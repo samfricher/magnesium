@@ -1,10 +1,8 @@
 use serde::{Deserialize, Serialize};
 
-pub(crate) use crate::record::SourceState as SourceSeen;
+pub(crate) use crate::record::{Dispute, SourceState as SourceSeen};
 
 pub(crate) const TEXT_BYTES: usize = 256 * 1024;
-pub(crate) const KEY_BYTES: usize = 512;
-pub(crate) const METADATA_BYTES: usize = 16 * 1024;
 
 pub(crate) const MESSAGE: &str = "message";
 pub(crate) const DELIVERY: &str = "delivery";
@@ -46,13 +44,6 @@ impl Origin {
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum MessageIntent {
-    Talk,
-    Answer,
-}
-
 #[derive(Clone, Debug)]
 pub(crate) struct NewMessage {
     pub(crate) key: String,
@@ -65,9 +56,7 @@ pub(crate) struct NewMessage {
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Metadata {
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) delivery: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) intent: Option<MessageIntent>,
+    pub(crate) intent: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) said: Option<WindowSaid>,
 }
@@ -78,12 +67,5 @@ pub(crate) struct WindowSaid {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) source: Option<SourceSeen>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub(crate) disputes: Vec<WindowDispute>,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct WindowDispute {
-    pub(crate) answer: String,
-    pub(crate) item: String,
+    pub(crate) disputes: Vec<Dispute>,
 }

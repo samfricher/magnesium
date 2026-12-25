@@ -4,11 +4,10 @@ use serde_json::{Value, json};
 
 use super::book::{Answer, Book, Part, Task};
 use super::schedule::{Schedule, current_target, pass_days};
-use super::store::Done;
 use super::turn::Mark;
 use crate::attempts::local_time;
 use crate::course_map::RecordView;
-use crate::pass_receipts::{Miss, Receipt};
+use crate::pass_receipts::{Miss, receipt};
 
 fn title<'a>(view: &'a RecordView, part: &'a Part) -> &'a String {
     let named = |item| view.items.get(item);
@@ -44,16 +43,12 @@ fn row(view: &RecordView, answer: &Answer, part: &Part, task: Option<&Task>) -> 
         "mark": mark_of(part),
         "help": answer.help,
         "confidence": answer.sure,
-        "cold": false,
         "label": title,
-        "from": "record",
-        "item": part.item,
         "source": answer.source,
-        "day": answer.day.to_string(),
     })
 }
 
-pub(super) fn rows(book: &Book) -> Done<Vec<Value>> {
+pub(super) fn rows(book: &Book) -> Vec<Value> {
     let view = book.view;
     let pass_day = pass_days(book);
     let mut before: BTreeMap<&str, Vec<Miss>> = BTreeMap::new();
@@ -73,15 +68,10 @@ pub(super) fn rows(book: &Book) -> Done<Vec<Value>> {
             let days = earlier
                 .last()
                 .map(|last| (answer.day - last.day).num_days());
-            let receipt = Receipt {
-                miss: earlier
-                    .iter()
-                    .rfind(|answer| answer.mark != "right")
-                    .cloned(),
-                days: days.filter(|days| *days > 0),
-            };
-            if receipt.miss.is_some() || receipt.days.is_some() {
-                row["receipt"] = json!(receipt.text());
+            let miss = earlier.iter().rfind(|answer| answer.mark != "right");
+            let receipt = receipt(miss, days.filter(|days| *days > 0));
+            if !receipt.is_empty() {
+                row["receipt"] = json!(receipt);
             }
         }
         let note = part
@@ -94,7 +84,7 @@ pub(super) fn rows(book: &Book) -> Done<Vec<Value>> {
         earlier.push(Miss {
             day: answer.day,
             label: label.to_owned(),
-            mark: super::turn::wire(&mark_of(part)),
+            mark: super::turn::wire(mark_of(part)),
             paper: paper(answer).cloned(),
         });
         rows.push(row);
@@ -112,5 +102,5 @@ pub(super) fn rows(book: &Book) -> Done<Vec<Value>> {
         last["settled"] = json!(plan.settled);
         last["new_setting"] = json!(plan.new_setting_needed);
     }
-    Ok(rows)
+    rows
 }

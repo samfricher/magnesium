@@ -184,15 +184,6 @@ pub fn run_hook_in_window_with(
     spawn_hook(environment, &environment.workspace, event, input, &window)
 }
 
-pub fn run_hook_for_the_windows_engine(
-    environment: &TestEnvironment,
-    event: &str,
-    input: Value,
-) -> process::Output {
-    let engine = [("MAGNESIUM_FACTS_BEFORE_REPLY", "1")];
-    run_hook_in_window_with(environment, event, input, &engine)
-}
-
 pub fn run_hook_with_host_flag(
     environment: &TestEnvironment,
     current_dir: &Path,
