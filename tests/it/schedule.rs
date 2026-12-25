@@ -365,7 +365,7 @@ fn an_item_that_moved_keeps_what_was_shown_put_aside_and_marked_under_its_old_id
     moves("outline.c", "outline.d");
     moves("outline.e", "outline.f");
     let told = l.turn(json!({"message": "talk", "dispute": [{"item": "outline.d"}]}));
-    assert!(told["disputed"].is_array(), "{told}");
+    assert!(told["disputed"]["marks"].is_array(), "{told}");
     let fix = json!({"answer": marked_c["answer"], "item": "outline.d", "mark": "right"});
     l.turn(json!({"message": "talk", "correct": [fix]}));
     assert_eq!(l.outcome("outline.c"), "pass");
