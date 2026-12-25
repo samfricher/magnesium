@@ -1,5 +1,5 @@
 use std::fs;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use serde::Serialize;
@@ -57,10 +57,7 @@ fn free_name(dir: &Path, name: &str) -> String {
 fn make_dir(root: &Path, relative: &Path) -> Result<PathBuf, String> {
     let mut path = root.to_path_buf();
     let mut shown = PathBuf::new();
-    for part in relative.components() {
-        let Component::Normal(name) = part else {
-            return Err("That place is not inside this space.".into());
-        };
+    for name in relative {
         path.push(name);
         shown.push(name);
         match fs::symlink_metadata(&path) {
@@ -245,19 +242,9 @@ fn what_search_says(root: &Path, shown: &[String]) -> Vec<String> {
 }
 
 fn search_line(name: &str, verdict: &Value) -> Option<String> {
-    let Some(reason) = verdict["reason"].as_str() else {
-        return (verdict["searchable"] != true).then(|| otherwise(name, verdict));
-    };
+    let reason = verdict["reason"].as_str()?;
     let ext = split_name(name).1.to_ascii_lowercase();
     Some(match reason {
-        "scanned" => {
-            format!("\"{name}\" is a scan with no text, so its text cannot be searched.")
-        }
-        "partly_scanned" => format!(
-            "{} of the {} pages of \"{name}\" have no text and cannot be searched.",
-            verdict["pages_without_text"].as_u64().unwrap_or(0),
-            verdict["pages"].as_u64().unwrap_or(0)
-        ),
         "name_word" => format!(
             "Search leaves out \"{name}\" because its name has the word \"{}\". Rename it and add it again.",
             verdict["word"].as_str().unwrap_or("key")
@@ -268,23 +255,13 @@ fn search_line(name: &str, verdict: &Value) -> Option<String> {
         "unsupported_type" => format!(
             "Search does not read {ext} files, so \"{name}\" cannot be searched. A PDF of it can be."
         ),
-        "secret_content" => format!(
-            "Search leaves out \"{name}\" because its text looks like it holds a password or key."
+        _ => format!(
+            "\"{name}\": {}",
+            verdict["detail"]
+                .as_str()
+                .unwrap_or("search will not read it.")
         ),
-        "too_large" => format!("\"{name}\" is too large for search."),
-        "unreadable" => {
-            format!("The text of \"{name}\" could not be read, so it cannot be searched.")
-        }
-        _ => otherwise(name, verdict),
     })
-}
-
-fn otherwise(name: &str, verdict: &Value) -> String {
-    let detail = verdict["detail"].as_str();
-    format!(
-        "\"{name}\": {}",
-        detail.unwrap_or("search will not read it.")
-    )
 }
 
 pub fn list(root: &Path) -> Listed {

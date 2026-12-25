@@ -25,22 +25,13 @@ fn built_program() -> PathBuf {
 }
 
 fn found_by_the_tutor(program: &Path, folder: &Path, query: &str) -> Vec<String> {
-    let asked = [
-        json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
-            "protocolVersion": "2025-06-18", "capabilities": {},
-            "clientInfo": {"name": "test", "version": "1"}}}),
-        json!({"jsonrpc": "2.0", "method": "notifications/initialized"}),
-        json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {
-            "name": "search_sources", "arguments": {"query": query, "limit": 5}}}),
-    ]
-    .map(|line| format!("{line}\n"))
-    .concat();
+    let asked = json!({"query": query, "limit": 5}).to_string();
     let mut command = runtime::command(program);
-    command.current_dir(folder).args(runtime::TOOL_SERVER);
+    command
+        .current_dir(folder)
+        .args(["adapter", "call", "search_sources"]);
     let said = paths::run_with(command, &asked, Duration::from_secs(60)).unwrap();
-    let answer: Value = serde_json::from_str(said.lines().last().unwrap()).unwrap();
-    let text = answer["result"]["content"][0]["text"].as_str().unwrap();
-    let found: Value = serde_json::from_str(text).unwrap();
+    let found: Value = serde_json::from_str(&said).unwrap();
     let hits = found["hits"].as_array().unwrap().iter();
     hits.map(|hit| hit["path"].as_str().unwrap().to_owned())
         .collect()
