@@ -16,7 +16,6 @@ const LISTED: usize = 6;
 const MISSES: usize = 20;
 const WATCHED: usize = 3;
 const OPEN_TASK_CHARS: usize = 200;
-const FACTS_BYTES: usize = 1_150;
 const WRAPPER: [&str; 3] = [
     "1. Ask how they prepared: what they did, for how long, and how much of it was answering from a blank page.",
     "2. Go through each lost mark with them and sort it: a gap (could not do it), recognised but not recalled (knew it on sight, could not produce it), or a slip (could do it, did it wrong).",
@@ -285,9 +284,10 @@ fn unwritten_checks(schedule: &Schedule) -> Option<String> {
 pub(crate) fn requests_fact(
     conn: Option<&Connection>,
     others: &[(&'static str, String)],
+    room: usize,
 ) -> Option<(&'static str, String)> {
     let taken: usize = others.iter().map(|(_, fact)| fact.len()).sum();
-    let room = FACTS_BYTES.saturating_sub(taken + 1);
+    let room = room.saturating_sub(taken + 1);
     standing::line(conn, room.min(standing::MESSAGE_BYTES))
         .map(|line| ("standing requests", format!(" {line}")))
 }
@@ -299,7 +299,11 @@ pub(crate) fn with_standing(conn: Option<&Connection>, brief: &str) -> String {
     }
 }
 
-pub(crate) fn turn_facts(schedule: &Schedule, thread: &str) -> Vec<(&'static str, String)> {
+pub(crate) fn turn_facts(
+    schedule: &Schedule,
+    thread: &str,
+    room: usize,
+) -> Vec<(&'static str, String)> {
     let book = schedule.book;
     let task = book.open_task(thread);
     let mut open: Vec<&str> = Vec::new();
@@ -325,7 +329,7 @@ pub(crate) fn turn_facts(schedule: &Schedule, thread: &str) -> Vec<(&'static str
         facts.push(("the open task", line));
         facts.extend(steps_to_watch(book, task).map(|line| ("the steps to watch", line)));
     }
-    facts.splice(0..0, requests_fact(Some(book.conn), &facts));
+    facts.splice(0..0, requests_fact(Some(book.conn), &facts, room));
     facts
 }
 

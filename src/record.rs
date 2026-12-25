@@ -431,14 +431,15 @@ pub(crate) fn turn_facts(
     workspace: &Workspace,
     host: &HostContext,
     now_ms: i64,
+    room: usize,
 ) -> Vec<(&'static str, String)> {
     let found = read(workspace, now_ms, |book| {
         let thread = thread_key(host);
         let target = current_target(book, Some(&thread));
-        facts::turn_facts(&Schedule::of(book, target.as_deref()), &thread)
+        facts::turn_facts(&Schedule::of(book, target.as_deref()), &thread, room)
     });
     let kept = found.ok().flatten();
-    kept.unwrap_or_else(|| facts::requests_fact(None, &[]).into_iter().collect())
+    kept.unwrap_or_else(|| facts::requests_fact(None, &[], room).into_iter().collect())
 }
 
 pub(crate) fn lesson_open(workspace: &Workspace, host: &HostContext) -> Result<bool, String> {
