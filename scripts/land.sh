@@ -1,14 +1,14 @@
 #!/bin/sh
 set -eu
 USAGE="usage: scripts/land.sh [--dry-run] [--body-dir <dir>] <pull request number>...
-       merges the pull requests in a scratch worktree, runs the gate on those exact files, and squashes each one in;
+       works out the files the pull requests merge to, runs the gate on those exact files in a scratch worktree unless it already passed on them, and squashes each one in;
        then cancels their unfinished hosted runs and removes their worktrees, unless something in one could be lost or is in use
        --dry-run   stop after the gate; its stamp stays, so landing the same files later skips the gate
        --body-dir  take each squash message from <dir>/<number>.txt instead of the pull request's first section
        exits 75 when the Mac slept through a failing gate: run the same command again with the lid open"
 die() { echo "land: $*" >&2; exit 1; }
 say() { echo "land: $*"; }
-pr() { gh pr view "$1" --json "$2" --jq ".$2"; }
+pr() { gh pr view "$1" --json "$2" --jq "$(printf ".%s" "$2" | sed 's/,/, ./g')"; }
 tree() { git rev-parse "$1^{tree}"; }
 
 DRY_RUN=""
@@ -39,25 +39,29 @@ trap 'exit 130' INT TERM
 git fetch --quiet origin
 BASE=$(git rev-parse "origin/$TARGET")
 for n in $PRS; do
-  [ "$(pr "$n" state)" = OPEN ] || die "#$n is not open"
-  [ "$(pr "$n" baseRefName)" = "$TARGET" ] || die "#$n is not based on $TARGET, so retarget it first"
-  [ "$(pr "$n" isCrossRepository)" = false ] || die "#$n comes from a fork, whose branch cannot be pushed to"
+  pr "$n" state,baseRefName,isCrossRepository,headRefOid,headRefName >"$WORK/$n.pr" || die "GitHub did not describe #$n"
+  { read -r state; read -r onto; read -r forked; read -r head; read -r ref; } <"$WORK/$n.pr"
+  [ "$state" = OPEN ] || die "#$n is not open"
+  [ "$onto" = "$TARGET" ] || die "#$n is not based on $TARGET, so retarget it first"
+  [ "$forked" = false ] || die "#$n comes from a fork, whose branch cannot be pushed to"
   [ -z "$BODIES" ] || [ -f "$BODIES/$n.txt" ] || die "there is no $BODIES/$n.txt"
-  pr "$n" headRefOid >"$WORK/$n.head"
-  git cat-file -e "$(cat "$WORK/$n.head")^{commit}" || die "the head of #$n is not on origin"
+  echo "$head" >"$WORK/$n.head"
+  echo "$ref" >"$WORK/$n.ref"
+  git cat-file -e "$head^{commit}" || die "the head of #$n is not on origin"
 done
 
-BRANCH="land/$(date +%Y%m%d-%H%M%S)-$$"
-SCRATCH=$(sh scripts/worktree-new.sh "$BRANCH" "$BASE" | tail -n 1)
-[ -d "$SCRATCH" ] || die "the scratch worktree could not be made"
-drop_scratch() { git worktree remove --force "$SCRATCH" && git branch --quiet -D "$BRANCH"; }
+merged=$BASE
 for n in $PRS; do
-  if ! git -C "$SCRATCH" merge --quiet --no-ff -m "land: merge #$n" "$(cat "$WORK/$n.head")"; then
-    git -C "$SCRATCH" diff --name-only --diff-filter=U >&2
-    drop_scratch
+  head=$(cat "$WORK/$n.head")
+  code=0
+  git merge-tree --write-tree --name-only --no-messages "$merged" "$head" >"$WORK/merged" || code=$?
+  [ "$code" -le 1 ] || die "git could not merge #$n"
+  if [ "$code" = 1 ]; then
+    sed 1d "$WORK/merged" >&2
     die "#$n conflicts with $TARGET or with a pull request named before it, in the files above; merge that into its branch, push, and land it again"
   fi
-  tree "$(git -C "$SCRATCH" rev-parse HEAD)" >"$WORK/$n.tree"
+  cp "$WORK/merged" "$WORK/$n.tree"
+  merged=$(git commit-tree "$(cat "$WORK/$n.tree")" -p "$merged" -p "$head" -m "land: merge #$n")
 done
 
 TESTED=$(cat "$WORK/$n.tree")
@@ -66,6 +70,9 @@ stamped() { [ -f "$STAMP" ] && [ "$(cat "$STAMP")" = "$BASE" ]; }
 if stamped; then
   say "the gate already passed on these exact files"
 else
+  BRANCH="land/$(date +%Y%m%d-%H%M%S)-$$"
+  SCRATCH=$(sh scripts/worktree-new.sh "$BRANCH" "$merged" | tail -n 1)
+  [ -d "$SCRATCH" ] || die "the scratch worktree could not be made"
   code=0
   (cd "$SCRATCH" && sh "$HERE/gate.sh" "$BASE") || code=$?
   if [ "$code" != 0 ] || ! stamped; then
@@ -73,8 +80,9 @@ else
     [ "$code" = 75 ] && exit 75
     die "the gate did not pass on tree $TESTED"
   fi
+  git worktree remove --force "$SCRATCH"
+  git branch --quiet -D "$BRANCH"
 fi
-drop_scratch
 if [ -n "$DRY_RUN" ]; then
   say "dry run: nothing was pushed or merged"
   exit 0
@@ -89,14 +97,14 @@ done
 message() {
   if [ -n "$BODIES" ]; then cat "$BODIES/$1.txt"; else pr "$1" body | awk '/^#/ { if (++h == 2) exit } { print }'; fi
 }
-ready() { [ "$(pr "$1" headRefOid)" = "$2" ] && [ "$(pr "$1" mergeable)" = MERGEABLE ]; }
+ready() { [ "$(pr "$1" headRefOid,mergeable)" = "$(printf '%s\n' "$2" MERGEABLE)" ]; }
 
 now=$BASE
 for n in $PRS; do
   tip=$(cat "$WORK/$n.head")
   want=$(cat "$WORK/$n.tree")
   if [ "$(git merge-tree --write-tree --no-messages "$now" "$tip" 2>/dev/null | head -n 1)" != "$want" ]; then
-    ref=$(pr "$n" headRefName)
+    ref=$(cat "$WORK/$n.ref")
     tip=$(git commit-tree "$want" -p "$tip" -p "$now" -m "merge: $TARGET into $ref, as tested by land.sh")
     git push --quiet origin "$tip:refs/heads/$ref"
     say "pushed $tip to $ref, so that #$n squashes to the tested files"
@@ -143,7 +151,7 @@ verdict() {
   echo safe
 }
 clean_up() {
-  ref=$(pr "$1" headRefName) || { say "GitHub did not name the branch of #$1, so its worktree and hosted runs were left"; return; }
+  ref=$(cat "$WORK/$1.ref")
   tip=$(cat "$WORK/$1.tip")
   ids=$(gh run list --branch "$ref" --commit "$tip" --event pull_request --json databaseId,status --jq '.[] | select(.status != "completed") | .databaseId') || say "the hosted runs of #$1 could not be read, so none was cancelled"
   for id in $ids; do
