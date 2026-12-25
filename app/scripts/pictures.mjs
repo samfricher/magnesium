@@ -20,6 +20,7 @@ const outside = `http://127.0.0.1:${server.address().port}`;
 
 const KNOWN = {
   "dist.normal(100, 15).inv(0.025)": 70.60054023189917,
+  "dist.normal(5, 0).cdf(5)": 1,
   "dist.t(4).pdf(6)": 0.0011858541225631411,
   "dist.t(4).inv(0.005)": -4.604094871415898,
   "dist.chi2(9).inv(0.975)": 19.02276779864163,

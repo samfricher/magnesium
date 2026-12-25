@@ -108,4 +108,7 @@ assert.deepEqual(wordsFor(["\\frac{K_m}{V_{max}}", "\\mu_0 \\le \\bar{x}"]).map(
 
 for (const before of ["", "const x = 1 /* can't */ + ", "f(x) // can't\n + ", "a / b + ", "s.replace(/'/g, b) + "]) assert.equal(wholeTex(`${before}'$\\beta$'`), `${before}'$\\\\beta$'`, before);
 
+assert.equal(wholeTex("'echo $HOME\\nls'"), "'echo $HOME\\nls'");
+assert.equal(wholeTex("'$\\nu \\le \\frac{1}{2}$'"), "'$\\\\nu \\\\le \\\\frac{1}{2}$'");
+
 console.log("maths: ok");
