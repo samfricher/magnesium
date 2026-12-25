@@ -41,8 +41,11 @@ if wants --headless; then
   [ -n "${MAGNESIUM_HEADLESS_DIST:-}" ] || npx vite build --logLevel warn
   cargo build --locked --workspace --bin mg-headless
   export MAGNESIUM_HEADLESS_HOST="$APP/target/debug/mg-headless" MAGNESIUM_HEADLESS_DIST="${MAGNESIUM_HEADLESS_DIST:-$APP/dist}"
-  node scripts/headless.mjs
-  node scripts/pictures.mjs
+  node scripts/pictures.mjs & PICTURES=$!
+  FAILED=0
+  node scripts/headless.mjs || FAILED=1
+  wait "$PICTURES" || FAILED=1
+  [ "$FAILED" = 0 ] || exit 1
 fi
 if [ "$PART" = --window ]; then
   npx tauri build --debug --no-bundle
