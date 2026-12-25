@@ -29,7 +29,7 @@ NAMED=${1:-origin/$(cat "$HERE/working-branch")}
 BASE=$(git rev-parse -q --verify "$NAMED^{commit}") || { echo "gate: no commit named $NAMED (try: git fetch origin)" >&2; exit 1; }
 CHANGED=$(git diff --name-only --no-renames "$(git merge-base HEAD "$BASE")"; git ls-files -o --exclude-standard)
 
-PAGES='^app/(src/|scripts/|package|index\.html$|vite)'
+PAGES='^app/(src/|scripts/|public/|package|tsconfig\.json$|index\.html$|vite)'
 APP_RUST='^app/(crates/|src-tauri/|Cargo\.)'
 CORE='^(src/|tests/|Cargo\.|build\.rs$|claude-plugin/)'
 WORDS='^(ci/|scripts/|yardstick/|docs/|\.github/)|\.md$'
@@ -47,7 +47,10 @@ if touched "$CORE"; then
   [ "$MODE" = fast ] || want rust headless
 fi
 OTHER=$(printf '%s\n' "$CHANGED" | grep -Ev "^$|$WORDS|$PAGES|$APP_RUST|$CORE" | head -n 5 || true)
-if [ -n "$OTHER" ] && [ "$MODE" != fast ]; then
+if [ -n "$OTHER" ] && [ "$MODE" = fast ]; then
+  echo "gate: every quick part runs, because no rule covers" $OTHER
+  want words scripts pages smoke core
+elif [ -n "$OTHER" ]; then
   echo "gate: every part runs, because no rule covers" $OTHER
   want $EVERY
 fi

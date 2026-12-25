@@ -176,12 +176,14 @@ class Gates(unittest.TestCase):
 
     def test_the_changed_files_choose_the_parts_and_an_unknown_file_chooses_all(self):
         everything = {"npm-ci", "words", "scripts", "pages", "smoke", "rust", "core", "headless"}
-        for name, parts in {"docs/b.md": {"words"}, "scripts/x.sh": {"words", "scripts"}, "app/src/x.ts": {"npm-ci", "pages", "smoke", "headless"}, "app/crates/x.rs": {"npm-ci", "rust", "headless"},
+        for name, parts in {"docs/b.md": {"words"}, "scripts/x.sh": {"words", "scripts"}, "app/src/x.ts": {"npm-ci", "pages", "smoke", "headless"}, "app/public/x.js": {"npm-ci", "pages", "smoke", "headless"}, "app/crates/x.rs": {"npm-ci", "rust", "headless"},
                             "src/x.rs": {"npm-ci", "core", "rust", "headless"}, "LICENSE": everything}.items():
             self.git("checkout", "-q", "-B", "try", "origin/rebuild")
             self.write({name: "x\n"})
             said = self.script("gate", "--list")[1]
             self.assertEqual({line.split(":")[0] for line in said.splitlines()} - {"gate"}, parts, name)
+        self.assertIn("LICENSE", self.script("gate", "--fast")[1])
+        self.assertTrue(Path(self.env["GATED"]).exists())
 
     def test_hosted_checks_run_on_the_working_branch_and_on_pull_requests_into_it(self):
         workflow = (SCRIPTS.parent / ".github/workflows/ci.yml").read_text()
