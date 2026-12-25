@@ -216,3 +216,86 @@ fn a_background_agents_report_is_never_taken_as_the_learners_message() {
     assert_eq!(kept.last().unwrap(), &[json!("it is 2")]);
     assert_eq!(l.rows("SELECT count(*) FROM turns")[0][0], 2);
 }
+
+#[test]
+fn a_message_queued_while_the_tutor_works_is_kept_and_takes_its_own_marks() {
+    let l = Lesson::new();
+    l.says("/magnesium:learn limits");
+    l.asks(&["a"]);
+    l.replies("Solve it.");
+    l.says("which rule is it?");
+    let asked = l.turn(json!({"message": "question"}));
+    for _ in 0..2 {
+        let told = l.says_while_the_tutor_works("never mind, x = 2");
+        assert!(told.contains("call turn once"), "{told}");
+    }
+    let answered = l.answers(right());
+    assert_ne!(answered["turn"], asked["turn"], "{answered}");
+    assert_eq!(
+        words(&l),
+        ["limits", "which rule is it?", "never mind, x = 2"]
+    );
+    let under = l.rows(
+        "SELECT m.text FROM answers a JOIN turns t USING(turn_no) JOIN messages m ON m.event_id = t.learner_event",
+    );
+    assert_eq!(under, [[json!("never mind, x = 2")]]);
+}
+
+#[test]
+fn a_message_that_could_not_be_kept_is_never_dropped_in_silence() {
+    let l = Lesson::new();
+    l.says("/magnesium:learn limits");
+    let told = l.says(&"x".repeat(300 * 1024));
+    assert!(told.contains("could not be kept"), "{told}");
+}
+
+#[test]
+fn reading_back_with_no_place_named_never_leaves_out_the_newest() {
+    let l = Lesson::new();
+    l.says("/magnesium:learn limits");
+    for n in 0..20 {
+        l.says(&format!("{n} {}", "x".repeat(1990)));
+    }
+    let read = l.tool("record", json!({"action": "read", "count": 20}));
+    let messages = read["messages"].as_array().unwrap();
+    let last = messages.last().unwrap()["text"].as_str().unwrap();
+    assert!(last.starts_with("19 "), "{last}");
+    assert!(messages.len() < 20 && read["more"] == true, "{read}");
+}
+
+#[test]
+fn one_reply_to_a_queued_message_keeps_the_words_of_the_task_set_before_it() {
+    let l = Lesson::new();
+    l.says("/magnesium:learn limits");
+    l.asks(&["a"]);
+    l.says_while_the_tutor_works("and keep it short");
+    l.turn(json!({"message": "talk"}));
+    l.replies("Short it is. Solve it.");
+    let open = &l.read(&["lesson"])["lesson"]["open_task"];
+    assert_eq!(open["text"], "Short it is. Solve it.", "{open}");
+}
+
+#[test]
+fn a_reply_is_never_credited_to_a_turn_that_was_cut_short_before_it() {
+    let l = Lesson::new();
+    l.says("/magnesium:learn limits");
+    l.asks(&["a"]);
+    l.says("wait, what is a limit?");
+    l.replies("The value it closes in on.");
+    l.says("ok");
+    l.turn(json!({"message": "talk"}));
+    l.replies("Good.");
+    let replied = l.rows("SELECT m.text FROM turns t LEFT JOIN messages m ON m.event_id = t.reply_event ORDER BY t.turn_no");
+    assert_eq!(replied, [[json!(null)], [json!("Good.")]]);
+}
+
+#[test]
+fn a_reply_to_a_prompt_claude_code_sent_is_never_shown_as_the_open_task() {
+    let l = Lesson::new();
+    l.says("/magnesium:learn limits");
+    l.asks(&["a"]);
+    l.says("<task-notification>\n<status>completed</status>\n</task-notification>");
+    l.replies("The planner has finished.");
+    let open = &l.read(&["lesson"])["lesson"]["open_task"];
+    assert!(open.is_null(), "{open}");
+}

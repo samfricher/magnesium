@@ -4,7 +4,7 @@
 
 **Level:** <section test | mock | stretch>. **Time:** <minutes> min. **Marks:** <total>. **Aids:** <permitted aids only>.
 
-Work timed without aids. Write `?` instead of looking up, and mark `S` (sure), `U` (unsure), or `G` (guess) after each answer. Keep the key closed until graded.
+Work timed, with only the aids named above. Write `?` instead of looking up, and mark `S` (sure), `U` (unsure), or `G` (guess) after each answer. Keep the key closed until graded.
 
 ---
 

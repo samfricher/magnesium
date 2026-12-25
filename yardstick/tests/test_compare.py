@@ -167,6 +167,17 @@ class Guards(unittest.TestCase):
             self.assertEqual((os.listdir(spare), list(Path(root).rglob("reviews/*.png"))), ([], []))
 
 
+class Again(unittest.TestCase):
+    def test_a_report_written_again_still_says_which_runs_failed(self):
+        with tempfile.TemporaryDirectory() as root, mock.patch.multiple(story, narrate=mock.DEFAULT, report=lambda tale: "", details=lambda tale: ""), \
+                mock.patch.object(compare.page, "write"), mock.patch.object(compare, "review_lessons", return_value=1) as review, contextlib.redirect_stdout(io.StringIO()):
+            out = Path(root).resolve()
+            save(out / "rule.json", {"kind": "lessons", "judge": "m"})
+            compare.tell(SimpleNamespace(rows={}, failed=["ordinary-day, new 2: it stopped"], rule={"judge": "m"}), out)
+            compare.again(SimpleNamespace(out=out, names=None))
+        review.assert_called_once_with(out, ["ordinary-day, new 2: it stopped"])
+
+
 class Plans(unittest.TestCase):
     def folder(self, root, name, files):
         for file in files:

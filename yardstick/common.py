@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import itertools
 import json
+import random
 import sqlite3
 import subprocess
 import tempfile
@@ -18,6 +20,7 @@ def main_checkout() -> Path:
 
 
 PRIVATE = main_checkout() / ".context" / "yardstick"
+EXACT, DRAWS = 14, 20_000
 RESULTS = Path(tempfile.gettempdir()) / "magnesium-yardstick"
 
 
@@ -30,6 +33,28 @@ def save(path: Path, value) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(value, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     return path
+
+
+def json_lines(path: Path) -> list[dict]:
+    found = []
+    for line in Path(path).read_text(encoding="utf-8", errors="replace").split("\n"):
+        try:
+            value = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(value, dict):
+            found.append(value)
+    return found
+
+
+def luck(gaps: list[float]) -> float:
+    whole = abs(sum(gaps)) - 1e-9
+    if len(gaps) <= EXACT:
+        signs = list(itertools.product((1, -1), repeat=len(gaps)))
+    else:
+        dice = random.Random(1)
+        signs = [[dice.choice((1, -1)) for _ in gaps] for _ in range(DRAWS)]
+    return sum(abs(sum(gap * sign for gap, sign in zip(gaps, row))) >= whole for row in signs) / len(signs)
 
 
 def opened(path: Path):

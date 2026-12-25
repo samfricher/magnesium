@@ -324,3 +324,111 @@ fn once_a_block_is_done_the_line_and_the_next_lesson_follow_the_block_after_it()
     };
     assert!(at("outline.b2") < at("outline.a2"), "{state}");
 }
+
+#[test]
+fn openings_posed_together_as_one_paper_are_no_longer_waiting_and_one_never_asked_still_is() {
+    let l = two_topics(20);
+    let opening = |name: &str, item: &str| json!({"ref": name, "items": [item], "text": format!("Text of {name}."), "key": "3"});
+    l.turn(json!({"message": "talk", "opening": [
+        opening("w3.q1", "outline.a1"), opening("W3.q2", "outline.b1"), opening("w3.q3", "outline.c")]}));
+    let paper = json!({"ref": "w3", "items": ["outline.a1", "outline.b1"], "posed": "as_source"});
+    l.teaches(json!({"explained": [], "task": paper}));
+    l.moves_to("second");
+    let told = l.starts();
+    assert!(told.contains("Text of w3.q3."), "{told}");
+    for posed in ["w3.q1", "W3.q2"] {
+        assert!(!told.contains(&format!("Text of {posed}.")), "{told}");
+    }
+}
+
+#[test]
+fn an_item_that_moved_keeps_what_was_shown_put_aside_and_marked_under_its_old_id() {
+    let items = [
+        ("idea", "a"),
+        ("idea", "b"),
+        ("idea", "c"),
+        ("idea", "d"),
+        ("idea", "e"),
+        ("idea", "f"),
+    ];
+    let l = course(30, &items, json!({}));
+    let moves = |from: &str, to: &str| {
+        l.tool("course_map", json!({"action": "write", "target": "m", "move_items": {from: to}, "remove_items": [from]}));
+    };
+    l.teaches(json!({"explained": ["outline.a"]}));
+    moves("outline.a", "outline.b");
+    assert_eq!(l.answers_alone("outline.b", "right"), "practised");
+
+    l.asks(&["outline.c"]);
+    let marked_c = l.answers(marked("outline.c", "wrong"));
+    l.turn(json!({"message": "talk", "leave": [{"item": "outline.e", "choice": "set_aside"}]}));
+    moves("outline.c", "outline.d");
+    moves("outline.e", "outline.f");
+    let told = l.turn(json!({"message": "talk", "dispute": [{"item": "outline.d"}]}));
+    assert!(told["disputed"].is_object(), "{told}");
+    let fix = json!({"answer": marked_c["answer"], "item": "outline.d", "mark": "right"});
+    l.turn(json!({"message": "talk", "correct": [fix]}));
+    assert_eq!(l.outcome("outline.c"), "pass");
+
+    l.moves_to("second");
+    let told = l.starts();
+    assert!(
+        told.contains("Set aside, to come back to: outline.f."),
+        "{told}"
+    );
+    l.wait(5);
+    l.answers_alone("outline.f", "right");
+    l.moves_to("third");
+    let told = l.starts();
+    assert!(!told.contains("Set aside"), "{told}");
+}
+
+#[test]
+fn a_mark_corrected_under_the_id_two_items_became_is_corrected_on_both() {
+    let l = course(
+        30,
+        &[("idea", "a"), ("idea", "b"), ("idea", "c")],
+        json!({}),
+    );
+    l.asks(&["outline.a", "outline.b"]);
+    let wrong = |item: &str| json!({"item": item, "mark": "wrong"});
+    let both = json!({"items": [wrong("outline.a"), wrong("outline.b")], "help": "none", "source": "closed"});
+    let marked = l.answers(both);
+    for from in ["outline.a", "outline.b"] {
+        l.tool("course_map", json!({"action": "write", "target": "m", "move_items": {from: "outline.c"}, "remove_items": [from]}));
+    }
+    let fix = json!({"answer": marked["answer"], "item": "outline.c", "mark": "right"});
+    l.turn(json!({"message": "talk", "correct": [fix]}));
+    assert_eq!(
+        [l.outcome("outline.a"), l.outcome("outline.b")],
+        ["pass", "pass"]
+    );
+}
+
+#[test]
+fn a_form_that_uses_another_idea_due_again_is_asked_once() {
+    let form = json!({"kind": "form", "title": "PLAIN", "ref": "plain", "parent": "outline.a"});
+    let uses = json!([{"item": "outline.a.plain", "uses": ["outline.b"]}]);
+    let l = course(30, &[("idea", "a"), ("idea", "b")], json!({}));
+    l.tool(
+        "course_map",
+        json!({"action": "write", "target": "m", "items": [form], "links": uses}),
+    );
+    for item in ["outline.a", "outline.b"] {
+        l.answers_alone(item, "wrong");
+    }
+    l.days(1);
+    let queue = l.read(&["schedule"])["sitting"]["queue"].clone();
+    assert_eq!(queue.as_array().unwrap().len(), 1, "{queue}");
+    assert_eq!(queue[0]["carries"], json!(["outline.b"]), "{queue}");
+}
+
+#[test]
+fn a_missed_idea_is_not_put_off_with_the_task_the_tutor_worked() {
+    let l = two_topics(20);
+    l.answers_alone("outline.a", "wrong");
+    l.days(1);
+    l.teaches(json!({"explained": [], "worked": ["outline.a1", "outline.a2"]}));
+    let line = l.line();
+    assert!(line.contains(&"again outline.a".to_owned()), "{line:?}");
+}

@@ -50,8 +50,13 @@ jobs:
             echo "::error::Cargo.toml says $version and the tag says $wanted. Raise the version on main first, or use a tag for $version."
             exit 1
           fi
-          if git ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null; then
+          code=0
+          git ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null || code=$?
+          if [ "$code" = 0 ]; then
             echo "::error::The tag $TAG already exists."
+            exit 1
+          elif [ "$code" != 2 ]; then
+            echo "::error::The tags could not be read, so $TAG may already exist. Run this again."
             exit 1
           fi
           if gh release view "$TAG" >/dev/null 2>&1; then

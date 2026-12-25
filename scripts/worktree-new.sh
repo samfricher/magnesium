@@ -1,6 +1,12 @@
 #!/bin/sh
 set -eu
-BRANCH=${1:?usage: scripts/worktree-new.sh <branch> [base]}
+USAGE="usage: scripts/worktree-new.sh <branch> [base]
+       makes a worktree for a new branch in .worktrees, ready to build, and prints its folder"
+case "${1:-}" in
+  -h|--help) echo "$USAGE"; exit 0 ;;
+  ""|-*) echo "$USAGE" >&2; exit 64 ;;
+esac
+BRANCH=$1
 cd "$(dirname "$0")/.."
 BASE=${2:-origin/$(cat scripts/working-branch)}
 DEST=$PWD/.worktrees/$(printf '%s' "$BRANCH" | tr '/' '-')

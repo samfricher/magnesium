@@ -95,7 +95,7 @@ for n in $PRS; do
 done
 
 message() {
-  if [ -n "$BODIES" ]; then cat "$BODIES/$1.txt"; else pr "$1" body | awk '/^#/ { if (++h == 2) exit } { print }'; fi
+  if [ -n "$BODIES" ]; then cat "$BODIES/$1.txt"; else pr "$1" body | awk '/^```/ { code = !code } !code && /^#+ / { if (++h == 2) exit } { print }'; fi
 }
 ready() { [ "$(pr "$1" headRefOid,mergeable)" = "$(printf '%s\n' "$2" MERGEABLE)" ]; }
 

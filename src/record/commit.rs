@@ -5,7 +5,7 @@ use rusqlite::{Connection, Transaction, TransactionBehavior, params};
 use serde_json::{Value, json};
 
 use super::book::{self, Answer, Book, Rows, Task};
-use super::rules::{FOREVER, Fix, NO_ANSWER, Past, Verdict};
+use super::rules::{FOREVER, Fix, Past, Verdict};
 use super::said::{Captured, Said};
 use super::schedule::{Schedule, current_target, only_test_to_come};
 use super::shape::{SAT_ON_DAY, check_shape, place_items};
@@ -472,32 +472,44 @@ fn correct(
 ) -> Done<Vec<(String, Marked)>> {
     let mut ids = BTreeMap::new();
     let mut fixes = Vec::new();
+    let mut notes = Vec::new();
     for fix in &sent.request.correct {
-        let (id, item) = (fix.answer.trim(), fix.item.trim());
+        let (id, sent_as) = (fix.answer.trim(), fix.item.trim());
         let Some(answer) = book.answers.iter().find(|answer| answer.id == id) else {
             return Err(format!("turn: no answer {} to correct", fix.answer).into());
         };
-        let marked = "SELECT EXISTS(SELECT 1 FROM answer_items WHERE answer_no = ?1 AND item = ?2)";
-        if !tx.value::<bool>(marked, params![answer.no, item])? {
-            return Err(format!("turn: answer {} did not use {item}", fix.answer).into());
+        let used: Vec<String> = tx.values(
+            "SELECT item FROM answer_items WHERE answer_no = ?1 ORDER BY item",
+            params![answer.no],
+        )?;
+        let moved = |item: &&String| book.moves.home(item) == sent_as;
+        let named: Vec<&String> = match used.iter().find(|item| *item == sent_as) {
+            Some(item) => vec![item],
+            None => used.iter().filter(moved).collect(),
+        };
+        if named.is_empty() {
+            return Err(format!(
+                "turn: answer {} did not use {sent_as}; it used {}",
+                fix.answer,
+                used.join(", ")
+            )
+            .into());
         }
         ids.insert(answer.no, id);
-        fixes.push(Fix {
-            answer: answer.no,
-            item: item.to_owned(),
-            mark: fix.mark,
-            no_answer: fix.no_answer,
-            error: fix.error,
-            source: fix.source,
-            at_ms: sent.now_ms,
-        });
+        for item in named {
+            fixes.push(Fix {
+                answer: answer.no,
+                item: item.to_owned(),
+                mark: fix.mark,
+                no_answer: fix.no_answer,
+                error: fix.error,
+                source: fix.source,
+                at_ms: sent.now_ms,
+            });
+            notes.push(kept_words(fix.note.as_deref()));
+        }
     }
-    let notes = sent
-        .request
-        .correct
-        .iter()
-        .map(|fix| kept_words(fix.note.as_deref()));
-    let notes = notes.chain(std::iter::repeat(None));
+    let notes = notes.into_iter().chain(std::iter::repeat(None));
     let mut corrected = Vec::new();
     for ((fix, verdict), note) in past.correct(&fixes).into_iter().zip(notes) {
         tx.execute(
@@ -518,30 +530,28 @@ fn correct(
     Ok(corrected)
 }
 
-fn dispute(tx: &Connection, sent: &Dispute, turn_no: i64, now_ms: i64) -> Done<Option<Disputed>> {
-    let item = sent.item.trim();
-    let found = tx.row::<(i64, _, _, _)>(
-        "SELECT a.answer_no, a.answer_id, m.mark, coalesce(
-                  (SELECT c.note FROM corrections c WHERE c.answer_no = a.answer_no AND c.item = m.item
-                    ORDER BY c.correction_no DESC LIMIT 1),
-                  (SELECT n.text FROM notes n WHERE n.answer_no = a.answer_no AND n.item = m.item))
-           FROM marks m JOIN answers a ON a.answer_no = m.answer_no
-          WHERE m.item = ?1 AND (?2 IS NULL OR a.answer_id = ?2) AND m.why <> ?3
-          ORDER BY a.answer_no DESC LIMIT 1",
-        params![item, kept_words(sent.answer.as_deref()), NO_ANSWER],
-    )?;
-    let Some((answer_no, answer, mark, note)) = found else {
+fn dispute(
+    tx: &Connection,
+    book: &Book,
+    sent: &Dispute,
+    turn_no: i64,
+    now_ms: i64,
+) -> Done<Option<Disputed>> {
+    let named = kept_words(sent.answer.as_deref());
+    let mut marks = book.on(sent.item.trim());
+    let found = marks.rfind(|(answer, _)| named.is_none_or(|named| answer.id == named));
+    let Some((answer, part)) = found else {
         return Ok(None);
     };
     tx.execute(
         "INSERT INTO disputes(turn_no, answer_no, item, at_ms) VALUES(?1, ?2, ?3, ?4)",
-        params![turn_no, answer_no, item, now_ms],
+        params![turn_no, answer.no, part.item, now_ms],
     )?;
     Ok(Some(Disputed {
-        answer,
-        item: item.to_owned(),
-        mark,
-        note,
+        answer: answer.id.clone(),
+        item: part.item.clone(),
+        mark: wire(&part.mark),
+        note: part.fix_note.clone().or_else(|| part.note.clone()),
     }))
 }
 
@@ -605,7 +615,7 @@ pub(crate) fn write(
         .sent_ms
         .filter(|sent| *sent < turn.at)
         .unwrap_or(turn.at);
-    noticed::write(&tx, turn.no, sent_ms, &saw, &answers)?;
+    warnings.extend(noticed::write(&tx, turn.no, sent_ms, &saw, &answers)?);
     let (mut standing, ended) = standing::from_turn(
         &tx,
         turn.no,
@@ -631,12 +641,13 @@ pub(crate) fn write(
         }));
     }
     let by_window = said.disputes.iter().filter(|chosen| {
-        let named = |sent: &Dispute| sent.item.trim() == chosen.item.trim();
+        let home = |sent: &Dispute| book.moves.home(sent.item.trim());
+        let named = |sent: &Dispute| home(sent) == home(chosen);
         sent.adds_to.is_none() && !request.dispute.iter().any(named)
     });
     let mut disputed = Vec::new();
     for sent in request.dispute.iter().chain(by_window) {
-        match dispute(&tx, sent, turn.no, now_ms)? {
+        match dispute(&tx, &book, sent, turn.no, now_ms)? {
             Some(found) => disputed.push(found),
             None => warnings.push(format!(
                 "the disputed mark on {} was not recorded: no answer marked on it was found",
@@ -729,8 +740,9 @@ fn replay(book: &Book, thread: &str, request: &TurnRequest) -> Done<Option<Value
         return Ok(None);
     }
     let mut out = json!({"turn": turn.id, "replayed": REPLAYED});
-    if let Some(answer) = book.answers.iter().find(|answer| answer.turn == turn.no) {
-        out["answer"] = json!(answer.id);
+    let answers = book.answers.iter().filter(|answer| answer.turn == turn.no);
+    if let Some((name, ids)) = facts::answer_ids(answers) {
+        out[name] = ids;
     }
     if turn.ended {
         out["sitting_ended"] = json!("Sitting ended.");

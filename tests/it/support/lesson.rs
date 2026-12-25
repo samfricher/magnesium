@@ -169,6 +169,13 @@ impl Lesson {
         )
     }
 
+    pub fn says_while_the_tutor_works(&self, text: &str) -> String {
+        self.told(
+            "user-prompt-submit",
+            json!({"hook_event_name": "UserPromptSubmit", "prompt": text}),
+        )
+    }
+
     pub fn says_to_the_windows_engine(&self, text: &str) -> String {
         self.sent.set(self.sent.get() + 1);
         let input = json!({"session_id": self.id.get(), "cwd": self.e.workspace, "hook_event_name": "UserPromptSubmit",

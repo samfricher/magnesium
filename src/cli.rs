@@ -115,7 +115,8 @@ fn internal() -> Command {
                         .long("move")
                         .conflicts_with_all(["add", "end"]),
                 )
-                .arg(flag("every-course", "")),
+                .arg(flag("every-course", ""))
+                .arg(flag("no-checks", "")),
             Command::new("hook").allow_external_subcommands(true),
         ])
 }
@@ -197,6 +198,7 @@ fn run_internal(name: &str, given: &ArgMatches) -> ExitCode {
                 text("end"),
                 text("move"),
                 given.get_flag("every-course"),
+                given.get_flag("no-checks"),
                 now_ms,
             )
         }),
