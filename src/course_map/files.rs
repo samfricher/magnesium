@@ -8,7 +8,7 @@ use super::folder::{is_a_page_of, page_code};
 use super::map::{File, Item};
 use super::store::fail;
 use super::write::{MAX_TITLE, Writing, clean_text};
-use crate::retrieval::{ExclusionReason, ManifestRow, SectionFact};
+use crate::retrieval::{ManifestRow, SectionFact};
 use crate::workspace::shown_path;
 
 type ByPath = BTreeMap<Vec<String>, Vec<String>>;
@@ -47,10 +47,7 @@ impl Writing<'_> {
             Some((row, _)) => kept_private(row.exclusion_reason.as_deref()),
             None => crate::retrieval::source_exclusion(self.root, &relative)
                 .map_err(fail)?
-                .is_some_and(|why| {
-                    use ExclusionReason::{TooLarge, Unreadable, Unsupported};
-                    !matches!(why, TooLarge | Unsupported | Unreadable)
-                }),
+                .is_some(),
         };
         if private {
             return Err(format!(
@@ -69,14 +66,11 @@ impl Writing<'_> {
             .unwrap_or_default();
         let (row, sections) = found.unzip();
         let sections = sections.unwrap_or_default();
-        let anchor_kind = row.as_ref().and_then(anchor_kind);
-        let readable =
-            anchor_kind.is_some() && row.as_ref().is_some_and(|r| r.index_status == "indexed");
+        let readable = row.as_ref().is_some_and(|r| r.index_status == "indexed");
         self.map.files.push(File {
             code: code.clone(),
             path: path.to_owned(),
             content_sha256: row.and_then(|row| row.content_sha256),
-            anchor_kind: anchor_kind.map(str::to_owned),
             readable,
         });
         let (made, _) = self.sync_sections(&code, &sections, ByPath::new());
@@ -105,24 +99,18 @@ impl Writing<'_> {
         path: &str,
         mapped: Option<String>,
     ) -> Result<(), String> {
-        let found = match relative_path(path) {
-            Some(relative) => self.indexed(&relative)?,
-            None => None,
-        };
-        let Some((row, sections)) = found else {
+        let Some((row, sections)) = self.indexed(Path::new(path))? else {
             return Ok(());
         };
-        let Some(anchor_kind) = anchor_kind(&row).filter(|_| {
-            row.index_status == "indexed"
-                && row.content_sha256.is_some()
-                && row.content_sha256 != mapped
-        }) else {
+        if row.index_status != "indexed"
+            || row.content_sha256.is_none()
+            || row.content_sha256 == mapped
+        {
             return Ok(());
-        };
+        }
         if let Some(file) = self.map.files.iter_mut().find(|file| file.code == code) {
             file.readable = true;
             file.content_sha256 = row.content_sha256;
-            file.anchor_kind = Some(anchor_kind.to_owned());
         }
         let earlier = self.extracted_paths(code);
         let mut gone: BTreeSet<String> = earlier.values().flatten().cloned().collect();
@@ -176,7 +164,6 @@ impl Writing<'_> {
                 let again = earlier.get_mut(path).filter(|ids| !ids.is_empty());
                 let id = match again.map(|ids| ids.remove(0)) {
                     Some(id) => {
-                        self.map.place(&id, parent);
                         kept.insert(id.clone());
                         id
                     }
@@ -191,7 +178,7 @@ impl Writing<'_> {
                         self.map.add(Item {
                             id: id.clone(),
                             file: Some(code.to_owned()),
-                            parent,
+                            parent: parent.clone(),
                             kind: "section".to_owned(),
                             origin: "extracted".to_owned(),
                             title: part.clone(),
@@ -202,6 +189,7 @@ impl Writing<'_> {
                     }
                 };
                 if let Some(item) = self.map.item_mut(&id) {
+                    item.parent = parent;
                     item.position = position;
                     item.content_sha256 = sha.clone();
                     item.anchor_start = Some(section.start);
@@ -324,14 +312,6 @@ impl Writing<'_> {
             }
         }
         Ok(None)
-    }
-}
-
-fn anchor_kind(row: &ManifestRow) -> Option<&'static str> {
-    match row.source_kind.as_str() {
-        "pdf" => Some("page"),
-        "text" => Some("line"),
-        _ => None,
     }
 }
 

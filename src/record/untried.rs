@@ -78,7 +78,7 @@ fn kind<'a>(view: &'a RecordView, item: &str) -> &'a str {
     view.item_kinds.get(item).map_or("", String::as_str)
 }
 
-fn is_problem(kind: &str) -> bool {
+pub(crate) fn is_problem(kind: &str) -> bool {
     matches!(kind, "exercise" | "example" | "question")
 }
 
@@ -312,7 +312,7 @@ pub(super) fn list(
                 }
             }
         }
-        for section in &block.sections {
+        for section in block.sections.iter() {
             set.entry(section)
                 .or_insert((rank, block.tasks.len(), None));
             let mut under = vec![section.as_str()];

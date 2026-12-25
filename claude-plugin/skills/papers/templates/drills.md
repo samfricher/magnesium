@@ -1,6 +1,6 @@
 # Drills: <target>
 
-Authored tasks covering uncovered or high-reach items, registered on the map as `<code>.d<n>`. Work from a blank page; answers are below.
+Authored tasks covering uncovered items, registered on the map as `<code>.d<n>`. Work from a blank page; answers are below.
 
 ## d1
 

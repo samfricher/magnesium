@@ -4,20 +4,13 @@ use std::path::{Component, Path, PathBuf};
 use rusqlite::{Connection, params};
 use serde_json::{Value, json};
 
+use crate::retrieval::query_words;
 use crate::sql::Sql;
 use crate::workspace::Workspace;
 
 const SHOWN: usize = 5;
 const WORDS: usize = 16;
 const CONSIDERED: usize = 40;
-
-const COMMON: &[&str] = &[
-    "a", "about", "an", "and", "are", "as", "at", "be", "but", "by", "can", "did", "do", "does",
-    "for", "from", "had", "has", "have", "how", "i", "if", "in", "into", "is", "it", "its", "me",
-    "my", "no", "not", "of", "on", "or", "such", "that", "the", "their", "then", "there", "these",
-    "they", "this", "to", "was", "we", "were", "what", "when", "where", "which", "who", "why",
-    "will", "with", "you", "your",
-];
 
 pub(crate) fn kept_private(reason: Option<&str>) -> bool {
     matches!(
@@ -27,7 +20,6 @@ pub(crate) fn kept_private(reason: Option<&str>) -> bool {
                 | "sensitive_content"
                 | "sensitive_extracted"
                 | "magnesiumignore"
-                | "symlink"
                 | "built_in"
         )
     )
@@ -40,14 +32,9 @@ pub(crate) fn inside(path: &str, folder: &str) -> bool {
 }
 
 fn words_of(query: &str) -> Vec<String> {
-    let mut seen = BTreeSet::new();
-    query
-        .split(|c: char| !c.is_alphanumeric())
-        .filter(|word| !word.is_empty())
-        .map(str::to_lowercase)
-        .filter(|word| seen.insert(word.clone()))
-        .take(WORDS)
-        .collect()
+    let mut words = query_words(query);
+    words.truncate(WORDS);
+    words
 }
 
 fn any_of<'a>(words: impl IntoIterator<Item = &'a String>) -> String {
@@ -72,15 +59,10 @@ fn index_of<'a>(
 
 fn ranked(rows: &[(&str, &str)], words: &[String]) -> rusqlite::Result<Vec<usize>> {
     let index = index_of(rows.iter().copied())?;
-    let common = |word: &&String| COMMON.contains(&word.as_str());
-    let mut telling = words.iter().filter(|w| !common(w)).collect::<Vec<_>>();
-    if telling.is_empty() {
-        telling = words.iter().collect();
-    }
     let mut held: BTreeMap<i64, usize> = BTreeMap::new();
-    for word in &telling {
+    for word in words {
         let with = "SELECT rowid FROM said WHERE said MATCH ?1";
-        for at in index.values(with, [any_of([*word])])? {
+        for at in index.values(with, [any_of([word])])? {
             *held.entry(at).or_insert(0) += 1;
         }
     }
@@ -88,7 +70,7 @@ fn ranked(rows: &[(&str, &str)], words: &[String]) -> rusqlite::Result<Vec<usize
         "SELECT rowid FROM said WHERE said MATCH ?1 ORDER BY bm25(said, 4.0, 2.0), rowid LIMIT ?2",
         params![any_of(words), CONSIDERED as i64],
     )?;
-    found.retain(|at| held.get(at).is_some_and(|held| *held > telling.len() / 2));
+    found.retain(|at| held.get(at).is_some_and(|held| *held > words.len() / 2));
     Ok(found
         .into_iter()
         .take(SHOWN)
@@ -136,7 +118,7 @@ pub(crate) fn found_on_the_map(
             "path": file.path,
             "note": item.note,
             "knowledge_type": item.knowledge_type,
-            "anchor_kind": file.anchor_kind,
+            "anchor_kind": item.anchor_start.map(|_| if file.pdf() { "page" } else { "line" }),
             "anchor_start": item.anchor_start,
             "anchor_end": item.anchor_end,
         }))

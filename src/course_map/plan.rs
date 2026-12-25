@@ -24,7 +24,6 @@ pub(crate) enum TaskState {
 #[derive(Default)]
 pub(crate) struct Ahead<'a> {
     pub(crate) next: Option<&'a Block>,
-    pub(crate) left: Vec<&'a str>,
     pub(crate) skipped: Vec<(i64, &'a str)>,
     pub(crate) broke: Vec<&'a str>,
 }
@@ -116,10 +115,10 @@ impl<'a> Standing<'a> {
     pub(crate) fn ahead(&self) -> Ahead<'a> {
         let mut out = Ahead::default();
         for block in self.open_blocks() {
-            let mut left = Vec::new();
+            let mut left = false;
             for task in block.tasks.iter().map(String::as_str) {
                 match self.task_state(task) {
-                    TaskState::Left => left.push(task),
+                    TaskState::Left => left = true,
                     TaskState::Skipped => out.skipped.push((block.n, task)),
                     TaskState::Done => {}
                 }
@@ -133,9 +132,8 @@ impl<'a> Standing<'a> {
                     }
                 }
             }
-            if out.next.is_none() && (block.tasks.is_empty() || !left.is_empty()) {
+            if out.next.is_none() && (block.tasks.is_empty() || left) {
                 out.next = Some(block);
-                out.left = left;
             }
         }
         out
@@ -148,7 +146,7 @@ impl<'a> Standing<'a> {
             .collect()
     }
 
-    pub(crate) fn owed(&self, now_ms: i64) -> Vec<LeftOut> {
+    pub(crate) fn owed(&self) -> Vec<LeftOut> {
         let mut out = self.target.left_out.clone();
         let mut add = |item: &str, what: &str, block: &Block| {
             if !out.iter().any(|row| row.item == item) {
@@ -157,7 +155,6 @@ impl<'a> Standing<'a> {
                     item: item.to_owned(),
                     what: what.to_owned(),
                     from_block: block.title.clone(),
-                    at_ms: now_ms,
                 });
             }
         };

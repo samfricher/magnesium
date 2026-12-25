@@ -274,7 +274,7 @@ const LISTED_EXAMPLES: usize = 3;
 const LISTED_PAGE_CODE: usize = 5;
 const PAGE_CODE_FLOOR: usize = 5;
 
-fn parent(path: &str) -> String {
+pub(crate) fn parent(path: &str) -> String {
     Path::new(path)
         .parent()
         .map(|parent| parent.to_string_lossy().into_owned())

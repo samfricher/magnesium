@@ -10,9 +10,8 @@ const ROLLOVER: &str = "rollover_hour";
 const EARLIER_SHOWN: usize = 6;
 
 pub(crate) fn keep(conn: &Connection, rollover: u8, now_ms: i64) -> Result<(), String> {
-    let mut statement = conn
-        .prepare(
-            "WITH now AS (SELECT target, fact, value FROM facts_now
+    conn.execute(
+        "WITH now AS (SELECT target, fact, value FROM facts_now
                           UNION ALL SELECT ?1, ?2, ?3),
                   held AS (SELECT target, fact, value FROM facts_valid
                             WHERE valid_until_ms IS NULL)
@@ -25,12 +24,10 @@ pub(crate) fn keep(conn: &Connection, rollover: u8, now_ms: i64) -> Result<(), S
               WHERE h.value IS NOT NULL
                 AND NOT EXISTS (SELECT 1 FROM now n
                                  WHERE n.target = h.target AND n.fact = h.fact)",
-        )
-        .map_err(fail)?;
-    statement
-        .execute(params![FOLDER, ROLLOVER, rollover.to_string(), now_ms])
-        .map(drop)
-        .map_err(fail)
+        params![FOLDER, ROLLOVER, rollover.to_string(), now_ms],
+    )
+    .map(drop)
+    .map_err(fail)
 }
 
 type Span = (String, String, String, i64, Option<i64>);

@@ -23,12 +23,12 @@ pub(crate) use error::SourceError;
 pub(crate) use facts::{
     DOCUMENT_EXTENSIONS, FileSections, FolderFiles, IMAGE_EXTENSIONS, IndexedFile, Interval,
     ManifestRow, PAGE_CODE_EXTENSIONS, RangeFacts, SectionFact, folder_files, indexed_files,
-    manifest_row, page_code_folder, read_range, read_sections, sections_at,
+    manifest_row, page_code_folder, parent, read_range, read_sections, sections_at,
 };
 pub(crate) use index::Index;
 pub(crate) use pdf::run_pdf_extractor;
 pub(crate) use policy::{
-    ExclusionReason, MAX_PDF_SOURCE_BYTES, SUPPORTED_EXTENSIONS, has_extension, source_exclusion,
+    MAX_PDF_SOURCE_BYTES, SUPPORTED_EXTENSIONS, has_extension, source_exclusion,
 };
 pub(crate) use ranking::plain_letters;
 pub(crate) use read::read_unchanged;

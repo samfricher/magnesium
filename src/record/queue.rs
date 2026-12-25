@@ -240,7 +240,8 @@ impl Waiting<'_> {
         let blocks = target.and_then(|target| view.ahead.get(&target.slug));
         let paper_of = |one: &Untried| {
             let (n, _) = one.block.as_ref()?;
-            blocks?.iter().find(|block| block.paper && block.n == *n)
+            let block = blocks?.iter().find(|block| block.n == *n)?;
+            (block.opens_with.as_deref() == Some("paper")).then_some(block)
         };
         let mut fresh: Vec<Entry> = Vec::new();
         let mut papers: Vec<Entry> = Vec::new();

@@ -3,6 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::map::{Item, Map, ScopeRow, Target};
 use super::request::SlotWrite;
 use super::tenth;
+use crate::record::is_problem;
 
 pub(crate) struct Scoped<'a> {
     pub(crate) map: &'a Map,
@@ -28,10 +29,8 @@ impl<'a> Scoped<'a> {
         for row in target.scope.iter().filter(|row| row.state == "in") {
             let ids = if map.file(&row.r#ref).is_some() {
                 map.in_file(&row.r#ref).map(|item| &*item.id).collect()
-            } else if map.item(&row.r#ref).is_some() {
-                map.under(&row.r#ref)
             } else {
-                Vec::new()
+                map.under(&row.r#ref)
             };
             for id in ids {
                 if map.kind(id) == "task" || !seen.insert(id) {
@@ -100,10 +99,8 @@ impl<'a> Scoped<'a> {
 
     fn live_slots(&self) -> Vec<LiveSlot<'a>> {
         let map = self.map;
-        let can_ask = |inside: &[&str]| {
-            let placed = |id: &&str| self.holds(id) && !self.leaves_out(id);
-            self.items.is_empty() || inside.iter().any(placed)
-        };
+        let can_ask =
+            |inside: &[&str]| self.items.is_empty() || inside.iter().any(|id| self.holds(id));
         let live = |slot: &'a SlotWrite| {
             let named = slot.items.iter().map(String::as_str);
             let asks = named
@@ -169,7 +166,7 @@ impl<'a> Scoped<'a> {
             .collect::<BTreeSet<_>>();
         let whole = |item: &Item| {
             let parent = map.item(item.parent.as_deref()?)?;
-            matches!(parent.kind.as_str(), "exercise" | "question" | "example").then_some(parent)
+            is_problem(&parent.kind).then_some(parent)
         };
         let exercises = map.items.iter().filter(|item| item.kind == "exercise");
         for item in exercises.filter(|item| whole(item).is_none()) {

@@ -1,7 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-use rusqlite::{Connection, OpenFlags};
 use serde_json::{Value, json};
 
 use super::evidence::Evidence;
@@ -15,15 +14,17 @@ use super::request::{
 };
 use super::store::Json;
 use crate::ids::TargetSlug;
-use crate::record::PlanEvidence;
+use crate::record::store::{Record, open_read};
+use crate::record::{PlanEvidence, day_in, is_problem};
 use crate::sql::Sql;
+use crate::workspace::Workspace;
 
 pub(crate) const MAX_TITLE: usize = 200;
 const MAX_NOTE: usize = 600;
-const MAX_ITEMS_PER_WRITE: usize = 800;
 
 pub(crate) struct Writing<'a> {
     pub(crate) map: Map,
+    pub(crate) workspace: &'a Workspace,
     pub(crate) root: &'a Path,
     pub(crate) index: PathBuf,
     pub(crate) marks: &'a PlanEvidence,
@@ -96,34 +97,9 @@ fn valid_ref(text: &str) -> Result<String, String> {
     Ok(cleaned)
 }
 
-pub(crate) fn date_in(text: &str) -> Option<chrono::NaiveDate> {
-    chrono::NaiveDate::parse_from_str(text.get(..10)?, "%Y-%m-%d").ok()
-}
-
 fn valid_day(text: &str) -> Result<String, String> {
-    let text = text.trim();
-    let day = date_in(text).map(|day| day.to_string());
+    let day = day_in(text).map(|day| day.to_string());
     day.ok_or_else(|| format!("done {text:?} must be a date as YYYY-MM-DD"))
-}
-
-fn origin_for(item: &ItemWrite, kind: ItemKind, has_file: bool) -> Result<&'static str, String> {
-    Ok(match item.origin.as_deref().map(str::trim) {
-        Some("read") => "read",
-        Some("outline") => "outline",
-        Some("written") => "written",
-        Some("lesson") => "lesson",
-        Some("foundation") if has_file => "read",
-        Some("foundation") => "lesson",
-        Some(other) => {
-            return Err(format!(
-                "origin {other:?} is not one of read, outline, written, lesson"
-            ));
-        }
-        None if kind == ItemKind::Task => "written",
-        None if has_file => "read",
-        None if kind == ItemKind::Foundation => "lesson",
-        None => "outline",
-    })
 }
 
 fn paper_marks(marks: Option<f64>, kind: &str) -> Result<Option<f64>, String> {
@@ -158,9 +134,6 @@ impl Writing<'_> {
                 "conflict: the map is at revision {revision}, not {base}; read it again and write your change on top of it"
             ));
         }
-        if request.items.len() > MAX_ITEMS_PER_WRITE {
-            return Err(format!("at most {MAX_ITEMS_PER_WRITE} items in one write"));
-        }
         let needs_target = request.facts.is_some()
             || !request.scope.is_empty()
             || request.blocks.is_some()
@@ -174,7 +147,7 @@ impl Writing<'_> {
         let owed = match self.map.target(&slug) {
             Some(target) if request.blocks.is_some() => {
                 let evidence = Evidence::of_marks(&self.map, self.marks);
-                Standing::new(&evidence, target).owed(self.now_ms)
+                Standing::new(&evidence, target).owed()
             }
             _ => Vec::new(),
         };
@@ -292,13 +265,11 @@ impl Writing<'_> {
                 .as_deref()
                 .and_then(|parent| self.map.item(parent)?.file.clone()),
         };
-        let origin = origin_for(item, kind, file.is_some())?;
-        let base = match (parent.as_ref().or(file.as_ref()), kind, origin) {
-            (Some(base), ..) => base,
-            (None, ItemKind::Task, _) | (None, _, "written") => "task",
-            (None, ItemKind::Foundation, _) => "found",
-            (None, ItemKind::Bridge, _) => "bridge",
-            (None, _, "lesson") => "lesson",
+        let base = match (parent.as_ref().or(file.as_ref()), kind) {
+            (Some(base), _) => base,
+            (None, ItemKind::Task) => "task",
+            (None, ItemKind::Foundation) => "found",
+            (None, ItemKind::Bridge) => "bridge",
             _ => "outline",
         };
         let reference = item.r#ref.as_deref().map(valid_ref).transpose()?;
@@ -318,11 +289,8 @@ impl Writing<'_> {
         }
         let given = anchors(item.anchor_start, item.anchor_end)?;
         let whole = parent.as_deref().and_then(|parent| self.map.item(parent));
-        let whole = whole.filter(|whole| {
-            item.file.is_none()
-                && given.0.is_none()
-                && matches!(whole.kind.as_str(), "exercise" | "question" | "example")
-        });
+        let whole = whole
+            .filter(|whole| item.file.is_none() && given.0.is_none() && is_problem(&whole.kind));
         let (anchor_start, anchor_end) =
             whole.map_or(given, |whole| (whole.anchor_start, whole.anchor_end));
         let kind = word(kind);
@@ -337,7 +305,7 @@ impl Writing<'_> {
             file,
             parent,
             kind,
-            origin: origin.to_owned(),
+            origin: "read".to_owned(),
             title,
             r#ref: reference,
             knowledge_type: item.knowledge_type.map(word),
@@ -361,8 +329,7 @@ impl Writing<'_> {
         let on_the_map = self.map.items.iter().map(|item| &item.id);
         let used = on_the_map.chain(&self.map.retired);
         let highest = used.filter_map(|id| number(id)).max().unwrap_or(0);
-        let mut free = (highest + 1..).map(|n| format!("{base}.{n}"));
-        free.find(|id| !self.map.id_taken(id)).unwrap_or_default()
+        format!("{base}.{}", highest + 1)
     }
 
     fn make_room(&mut self, file: Option<&str>, parent: Option<&str>) -> i64 {
@@ -384,17 +351,8 @@ impl Writing<'_> {
         after + 1
     }
 
-    fn record(&self) -> Result<Option<Connection>, String> {
-        let control = self.root.join(crate::workspace::CONTROL_DIR);
-        let store = control.join(crate::record::store::STORE_FILE);
-        if !store.is_file() {
-            return Ok(None);
-        }
-        let Ok(conn) = Connection::open_with_flags(&store, OpenFlags::SQLITE_OPEN_READ_ONLY) else {
-            return Ok(None);
-        };
-        crate::record::store::version(&conn)?;
-        Ok(Some(conn))
+    fn record(&self) -> Result<Option<Record>, String> {
+        Ok(open_read(self.workspace)?)
     }
 
     fn change_item(&mut self, id: &str, write: &ItemWrite) -> Result<(), String> {
@@ -421,9 +379,7 @@ impl Writing<'_> {
         if let Some(reference) = &write.file {
             self.stand_in_file(&id, reference)?;
         }
-        let Some(item) = self.map.item_mut(&id) else {
-            return Ok(());
-        };
+        let item = self.map.item_mut(&id).expect("needed above");
         item.kind = write.kind.map_or_else(|| item.kind.clone(), word);
         item.knowledge_type = write
             .knowledge_type
@@ -444,7 +400,10 @@ impl Writing<'_> {
             if parent == id || self.map.above(&parent).contains(&&*id) {
                 return Err(format!("{parent} is inside {id}, so it cannot hold it"));
             }
-            self.map.place(&id, Some(parent));
+            if let Some(item) = self.map.item_mut(&id) {
+                item.parent = Some(parent);
+            }
+            self.map.arrange();
         }
         let alone = |item: &Item| item.kind == "form" && item.parent.is_none();
         if self.map.item(&id).is_some_and(alone) {
@@ -455,21 +414,11 @@ impl Writing<'_> {
     }
 
     fn stays_as_named(&self, id: &str, write: &ItemWrite) -> Result<(), String> {
-        let Some(item) = self.map.item(id) else {
-            return Ok(());
-        };
+        let item = self.map.item(id).expect("needed by its caller");
         let reference = write.r#ref.as_deref().map(valid_ref).transpose()?;
         if reference.is_some() && reference != item.r#ref {
             return Err(format!(
                 "ref is part of the id {id}, so it stays; to change it, add a new item, remove {id} and name both in move_items"
-            ));
-        }
-        let origin = write.origin.as_deref().map(str::trim);
-        let foundation = origin == Some("foundation") && item.kind == "foundation";
-        if !foundation && origin.is_some_and(|origin| origin != item.origin) {
-            return Err(format!(
-                "origin is set when an item is added, and {id} has origin {}; leave it out",
-                item.origin
             ));
         }
         Ok(())
@@ -581,7 +530,7 @@ impl Writing<'_> {
         let text = |value: &Option<String>| value.as_deref().map(|v| clean_text(v, MAX_NOTE));
         let at = text(&facts.at);
         if let Some(at) = at.as_deref().filter(|at| !at.is_empty())
-            && date_in(at).is_none()
+            && day_in(at).is_none()
         {
             return Err(format!("at {at:?} must start with the date as YYYY-MM-DD"));
         }
@@ -620,7 +569,6 @@ impl Writing<'_> {
             && !rules.iter().any(|r| r.target == slug && r.rule == rule)
         {
             let rule = StudyRule {
-                rule_no: rules.first().map_or(0, |last| last.rule_no) + 1,
                 target: slug.to_owned(),
                 rule,
                 at_ms: self.now_ms,
@@ -711,12 +659,12 @@ impl Writing<'_> {
             .opens_with
             .as_deref()
             .map(|opens| clean_text(opens, 40));
-        let ways = ["test", "worked", "question", "teach", "paper"];
+        let ways = ["test", "worked", "paper"];
         if let Some(opens) = &opens_with
             && !ways.contains(&opens.as_str())
         {
             return Err(format!(
-                "opens_with {opens:?} is not one of test, worked, question, teach, paper"
+                "opens_with {opens:?} is not one of test, worked, paper"
             ));
         }
         let tasks = self.need_items(&write.tasks)?;
@@ -795,9 +743,7 @@ impl Writing<'_> {
 
     fn roll_forward(&mut self, slug: &str, n: i64, never_answered: bool) {
         let evidence = Evidence::of_marks(&self.map, self.marks);
-        let Some(target) = self.map.target(slug) else {
-            return;
-        };
+        let target = self.map.target(slug).expect("written above");
         let mut blocks = target.blocks.iter();
         let closed = blocks.find(|block| block.n == n && block.done.is_some());
         let Some(closed) = closed.cloned() else {
@@ -865,16 +811,13 @@ impl Writing<'_> {
                 task,
                 from_block: closed.title.clone(),
                 closed: closed.done.clone().unwrap_or_default(),
-                at_ms: self.now_ms,
             });
         }
     }
 
     fn keep_left_out(&mut self, slug: &str, owed: Vec<LeftOut>) {
         let evidence = Evidence::of_marks(&self.map, self.marks);
-        let Some(target) = self.map.target(slug) else {
-            return;
-        };
+        let target = self.map.target(slug).expect("written above");
         let left_out = Standing::new(&evidence, target).left_out(&owed);
         self.map.target_mut(slug).left_out = left_out;
         let report = &mut self.report;
@@ -921,11 +864,10 @@ impl Writing<'_> {
         if marks.is_some_and(|marks| !marks.is_finite() || marks <= 0.0) {
             return Err("marks, the whole paper's, must be above zero".into());
         }
-        let empty = slots.is_empty() && habits.is_empty();
         self.map.target_mut(slug).forecast = Json(ForecastWrite {
             habits,
             slots,
-            marks: marks.filter(|_| !empty),
+            marks,
         });
         Ok(())
     }

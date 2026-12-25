@@ -94,23 +94,9 @@ macro_rules! table {
     ($table:literal $name:ident {
         $($column:ident: $kind:ty),* $(,)?
     } $(with { $($held:ident: $what:ty),* $(,)? })?) => {
-        #[derive(Clone, Debug, Default)]
-        pub(crate) struct $name {
-            $(pub(crate) $column: $kind,)*
-            $($(pub(crate) $held: $what,)*)?
-        }
-
-        impl TryFrom<&rusqlite::Row<'_>> for $name {
-            type Error = rusqlite::Error;
-
-            fn try_from(row: &rusqlite::Row<'_>) -> rusqlite::Result<Self> {
-                let mut at = 0..;
-                let mut next = || at.next().unwrap_or_default();
-                Ok(Self {
-                    $($column: row.get(next())?,)*
-                    $($($held: Default::default(),)*)?
-                })
-            }
+        $crate::sql::rows_of! {
+            #[derive(Default)]
+            struct $name { $($column: $kind,)* } and { $($($held: $what,)*)? }
         }
 
         impl $crate::course_map::store::Table for $name {

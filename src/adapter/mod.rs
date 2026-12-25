@@ -103,7 +103,7 @@ pub(crate) fn dispatch(
             cwd,
             read(
                 request,
-                r#". course_map takes {"action": "inventory" | "add_files" | "write" | "read" | "reach", ...}"#,
+                r#". course_map takes {"action": "inventory" | "add_files" | "write" | "read", ...}"#,
             )?,
         ),
         "turn" => crate::record::handle_turn(

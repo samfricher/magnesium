@@ -13,6 +13,7 @@ DAY_TURNS_AT = timedelta(hours=4)
 ISO_DAY = re.compile(r"\b20\d\d-\d\d-\d\d\b")
 NAMED_DAY = re.compile(r"\b(?:(Mon|Tue|Wed|Thu|Fri|Sat|Sun)([a-z]*)(,? ))?(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)([a-z]*) (\d{1,2})\b")
 NEWER_TABLES = {"rolled": "target, task, from_block, closed, at_ms", "left_out": "target, item, what, from_block, at_ms", "takes": "task, minutes"}
+COLUMNS_SOME_BUILDS_READ = {"targets": "forecast ANY", "files": "anchor_kind ANY", "study_rules": "rule_no DEFAULT 0", "rolled": "at_ms DEFAULT 0", "left_out": "at_ms DEFAULT 0"}
 DATED_TEXT = {"targets": ("at", "words", "sessions"), "blocks": ("title", "opens_with", "note", "done")}
 
 
@@ -60,10 +61,12 @@ def named(found: re.Match, year: int, days: int) -> str:
 
 def complete(map_file: Path):
     with closing(sqlite3.connect(map_file)) as db, db:
-        if "forecast" not in {column for _, column, *_ in db.execute("PRAGMA table_info(targets)")}:
-            db.execute("ALTER TABLE targets ADD COLUMN forecast ANY")
         for table, columns in NEWER_TABLES.items():
             db.execute(f"CREATE TABLE IF NOT EXISTS {table}({columns})")
+        for table, column in COLUMNS_SOME_BUILDS_READ.items():
+            present = {name for _, name, *_ in db.execute(f"PRAGMA table_info({table})")}
+            if present and column.split()[0] not in present:
+                db.execute(f"ALTER TABLE {table} ADD COLUMN {column}")
 
 
 def put(source: Path, to: Path, at: datetime, now: datetime):

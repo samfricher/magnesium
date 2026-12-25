@@ -38,7 +38,7 @@ pub(crate) fn get_tool(name: &str) -> Option<Tool> {
             schema_of::<crate::adapter::SourcesRequest>(),
         ),
         "course_map" => (
-            "Manage the course map and study plan: inventory (list files), add_files (register + auto-section), write (atomic items/links/facts/scope/blocks/carried/traces/forecast), read (coverage/forms/item/file), reach (dependency reach counts). Never edit Study/<target>/map.md or plan.md by hand.".to_owned(),
+            "Manage the course map and study plan: inventory (list files), add_files (register + auto-section), write (atomic items/links/facts/scope/blocks/carried/traces/forecast), or read (coverage/forms/item/file). Never edit Study/<target>/map.md or plan.md by hand.".to_owned(),
             schema_of::<crate::course_map::CourseMapRequest>(),
         ),
         "turn" => (
