@@ -2,7 +2,7 @@
 set -eu
 USAGE="usage: scripts/land.sh [--dry-run] [--body-dir <dir>] <pull request number>...
        works out the files the pull requests merge to, runs the gate on those exact files in a scratch worktree unless it already passed on them, and squashes each one in;
-       then removes their worktrees, unless something in one could be lost or is in use
+       then cancels their unfinished hosted runs and removes their worktrees, unless something in one could be lost or is in use
        --dry-run   stop after the gate; its stamp stays, so landing the same files later skips the gate
        --body-dir  take each squash message from <dir>/<number>.txt instead of the pull request's first section
        exits 75 when the Mac slept through a failing gate: run the same command again with the lid open"
@@ -153,6 +153,10 @@ verdict() {
 clean_up() {
   ref=$(cat "$WORK/$1.ref")
   tip=$(cat "$WORK/$1.tip")
+  ids=$(gh run list --branch "$ref" --commit "$tip" --event pull_request --json databaseId,status --jq '.[] | select(.status != "completed") | .databaseId') || say "the hosted runs of #$1 could not be read, so none was cancelled"
+  for id in $ids; do
+    if gh run cancel "$id" >/dev/null 2>&1; then say "cancelled hosted run $id of #$1"; else say "hosted run $id of #$1 was not cancelled"; fi
+  done
   at=$(git worktree list --porcelain | awk -v branch="branch refs/heads/$ref" '/^worktree /{ at = substr($0, 10) } $0 == branch { print at; exit }')
   [ -n "$at" ] || return 0
   why=$(verdict "$at" "$tip")
