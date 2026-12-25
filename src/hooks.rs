@@ -14,7 +14,7 @@ use crate::workspace::Workspace;
 mod notices;
 
 const MAX_INPUT_BYTES: u64 = 4 * 1024 * 1024;
-const FROM_CLAUDE_CODE: &str = "Magnesium: Claude Code sent this prompt, not the learner. It is not a learner message, and Magnesium recorded nothing for it.";
+const FROM_CLAUDE_CODE: &str = "Magnesium: Claude Code sent this prompt, not the learner. It is not a learner message, and Magnesium recorded nothing for it. If it is plainly the learner's own answer, such as an HTML element they were asked to write, call turn with learner_text set to it exactly.";
 
 #[derive(Deserialize)]
 struct Input {
@@ -74,12 +74,17 @@ pub(crate) fn run() -> ExitCode {
                 let _ = write!(stdout(), "{output}");
             }
             Ok(None) => {}
-            Err(_) => record_hook_error(&workspace, input.event.name(), "HookProcessing"),
+            Err(error) => record_hook_error(
+                &workspace,
+                input.event.name(),
+                &format!("HookProcessing: {error}"),
+            ),
         },
         Ok(None) => {}
-        Err(_) => {
+        Err(error) => {
             if let Ok(Some(workspace)) = Workspace::here() {
-                record_hook_error(&workspace, input.event.name(), "WorkspaceDiscovery");
+                let failure = format!("WorkspaceDiscovery: {error}");
+                record_hook_error(&workspace, input.event.name(), &failure);
             }
         }
     }
