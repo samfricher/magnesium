@@ -445,15 +445,21 @@ fn one_broken_pdf_never_keeps_the_rest_from_being_read() {
             Operation::new("ET", vec![]),
         ]
     };
+    let fault = |text| [&page(text)[..], &[undefined("Missing")]].concat();
     let faulty = with_operations(
         &pdf(&["", "", ""]),
         &[
             &page("an early narwhal"),
-            &[&page("a cut narwhal")[..], &[undefined("Missing")]].concat(),
+            &fault("a cut narwhal"),
             &page("a late narwhal"),
         ],
     );
+    let all_faulty = with_operations(
+        &pdf(&["", ""]),
+        &[&fault("an alpha gannet"), &fault("a beta gannet")],
+    );
     let mut course = Course::new(&[
+        ("all faulty.pdf", &all_faulty),
         (
             "a broken.pdf",
             b"%PDF-1.4 no parser accepts this ((((\x00\x01",
@@ -487,6 +493,7 @@ fn one_broken_pdf_never_keeps_the_rest_from_being_read() {
         .collect::<Vec<_>>();
     pages.sort_unstable();
     assert_eq!(pages, [1, 2, 3], "{found}");
+    assert_eq!(course.found("gannet"), ["all faulty.pdf"]);
     course.close();
 }
 
@@ -535,7 +542,7 @@ fn pdf_text_drawn_flipped_or_turned_keeps_its_words_and_lines() {
 }
 
 #[test]
-fn a_file_that_an_older_rule_left_out_comes_back_without_being_touched() {
+fn an_index_from_an_older_build_is_read_again_under_a_new_id() {
     let _one = source_test_guard();
     let mut course = Course::new(&[("parser.hs", b"token :: Parser a\n-- walrus\n")]);
     course.read_everything();
@@ -546,7 +553,8 @@ fn a_file_that_an_older_rule_left_out_comes_back_without_being_touched() {
              UPDATE source_manifest SET source_kind = 'excluded', index_status = 'excluded',
                  content_sha256 = NULL, exclusion_reason = 'sensitive_extracted'
              WHERE display_path = 'parser.hs';
-             PRAGMA user_version = 12;",
+             PRAGMA application_id = 0x4d475349;
+             PRAGMA user_version = 99;",
         )
         .unwrap();
     drop(index);
