@@ -11,7 +11,7 @@ import { actionOf, keepChange, keepPlace, keyFor, movePlace, placeKey, placeOf }
 import { AT_FOOT, fromFootOf, readingSpot } from "../reading";
 import { hasTask, liftMath, poses } from "../render";
 import { onCopyMaths, quotable, selectedWords } from "../selection";
-import { claim, folderName, handles, onBusy, onSession, onTitle, setupWait, signIn, tellLesson } from "../shell";
+import { claim, folderName, handles, onBusy, onSession, onTitle, setupWait, signIn, tabTitle, tellLesson } from "../shell";
 import { onPanelWidth } from "../space";
 import { useLatest, useMoved, useStable } from "../stable";
 import { useShell } from "../state";
@@ -731,7 +731,7 @@ export function Session({ tab }: { tab: SessionTab }) {
               <>
                 <header className="head bare">
                   <h1 className="visually-hidden">
-                    <Line text={tab.title} />
+                    <Line text={tabTitle(tab)} />
                   </h1>
                   {page !== null && (
                     <button type="button" className="plain page-turn at-head" data-drive="look-back" aria-expanded={!folded} onMouseDown={keepKeys} onClick={turnPage}>

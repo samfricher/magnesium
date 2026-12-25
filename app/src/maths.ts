@@ -879,10 +879,12 @@ function builtWord(word: string): string | undefined {
   return BUILT_WORDS[word] ?? (mark ? (GREEK[mark.stem] ?? mark.stem) + MARK_OF[mark.accent] : undefined);
 }
 
+const CLOSED = new RegExp(`\`[^\`\\n]*\`|${SPAN.source}`, "g");
+
 export function inSpan(before: string): boolean {
-  const bare = before.replace(/\\./g, "");
-  if (bare.split("$$").length % 2 === 0) return true;
-  const line = bare.slice(bare.lastIndexOf("\n") + 1).replace(/\$\$/g, "");
+  const open = before.replace(CLOSED, "");
+  if (/^\s*\$\$|\$\$\s*$/m.test(open)) return true;
+  const line = open.slice(open.lastIndexOf("\n") + 1).replace(/\$\$/g, "$");
   return ["$", "`"].some((mark) => line.split(mark).length % 2 === 0);
 }
 

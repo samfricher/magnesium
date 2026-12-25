@@ -12,6 +12,7 @@ const USAGE = `usage: node scripts/webkit-check.mjs [--all] [--only <part of a n
        opens the pages in WebKit with no window, each in a known state, and says what is broken, too wide or cut off`;
 const { values: given } = parseArgs({
   options: {
+    smoke: { type: "boolean" },
     all: { type: "boolean" },
     only: { type: "string" },
     scheme: { type: "string" },

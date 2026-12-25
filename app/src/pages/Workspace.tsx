@@ -43,8 +43,7 @@ function Sessions({ folder, blocked }: { folder: string; blocked: boolean }) {
             </span>
           </button>
         </div>
-        {shown.map(({ session, opened_ms, title: given }) => {
-          const title = given ?? "A session";
+        {shown.map(({ session, opened_ms, title }) => {
           const open = tabs.find((tab) => tab.kind === "session" && tab.folder === folder && tab.session === session);
           const live = open !== undefined && open.key === busy;
           const readAhead = () => readAheadTurns(folder, session);
@@ -61,7 +60,7 @@ function Sessions({ folder, blocked }: { folder: string; blocked: boolean }) {
               >
                 {open && <span className={`open-dot${live ? " live" : ""}`} aria-hidden="true" />}
                 <span className="place-name">
-                  <Line text={title} />
+                  <Line text={title ?? "A session"} />
                 </span>
                 {open && <span className="visually-hidden">{live ? ", the tutor is writing" : ", open"}</span>}
                 <span className="place-end">{openedDay(opened_ms)}</span>

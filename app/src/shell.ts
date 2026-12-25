@@ -30,7 +30,7 @@ export const folderName = (folder: string) => displayName(state.spaces.find((eac
 export function tabTitle(tab: Tab): string {
   if (tab.kind === "settings") return "Settings";
   if (tab.kind === "home") return tab.folder ? folderName(tab.folder) : "Home";
-  return tab.title || NEW_TITLE;
+  return tab.title || (tab.session ? "A session" : NEW_TITLE);
 }
 
 export function mostRecent(spaces: Workspace[]): Workspace | undefined {
@@ -132,10 +132,10 @@ export function newSession(folder = folderInFront()): void {
   void loadSpaces();
 }
 
-export function openSession(folder: string, session: string, title: string): void {
+export function openSession(folder: string, session: string, title: string | null): void {
   const open = state.tabs.find((tab) => isSession(tab) && tab.folder === folder && tab.session === session);
   if (open) activate(open.key);
-  else addSession(folder, { session, title });
+  else addSession(folder, { session, title: title ?? "" });
 }
 
 export function setNext(folder: string, words: string): void {

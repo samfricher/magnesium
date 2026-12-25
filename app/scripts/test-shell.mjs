@@ -62,6 +62,9 @@ shell.openSettings();
 await shell.closeTab("settings");
 assert.equal(shell.frontTab().kind, "home", "closing Settings goes back to the tab its button names");
 
+shell.openSession("/c/Stats", "z", null);
+assert.deepEqual([shell.frontTab().title, shell.tabTitle(shell.frontTab())], ["", "A session"], "a session with no title is not given one by being opened");
+
 shell.saveOpen();
 const savedOnce = saved().seen_ms;
 const { now } = Date;
