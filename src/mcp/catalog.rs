@@ -76,7 +76,7 @@ const TURN_OUTPUT: &[(&str, &str)] = &[
     ("answer", "string"),
     ("answers", "array"),
     ("corrected", "array"),
-    ("disputed", "object"),
+    ("disputed", "array"),
     ("tell_learner", "string"),
     ("hypercorrection", "array"),
     ("foundation_risk", "array"),

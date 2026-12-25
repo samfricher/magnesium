@@ -33,13 +33,13 @@ fn a_right_answer_is_a_pass_only_when_it_came_alone_and_from_memory() {
 #[test]
 fn what_was_taught_earns_no_pass_until_a_later_study_day_and_six_hours_on() {
     let l = Lesson::new();
-    l.teaches(json!({"explained": ["a", "b"], "task": {"ref": "a", "items": ["a"], "posed": "as_source"}}));
+    l.teaches(json!({"explained": [{"item": "a", "form": ""}, {"item": "b", "form": ""}], "task": {"ref": "a", "items": ["a"], "posed": "as_source"}}));
     l.wait(5);
     l.answers(marked("a", "right"));
     assert_eq!(l.outcome("a"), "practised");
 
     l.wait(11 * 60);
-    l.teaches(json!({"explained": ["c"]}));
+    l.teaches(json!({"explained": [{"item": "c", "form": ""}]}));
     l.wait(4 * 60);
     assert_eq!(l.answers_alone("c", "right"), "practised");
 
@@ -59,8 +59,7 @@ fn what_was_taught_earns_no_pass_until_a_later_study_day_and_six_hours_on() {
 #[test]
 fn on_a_course_map_a_first_sight_right_answer_passes_and_without_one_an_id_named_beside_another_does_not()
  {
-    let beside =
-        json!({"explained": ["a"], "task": {"ref": "b", "items": ["b"], "posed": "as_source"}});
+    let beside = json!({"explained": [{"item": "a", "form": ""}], "task": {"ref": "b", "items": ["b"], "posed": "as_source"}});
     let l = Lesson::new();
     l.teaches(beside);
     l.wait(5);
@@ -71,7 +70,7 @@ fn on_a_course_map_a_first_sight_right_answer_passes_and_without_one_an_id_named
         json!({"target": "m", "facts": {"label": "Midterm", "at": "2027-03-01 09:00"},
         "items": [{"kind": "task", "title": "one", "ref": "a"}, {"kind": "task", "title": "two", "ref": "b"}]}),
     );
-    l.teaches(json!({"explained": ["task.a"], "task": {"ref": "task.b", "items": ["task.b"], "posed": "as_source"}}));
+    l.teaches(json!({"explained": [{"item": "task.a", "form": ""}], "task": {"ref": "task.b", "items": ["task.b"], "posed": "as_source"}}));
     l.wait(5);
     l.answers(marked("task.b", "right"));
     assert_eq!(l.outcome("task.b"), "pass");

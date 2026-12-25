@@ -10,7 +10,6 @@ use super::for_record::RecordView;
 use super::map::{Block, Item, LeftOut, Map, ScopeRow, Target};
 use super::plan::{Standing, words};
 use super::scope::{Scoped, share_basis};
-use super::write::valid_slug;
 use super::{
     A_GUESS_WITH_REPAIR, Open, cuts_not_agreed, days_left, in_group, now_ms, tenth, today,
     unconfirmed, without_nulls,
@@ -533,7 +532,6 @@ fn everything(
         "carried": carried.map(|c| json!({"idea": c.idea, "by": c.by_item, "reserve": c.reserve})).collect::<Vec<_>>(),
         "traces": traces(map, |_| true),
         "not_tried": crate::record::not_tried(workspace, &after_answers, slug, now_ms()),
-        "sure_later": crate::record::sure_later(&sureness),
         "sureness": sureness,
         "carrying": carrying.collect::<Vec<_>>(),
         "errors": crate::record::errors(workspace, Some(&open.view)),
@@ -682,8 +680,8 @@ pub(crate) fn reach(
     let map = evidence.map;
     let mut ids: Vec<String> = candidates.iter().map(|c| c.trim().to_lowercase()).collect();
     if ids.is_empty() {
-        let slug = valid_slug(slug.ok_or("reach needs candidates or target")?)?;
-        if let Some(target) = map.target(&slug) {
+        let slug = slug.ok_or("reach needs candidates or target")?;
+        if let Some(target) = map.target(slug) {
             let holds = |id: &&str| {
                 let top = map.item(id).is_some_and(|item| item.parent.is_none());
                 top || map.children(id).next().is_some()

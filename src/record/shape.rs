@@ -4,7 +4,7 @@ use super::book::Book;
 use super::turn::{
     AnswerKind, AnswerRecord, Opening, PLANNER_BRIEF_BYTES, TurnRequest, day_in, kept_words,
 };
-use crate::ids::ItemId;
+use crate::ids::{item_id, target_slug};
 
 const AT_MOST: usize = 40;
 const NOTICED_AT_MOST: usize = 12;
@@ -28,12 +28,7 @@ fn blank(text: &str) -> bool {
 
 pub(super) fn check_shape(request: &TurnRequest) -> Result<(), String> {
     if let Some(plan) = &request.plan {
-        let slug = plan.target.trim();
-        let plain = |c: char| matches!(c, 'a'..='z' | '0'..='9' | '-' | '_');
-        ensure(
-            (1..=64).contains(&slug.len()) && slug.chars().all(plain),
-            "turn: plan.target is the target's slug, such as midterm-1",
-        )?;
+        target_slug(&plan.target).map_err(|why| format!("turn: plan.target: {why}"))?;
         ensure(
             !blank(&plan.brief) && plan.brief.len() <= PLANNER_BRIEF_BYTES,
             format!("turn: plan.brief holds the brief, at most {PLANNER_BRIEF_BYTES} bytes"),
@@ -126,11 +121,7 @@ pub(super) fn check_shape(request: &TurnRequest) -> Result<(), String> {
             ),
         )?;
     }
-    let text = request.learner_text.as_ref();
-    ensure(
-        text.is_none_or(|text| text.len() <= crate::message::TEXT_BYTES),
-        "turn: learner_text is too long for one message",
-    )
+    Ok(())
 }
 
 fn check_opening(opening: &Opening) -> Result<(), String> {
@@ -139,7 +130,6 @@ fn check_opening(opening: &Opening) -> Result<(), String> {
         items,
         text,
         key,
-        ..
     } = opening;
     ensure(
         !blank(reference) && !items.is_empty(),
@@ -205,10 +195,7 @@ enum Place {
 
 fn place(book: &Book, id: &str) -> Place {
     let answered = || book.marks().any(|(_, part)| part.item == id);
-    if book.view.has_no_map()
-        || book.view.items.contains_key(id)
-        || book.moves.moved_to(id).is_some()
-    {
+    if book.view.has_no_map() || book.view.items.contains_key(id) {
         Place::Known
     } else if book.view.retired.contains(id) || book.moves.gone(id) {
         Place::Removed
@@ -234,16 +221,13 @@ pub(super) fn place_items(book: &Book, request: &mut TurnRequest) -> Result<Vec<
     noticed.for_each(follow);
     let mut told = Vec::new();
     request.noticed.retain(|one| {
-        let why = match ItemId::parse(&one.item).map(|id| place(book, &id)) {
+        let why = match item_id(&one.item).map(|id| place(book, &id)) {
             Ok(Place::Known) => return true,
             Err(_) => "not an item id",
             Ok(Place::Removed) => "removed from the course map",
             Ok(Place::Unknown) => "not on the course map",
         };
-        let near = match book.view.has_no_map() {
-            true => Vec::new(),
-            false => crate::course_map::nearest_items(&book.view.items, &one.item, 3),
-        };
+        let near = crate::course_map::nearest_items(&book.view.items, &one.item, 3);
         let near: Vec<String> = near.iter().map(|id| book.view.named(id)).collect();
         let next = if near.is_empty() {
             "find its id with course_map read".to_owned()
@@ -259,7 +243,7 @@ pub(super) fn place_items(book: &Book, request: &mut TurnRequest) -> Result<Vec<
     check_shape(request)?;
     let mut ids = BTreeSet::new();
     let mut bad = None;
-    request.each_item(|item| match ItemId::parse(item) {
+    request.each_item(|item| match item_id(item) {
         Ok(id) => drop(ids.insert(id)),
         Err(why) => bad = bad.take().or(Some(why)),
     });

@@ -1,5 +1,5 @@
 use std::collections::BTreeSet;
-use std::fs::{File, OpenOptions};
+use std::fs::File;
 use std::io::{Read, Write};
 use std::path::PathBuf;
 
@@ -16,8 +16,6 @@ pub(crate) const FILE: &str = "standing.jsonl";
 pub(crate) const WORDS_BYTES: usize = 300;
 pub(crate) const AT_MOST: usize = 12;
 pub(crate) const MESSAGE_BYTES: usize = 900;
-pub(crate) const MAX_FILE_BYTES: u64 = 4 * 1024 * 1024;
-const ROOM_TO_END: u64 = 64 * 1024;
 const UNREAD_HERE: &str = "This course's standing requests could not be read from its record, so ask the learner before you go against one.";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -53,49 +51,22 @@ struct Line {
     at_ms: i64,
 }
 
-fn shared_folder() -> Option<PathBuf> {
-    let paths = crate::workspace::GlobalPaths::resolve().ok();
-    let paths = paths.filter(|_| !cfg!(test));
-    paths.map(|paths| paths.root().to_owned())
-}
-
 fn unread(error: impl std::fmt::Display) -> String {
     format!("the requests kept for every course could not be opened: {error}")
 }
 
-fn open_shared(write: bool) -> Result<Option<File>, String> {
-    let Some(folder) = shared_folder() else {
-        return if write {
-            Err(unread("this computer gave no folder for them"))
-        } else {
-            Ok(None)
-        };
-    };
-    let path = folder.join(FILE);
-    crate::workspace::reject_symlink_components(&path, &folder).map_err(unread)?;
-    let mut options = OpenOptions::new();
-    options.read(true);
-    if write {
-        crate::workspace::create_private_dir_all(&folder).map_err(unread)?;
-        options.append(true).create(true);
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-        options.custom_flags(rustix::fs::OFlags::NOFOLLOW.bits() as i32);
-    }
-    match options.open(&path) {
-        Ok(file) => Ok(Some(file)),
-        Err(error) if !write && error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(unread(error)),
-    }
+fn shared_path() -> Result<PathBuf, String> {
+    let paths = crate::workspace::GlobalPaths::resolve().ok();
+    let paths = paths.filter(|_| !cfg!(test));
+    let paths = paths.ok_or_else(|| unread("this computer gave no folder for them"))?;
+    let path = paths.root().join(FILE);
+    crate::workspace::reject_symlink_components(&path, paths.root()).map_err(unread)?;
+    Ok(path)
 }
 
-fn text_of(file: &File) -> Result<String, String> {
+fn text_of(mut file: &File) -> Result<String, String> {
     let mut bytes = Vec::new();
-    let mut within = file.take(MAX_FILE_BYTES + ROOM_TO_END);
-    within.read_to_end(&mut bytes).map_err(unread)?;
+    file.read_to_end(&mut bytes).map_err(unread)?;
     Ok(String::from_utf8_lossy(&bytes).into_owned())
 }
 
@@ -120,7 +91,7 @@ fn live(lines: &[Line]) -> Vec<Wish> {
 }
 
 fn shared() -> Vec<Wish> {
-    let Ok(Some(file)) = open_shared(false) else {
+    let Some(file) = shared_path().ok().and_then(|path| File::open(path).ok()) else {
         return Vec::new();
     };
     let _ = file.lock_shared();
@@ -129,14 +100,10 @@ fn shared() -> Vec<Wish> {
 }
 
 fn add_line(
-    largest: u64,
     then: impl FnOnce(&[Line]) -> Result<Option<Line>, String>,
 ) -> Result<Vec<Line>, String> {
-    let mut file = open_shared(true)?.ok_or_else(|| unread("no file"))?;
+    let mut file = crate::workspace::open_private_lock(&shared_path()?).map_err(unread)?;
     file.lock().map_err(unread)?;
-    if file.metadata().map_err(unread)?.len() >= largest {
-        return Err(unread("it is full"));
-    }
     let text = text_of(&file)?;
     let mut lines = lines_of(&text);
     if let Some(line) = then(&lines)? {
@@ -180,39 +147,8 @@ pub(crate) fn no_checks(conn: &Connection) -> bool {
     kept.iter().any(|wish| wish.no_checks)
 }
 
-const QUOTES: [(char, char); 5] = [
-    ('"', '"'),
-    ('\'', '\''),
-    ('\u{201c}', '\u{201d}'),
-    ('\u{2018}', '\u{2019}'),
-    ('\u{ab}', '\u{bb}'),
-];
-
-fn unquoted(words: &str) -> &str {
-    let words = words.trim();
-    let one_quote = |inside: &str, marks: [char; 2]| {
-        let within_a_word = |at: usize, mark: char| {
-            inside[..at].ends_with(char::is_alphanumeric)
-                && inside[at + mark.len_utf8()..].starts_with(char::is_alphanumeric)
-        };
-        inside
-            .char_indices()
-            .all(|(at, c)| !marks.contains(&c) || within_a_word(at, c))
-    };
-    QUOTES
-        .iter()
-        .find_map(|(open, close)| {
-            words
-                .strip_prefix(*open)?
-                .strip_suffix(*close)
-                .filter(|inside| one_quote(inside, [*open, *close]))
-        })
-        .unwrap_or(words)
-}
-
 fn one_line(words: &str) -> String {
-    let words = unquoted(words).split_whitespace();
-    words.collect::<Vec<_>>().join(" ")
+    words.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 pub(crate) fn add(
@@ -242,7 +178,7 @@ pub(crate) fn add(
         found => Ok(found.cloned()),
     };
     if every_course {
-        let lines = add_line(MAX_FILE_BYTES, |lines| {
+        let lines = add_line(|lines| {
             let before = replaced(&live(lines))?;
             if before.as_ref().is_some_and(says_it_all) {
                 return Ok(None);
@@ -307,7 +243,7 @@ impl Ending {
         let Some(wish) = self.0 else {
             return Ok(());
         };
-        let ended = add_line(u64::MAX, |lines| {
+        let ended = add_line(|lines| {
             let kept = live(lines).iter().any(|kept| kept.no == wish.no);
             Ok(kept.then(|| Line {
                 ends: Some(wish.no),
@@ -351,11 +287,6 @@ pub(crate) fn rescope(
     Ok(end(conn, id, now_ms)?.1)
 }
 
-fn word_of(text: &str) -> Option<String> {
-    let word = text.trim_matches(['\'', '\u{2019}']);
-    (!word.is_empty()).then(|| word.to_lowercase().replace('\u{2019}', "'"))
-}
-
 struct Said<'a> {
     words: Vec<(String, usize, std::ops::Range<usize>)>,
     sentences: Vec<(usize, &'a str)>,
@@ -368,11 +299,10 @@ fn words_of(text: &str) -> Said<'_> {
     };
     for (from, sentence) in text.split_sentence_bound_indices() {
         for (at, word) in sentence.unicode_word_indices() {
-            if let Some(found) = word_of(word) {
-                let at = from + at;
-                said.words
-                    .push((found, said.sentences.len(), at..at + word.len()));
-            }
+            let found = word.to_lowercase().replace('\u{2019}', "'");
+            let at = from + at;
+            said.words
+                .push((found, said.sentences.len(), at..at + word.len()));
         }
         said.sentences.push((from, sentence));
     }
@@ -461,11 +391,7 @@ pub(crate) fn from_turn(
     let mut ended = Vec::new();
     let keep = |wish: &StandingWish, words: &str| -> Done<String> {
         let words = sentences_holding(words, message.unwrap_or_default())?;
-        let StandingWish {
-            every_course,
-            no_checks,
-            ..
-        } = *wish;
+        let (every_course, no_checks) = (wish.every_course, wish.no_checks);
         let kept = add(tx, Some(turn_no), &words, every_course, no_checks, now_ms)?;
         let course = if kept.every_course {
             "every course"
@@ -574,25 +500,13 @@ pub(crate) fn opening(conn: &Connection) -> (Option<String>, Vec<String>) {
 }
 
 pub(crate) fn to_json(conn: Option<&Connection>) -> Result<Value, String> {
-    let said_in = |wish: &Wish| {
-        let turn = conn.filter(|_| !wish.every_course)?.row(
-            "SELECT t.learner_event, t.thread FROM standing s JOIN turns t ON t.turn_no = s.turn_no
-              WHERE s.standing_no = ?1",
-            [wish.no],
-        );
-        turn.ok().flatten()
-    };
     let told = newest_first(all(conn)?).into_iter().map(|wish| {
-        let (event, thread): (Option<String>, Option<String>) = said_in(&wish).unwrap_or_default();
         json!({
             "id": wish.id(),
             "words": wish.words,
             "every_course": wish.every_course,
             "no_checks": wish.no_checks,
-            "day": crate::study_day::local_day(wish.at_ms).to_string(),
             "at_ms": wish.at_ms,
-            "event": event,
-            "thread": thread,
         })
     });
     Ok(told.collect())

@@ -28,21 +28,16 @@ pub(crate) struct RecordRequest {
         description = "search finds the learner's messages, your replies and the notes on marks that hold every one of the words; read returns a run of messages and replies as written, from an event id or the latest; query runs one read-only SQL SELECT over the record."
     )]
     pub(crate) action: RecordAction,
-    #[serde(default)]
     #[schemars(description = "search: the words to find, all of them, in any order.")]
     pub(crate) words: Option<String>,
-    #[serde(default)]
     #[schemars(description = "search: learner or tutor, to search only one side.")]
     pub(crate) speaker: Option<String>,
-    #[serde(default)]
     #[schemars(description = "read: the event id to start from. Leave it out to read the latest.")]
     pub(crate) from: Option<String>,
-    #[serde(default)]
     #[schemars(
         description = "search and read: how many to return, at most 20. query: rows, at most 200."
     )]
     pub(crate) count: Option<u32>,
-    #[serde(default)]
     #[schemars(
         description = "query: one SELECT. messages is the verbatim log (event_id, thread, speaker, kind, text, captured_ms); turns.learner_event and turns.reply_event are its event_ids. The per-item record is turns, touches, tasks, task_items, answers, answer_items, marks (each answer item's mark and outcome after any correction), corrections, disputes (marks the learner disputed), notes, choices, noticed (item, saw, words: what a message showed, gap or used, or how it was explained)."
     )]
@@ -270,13 +265,11 @@ fn query(conn: &Connection, request: &RecordRequest) -> Done<Value> {
 }
 
 pub(crate) fn handle(workspace: &Workspace, request: &RecordRequest) -> Result<Value, String> {
-    let conn = || {
-        super::store::open_read(workspace)?
-            .ok_or_else(|| "record: nothing is recorded in this study folder yet".to_owned())
-    };
+    let conn = super::store::open_read(workspace)?
+        .ok_or("record: nothing is recorded in this study folder yet")?;
     Ok(match request.action {
-        RecordAction::Search => search(workspace, &*conn()?, request)?,
-        RecordAction::Read => read(&*conn()?, request)?,
-        RecordAction::Query => query(&*conn()?, request)?,
+        RecordAction::Search => search(workspace, &conn, request)?,
+        RecordAction::Read => read(&conn, request)?,
+        RecordAction::Query => query(&conn, request)?,
     })
 }

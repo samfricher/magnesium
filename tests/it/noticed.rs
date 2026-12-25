@@ -76,7 +76,7 @@ fn a_step_done_right_inside_a_larger_answer_counts_only_when_that_answer_was_the
 #[test]
 fn a_step_taught_minutes_before_earns_nothing_and_steps_alone_never_settle_an_idea() {
     let l = mapped();
-    l.teaches(json!({"explained": ["outline.pairs"]}));
+    l.teaches(json!({"explained": [{"item": "outline.pairs", "form": ""}]}));
     l.wait(5);
     answered(&l, "outline.whole", json!({}), "used");
     assert_eq!(lines(&l, "outline.pairs")[0]["credit"], "soon");

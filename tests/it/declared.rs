@@ -16,7 +16,7 @@ fn what_turn_and_compute_answer_fits_the_shape_they_declare() {
         .collect();
     assert_eq!(declares.len(), 2, "turn and compute");
     let task = json!({"ref": "q", "items": ["mean"], "posed": "as_source"});
-    let turn = json!({"message": "talk", "reply": {"explained": ["mode"], "task": task}});
+    let turn = json!({"message": "talk", "reply": {"explained": [{"item": "mode", "form": ""}], "task": task}});
     for (tool, arguments) in declares
         .into_iter()
         .zip([turn, json!({"code": "print(6 * 7)"})])

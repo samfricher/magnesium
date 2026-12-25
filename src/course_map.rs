@@ -20,6 +20,7 @@ use std::process::ExitCode;
 use chrono::NaiveDate;
 use serde_json::{Value, json};
 
+use crate::ids::target_slug;
 use crate::workspace::{Workspace, source_index_path};
 use evidence::Evidence;
 pub(crate) use find::{found_on_the_map, nearest_items};
@@ -28,14 +29,15 @@ pub(crate) use for_record::{
 };
 pub(crate) use map::Map;
 use map::{ScopeRow, Target};
-pub(crate) use pages::when;
+pub(crate) use pages::{many, when};
 use plan::Standing;
-pub(crate) use request::CourseMapRequest;
 use request::MapAction;
+pub(crate) use request::{CourseMapRequest, word};
 use rusqlite::Connection;
 pub(crate) use scope::{Scoped, Slot};
+pub(crate) use store::Json;
 use store::fail;
-use write::{Report, Writing, date_in, valid_slug};
+use write::{Report, Writing, date_in};
 
 const TOPICS_LISTED: usize = 40;
 const A_GUESS_WITH_REPAIR: f64 = 1.5;
@@ -139,10 +141,11 @@ pub(crate) fn handle(cwd: &Path, mut request: CourseMapRequest) -> Result<Value,
     let workspace = Workspace::needed_at(cwd)?;
     let noted = crate::problems::note(
         &workspace,
-        crate::problems::Sender::Planner,
+        "planner",
         request.problem.take().as_deref(),
         now_ms(),
     );
+    request.target = request.target.as_deref().map(target_slug).transpose()?;
     let mut value = act(&workspace, &request)?;
     if let Err(why) = noted {
         value["problem_not_kept"] = json!(why);
@@ -172,7 +175,7 @@ fn act(workspace: &Workspace, request: &CourseMapRequest) -> Result<Value, Strin
                 return views::file_view(evidence, &open.index, file);
             }
             Ok(match slug {
-                Some(slug) => views::target_view(&open, evidence, &valid_slug(slug)?, false),
+                Some(slug) => views::target_view(&open, evidence, slug, false),
                 None => views::overview(evidence),
             })
         }
@@ -237,10 +240,9 @@ fn write(workspace: &Workspace, request: &CourseMapRequest) -> Result<Value, Str
         );
     }
     if let Some(slug) = &request.target {
-        let slug = valid_slug(slug)?;
-        let evidence = open.evidence(Some(&slug));
+        let evidence = open.evidence(Some(slug));
         let nothing = Target::default();
-        let target = open.map.target(&slug).unwrap_or(&nothing);
+        let target = open.map.target(slug).unwrap_or(&nothing);
         let standing = Standing::new(&evidence, target);
         value["coverage"] = views::target_counts(&standing);
         if request.blocks.is_some() {
@@ -321,12 +323,12 @@ fn told(
         let evidence = Evidence::on_file(workspace, &map, None, None);
         return Ok(json!({"map": "none", "noticed_beside": views::noticed_beside(&evidence)}));
     };
-    let slug = target.map(valid_slug).transpose();
+    let slug = target.map(target_slug).transpose()?;
     if let Some(text) = as_of {
         let at = chrono::DateTime::parse_from_rfc3339(text)
             .map_err(|e| format!("--as-of {text}: {e}"))?;
         let mut facts = history::as_of(&open.conn, at.timestamp_millis())?;
-        if let Some(slug) = slug? {
+        if let Some(slug) = slug {
             facts.retain(|fact| fact["target"] == *slug || fact["target"] == history::FOLDER);
         }
         return Ok(json!({"as_of": text, "facts": facts}));
@@ -334,8 +336,8 @@ fn told(
     if rewrite && let Some(problem) = pages::write_pages(&open).1.into_iter().next() {
         return Err(problem);
     }
-    let evidence = &open.evidence(target);
-    if let Some(slug) = slug? {
+    let evidence = &open.evidence(slug.as_deref());
+    if let Some(slug) = slug {
         return Ok(views::target_view(&open, evidence, &slug, true));
     }
     let mut value = views::overview(evidence);

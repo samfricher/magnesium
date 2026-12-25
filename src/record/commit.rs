@@ -37,7 +37,6 @@ pub(crate) struct Marked {
 }
 
 pub(crate) struct Answered {
-    pub(crate) named: Option<String>,
     pub(crate) answer: Answer,
     pub(crate) marks: Vec<Marked>,
 }
@@ -123,16 +122,9 @@ fn sat_when(
         return Ok((at_ms, today));
     }
     let test = answer.test.as_deref().unwrap_or_default().trim();
-    let calendar = day_in(&crate::attempts::local_time(at_ms));
-    let latest = calendar.map_or(today, |calendar| calendar.max(today));
+    let latest = day_in(&crate::attempts::local_time(at_ms)).unwrap_or(today);
     let sat = if let Some(text) = &answer.sat_on {
-        let sat = day_in(text).ok_or(SAT_ON_DAY)?;
-        if sat > latest {
-            return Err(format!(
-                "turn: sat_on {sat} is after today: a test is marked once it has been sat"
-            ));
-        }
-        sat
+        day_in(text).ok_or(SAT_ON_DAY)?
     } else {
         let key = |text: &str| {
             let kept = text.chars().filter(char::is_ascii_alphanumeric);
@@ -141,18 +133,17 @@ fn sat_when(
         let mut dated = view.targets.iter().filter(|target| target.at.is_some());
         let mapped = dated.find(|t| key(&t.slug) == key(test) || key(&t.label) == key(test));
         let sat = mapped.and_then(|target| day_in(target.at.as_deref()?));
-        let sat = sat.ok_or_else(|| {
+        sat.ok_or_else(|| {
             format!(
                 "turn: say the day {test} was sat in sat_on, as YYYY-MM-DD: the course map gives no date for it"
             )
-        })?;
-        if sat > latest {
-            return Err(format!(
-                "turn: the course map dates {test} {sat}, after today, so say the day it was sat in sat_on, as YYYY-MM-DD"
-            ));
-        }
-        sat
+        })?
     };
+    if sat > latest {
+        return Err(format!(
+            "turn: {test} is dated {sat}, after today: a test is marked once it has been sat, so say the day it was sat in sat_on, as YYYY-MM-DD"
+        ));
+    }
     if sat >= today {
         return Ok((at_ms, today));
     }
@@ -178,17 +169,13 @@ fn posed_how(answer: &AnswerRecord, open: Option<&Task>, on: Option<&Task>) -> D
     if let Some(posed) = known {
         return Ok(posed);
     }
-    let (so, asked) = match (open, answer.question()) {
-        (Some(task), Some(q)) => {
-            let whole = task.reference.trim();
-            let so = format!(
-                "the open task is {whole}, and {q} is neither {whole} nor a part of it (a part is named {whole}.{q})"
-            );
-            (so, q)
-        }
-        (None, Some(q)) => ("no task is open".to_owned(), q),
-        (_, None) => ("no task is open".to_owned(), "this one"),
-    };
+    let asked = answer.question().unwrap_or("this one");
+    let so = open.map_or("no task is open".to_owned(), |task| {
+        let whole = task.reference.trim();
+        format!(
+            "the open task is {whole}, and {asked} is neither {whole} nor a part of it (a part is named {whole}.{asked})"
+        )
+    });
     Err(format!(
         "turn: {so}, so say how {asked} was posed: posed step_supplied, as_source or new_setting"
     )
@@ -213,10 +200,7 @@ fn capture(
         let text = learner_text.ok_or(
             "turn: a ticket comes with learner_text, the learner's message exactly as written",
         )?;
-        let event = crate::adapter::start_with_ticket(workspace, conn, host, ticket, text, now_ms)?;
-        if log::waiting(conn, host)?.contains(&event) {
-            return Ok(of(event, Vec::new(), false));
-        }
+        crate::adapter::start_with_ticket(workspace, conn, host, ticket, text, now_ms)?;
     }
     let mut waiting = log::waiting(conn, host)?;
     if !waiting.is_empty() {
@@ -316,13 +300,10 @@ fn write_answers(
     past: &mut Past,
     turn: &book::Turn,
     sent: &Sent,
+    sent_ms: i64,
 ) -> Done<Vec<Answered>> {
     let Sent { request, said, .. } = sent;
     let open = book.open_before(sent.thread, turn.no);
-    let sent_ms = said
-        .sent_ms
-        .filter(|sent| *sent < turn.at)
-        .unwrap_or(turn.at);
     let mut answers = Vec::new();
     let mut closes = None;
     for sent_as in &request.answers {
@@ -365,7 +346,7 @@ fn write_answers(
             ],
         )?;
         answer.no = tx.last_insert_rowid();
-        past.give(answer.clone());
+        past.answers.insert(answer.no, answer.clone());
         let mut marks = Vec::new();
         for part in &marked.items {
             let verdict = past.mark(answer.no, &part.item, part.mark, part.error, sent.now_ms);
@@ -387,11 +368,7 @@ fn write_answers(
                 verdict,
             });
         }
-        answers.push(Answered {
-            named: named.map(str::to_owned),
-            answer,
-            marks,
-        });
+        answers.push(Answered { answer, marks });
     }
     if let Some(task) = closes {
         tx.execute(
@@ -498,7 +475,6 @@ fn correct(
             no_answer: fix.no_answer,
             error: fix.error,
             source: fix.source,
-            at_ms: sent.now_ms,
         });
     }
     let notes = sent
@@ -508,13 +484,13 @@ fn correct(
         .map(|fix| kept_words(fix.note.as_deref()));
     let notes = notes.chain(std::iter::repeat(None));
     let mut corrected = Vec::new();
-    for ((fix, verdict), note) in past.correct(&fixes).into_iter().zip(notes) {
+    for ((fix, verdict), note) in past.correct(&fixes, sent.now_ms).into_iter().zip(notes) {
         tx.execute(
             "INSERT INTO corrections(answer_no, item, turn_no, mark, outcome, why, note, at_ms, error, source)
              VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
             params![
                 fix.answer, fix.item, turn_no, fix.mark, verdict.outcome, verdict.why, note,
-                fix.at_ms, verdict.error, fix.source
+                sent.now_ms, verdict.error, fix.source
             ],
         )?;
         let marked = Marked {
@@ -547,14 +523,17 @@ fn dispute(
     Ok(Some(Disputed {
         answer: answer.id.clone(),
         item: part.item.clone(),
-        mark: wire(&part.mark),
+        mark: wire(part.mark),
         note: part.fix_note.clone().or_else(|| part.note.clone()),
     }))
 }
 
 fn misplaced(noticed: &Noticed, answers: &[Answered]) -> Option<String> {
     let named = noticed.named_answer()?;
-    let refs: Vec<&str> = answers.iter().filter_map(|a| a.named.as_deref()).collect();
+    let refs: Vec<&str> = answers
+        .iter()
+        .filter_map(|a| a.answer.reference.as_deref())
+        .collect();
     if answers.len() == 1 || refs.contains(&named) {
         return None;
     }
@@ -597,7 +576,8 @@ pub(crate) fn write(
     let mut past = Past::of(&book);
     let first = book.on_thread(thread).next().is_none();
     let turn = write_call(&tx, &book, &sent)?;
-    let answers = write_answers(&tx, &book, &mut past, &turn, &sent)?;
+    let sent_ms = said.sent_ms.map_or(turn.at, |sent| sent.min(turn.at));
+    let answers = write_answers(&tx, &book, &mut past, &turn, &sent, sent_ms)?;
     let task = write_reply(&tx, &sent, turn.no)?;
     if !view.has_no_map() {
         noticed::mark_mapped(&tx, turn.no)?;
@@ -608,10 +588,6 @@ pub(crate) fn write(
         .iter()
         .filter_map(|noticed| misplaced(noticed, &answers));
     let mut warnings: Vec<String> = warned.collect();
-    let sent_ms = said
-        .sent_ms
-        .filter(|sent| *sent < turn.at)
-        .unwrap_or(turn.at);
     warnings.extend(noticed::write(&tx, turn.no, sent_ms, &saw, &answers)?);
     let (mut standing, ended) = standing::from_turn(
         &tx,
@@ -659,17 +635,10 @@ pub(crate) fn write(
         )?;
     }
     for opening in &request.opening {
-        let Opening {
-            reference,
-            items,
-            text,
-            key,
-            ..
-        } = opening;
-        let items = serde_json::to_string(items)?;
+        let items = serde_json::to_string(&opening.items)?;
         tx.execute(
-            "INSERT INTO openings(turn_no, target, ref, items_json, text, key, at_ms) VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-            params![turn.no, turn.target, reference.trim(), items, text.trim(), key.trim(), now_ms],
+            "INSERT INTO openings(turn_no, ref, items_json, text, key, at_ms) VALUES(?1, ?2, ?3, ?4, ?5, ?6)",
+            params![turn.no, opening.reference.trim(), items, opening.text.trim(), opening.key.trim(), now_ms],
         )?;
     }
     openings::link(&tx, turn.no, task, now_ms)?;
@@ -720,7 +689,7 @@ fn adds_to_message(request: &TurnRequest) -> bool {
 fn planning(conn: Option<&Connection>, request: &TurnRequest) -> Option<Value> {
     let plan = request.plan.as_ref()?;
     Some(json!({
-        "target": plan.target.trim(),
+        "target": crate::ids::target_slug(&plan.target).ok()?,
         "brief": facts::with_standing(conn, plan.brief.trim()),
         "note": if window_surface() { PLANNER_BY_WINDOW } else { PLANNER_BY_TUTOR },
     }))
@@ -784,8 +753,7 @@ pub(crate) fn commit(
     now_ms: i64,
 ) -> Result<Value, String> {
     let problem = request.problem.take();
-    let sender = crate::problems::Sender::Tutor;
-    let _ = crate::problems::note(workspace, sender, problem.as_deref(), now_ms);
+    let _ = crate::problems::note(workspace, "tutor", problem.as_deref(), now_ms);
     Ok(record(workspace, host, request, now_ms)?)
 }
 
@@ -798,7 +766,7 @@ fn record(
     check_shape(&request)?;
     if plan_only(&request) {
         let conn = store::open_read(workspace).ok().flatten();
-        return Ok(json!({"planning": planning(conn.as_deref(), &request)}));
+        return Ok(json!({"planning": planning(conn.as_ref(), &request)}));
     }
     let thread = thread_key(host);
     let conn = store::open(workspace)?;
@@ -832,10 +800,7 @@ fn record(
     let captured = match unsent.map(|turn| &turn.learner_event) {
         Some(event) => Captured {
             event: event.clone(),
-            others: match event {
-                Some(event) => log::waiting_before(&conn, host, Some(event))?,
-                None => Vec::new(),
-            },
+            others: log::waiting_before(&conn, host, event.as_deref())?,
             reported: false,
         },
         None => capture(workspace, &conn, host, request, &id, now_ms)?,
