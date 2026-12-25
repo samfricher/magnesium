@@ -30,9 +30,6 @@ if "--append-system-prompt" in args:
         if flag in args:
             del args[args.index(flag):args.index(flag) + 2]
         args += [flag, value]
-if "--system-prompt" in args:
-    n = args.index("--system-prompt") + 1
-    args[n] = told + "\\n\\n" + args[n]
 if "--agents" in args:
     n = args.index("--agents") + 1
     args[n] = json.dumps({{name: {{**agent, "prompt": told + "\\n\\n" + agent["prompt"]}} for name, agent in json.loads(args[n]).items()}})
@@ -104,9 +101,11 @@ class Play:
         return f"{self.must(self.op(op='text')).get('text', '')}\n\n[picture: {path}]"
 
     def why(self) -> str:
-        lesson = self.world.run("lesson").stdout.strip()
+        return f"{self.world.run('lesson').stdout.strip()}\n\n{self.next_up()}"
+
+    def next_up(self) -> str:
         plan = self.world.run("schedule", "--target", self.world.target)
-        return f"{lesson}\n\n{(plan.stdout or plan.stderr).strip()}"
+        return (plan.stdout or plan.stderr).strip()
 
     def later(self, minutes: float) -> str:
         self.world.pass_minutes(minutes)

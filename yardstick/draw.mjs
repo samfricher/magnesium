@@ -3,8 +3,7 @@ import { createRequire } from "node:module";
 
 const need = createRequire(new URL("../app/package.json", import.meta.url));
 const { marked } = need("marked");
-const loaded = need("temml");
-const temml = loaded.default ?? loaded;
+const temml = need("temml");
 const safe = (text) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 const formulas = /(```[\s\S]*?(?:```|$)|`[^`\n]+`)|\$\$([\s\S]+?)\$\$|\\\[([\s\S]+?)\\\]|\\\(([\s\S]+?)\\\)|(?<!\\)\$(?!\s)((?:\\.|[^$\\\n])+?)(?<!\s)\$(?!\d)/g;
 
