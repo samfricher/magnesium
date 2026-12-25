@@ -1,3 +1,4 @@
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
@@ -49,7 +50,7 @@ STAND_INS = {
     "node": 'if [ "$1" = -v ]; then echo "${NODE_IS:-1}"; else echo smoke >>"$GATED"; fi',
 }
 PART = 'echo "$1" >>"$GATED"\n[ "$1" != "${FAILS:-}" ]\n'
-EVERY = {"python docs", "core", "--pages", "--rust", "--headless", "smoke"}
+EVERY = {"yardstick docs", "scripts", "core", "--pages", "--rust", "--headless", "smoke"}
 
 
 class Gates(unittest.TestCase):
@@ -174,8 +175,8 @@ class Gates(unittest.TestCase):
         self.assertIn(f"list --branch p1 --commit {self.git('rev-parse', 'p1', where=self.origin)} --event pull_request\ncancel 77\n", calls)
 
     def test_the_changed_files_choose_the_parts_and_an_unknown_file_chooses_all(self):
-        everything = {"npm-ci", "words", "pages", "smoke", "rust", "core", "headless"}
-        for name, parts in {"docs/b.md": {"words"}, "app/src/x.ts": {"npm-ci", "pages", "smoke", "headless"}, "app/crates/x.rs": {"npm-ci", "rust", "headless"},
+        everything = {"npm-ci", "words", "scripts", "pages", "smoke", "rust", "core", "headless"}
+        for name, parts in {"docs/b.md": {"words"}, "scripts/x.sh": {"words", "scripts"}, "app/src/x.ts": {"npm-ci", "pages", "smoke", "headless"}, "app/crates/x.rs": {"npm-ci", "rust", "headless"},
                             "src/x.rs": {"npm-ci", "core", "rust", "headless"}, "LICENSE": everything}.items():
             self.git("checkout", "-q", "-B", "try", "origin/rebuild")
             self.write({name: "x\n"})
@@ -201,9 +202,9 @@ class Gates(unittest.TestCase):
     def test_only_a_check_that_passed_on_the_same_files_and_tools_is_left_out(self):
         subprocess.run([self.top / "bin/npm"], cwd=self.repo / "app", check=True)
         self.write({"docs/a.md": "b\n"})
-        self.assertEqual(self.ran("gate"), {"python docs"})
+        self.assertEqual(self.ran("gate"), {"yardstick docs"})
         self.assertEqual(self.ran("gate"), set())
-        self.assertEqual(self.ran("gate", "--all"), EVERY - {"python docs"})
+        self.assertEqual(self.ran("gate", "--all"), EVERY - {"yardstick docs"})
         self.assertEqual(self.ran("gate", "--all"), set())
         for changed in ({"NODE_IS": "2"}, {"RUSTFLAGS": "-O"}, {"PROPTEST_CASES": "1"}):
             self.assertEqual(self.ran("gate", "--all", **changed), EVERY, changed)
@@ -219,18 +220,41 @@ class Gates(unittest.TestCase):
         self.assertFalse((self.repo / ".git/magnesium-gate" / self.git("rev-parse", "HEAD^{tree}")).exists())
         self.assertEqual(self.ran("gate", "--all"), {"--rust"})
         self.write({"docs/a.md": "c\n"})
-        self.assertEqual(self.ran("gate", MEANWHILE="echo x >docs/new.md"), {"python docs"})
+        self.assertEqual(self.ran("gate", MEANWHILE="echo x >docs/new.md"), {"yardstick docs"})
         (self.repo / "docs/new.md").unlink()
-        self.assertEqual(self.ran("gate"), {"python docs"})
+        self.assertEqual(self.ran("gate"), {"yardstick docs"})
 
     def test_an_install_runs_what_the_gate_did_not_and_always_the_window(self):
         subprocess.run([self.top / "bin/npm"], cwd=self.repo / "app", check=True)
         self.write({"docs/a.md": "b\n"})
         self.ran("gate")
         self.git("push", "-q", "origin", "HEAD")
-        self.assertEqual(self.ran("install-gate"), EVERY - {"python docs"} | {"--window"})
+        self.assertEqual(self.ran("install-gate"), EVERY - {"yardstick docs"} | {"--window"})
         self.assertEqual(self.ran("install-gate"), {"--window"})
         self.assertEqual(self.ran("install-gate", "--again"), EVERY | {"--window"})
+
+
+class AtOnce(unittest.TestSuite):
+    def run(self, result, debug=False):
+        def alone(test):
+            own = unittest.TestResult()
+            test.run(own)
+            return own
+
+        tests = list(self)
+        with ThreadPoolExecutor(4) as pool:
+            for test, own in zip(tests, pool.map(alone, tests)):
+                result.startTest(test)
+                for kept, seen in ((result.failures, own.failures), (result.errors, own.errors), (result.skipped, own.skipped)):
+                    kept.extend(seen)
+                if own.wasSuccessful() and not own.skipped:
+                    result.addSuccess(test)
+                result.stopTest(test)
+        return result
+
+
+def load_tests(loader, found, pattern):
+    return AtOnce(test for group in found for test in group)
 
 
 if __name__ == "__main__":
