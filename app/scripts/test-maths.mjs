@@ -15,6 +15,8 @@ for (const typed of [
   "P(|X-mu|>=k sigma)<=1/k^2",
   "[1,2;3,4]",
   "0.0228",
+  "(5!=120)",
+  "-5!=-120",
 ]) assert.equal(sentMaths(typedOut(typed)), sentMaths(typed), `the line as it builds up says the same: ${typed}`);
 
 for (const [typed, text] of [
@@ -60,6 +62,8 @@ for (const [typed, text] of [
   ["5!=120 so 6!=720", "5!=120 so 6!=720"],
   ["10!=3,628,800", "10!=3,628,800"],
   ["5!/3!=20", "$\\frac{5!}{3!} = 20$"],
+  ["5!/3!=10", "$\\frac{5!}{3!} = 10$"],
+  ["-5!=-120", "-5!=-120"],
   ["P(X=2)=e^-3*3^2/2!=0.224", "$P\\left( X = 2 \\right) = \\frac{e^{-3} \\cdot 3^{2}}{2!} = 0.224$"],
   ["x^2-4!=0", "$x^{2} - 4 \\ne 0$"],
   ["1/2!=2/3", "$\\frac{1}{2} \\ne \\frac{2}{3}$"],
@@ -75,15 +79,23 @@ for (const [typed, text] of [
   ["3 x 10^2 + 2 x 10 + 1", "$3 \\cdot 10^{2} + 2 \\cdot 10 + 1$"],
   ["log_{2}{8}", "$\\log_{2}\\left( 8 \\right)$"],
   ["sum_{i=1}^{n}{x_i}", "$\\sum_{i = 1}^{n} x_{i}$"],
+  ["sum_{i=1}^{n} {x_i}", "$\\sum_{i = 1}^{n} x_{i}$"],
   ["f(x)!=2^3", "$f\\left( x \\right) \\ne 2^{3}$"],
   ["x ∈ {1,2}", "$x \\in \\left\\{ 1, 2 \\right\\}$"],
   ["A = {1,2}", "A = {1,2}"],
   ["x^{1,2}", "$x^{1, 2}$"],
   ["x = 3/4 I think", "$x = \\frac{3}{4}$ I think"],
-  ["sin^2 a is", "$\\sin^{2} a$ is"],
   ["$\\frac{1}{2}$", "$\\frac{1}{2}$"],
   ["$t^*$ is 2.1", "$t^*$ is 2.1"],
 ]) assert.equal(sentMaths(typed), text);
+
+for (const [keys, text] of [
+  ["sin^2 a is", "$\\sin^{2} a$ is"],
+  ["cos^2 A.", "$\\cos^{2} A$."],
+  ["sin^(-1) a is", "$\\sin^{-1} a$ is"],
+  ["log_{2} a is", "$\\log_{2} a$ is"],
+  ["sin^2 A = 1 - cos^2 A so", "$\\sin^{2} A = 1 - \\cos^{2} A$ so"],
+]) assert.equal(sentMaths(typedOut(keys)), text, `typed key by key: ${keys}`);
 
 const WORDS = [
   "I choose 5", "N/A", "what is that", "What is the mean?", "the max is 4", "and/or both", "it is a line", "No", "YEP",
@@ -104,6 +116,8 @@ for (const [keys, line] of [
   ["betahat_1 <= 2", "β̂₁ ≤ 2"],
   ["the total is sum i=1 to n x_i", "the total is ∑i=1 to n xᵢ"],
   ["5!=120", "5!=120"],
+  ["1/2 != 2/3", "1/2 ≠ 2/3"],
+  ["0!=1", "0≠1"],
   ["x1!=120", "x1≠120"],
   ["x^2-4!=0", "x²-4≠0"],
   ["5!=120 so 6!=720", "5!=120 so 6!=720"],

@@ -126,6 +126,15 @@ async function redrawDiagrams(root: HTMLElement) {
   }
 }
 
+export function useDiagramsInScheme(root: { current: HTMLElement | null }) {
+  const isDark = useSyncExternalStore(onScheme, dark);
+  const drawnDark = useRef(isDark);
+  useEffect(() => {
+    if (drawnDark.current !== isDark) void redrawDiagrams(root.current!);
+    drawnDark.current = isDark;
+  }, [isDark]);
+}
+
 export async function drawDiagrams(root: HTMLElement, writing: boolean) {
   const last = root.lastElementChild;
   for (const code of putDiagrams(root).filter((each) => !writing || each.parentElement !== last)) {
@@ -266,12 +275,7 @@ export const Rich = memo(function Rich({ folder, text, final, onNote, linksOpen 
     markPaths(root, linksOpen, opensNow);
   }, [html, final, linksOpen, opensNow]);
 
-  const isDark = useSyncExternalStore(onScheme, dark);
-  const drawnDark = useRef(isDark);
-  useEffect(() => {
-    if (drawnDark.current !== isDark) void redrawDiagrams(ref.current!);
-    drawnDark.current = isDark;
-  }, [isDark]);
+  useDiagramsInScheme(ref);
 
   const onBeside = useCallback((path: string) => onSource({ path, page: null, find: null }), [onSource]);
 

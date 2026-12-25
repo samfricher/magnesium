@@ -8,7 +8,7 @@ import { useTimer } from "../timer";
 import type { Source } from "../types";
 import { CITED_FROM_TOP, citedRange, shownOnce } from "./cited";
 import { PdfDoc } from "./PdfDoc";
-import { drawDiagrams, loadImages } from "./Rich";
+import { drawDiagrams, loadImages, useDiagramsInScheme } from "./Rich";
 
 const CITED_NAME = "doc-cited";
 const SAVE_MS = 200;
@@ -39,6 +39,7 @@ function FlowDoc({ source, doc, folder, find, onPlace }: { source: Source; doc: 
     void drawDiagrams(box.current!, false);
     loadImages(box.current!, true, { folder, within: doc.path.split("/").slice(0, -1).join("/") });
   }, [page]);
+  useDiagramsInScheme(box);
   useLayoutEffect(() => {
     const el = box.current!;
     const range = find && citedRange(el, find.text);
