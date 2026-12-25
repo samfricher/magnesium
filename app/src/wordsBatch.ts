@@ -16,7 +16,6 @@ export function wordsBatch(deliver: (text: string) => void) {
   };
   const add = (text: string) => {
     if (held === "") {
-      drop();
       frame = requestAnimationFrame(flush);
       timer = window.setTimeout(flush, HIDDEN_WINDOW_MS);
     }

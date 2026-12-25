@@ -638,12 +638,12 @@ export function readLine(src: string, open = false): MathsLine {
   return { parts, any: parts.some((part) => part.tex !== null), whole };
 }
 
-type TexSpan = { from: number; to: number; tex: string; display: boolean };
+type TexSpan = { from: number; to: number; tex: string };
 
 const SPAN = /\\.|\$\$([^]*?)\$\$|\$(?!\s)((?:\\.|[^\\$\n])*)(?<!\s)\$(?!\d)/g;
 
 export function texSpans(src: string): TexSpan[] {
-  return Array.from(src.matchAll(SPAN), ({ 0: all, 1: display, 2: inline, index }) => ({ from: index, to: index + all.length, tex: (display ?? inline ?? "").trim(), display: display !== undefined })).filter((span) => span.tex !== "");
+  return Array.from(src.matchAll(SPAN), ({ 0: all, 1: display, 2: inline, index }) => ({ from: index, to: index + all.length, tex: (display ?? inline ?? "").trim() })).filter((span) => span.tex !== "");
 }
 
 export function sentMaths(src: string): string {
@@ -820,8 +820,10 @@ function builtWord(word: string): string | undefined {
   return BUILT_WORDS[word] ?? (mark ? (GREEK[mark.stem] ?? mark.stem) + MARK_OF[mark.accent] : undefined);
 }
 
-function inSpan(before: string): boolean {
-  const line = before.slice(before.lastIndexOf("\n") + 1).replace(/\\./g, "").replace(/\$\$/g, "$");
+export function inSpan(before: string): boolean {
+  const bare = before.replace(/\\./g, "");
+  if (bare.split("$$").length % 2 === 0) return true;
+  const line = bare.slice(bare.lastIndexOf("\n") + 1).replace(/\$\$/g, "");
   return ["$", "`"].some((mark) => line.split(mark).length % 2 === 0);
 }
 

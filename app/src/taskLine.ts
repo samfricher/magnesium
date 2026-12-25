@@ -6,7 +6,6 @@ export function taskPlain(markdown: string): string {
   const kept: string[] = [];
   const keep = (text: string) => `\u0000${kept.push(text) - 1}\u0000`;
   const text = markdown
-    .replace(/^\s*(?:\*\*)?quick check\s+\d+(?:\s+of\s+\d+)?\s*[:.]?\s*(?:\*\*)?\s*[:.]?\s*/i, "")
     .replace(PIECES, (whole, ...found) => {
       const { dollars, square, block, round, dollar } = found.at(-1);
       const tex = dollars ?? square ?? block ?? round ?? dollar;

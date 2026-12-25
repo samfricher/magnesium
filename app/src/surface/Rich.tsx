@@ -175,7 +175,6 @@ function markPaths(root: HTMLElement, linksOpen: boolean, opensNow?: (path: stri
     if (path.length >= 200 || !FILE.test(path)) return;
     const open = linksOpen || Boolean(opensNow?.(path));
     code.classList.toggle("path", open);
-    code.classList.toggle("shut", !open);
     if (code.dataset.path) return;
     code.dataset.path = path;
     code.classList.add("titled");

@@ -13,7 +13,6 @@ type Given = {
 };
 
 export function useAttaching({ folder, boxInFront, toWorking, onNote }: Given) {
-  const onPick = useStable(() => api.pickFiles());
   const onAttach = useStable(async (paths: string[], working: boolean) => {
     const saved: string[] = [];
     for (const path of paths) {
@@ -44,5 +43,5 @@ export function useAttaching({ folder, boxInFront, toWorking, onNote }: Given) {
     }
   };
 
-  return { drop, tools: { onPick, onAttach, onPasteImage } };
+  return { drop, tools: { onPick: api.pickFiles, onAttach, onPasteImage } };
 }

@@ -3,6 +3,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { citedIn } from "../cite";
 import type { OpenDoc } from "../docs";
 import { inkAcross, pageSizes, paintPages, wordsOn, type Across, type PageSize, type Pdf } from "../pdf";
+import { useWidth } from "../stable";
 import { useTimer } from "../timer";
 import { CITED_FROM_TOP, citedRange, shownOnce } from "./cited";
 import type { Cited } from "./DocView";
@@ -80,9 +81,10 @@ type Props = {
 
 export function PdfDoc({ pdf, doc, goTo, find, onPlace, onNote, onZoom }: Props) {
   const box = useRef<HTMLDivElement>(null);
-  const [room, setRoom] = useState(0);
+  const room = useWidth(box);
   const [cited, setCited] = useState<{ page: number; find: Cited } | null>(null);
   const saveSoon = useTimer();
+  const settleSoon = useTimer();
   const real = (page: number) => between(1, page, pdf.numPages);
   const place = useRef({ page: real(doc.page), within: doc.scroll });
   const { sizes, across, widest, measure } = useMeasured(pdf, place.current.page);
@@ -130,16 +132,7 @@ export function PdfDoc({ pdf, doc, goTo, find, onPlace, onNote, onZoom }: Props)
     void measure(n);
   };
 
-  useLayoutEffect(() => {
-    const root = box.current!;
-    const measure = () => root.clientWidth > 0 && setRoom(root.clientWidth);
-    const watch = new ResizeObserver(measure);
-    watch.observe(root);
-    measure();
-    return () => watch.disconnect();
-  }, []);
-
-  useEffect(() => onZoom(zoom), [zoom, onZoom]);
+  useEffect(() => onZoom(zoom), [zoom]);
 
   const painter = useRef<ReturnType<typeof paintPages> | null>(null);
   useEffect(() => {
@@ -147,10 +140,7 @@ export function PdfDoc({ pdf, doc, goTo, find, onPlace, onNote, onZoom }: Props)
     const painting = (painter.current = paintPages(box.current!, pdf, scale, (n) => onPainted.current(n), onNote));
     return painting.stop;
   }, [sizes]);
-  useEffect(() => {
-    const timer = window.setTimeout(() => painter.current?.at(scale), SETTLE_MS);
-    return () => window.clearTimeout(timer);
-  }, [scale]);
+  useEffect(() => settleSoon(() => painter.current?.at(scale), SETTLE_MS), [scale]);
 
   useLayoutEffect(() => {
     if (sizes) goToPlace(place.current.page, place.current.within);

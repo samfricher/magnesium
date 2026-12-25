@@ -1,6 +1,6 @@
 import type { ReactNode, RefObject } from "react";
 
-const keepKeys = (event: React.MouseEvent) => event.preventDefault();
+export const keepKeys = (event: React.MouseEvent) => event.preventDefault();
 
 export type MemoryControl = { on: boolean; practice: boolean; turn: (on: boolean) => void };
 

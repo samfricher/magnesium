@@ -14,17 +14,13 @@ export const NO_DRAFT: Draft = { text: "", field: null, asTyped: false, quote: n
 
 export type Sent = { role: Role; learner: string; ms: number; draft: Draft; marks: string[] };
 
-export function saysSomething(draft: Draft): boolean {
-  return !bareLine(draft.text) || draft.field !== null || draft.files.length > 0;
-}
-
 export function holdsWords(draft: Draft): boolean {
-  return saysSomething(draft) || draft.quote !== null;
+  return !bareLine(draft.text) || draft.field !== null || draft.files.length > 0 || draft.quote !== null;
 }
 
 export const sameDraft = (a: Draft, b: Draft): boolean => JSON.stringify(a) === JSON.stringify(b);
 
-function onTheLine(draft: Draft): Draft {
+export function onTheLine(draft: Draft): Draft {
   if (draft.field === null) return draft;
   const text = [draft.text.trimEnd(), `$${fieldMaths(draft.field)}$`].filter((each) => each !== "").join(" ");
   return { ...draft, text, field: null };

@@ -25,7 +25,6 @@ export function keptUnder<Value extends object>(name: string, most: number) {
   if (typeof window !== "undefined") window.addEventListener("pagehide", flush);
   return {
     flush,
-    keys: () => Object.keys(all()),
     get: (key: string): Row | undefined => all()[key],
     put: (key: string, value: Value | null) => {
       const by = all();

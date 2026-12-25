@@ -8,18 +8,15 @@ export type LineRow = {
   keys?: string;
   detail?: string;
   leads?: boolean;
-  disabled?: boolean;
   icon?: string;
   group: string;
   run: () => void;
 };
 
 type Props = {
-  label: string;
   rows: LineRow[];
   opener: RefObject<HTMLElement>;
   onClose: (back: boolean) => void;
-  plus?: boolean;
 };
 
 const ICONS: Record<string, string> = {
@@ -29,9 +26,9 @@ const ICONS: Record<string, string> = {
   maths: "M2.5 8.5l1.6-.8 1.8 4.3 2.6-8.5h5",
 };
 
-const ITEM = "[role='menuitem']:not(:disabled)";
+const ITEM = "[role='menuitem']";
 
-export function LineMenu({ label, rows, opener, onClose, plus = false }: Props) {
+export function LineMenu({ rows, opener, onClose }: Props) {
   const menu = useRef<HTMLDivElement>(null);
   const [below, setBelow] = useState(false);
 
@@ -39,24 +36,19 @@ export function LineMenu({ label, rows, opener, onClose, plus = false }: Props) 
     const el = menu.current;
     const line = el?.closest(".line");
     if (!el || !line) return;
-    if (plus) {
-      const top = document.querySelector(".bar")?.getBoundingClientRect().bottom ?? 0;
-      setBelow(line.classList.contains("first") || line.getBoundingClientRect().top - top - 16 < el.offsetHeight);
-    }
-    el.querySelector<HTMLElement>(ITEM)?.focus({ preventScroll: !plus });
-    if (!plus) line.scrollIntoView({ block: "nearest" });
+    const top = document.querySelector(".bar")?.getBoundingClientRect().bottom ?? 0;
+    setBelow(line.classList.contains("first") || line.getBoundingClientRect().top - top - 16 < el.offsetHeight);
+    el.querySelector<HTMLElement>(ITEM)?.focus({ preventScroll: true });
   }, []);
 
-  const isOurs = (target: Element) => menu.current?.contains(target) || opener.current?.contains(target) || (plus && target.closest(".model-list, .plus-veil") !== null);
+  const isOurs = (target: Element) => menu.current?.contains(target) || opener.current?.contains(target) || target.closest(".model-list, .plus-veil") !== null;
   useClosing(true, isOurs, onClose);
 
   const onKeyDown = (event: React.KeyboardEvent) => {
-    const forward = event.key === "ArrowDown" || (!plus && event.key === "ArrowRight");
-    const back = event.key === "ArrowUp" || (!plus && event.key === "ArrowLeft");
-    if (!forward && !back) return;
+    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
     const stops = [...(menu.current?.querySelectorAll<HTMLElement>(ITEM) ?? [])];
     const at = stops.indexOf(document.activeElement as HTMLElement);
-    const next = stops[(at + (forward ? 1 : -1) + stops.length) % stops.length];
+    const next = stops[(at + (event.key === "ArrowDown" ? 1 : -1) + stops.length) % stops.length];
     if (!next) return;
     event.preventDefault();
     next.focus();
@@ -64,11 +56,10 @@ export function LineMenu({ label, rows, opener, onClose, plus = false }: Props) 
 
   return (
     <div
-      className={`line-menu${plus ? " plus-menu" : " inline"}${below ? " below" : ""}`}
+      className={`line-menu plus-menu${below ? " below" : ""}`}
       ref={menu}
       role="menu"
-      aria-label={label}
-      aria-orientation={plus ? undefined : "horizontal"}
+      aria-label="More"
       onKeyDown={onKeyDown}
     >
       {rows.map((row, index) => (
@@ -79,15 +70,12 @@ export function LineMenu({ label, rows, opener, onClose, plus = false }: Props) 
           className={`line-menu-row${index > 0 && rows[index - 1].group !== row.group ? " parted" : ""}`}
           data-drive={row.id}
           aria-haspopup={row.leads ? "dialog" : undefined}
-          disabled={row.disabled}
           onMouseDown={(event) => event.preventDefault()}
           onClick={row.run}
         >
-          {plus && (
-            <svg className="line-menu-icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
-              {row.icon && <path d={ICONS[row.icon]} />}
-            </svg>
-          )}
+          <svg className="line-menu-icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
+            {row.icon && <path d={ICONS[row.icon]} />}
+          </svg>
           <span className="line-menu-label">{row.label}</span>
           {row.detail ? (
             <span className="line-menu-detail">
