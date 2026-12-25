@@ -58,21 +58,3 @@ Magnesium turns Claude into a tutor that remembers your work.
 
 Next: <action 1 with its command>.
 ```
-
-#### Example: plan in progress
-
-```markdown
-## In this folder
-
-- Your 08:00 session: 3 checks are due.
-- Your Midterm 1 plan is in `Study/midterm-1/`. The test is on 2026-10-23, in <N> days.
-- Diagnostic scored 18/30 on 2026-10-15.
-
-## What you can do now
-
-1. **Answer the check on reading Vmax.** 2 more checks are due. Type `/magnesium:learn Ask me what is due`.
-2. **Sit Paper1-Easy next.** Time yourself, then type `/magnesium:papers mark my Paper1-Easy` with photos of your work.
-3. **Fit today to your time.** Type `/magnesium:papers re-time today` with your free hours.
-
-Next: answer the check on reading Vmax. Type `/magnesium:learn Ask me what is due`.
-```

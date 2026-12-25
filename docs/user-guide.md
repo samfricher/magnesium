@@ -158,6 +158,5 @@ Run these in the study folder. None of them changes your record. Each has `--hel
 | `magnesium` is not found | Put it on your `PATH`, as step 3 of the [install guide](install.md) says |
 | It stopped after `/clear` | Start a new session and type `/magnesium:learn` |
 | `tectonic` is missing | Ask the tutor to install it, or ask for papers in Markdown or HTML |
-| The tutor cannot check a figure it drew | Install Chrome, Chromium or Edge, or `rsvg-convert`. Until then it uses text and simple diagrams |
 | A mark is wrong | Tell the tutor what happened. See [When a mark is wrong](#when-a-mark-is-wrong) |
 | Anything else | Run `magnesium info` in the study folder and read the last error |
