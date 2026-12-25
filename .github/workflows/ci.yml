@@ -35,7 +35,7 @@ jobs:
         with:
           python-version: "3.13"
       - name: Run Python and documentation checks
-        run: python ci/check.py python docs
+        run: python ci/check.py scripts yardstick docs
 
   core:
     name: "Core (${{ matrix.label }})"
@@ -44,7 +44,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        label: ${{ fromJSON((github.event_name != 'pull_request' || github.head_ref == 'rebuild') && '["Linux x64", "macOS ARM64"]' || '["Linux x64"]') }}
+        label: ${{ fromJSON(github.event_name != 'pull_request' && '["Linux x64", "macOS ARM64"]' || '["Linux x64"]') }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -53,7 +53,6 @@ jobs:
         with:
           python-version: "3.13"
       - name: Install Python math libraries for compute tests
-        shell: bash
         run: |
           python -m pip install --disable-pip-version-check --no-cache-dir sympy mpmath numpy scipy
           echo "MAGNESIUM_COMPUTE_PYTHON=$(python -c 'import sys; print(sys.executable)')" >> "$GITHUB_ENV"
@@ -63,10 +62,6 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends bubblewrap
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-      - name: Activate pinned Rust toolchain
-        run: |
-          rustup show active-toolchain
-          rustc -vV
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: core
@@ -101,7 +96,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        label: ${{ fromJSON((github.event_name != 'pull_request' || github.head_ref == 'rebuild') && '["Linux x64", "macOS ARM64"]' || '["Linux x64"]') }}
+        label: ${{ fromJSON(github.event_name != 'pull_request' && '["Linux x64", "macOS ARM64"]' || '["Linux x64"]') }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -120,25 +115,12 @@ jobs:
               && sudo timeout 600 apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 \
                 -o Dpkg::Use-Pty=0 install -y --no-install-recommends \
                 libwebkit2gtk-4.1-dev \
-                libayatana-appindicator3-dev \
-                librsvg2-dev \
-                libgtk-3-dev \
-                libssl-dev \
                 pkg-config; then
               exit 0
             fi
             echo "apt attempt $attempt failed; retrying"
           done
           exit 1
-      - name: Build frontend bundle for tauri-build
-        run: |
-          cd app
-          npm ci
-          npm run build
-      - name: Activate pinned Rust toolchain
-        run: |
-          rustup show active-toolchain
-          rustc -vV
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: |
@@ -180,10 +162,6 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends bubblewrap
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-      - name: Activate pinned Rust toolchain
-        run: |
-          rustup show active-toolchain
-          rustc -vV
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: cross-os-core
