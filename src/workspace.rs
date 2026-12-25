@@ -187,6 +187,8 @@ fn parent_of(path: &Path) -> io::Result<&Path> {
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "file has no parent"))
 }
 
+const UNFINISHED_WRITE: &str = ".magnesium-write-";
+
 fn replace_file(
     path: &Path,
     bytes: &[u8],
@@ -194,7 +196,7 @@ fn replace_file(
     before_rename: impl FnOnce(&Path) -> io::Result<()>,
 ) -> io::Result<()> {
     let directory = parent_of(path)?;
-    let temporary = directory.join(format!(".magnesium-write-{}.tmp", os_random_hex(8)?));
+    let temporary = directory.join(format!("{UNFINISHED_WRITE}{}.tmp", os_random_hex(8)?));
     let mut options = OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]

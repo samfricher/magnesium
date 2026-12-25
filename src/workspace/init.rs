@@ -7,8 +7,8 @@ use std::process::{Command, ExitCode, Stdio};
 use serde_json::{Map, Value, json};
 
 use super::{
-    CONTROL_DIR, GlobalPaths, Workspace, config, create_private_dir_all, reject_symlink_components,
-    sync_to_disk, write_private_atomic, write_user_owned_atomic,
+    CONTROL_DIR, GlobalPaths, UNFINISHED_WRITE, Workspace, config, create_private_dir_all,
+    reject_symlink_components, sync_to_disk, write_private_atomic, write_user_owned_atomic,
 };
 
 const LOCAL_SETTINGS: &str = ".claude/settings.local.json";
@@ -292,8 +292,12 @@ fn set_up_plugin(root: &Path, plugin: &Path, warnings: &mut Vec<String>) -> Resu
     })
 }
 
+fn shipped_files() -> impl Iterator<Item = (&'static str, &'static str)> {
+    PLUGIN_FILES.into_iter().chain([USER_GUIDE])
+}
+
 fn write_plugin_files(plugin: &Path) -> Result<(), String> {
-    for (relative, content) in PLUGIN_FILES.into_iter().chain([USER_GUIDE]) {
+    for (relative, content) in shipped_files() {
         let path = plugin.join(relative);
         reject_symlink_components(&path, plugin).map_err(|error| {
             format!(
@@ -304,6 +308,33 @@ fn write_plugin_files(plugin: &Path) -> Result<(), String> {
         if fs::read(&path).ok().as_deref() != Some(content.as_bytes()) {
             write_private_atomic(&path, content.as_bytes())
                 .map_err(|error| format!("could not write {}: {error}", path.display()))?;
+        }
+    }
+    remove_files_no_longer_shipped(plugin, plugin)
+}
+
+fn remove_files_no_longer_shipped(folder: &Path, plugin: &Path) -> Result<(), String> {
+    for entry in fs::read_dir(folder).told("read", folder)? {
+        let entry = entry.told("read", folder)?;
+        let path = entry.path();
+        let is_folder = entry.file_type().told("read", &path)?.is_dir();
+        if shipped_files().any(|(file, _)| plugin.join(file).starts_with(&path)) {
+            if is_folder {
+                remove_files_no_longer_shipped(&path, plugin)?;
+            }
+            continue;
+        }
+        let name = entry.file_name();
+        if name.to_string_lossy().starts_with(UNFINISHED_WRITE) {
+            continue;
+        }
+        let removed = match is_folder {
+            true => fs::remove_dir_all(&path),
+            false => fs::remove_file(&path),
+        };
+        match removed {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            removed => removed.told("remove", &path)?,
         }
     }
     Ok(())

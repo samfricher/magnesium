@@ -135,6 +135,10 @@ fn the_plugin_is_this_binarys_own_and_is_enabled_for_this_folder_only() {
     );
 
     let (ours, theirs) = (repo_root().join("claude-plugin"), plugin_dir(&report));
+    write(&theirs.join("skills/checks/SKILL.md"), "no longer shipped");
+    write(&theirs.join("skills/learn/plan.md"), "no longer shipped");
+    assert_eq!(init(&e)["claude"]["status"], "enabled");
+    assert!(!theirs.join("skills/checks").exists());
     let mut wanted: Vec<_> = files_under(&ours)
         .into_iter()
         .map(|path| {
@@ -272,6 +276,11 @@ fn what_init_makes_is_private_and_never_written_through_a_link() {
         let text = fs::read_to_string(outside.join("plugin.json")).unwrap();
         assert_eq!((text.as_str(), mode(&outside)), ("unrelated", 0o755));
     };
+    let dropped = plugin_dir(&report).join("skills/dropped");
+    symlink(&outside, &dropped).unwrap();
+    init(&e);
+    assert!(!dropped.is_symlink());
+    untouched();
     let managed = plugin_dir(&report).join(".claude-plugin");
     fs::remove_dir_all(&managed).unwrap();
     symlink(&outside, &managed).unwrap();
