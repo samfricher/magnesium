@@ -16,14 +16,15 @@ SCOPES = {
         ["cargo", "clippy", "--locked", "--all-targets", "--", "-D", "warnings"],
         ["cargo", "test", "--locked"],
     ],
-    "python": [[*TESTS, "ci"], [*TESTS, "yardstick/tests", "-t", "yardstick"]],
+    "scripts": [[*TESTS, "ci"]],
+    "yardstick": [[*TESTS, "yardstick/tests", "-t", "yardstick"]],
     "docs": [[sys.executable, "ci/check_markdown_links.py"]],
 }
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Run the repository's checks.")
-    parser.add_argument("scopes", nargs="*", help="core, python or docs (default: all of them)")
+    parser.add_argument("scopes", nargs="*", help="core, scripts, yardstick or docs (default: all of them)")
     parser.add_argument("--nextest", action="store_true", help="run the core tests with cargo-nextest")
     args = parser.parse_args()
     if unknown := set(args.scopes) - set(SCOPES):

@@ -33,11 +33,13 @@ PAGES='^app/(src/|scripts/|package|index\.html$|vite)'
 APP_RUST='^app/(crates/|src-tauri/|Cargo\.)'
 CORE='^(src/|tests/|Cargo\.|build\.rs$|claude-plugin/)'
 WORDS='^(ci/|scripts/|yardstick/|docs/|\.github/)|\.md$'
+EVERY="words scripts pages smoke rust core headless"
 PARTS=" "
 want() { PARTS="$PARTS$* "; }
 wanted() { case "$PARTS" in *" $1 "*) return 0 ;; esac; return 1; }
 touched() { printf '%s\n' "$CHANGED" | grep -Eq "$1"; }
 if touched "$WORDS"; then want words; fi
+if touched '^(ci/|scripts/|\.github/)'; then want scripts; fi
 if touched "$PAGES"; then want pages smoke headless; fi
 if touched "$APP_RUST"; then want rust headless; fi
 if touched "$CORE"; then
@@ -47,15 +49,16 @@ fi
 OTHER=$(printf '%s\n' "$CHANGED" | grep -Ev "^$|$WORDS|$PAGES|$APP_RUST|$CORE" | head -n 5 || true)
 if [ -n "$OTHER" ] && [ "$MODE" != fast ]; then
   echo "gate: every part runs, because no rule covers" $OTHER
-  want words pages smoke rust core headless
+  want $EVERY
 fi
-[ -z "$ALL" ] || want words pages smoke rust core headless
+[ -z "$ALL" ] || want $EVERY
 if wanted headless && { [ ! -d app/node_modules ] || touched '^app/package'; }; then want npm-ci; fi
 
 command_of() {
   case "$MODE $1" in
     *" npm-ci") echo 'cd app && npm ci --cache "${MAGNESIUM_DEV_CACHE:-$HOME/Library/Caches/magnesium-dev}/npm" --prefer-offline --no-audit --no-fund' ;;
-    *" words") echo "python3 ci/check.py python docs" ;;
+    *" words") echo "python3 ci/check.py yardstick docs" ;;
+    *" scripts") echo "python3 ci/check.py scripts" ;;
     *" pages") echo "sh app/scripts/check.sh --pages" ;;
     *" smoke") echo "node app/scripts/webkit-check.mjs --smoke" ;;
     *" rust") echo "sh app/scripts/check.sh --rust" ;;
@@ -66,7 +69,7 @@ command_of() {
 }
 
 if [ "$MODE" = list ]; then
-  for part in npm-ci words pages smoke rust core headless; do
+  for part in npm-ci $EVERY; do
     if wanted "$part"; then echo "$part: $(command_of "$part")"; fi
   done
   exit 0
@@ -127,7 +130,7 @@ run() {
 }
 run npm-ci
 [ -z "$TREE" ] || CONDITIONS=$(conditions 2>&1 | git hash-object --stdin)
-run words & words=$!
+{ run words; run scripts; } & words=$!
 run pages
 run smoke
 wait "$words"
