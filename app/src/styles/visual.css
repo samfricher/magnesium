@@ -1,14 +1,5 @@
-:root {
-  --vis-main: light-dark(#3d51b0, #8094ea);
-  --vis-second: light-dark(#c2571a, #d2793a);
-  --vis-third: light-dark(#158a70, #2fa285);
-}
-
 .vis {
-  --vis-quiet: color-mix(in srgb, var(--text) 45%, var(--ground));
-  position: relative;
   contain: layout paint style;
-  isolation: isolate;
   max-height: 5000px;
   overflow: hidden;
   margin: 0;
@@ -52,10 +43,10 @@
 
 .vis-canvas { position: relative; }
 .vis-canvas > svg { position: absolute; inset: 0; display: block; overflow: visible; }
-.vis [data-tone="main"] { --tone: var(--vis-main); }
-.vis :is([data-tone="second"], [data-tone="wrong"]) { --tone: var(--vis-second); }
-.vis :is([data-tone="third"], [data-tone="right"]) { --tone: var(--vis-third); }
-.vis [data-tone="quiet"] { --tone: var(--vis-quiet); }
+.vis [data-tone="main"] { --tone: light-dark(#3d51b0, #8094ea); }
+.vis :is([data-tone="second"], [data-tone="wrong"]) { --tone: light-dark(#c2571a, #d2793a); }
+.vis :is([data-tone="third"], [data-tone="right"]) { --tone: light-dark(#158a70, #2fa285); }
+.vis [data-tone="quiet"] { --tone: color-mix(in srgb, var(--text) 45%, var(--ground)); }
 .vis [data-tone="line"] { --tone: var(--line); }
 
 .vis .vis-legend { display: flex; flex-wrap: wrap; gap: 0.1rem 1.1rem; margin: 0 0 0.35rem; font: 400 0.824rem/1.5 var(--read); font-variant-numeric: tabular-nums lining-nums; }
@@ -80,10 +71,8 @@
 .vis-tick,
 .vis-axis-name,
 .vis-flag,
-.vis-note,
 .vis-edge-words,
 .vis-node-words,
-.vis-node-note,
 .vis-leaf { position: absolute; white-space: nowrap; }
 .vis-tick { font: 400 0.706rem/1.3 var(--app); color: var(--quiet); font-variant-numeric: tabular-nums; }
 .vis-tick.x { transform: translateX(-50%); }
@@ -91,7 +80,6 @@
 .vis-axis-name { transform: translateX(-50%); font: 400 0.794rem/1.35 var(--read); color: var(--quiet); }
 .vis-axis-name.y { transform: none; }
 .vis-flag { font: 400 0.794rem/1.3 var(--read); padding: 0 1px; background: color-mix(in srgb, var(--ground) 72%, transparent); border-radius: 2px; font-variant-numeric: tabular-nums lining-nums; }
-.vis-note { transform: translate(-50%, -50%); font: 400 0.794rem/1.3 var(--read); }
 .vis-read { position: absolute; display: grid; gap: 1px; padding: 4px 7px; border-radius: 5px; background: var(--raised); box-shadow: 0 0 0 1px var(--edge); font: 400 0.706rem/1.4 var(--app); font-variant-numeric: tabular-nums; pointer-events: none; }
 .vis-read > span { display: flex; align-items: center; gap: 6px; }
 .vis-read .vis-swatch { width: 9px; }
@@ -112,7 +100,6 @@
 .vis-node.on > rect:not(.inner) { fill: color-mix(in srgb, var(--tone) 20%, var(--ground)); stroke-width: 2; }
 .vis-node > .begin { stroke: var(--line); stroke-width: 1.4; fill: none; }
 .vis-node-words { transform: translate(-50%, -50%); font: 400 0.882rem/1.3 var(--read); }
-.vis-node-note { transform: translateX(-50%); font: 400 0.765rem/1.35 var(--read); color: var(--quiet); }
 
 .vis-limb { stroke: var(--line); stroke-width: 1.2; }
 .vis-limb.on { stroke: var(--ink); stroke-width: 1.8; }
@@ -120,7 +107,6 @@
 .vis-leaf[data-tone]:not([data-tone="quiet"]) { border-color: var(--tone); }
 .vis-leaf.on { background: color-mix(in srgb, var(--ink) 15%, transparent); color: var(--ink); }
 
-.vis-strip { position: relative; }
 .vis-cells { display: flex; }
 .vis-cell { flex: none; height: 31px; display: grid; place-items: center; margin-right: -1px; border: 1px solid var(--faint); font: 400 0.853rem/1 var(--mono); transition: background 140ms ease; }
 .vis-cell:first-child { border-radius: 4px 0 0 4px; }
@@ -204,7 +190,6 @@
 .vis-predict { display: grid; gap: 0.5rem; margin: 0.85rem 0 0; padding-top: 0.75rem; border-top: 1px solid var(--edge); }
 .vis-predict label { display: grid; gap: 0.35rem; font: 400 0.941rem/1.5 var(--read); }
 .vis-field { padding: 0.15rem 0; border-bottom: 1px solid var(--line); font: 400 0.882rem/1.5 var(--read); }
-.vis-field:focus { border-bottom-color: var(--ink); }
 .vis-acts { display: flex; gap: 1.2rem; }
 .vis .vis-said { margin: 0 0 0.1rem; font: 400 0.882rem/1.5 var(--read); }
 .vis-said > span { font: 400 0.765rem/1.5 var(--app); color: var(--quiet); margin-right: 0.35em; }
