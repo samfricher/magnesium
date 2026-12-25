@@ -1,8 +1,5 @@
 /target/
 
-/VISION.md
-/CONTEXT.md
-
 __pycache__/
 *.py[cod]
 

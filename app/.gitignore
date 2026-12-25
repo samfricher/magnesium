@@ -1,9 +1,5 @@
 target/
 node_modules/
 dist/
-.DS_Store
 src-tauri/gen/
-*.log
 shots/
-.npm-cache/
-.npmrc

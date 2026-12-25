@@ -5,10 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc --noEmit && vite build",
-    "check": "tsc --noEmit",
-    "tauri": "tauri",
-    "app": "tauri dev"
+    "build": "tsc --noEmit && vite build"
   },
   "dependencies": {
     "@codemirror/commands": "6.11.2",

@@ -84,7 +84,6 @@ jobs:
       - name: Build, sign and check the disk image
         env:
           TAG: ${{ inputs.tag }}
-          MAGNESIUM_BUILD_COMMIT: ${{ github.sha }}
         run: |
           cd app
           npm ci
