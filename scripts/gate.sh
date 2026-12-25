@@ -84,10 +84,25 @@ LOGS=$(mktemp -d "${TMPDIR:-/tmp}/mg-gate.XXXXXX")
 
 conditions() {
   set +e
-  command -v python3; sw_vers; uname -mrs; rustc -vV; cargo nextest --version; cc --version; node -v; git --version; tectonic --version
+  NOTES=$LOGS/conditions
+  mkdir "$NOTES"
+  n=100
+  note() { n=$((n + 1)); "$@" >"$NOTES/$n" 2>&1 & }
+  note command -v python3
+  note sw_vers
+  note uname -mrs
+  note rustc -vV
+  note cargo nextest --version
+  note cc --version
+  note node -v
+  note git --version
+  note tectonic --version
   for python in $({ ls /usr/local/bin/python3 /opt/homebrew/bin/python3 /usr/bin/python3; which -a python3; } | sort -u); do
-    "$python" -E -c 'import sys, importlib.metadata as m; print(sys.version, sorted(str((d.metadata["Name"], d.version)) for d in m.distributions()))'
+    note "$python" -E -c 'import sys, importlib.metadata as m; print(sys.version, sorted(str((d.metadata["Name"], d.version)) for d in m.distributions()))'
   done
+  wait
+  cat "$NOTES"/*
+  rm -rf "$NOTES"
   cat "${CARGO_HOME:-$HOME/.cargo}/config.toml" app/node_modules/.package-lock.json
   env | grep -E '^((CARGO|RUST|PROPTEST|NEXTEST|NODE|NPM|npm|PYTHON|VITE|TAURI|PLAYWRIGHT|MAGNESIUM|MACOSX|LC)_?[A-Za-z0-9_]*|CC|CXX|[A-Z]*FLAGS|SDKROOT|LANG|TZ)=' | grep -Ev '^[A-Z_]*(JOBS|THREADS)=' | sort
 }

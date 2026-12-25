@@ -1,3 +1,4 @@
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
@@ -230,6 +231,29 @@ class Gates(unittest.TestCase):
         self.assertEqual(self.ran("install-gate"), EVERY - {"python docs"} | {"--window"})
         self.assertEqual(self.ran("install-gate"), {"--window"})
         self.assertEqual(self.ran("install-gate", "--again"), EVERY | {"--window"})
+
+
+class AtOnce(unittest.TestSuite):
+    def run(self, result, debug=False):
+        def alone(test):
+            own = unittest.TestResult()
+            test.run(own)
+            return own
+
+        tests = list(self)
+        with ThreadPoolExecutor(4) as pool:
+            for test, own in zip(tests, pool.map(alone, tests)):
+                result.startTest(test)
+                for kept, seen in ((result.failures, own.failures), (result.errors, own.errors), (result.skipped, own.skipped)):
+                    kept.extend(seen)
+                if own.wasSuccessful() and not own.skipped:
+                    result.addSuccess(test)
+                result.stopTest(test)
+        return result
+
+
+def load_tests(loader, found, pattern):
+    return AtOnce(test for group in found for test in group)
 
 
 if __name__ == "__main__":
