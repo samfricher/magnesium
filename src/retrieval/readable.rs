@@ -262,8 +262,9 @@ fn from_root(root: &Path, cwd: &Path, given: &Path) -> Option<PathBuf> {
         }
     }
     let normal: PathBuf = parts.into_iter().collect();
-    let canonical_root = fs::canonicalize(root).ok();
-    [Some(root), canonical_root.as_deref()]
+    let shown_root = root.to_string_lossy();
+    let shown_root = Path::new(shown_root.strip_prefix(r"\\?\").unwrap_or(&shown_root));
+    [root, shown_root]
         .into_iter()
         .flatten()
         .find_map(|base| normal.strip_prefix(base).ok())
@@ -305,7 +306,9 @@ fn render(verdicts: &[Verdict]) -> String {
 
 pub(crate) fn run(paths: &[PathBuf], as_json: bool) -> ExitCode {
     let result = (|| -> Result<Vec<Verdict>, String> {
-        let cwd = std::env::current_dir().map_err(|error| error.to_string())?;
+        let cwd = std::env::current_dir()
+            .and_then(fs::canonicalize)
+            .map_err(|error| error.to_string())?;
         let root = match Workspace::discover(&cwd).map_err(|error| error.to_string())? {
             Some(workspace) => workspace.root().to_path_buf(),
             None => cwd.clone(),
