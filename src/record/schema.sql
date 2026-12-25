@@ -121,6 +121,7 @@ CREATE TABLE sitting_ends(
 CREATE TABLE openings(
   opening_no INTEGER PRIMARY KEY,
   turn_no INTEGER NOT NULL REFERENCES turns(turn_no),
+  target TEXT,
   ref TEXT NOT NULL,
   items_json TEXT NOT NULL CHECK (json_valid(items_json) AND json_type(items_json) = 'array'),
   text TEXT NOT NULL CHECK (length(trim(text)) > 0),
