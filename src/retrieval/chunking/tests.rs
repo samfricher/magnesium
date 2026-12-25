@@ -424,6 +424,7 @@ fn a_section_title_keeps_the_symbols_its_author_wrote() {
             "The sample space {HH, HT, TH, TT}",
         ),
         ("a.md", "## Sets {1} and {2}", "Sets {1} and {2}"),
+        ("a.md", "## The empty set {}", "The empty set {}"),
         ("a.md", "## Title {.smaller #top width=50%}", "Title"),
         (
             "a.html",

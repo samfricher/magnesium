@@ -64,14 +64,16 @@ fn front_matter(text: &str) -> usize {
 }
 
 fn are_attributes(braced: &str) -> bool {
-    braced.split_whitespace().all(|item| {
-        item == "-"
-            || item.starts_with(['#', '.'])
-            || item.split_once('=').is_some_and(|(name, value)| {
-                let is_name = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | ':');
-                !name.is_empty() && name.chars().all(is_name) && !value.is_empty()
-            })
-    })
+    !braced.trim().is_empty()
+        && braced.split_whitespace().all(|item| {
+            item == "-"
+                || item.starts_with(['#', '.'])
+                || item.split_once('=').is_some_and(|(name, value)| {
+                    let is_name =
+                        |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | ':');
+                    !name.is_empty() && name.chars().all(is_name) && !value.is_empty()
+                })
+        })
 }
 
 fn title(source: &str) -> Option<String> {
