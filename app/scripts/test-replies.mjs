@@ -24,6 +24,8 @@ assert.equal(sourceRef("labs/run.command"), null);
 const page = ["The covariance, then the vari", "ance of ", "X. A sec-", "ond line"];
 assert.deepEqual(citedIn(page, "Variance of X"), { first: { piece: 0, from: 25, to: 26 }, last: { piece: 2, from: 0, to: 1 }, words: 3, whole: true });
 assert.equal(citedIn(page, "the second line of it")?.words, 2);
+assert.equal(citedIn(["the Poincare\u0301 map"], "Poincaré map")?.whole, true);
+assert.deepEqual(["50%%20rule.png", "a%23b.png"].map((href) => sourceRef(href).path), ["50% rule.png", "a#b.png"]);
 assert.equal(citedIn(page, "nothing like this"), null);
 
 if (process.platform !== "darwin") {

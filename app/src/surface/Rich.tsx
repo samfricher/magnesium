@@ -1,4 +1,4 @@
-import { lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import "temml/dist/Temml-Local.css";
 
@@ -7,7 +7,7 @@ import { api } from "../bridge";
 import { holdBack, renderMarkdown, setSourcesApart } from "../render";
 import { drawTaskRule } from "../taskRule";
 import { docTitle } from "../docs";
-import { isLocalHref, sourceRef, type SourceRef } from "../sources";
+import { decode, isLocalHref, sourceRef, type SourceRef } from "../sources";
 import { titleIn } from "../visual/store";
 
 const Visual = lazy(() => import("../visual/Visual"));
@@ -18,6 +18,17 @@ const dark = () => {
   const set = document.documentElement.dataset.scheme;
   return set ? set === "dark" : window.matchMedia("(prefers-color-scheme: dark)").matches;
 };
+
+function onScheme(changed: () => void): () => void {
+  const system = window.matchMedia("(prefers-color-scheme: dark)");
+  const chosen = new MutationObserver(changed);
+  chosen.observe(document.documentElement, { attributeFilter: ["data-scheme"] });
+  system.addEventListener("change", changed);
+  return () => {
+    chosen.disconnect();
+    system.removeEventListener("change", changed);
+  };
+}
 
 const diagrams = new Map<string, string | Promise<void> | null>();
 const keyOf = (source: string) => `${dark() ? "dark" : "light"}:${source}`;
@@ -73,15 +84,21 @@ async function drawDiagram(source: string, room: number): Promise<string> {
   return down && down.wide < across.wide ? down.svg : across.svg;
 }
 
+function fillDiagram(holder: HTMLElement, drawn: string) {
+  holder.innerHTML = drawn;
+  const svg = holder.querySelector("svg");
+  if (svg) svg.style.minWidth = `${Math.round(parseFloat(svg.getAttribute("width") ?? "0") * 0.8)}px`;
+}
+
 function putDiagrams(root: HTMLElement): HTMLElement[] {
   return Array.from(root.querySelectorAll<HTMLElement>(`pre > code.language-mermaid${OWN}`)).filter((code) => {
-    const drawn = diagrams.get(keyOf(code.textContent ?? ""));
+    const source = code.textContent ?? "";
+    const drawn = diagrams.get(keyOf(source));
     if (typeof drawn === "string") {
       const holder = document.createElement("div");
       holder.className = "diagram";
-      holder.innerHTML = drawn;
-      const svg = holder.querySelector("svg");
-      if (svg) svg.style.minWidth = `${Math.round(parseFloat(svg.getAttribute("width") ?? "0") * 0.8)}px`;
+      holder.dataset.source = source;
+      fillDiagram(holder, drawn);
       code.parentElement!.replaceWith(holder);
     } else if (drawn === null) code.parentElement!.classList.add("undrawn");
     return drawn === undefined || drawn instanceof Promise;
@@ -90,35 +107,53 @@ function putDiagrams(root: HTMLElement): HTMLElement[] {
 
 let roomSeen = 0;
 
-async function drawDiagrams(root: HTMLElement, writing: boolean) {
+async function readyDiagram(root: HTMLElement, source: string) {
+  const key = keyOf(source);
+  if (roomSeen === 0 || root.checkVisibility()) roomSeen = root.clientWidth - 32;
+  if (!diagrams.has(key)) {
+    const drawing = drawDiagram(source, roomSeen).catch(() => null);
+    diagrams.set(key, drawing.then((svg) => void diagrams.set(key, svg)));
+  }
+  await diagrams.get(key);
+}
+
+async function redrawDiagrams(root: HTMLElement) {
+  for (const holder of root.querySelectorAll<HTMLElement>(`.diagram[data-source]${OWN}`)) {
+    const source = holder.dataset.source ?? "";
+    await readyDiagram(root, source);
+    const drawn = diagrams.get(keyOf(source));
+    if (typeof drawn === "string") fillDiagram(holder, drawn);
+  }
+}
+
+export async function drawDiagrams(root: HTMLElement, writing: boolean) {
   const last = root.lastElementChild;
   for (const code of putDiagrams(root).filter((each) => !writing || each.parentElement !== last)) {
-    const source = code.textContent ?? "";
-    const key = keyOf(source);
-    if (roomSeen === 0 || root.checkVisibility()) roomSeen = root.clientWidth - 32;
-    if (!diagrams.has(key)) {
-      const drawing = drawDiagram(source, roomSeen).catch(() => null);
-      diagrams.set(key, drawing.then((svg) => void diagrams.set(key, svg)));
-    }
-    await diagrams.get(key);
+    await readyDiagram(root, code.textContent ?? "");
     if (root.isConnected) putDiagrams(root);
   }
 }
 
 const pictures = new Map<string, Promise<string>>();
 
-async function pictureAt(src: string, final: boolean): Promise<string> {
+export type From = { folder: string; within?: string };
+
+const localPath = (href: string) => decode(href.replace(/^file:\/\//, ""));
+
+async function pictureAt(src: string, final: boolean, { folder, within = "" }: From): Promise<string> {
   if (src.startsWith("data:image/")) return src;
   if (/^(?!file:)[a-z][a-z0-9+.-]*:/i.test(src)) throw "images from the web are not loaded";
-  const path = decodeURI(src.replace(/^file:\/\//, ""));
-  const picture = (final ? undefined : pictures.get(path)) ?? api.image(path);
-  if (final) pictures.delete(path);
-  else pictures.set(path, picture);
-  picture.catch(() => pictures.delete(path));
+  const local = localPath(src);
+  const path = within === "" || local.startsWith("/") ? local : `${within}/${local}`;
+  const key = `${folder}\u0000${path}`;
+  const picture = (final ? undefined : pictures.get(key)) ?? api.image(path, folder);
+  if (final) pictures.delete(key);
+  else pictures.set(key, picture);
+  picture.catch(() => pictures.delete(key));
   return picture;
 }
 
-function loadImages(root: HTMLElement, final: boolean) {
+export function loadImages(root: HTMLElement, final: boolean, from: From) {
   root.querySelectorAll<HTMLImageElement>(`img[data-src]${OWN}`).forEach((image) => {
     const src = image.dataset.src ?? "";
     delete image.dataset.src;
@@ -128,7 +163,7 @@ function loadImages(root: HTMLElement, final: boolean) {
       note.textContent = `[${image.alt || "image"}: ${why}]`;
       image.replaceWith(note);
     };
-    void pictureAt(src, final).then((picture) => (image.src = picture), missing);
+    void pictureAt(src, final, from).then((picture) => (image.src = picture), missing);
   });
 }
 
@@ -155,6 +190,7 @@ function markPaths(root: HTMLElement, linksOpen: boolean, opensNow?: (path: stri
 }
 
 type Props = {
+  folder: string;
   text: string;
   final: boolean;
   onNote: (note: string) => void;
@@ -198,7 +234,7 @@ function sayPartial(root: HTMLElement, cut: boolean) {
   });
 }
 
-export const Rich = memo(function Rich({ text, final, onNote, linksOpen = true, opensNow, onSource, stopped = false, task, caret = false, place = "" }: Props) {
+export const Rich = memo(function Rich({ folder, text, final, onNote, linksOpen = true, opensNow, onSource, stopped = false, task, caret = false, place = "" }: Props) {
   const whole = final && !stopped;
   const held = useMemo(() => (whole ? { text, wait: false } : holdBack(text)), [text, whole]);
   const html = useMemo(() => {
@@ -227,9 +263,16 @@ export const Rich = memo(function Rich({ text, final, onNote, linksOpen = true, 
 
   useEffect(() => {
     const root = ref.current!;
-    loadImages(root, final);
+    loadImages(root, final, { folder });
     markPaths(root, linksOpen, opensNow);
   }, [html, final, linksOpen, opensNow]);
+
+  const isDark = useSyncExternalStore(onScheme, dark);
+  const drawnDark = useRef(isDark);
+  useEffect(() => {
+    if (drawnDark.current !== isDark) void redrawDiagrams(ref.current!);
+    drawnDark.current = isDark;
+  }, [isDark]);
 
   const onBeside = useCallback((path: string) => onSource({ path, page: null, find: null }), [onSource]);
 
@@ -251,7 +294,7 @@ export const Rich = memo(function Rich({ text, final, onNote, linksOpen = true, 
     }
     try {
       if (/^https?:\/\//i.test(href)) await api.openUrl(href);
-      else if (isLocalHref(href)) await api.openFile(decodeURI(href.replace(/^file:\/\//, "")));
+      else if (isLocalHref(href)) await api.openFile(localPath(href), folder);
     } catch (error) {
       onNote(String(error));
     }

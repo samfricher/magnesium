@@ -83,7 +83,7 @@ type TurnProps = LearnerProps & {
   writing: boolean;
   divider: boolean;
   task?: string;
-} & Pick<ComponentProps<typeof Rich>, "linksOpen" | "opensNow" | "onSource" | "onNote" | "place">;
+} & Pick<ComponentProps<typeof Rich>, "folder" | "linksOpen" | "opensNow" | "onSource" | "onNote" | "place">;
 
 export const Turn = memo(function Turn({ turn, first, last, open, writing, divider, task, showQuestion, onMark, ...reply }: TurnProps) {
   return (

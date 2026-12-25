@@ -8,6 +8,7 @@ import { useTimer } from "../timer";
 import type { Source } from "../types";
 import { CITED_FROM_TOP, citedRange, shownOnce } from "./cited";
 import { PdfDoc } from "./PdfDoc";
+import { drawDiagrams, loadImages } from "./Rich";
 
 const CITED_NAME = "doc-cited";
 const SAVE_MS = 200;
@@ -24,14 +25,20 @@ function onLink(event: React.MouseEvent) {
   if (/^https?:\/\//i.test(href)) void api.openUrl(href);
 }
 
-function FlowDoc({ source, doc, find, onPlace }: { source: Source; doc: OpenDoc; find: Cited | null; onPlace: (change: Partial<OpenDoc>) => void }) {
+function FlowDoc({ source, doc, folder, find, onPlace }: { source: Source; doc: OpenDoc; folder: string; find: Cited | null; onPlace: (change: Partial<OpenDoc>) => void }) {
   const box = useRef<HTMLDivElement>(null);
   const saveSoon = useTimer();
   const page = useMemo(() => (/\.(md|markdown)$/i.test(doc.path) ? renderMarkdown(source.text ?? "") : null), [source]);
-  useLayoutEffect(() => {
+  const toPlace = () => {
     const el = box.current!;
-    el.scrollTop = doc.scroll * Math.max(0, el.scrollHeight - el.clientHeight);
-  }, []);
+    if (el.scrollTop === 0) el.scrollTop = doc.scroll * Math.max(0, el.scrollHeight - el.clientHeight);
+  };
+  useLayoutEffect(toPlace, []);
+  useEffect(() => {
+    if (page === null) return;
+    void drawDiagrams(box.current!, false);
+    loadImages(box.current!, true, { folder, within: doc.path.split("/").slice(0, -1).join("/") });
+  }, [page]);
   useLayoutEffect(() => {
     const el = box.current!;
     const range = find && citedRange(el, find.text);
@@ -53,7 +60,7 @@ function FlowDoc({ source, doc, find, onPlace }: { source: Source; doc: OpenDoc;
     <div className="doc-holder">
       <div className="doc-scroll doc-flow" ref={box} tabIndex={0} onScroll={onScroll} data-role="doc-flow" data-drive="doc-flow">
         {source.kind === "image" && source.image ? (
-          <img className="doc-image" src={source.image} alt="" />
+          <img className="doc-image" src={source.image} alt="" onLoad={toPlace} />
         ) : page !== null ? (
           <div className="prose doc-prose" onClick={onLink} dangerouslySetInnerHTML={{ __html: page }} />
         ) : (
@@ -73,9 +80,10 @@ type Props = {
   onPlace: (change: Partial<OpenDoc>) => void;
   onNote: (note: string) => void;
   onState: (state: DocState) => void;
+  onReady: () => void;
 };
 
-export function DocView({ doc, folder, goTo, find, onPlace, onNote, onState }: Props) {
+export function DocView({ doc, folder, goTo, find, onPlace, onNote, onState, onReady }: Props) {
   const [shown, setShown] = useState<{ source?: Source; pdf?: Pdf; failed?: string }>({});
   const { source, pdf, failed } = shown;
   const cited = find?.path === doc.path ? find : null;
@@ -103,10 +111,15 @@ export function DocView({ doc, folder, goTo, find, onPlace, onNote, onState }: P
     };
   }, []);
 
+  const ready = pdf !== undefined || source !== undefined;
+  useEffect(() => {
+    if (ready) onReady();
+  }, [ready]);
+
   const onZoom = useMemo(() => (zoom: number) => onState({ zoom, refused: false }), [onState]);
 
   if (failed !== undefined) return <p className="doc-note">{failed}</p>;
   if (pdf) return <PdfDoc pdf={pdf} doc={doc} goTo={goTo} find={cited} onPlace={onPlace} onNote={onNote} onZoom={onZoom} />;
-  if (source) return <FlowDoc source={source} doc={doc} find={cited} onPlace={onPlace} />;
+  if (source) return <FlowDoc source={source} doc={doc} folder={folder} find={cited} onPlace={onPlace} />;
   return <p className="doc-note">Opening…</p>;
 }

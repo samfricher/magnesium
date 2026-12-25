@@ -10,7 +10,7 @@ type Props = {
   hidden: boolean;
   onAsk: () => void;
   children: ReactNode;
-} & Pick<ComponentProps<typeof Rich>, "linksOpen" | "opensNow" | "onSource" | "onNote" | "place">;
+} & Pick<ComponentProps<typeof Rich>, "folder" | "linksOpen" | "opensNow" | "onSource" | "onNote" | "place">;
 
 export function AnswerCard({ task, short, asks, hidden, onAsk, children, ...question }: Props) {
   const onClick = (event: React.MouseEvent) => {

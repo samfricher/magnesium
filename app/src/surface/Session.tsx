@@ -702,7 +702,7 @@ export function Session({ tab }: { tab: SessionTab }) {
   const anyLine = { placeKey: place, shown: active, onSend, onNote: note, onLate, ...attaching.tools };
   const lessonLine = { ...anyLine, source: beside.source, onWrite, onEdit, onPutAway };
   const modelLine = { model: picker.name, modelOpen: picker.open, modelList: picker.list, onModel: togglePicker };
-  const links = { linksOpen: beside.linksOpen, opensNow: beside.isPaper, onSource: beside.onSource, onNote: note };
+  const links = { folder, linksOpen: beside.linksOpen, opensNow: beside.isPaper, onSource: beside.onSource, onNote: note };
 
   const resting = phase === "rest" ? restingOn(home, plan) : null;
   const shownFrom = Math.max(0, turns.length - DRAWN_AT_MOST);

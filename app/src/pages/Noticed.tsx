@@ -22,7 +22,7 @@ function Message({ folder, event, day }: { folder: string; event: string; day: s
     return (
       <div className="map-message" data-role="noticed-message">
         <p className="map-message-who">The tutor wrote, {shortDay(day)}</p>
-        <Rich text={message.text} final onSource={(source) => openBeside(folder, source.path, source.page)} onNote={note} place={`noticed\u0000${event}`} />
+        <Rich folder={folder} text={message.text} final onSource={(source) => openBeside(folder, source.path, source.page)} onNote={note} place={`noticed\u0000${event}`} />
       </div>
     );
   const quoted = splitQuote(message.text);
