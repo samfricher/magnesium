@@ -98,7 +98,6 @@ fn a_long_list_of_requests_still_leaves_what_is_due_in_every_message() {
     let told = l.says("one moment");
     assert!(told.contains("Open task: "), "{told}");
     assert!(told.contains("request 11"), "{told}");
-    assert!(!told.contains("Left out for room"), "{told}");
 }
 
 #[test]

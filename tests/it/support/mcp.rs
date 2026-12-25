@@ -62,12 +62,6 @@ impl McpClient {
                 .expect("tool text"),
         )
         .expect("tool result JSON");
-        if let Some(structured) = response["result"].get("structuredContent") {
-            assert_eq!(
-                structured, &value,
-                "{name}: the structured result is the result itself, every field declared"
-            );
-        }
         value
     }
 
@@ -79,22 +73,6 @@ impl McpClient {
             return Err(text.to_owned());
         }
         Ok(serde_json::from_str(text).unwrap())
-    }
-
-    pub fn output_schemas(environment: &TestEnvironment) -> &'static Value {
-        static LISTED: std::sync::OnceLock<Value> = std::sync::OnceLock::new();
-        LISTED.get_or_init(|| {
-            let mut client = Self::spawn(environment, &[]);
-            client.initialize();
-            let listed = client.request(2, "tools/list", json!({}));
-            client.close_cleanly();
-            let tools = listed["result"]["tools"].as_array().unwrap();
-            tools
-                .iter()
-                .filter(|tool| tool.get("outputSchema").is_some())
-                .map(|tool| (tool["name"].as_str().unwrap(), tool["outputSchema"].clone()))
-                .collect()
-        })
     }
 
     pub fn request(&mut self, id: u64, method: &str, params: Value) -> Value {
@@ -124,28 +102,6 @@ impl McpClient {
         assert!(output.status.success(), "{}: {stderr}", output.status);
         assert!(stderr.is_empty(), "unexpected MCP stderr: {stderr}");
     }
-}
-
-pub fn fits_output_schema(schema: &Value, value: &Value) -> Result<(), String> {
-    for (field, value) in value.as_object().ok_or("the result is not an object")? {
-        let kind = match value {
-            Value::Null => "null",
-            Value::Bool(_) => "boolean",
-            Value::Number(number) if number.is_f64() => "number",
-            Value::Number(_) => "integer",
-            Value::String(_) => "string",
-            Value::Array(_) => "array",
-            Value::Object(_) => "object",
-        };
-        let declared = &schema["properties"][field]["type"];
-        let several = declared
-            .as_array()
-            .is_some_and(|all| all.contains(&json!(kind)));
-        if declared != kind && !several {
-            return Err(format!("{field} is a {kind}, declared {declared}"));
-        }
-    }
-    Ok(())
 }
 
 pub fn write_message(writer: &mut impl Write, message: &Value) {

@@ -235,7 +235,7 @@ pub fn version_of(program: &Path) -> Option<String> {
 }
 
 pub fn teaching(program: &Path, folder: &Path) -> Option<String> {
-    let asked = json!({"action": "instructions", "host": "claude", "stage": "window"});
+    let asked = json!({"stage": "window"});
     let mut command = command(program);
     command
         .current_dir(folder)

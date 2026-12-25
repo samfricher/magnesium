@@ -95,7 +95,6 @@ pub(crate) struct SourceSearchHit {
 }
 
 pub(crate) struct SourceSearchReport {
-    pub(crate) generation: i64,
     pub(crate) coverage: &'static str,
     pub(crate) deferred: Option<&'static str>,
     pub(crate) walked: bool,
@@ -121,7 +120,6 @@ pub(crate) fn search_sources(
             [],
         )?;
         Ok(SourceSearchReport {
-            generation: index.generation()?,
             coverage: if prepared.deferred.is_some() || !all_current {
                 "partial"
             } else if prepared.read > 0 {
@@ -520,7 +518,7 @@ fn is_word_character(character: char) -> bool {
     character.is_alphanumeric() || character == '_'
 }
 
-fn words_of(text: &str) -> impl Iterator<Item = String> + '_ {
+pub(crate) fn words_of(text: &str) -> impl Iterator<Item = String> + '_ {
     text.split(|character| !is_word_character(character))
         .filter(|word| !word.is_empty())
         .map(str::to_lowercase)

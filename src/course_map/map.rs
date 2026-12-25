@@ -241,8 +241,8 @@ impl Map {
             target.blocks = Table::load(conn, &format!("{of} n"), slug)?;
             target.carried = Table::load(conn, &format!("{of} idea"), slug)?;
             target.schedule = Table::load(conn, &format!("{of} target"), slug)?.pop();
-            target.rolled = Table::load(conn, &format!("{of} at_ms, task"), slug)?;
-            target.left_out = Table::load(conn, &format!("{of} at_ms, rowid"), slug)?;
+            target.rolled = Table::load(conn, &format!("{of} rowid"), slug)?;
+            target.left_out = Table::load(conn, &format!("{of} rowid"), slug)?;
         }
         map.arrange();
         Ok(map)
@@ -287,12 +287,8 @@ impl Map {
             .sort_by(|a, b| (&a.question, &a.source).cmp(&(&b.question, &b.source)));
         self.index.clear();
         self.children.clear();
-        for (at, item) in self.items.iter().enumerate() {
-            self.index.insert(item.id.clone(), at);
-            if let Some(parent) = &item.parent {
-                let children = self.children.entry(parent.clone()).or_default();
-                children.push(item.id.clone());
-            }
+        for item in std::mem::take(&mut self.items) {
+            self.add(item);
         }
         self.uses.retain(|_, used| !used.is_empty());
         self.confusable.retain(|_, alike| !alike.is_empty());
@@ -339,19 +335,6 @@ impl Map {
         }
         self.retired.extend(gone.iter().cloned());
         self.arrange();
-    }
-
-    pub(crate) fn place(&mut self, id: &str, parent: Option<String>) {
-        for children in self.children.values_mut() {
-            children.retain(|child| child != id);
-        }
-        if let Some(parent) = &parent {
-            let children = self.children.entry(parent.clone()).or_default();
-            children.push(id.to_owned());
-        }
-        if let Some(item) = self.item_mut(id) {
-            item.parent = parent;
-        }
     }
 
     pub(crate) fn item(&self, id: &str) -> Option<&Item> {
@@ -466,9 +449,7 @@ impl Map {
     pub(crate) fn above<'a>(&'a self, id: &str) -> Vec<&'a str> {
         let mut found = Vec::new();
         let mut at = self.item(id);
-        while let Some(parent) = at.and_then(|item| item.parent.as_deref())
-            && !found.contains(&parent)
-        {
+        while let Some(parent) = at.and_then(|item| item.parent.as_deref()) {
             found.push(parent);
             at = self.item(parent);
         }

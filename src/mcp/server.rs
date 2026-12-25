@@ -1,4 +1,3 @@
-use std::path::Path;
 use std::process::ExitCode;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -6,31 +5,20 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use rmcp::model::{
     CacheScope, CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, ErrorData,
     Implementation, ListToolsResult, PaginatedRequestParams, ProtocolVersion, ServerCapabilities,
-    ServerInfo, Tool,
+    ServerInfo,
 };
 use rmcp::service::RequestContext;
 use rmcp::{RoleServer, ServerHandler, ServiceExt};
-use serde_json::{Value, json};
-use tokio::sync::Semaphore;
+use serde_json::Value;
 
-use super::catalog::{TOOLS, get_tool, structured};
+use super::catalog::{TOOLS, get_tool};
 use crate::adapter::{self, Refusal};
 use crate::request::{OperationCancellation, enter_request_cancellation};
 use crate::retrieval;
 use crate::workspace::Workspace;
 
-const CALLS_AT_ONCE: usize = 8;
-const READING_AND_WRITING: usize = 2;
-static ROOM: Semaphore = Semaphore::const_new(CALLS_AT_ONCE);
-
 fn failed(text: impl Into<String>) -> CallToolResponse {
     CallToolResult::error(vec![ContentBlock::text(text)]).into()
-}
-
-fn succeeded(name: &str, value: &Value) -> CallToolResponse {
-    let mut result = CallToolResult::success(vec![ContentBlock::text(value.to_string())]);
-    result.structured_content = structured(name, value);
-    result.into()
 }
 
 struct RaiseOnDrop(Arc<AtomicBool>);
@@ -47,10 +35,6 @@ impl ServerHandler for MagnesiumServer {
     fn get_info(&self) -> ServerInfo {
         ServerInfo::new(ServerCapabilities::builder().enable_tools().build())
             .with_server_info(Implementation::new("magnesium", env!("CARGO_PKG_VERSION")))
-            .with_instructions(format!(
-                "Magnesium tools self-gate on the nearest initialized {} workspace.",
-                crate::workspace::CONTROL_DIR
-            ))
     }
 
     async fn call_tool(
@@ -61,7 +45,6 @@ impl ServerHandler for MagnesiumServer {
         let cancelled = Arc::new(AtomicBool::new(false));
         let _raise = RaiseOnDrop(Arc::clone(&cancelled));
         let cancellation = OperationCancellation::with_flag(Arc::clone(&cancelled));
-        let _room = ROOM.acquire().await;
         let mut answer = tokio::task::spawn_blocking(move || {
             answer(
                 &request.name,
@@ -94,39 +77,12 @@ impl ServerHandler for MagnesiumServer {
             _ => tools,
         })
     }
-
-    fn get_tool(&self, name: &str) -> Option<Tool> {
-        get_tool(name)
-    }
 }
 
 fn answer(name: &str, arguments: Value, cancellation: &OperationCancellation) -> CallToolResponse {
     let _scope = enter_request_cancellation(cancellation);
-    let cwd = match std::env::current_dir() {
-        Ok(cwd) => cwd,
-        Err(error) => {
-            return failed(format!(
-                "Magnesium could not determine current directory: {error}"
-            ));
-        }
-    };
-    if name != "context"
-        && let Err(why) = adapter::helpers::resolve_workspace(&cwd)
-    {
-        let unusable = json!({
-            "active": false,
-            "outcome": "inactive",
-            "reason": "workspace_route_invalid",
-            "retryable": false,
-            "message": why,
-        });
-        return failed(unusable.to_string());
-    }
-    if cancellation.is_cancelled() {
-        return failed("Magnesium could not invoke tool: request_cancelled: work did not start");
-    }
-    match invoke(&cwd, name, arguments) {
-        Ok(value) => succeeded(name, &value),
+    match invoke(name, arguments) {
+        Ok(value) => CallToolResult::success(vec![ContentBlock::text(value.to_string())]).into(),
         Err(Refusal::Off) => failed(adapter::OFF),
         Err(Refusal::Failed(error)) => {
             failed(format!("Magnesium could not invoke {name}: {error}"))
@@ -134,13 +90,17 @@ fn answer(name: &str, arguments: Value, cancellation: &OperationCancellation) ->
     }
 }
 
-fn invoke(cwd: &Path, name: &str, arguments: Value) -> Result<Value, Refusal> {
-    let workspace = Workspace::discover(cwd).ok().flatten();
+fn invoke(name: &str, arguments: Value) -> Result<Value, Refusal> {
+    let cwd = std::env::current_dir().map_err(|error| error.to_string())?;
+    if name != "context" {
+        adapter::helpers::resolve_workspace(&cwd)?;
+    }
+    let workspace = Workspace::discover(&cwd).ok().flatten();
     let host = adapter::gate(workspace.as_ref(), name)?;
     if let Some(workspace) = &workspace {
         rescan_once(workspace);
     }
-    let value = adapter::dispatch(cwd, name, arguments, &host)?;
+    let value = adapter::dispatch(&cwd, name, arguments, &host)?;
     if let Some(workspace) = workspace
         && name == "search_sources"
     {
@@ -164,7 +124,6 @@ pub(crate) fn run() -> ExitCode {
     }
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_time()
-        .max_blocking_threads(CALLS_AT_ONCE + READING_AND_WRITING)
         .build()
         .expect("the tool server's runtime starts");
     let served = runtime.block_on(serve());

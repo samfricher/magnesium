@@ -56,11 +56,11 @@ fn unread(error: impl std::fmt::Display) -> String {
 }
 
 fn shared_path() -> Result<PathBuf, String> {
-    let paths = crate::workspace::GlobalPaths::resolve().ok();
-    let paths = paths.filter(|_| !cfg!(test));
-    let paths = paths.ok_or_else(|| unread("this computer gave no folder for them"))?;
-    let path = paths.root().join(FILE);
-    crate::workspace::reject_symlink_components(&path, paths.root()).map_err(unread)?;
+    let folder = crate::workspace::shared_folder().ok();
+    let folder = folder.filter(|_| !cfg!(test));
+    let folder = folder.ok_or_else(|| unread("this computer gave no folder for them"))?;
+    let path = folder.join(FILE);
+    crate::workspace::reject_symlink_components(&path, &folder).map_err(unread)?;
     Ok(path)
 }
 

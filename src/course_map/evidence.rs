@@ -134,8 +134,7 @@ impl<'a> Evidence<'a> {
     }
 
     pub(crate) fn pace(&self) -> Option<(f64, usize)> {
-        let mut times = self.record.practice_at.clone();
-        times.sort_unstable();
+        let times = &self.record.practice_at;
         let mut gaps = times
             .windows(2)
             .map(|pair| (pair[1] - pair[0]) as f64 / 60_000.0)

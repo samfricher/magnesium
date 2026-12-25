@@ -343,7 +343,6 @@ fn run(code: String, limit: Duration) -> Result<Value, String> {
         .env_clear()
         .envs(["HOME", "TMPDIR", "TEMP", "TMP"].map(|name| (name, &scratch.0)))
         .envs([("LC_ALL", "C.UTF-8"), ("LANG", "C.UTF-8")])
-        .env("PYTHONHASHSEED", "0")
         .envs(ONE_THREAD_EACH.map(|name| (name, "1")))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -385,7 +384,6 @@ fn run(code: String, limit: Duration) -> Result<Value, String> {
         "stderr": stderr,
         "timed_out": timed_out,
         "truncated": longest > MAX_OUTPUT_BYTES,
-        "libraries": python.libraries,
     }))
 }
 

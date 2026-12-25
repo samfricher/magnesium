@@ -210,7 +210,7 @@ class Gates(unittest.TestCase):
         self.assertEqual(self.ran("gate"), set())
         self.assertEqual(self.ran("gate", "--all"), EVERY - {"yardstick docs"})
         self.assertEqual(self.ran("gate", "--all"), set())
-        for changed in ({"NODE_IS": "2"}, {"RUSTFLAGS": "-O"}, {"PROPTEST_CASES": "1"}):
+        for changed in ({"NODE_IS": "2"}, {"RUSTFLAGS": "-O"}):
             self.assertEqual(self.ran("gate", "--all", **changed), EVERY, changed)
         lock = self.repo / "app/node_modules/.package-lock.json"
         lock.write_text("2\n")

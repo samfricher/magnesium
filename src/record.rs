@@ -12,7 +12,7 @@ mod openings;
 mod queue;
 mod rules;
 mod said;
-mod schedule;
+pub(crate) mod schedule;
 mod search;
 mod shape;
 mod standing;
@@ -43,8 +43,8 @@ pub(crate) use evidence::{Evidence as RecordEvidence, ItemEvidence};
 pub(crate) use log::{CutShort, keep_aside, keep_replies_cut_short, keep_reply};
 pub(crate) use search::RecordRequest;
 use store::path;
-pub(crate) use turn::{Dispute, SourceState, TurnRequest, thread_key};
-pub(crate) use untried::asks_what_it_uses;
+pub(crate) use turn::{Dispute, SourceState, TurnRequest, day_in, thread_key};
+pub(crate) use untried::{asks_what_it_uses, is_problem};
 
 const TASK_WORDS: usize = 600;
 
@@ -75,7 +75,7 @@ fn read<T>(workspace: &Workspace, now_ms: i64, then: impl FnOnce(&Book) -> T) ->
         return Ok(None);
     };
     let rows = Rows::read(&conn, now_ms)?;
-    let view = record_view(workspace, Some(&adapt::read(&rows, None))).unwrap_or_default();
+    let view = record_view(workspace, &adapt::read(&rows, None)).unwrap_or_default();
     Ok(Some(then(&Book::of(&conn, &rows, &view, now_ms))))
 }
 
@@ -384,7 +384,7 @@ pub(crate) fn turn_facts(
     host: &HostContext,
     now_ms: i64,
     room: usize,
-) -> Vec<(&'static str, String)> {
+) -> Vec<String> {
     let found = read(workspace, now_ms, |book| {
         let thread = thread_key(host);
         let target = current_target(book, Some(&thread));

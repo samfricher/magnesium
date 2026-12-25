@@ -65,7 +65,7 @@ command_of() {
     *" pages") echo "sh app/scripts/check.sh --pages" ;;
     *" smoke") echo "node app/scripts/webkit-check.mjs --smoke" ;;
     *" rust") echo "sh app/scripts/check.sh --rust" ;;
-    "fast core") echo "cargo fmt --all --check && PROPTEST_CASES=16 cargo test --locked --lib" ;;
+    "fast core") echo "cargo fmt --all --check && cargo test --locked --lib" ;;
     *" core") echo "python3 ci/check.py core$(command -v cargo-nextest >/dev/null 2>&1 && echo ' --nextest')" ;;
     *" headless") echo "sh app/scripts/check.sh --headless" ;;
   esac
@@ -110,7 +110,7 @@ conditions() {
   cat "$NOTES"/*
   rm -rf "$NOTES"
   cat "${CARGO_HOME:-$HOME/.cargo}/config.toml" app/node_modules/.package-lock.json
-  env | grep -E '^((CARGO|RUST|PROPTEST|NEXTEST|NODE|NPM|npm|PYTHON|VITE|TAURI|PLAYWRIGHT|MAGNESIUM|MACOSX|LC)_?[A-Za-z0-9_]*|CC|CXX|[A-Z]*FLAGS|SDKROOT|LANG|TZ)=' | grep -Ev '^[A-Z_]*(JOBS|THREADS)=' | sort
+  env | grep -E '^((CARGO|RUST|NEXTEST|NODE|NPM|npm|PYTHON|VITE|TAURI|PLAYWRIGHT|MAGNESIUM|MACOSX|LC)_?[A-Za-z0-9_]*|CC|CXX|[A-Z]*FLAGS|SDKROOT|LANG|TZ)=' | grep -Ev '^[A-Z_]*(JOBS|THREADS)=' | sort
 }
 CONDITIONS=""
 pass_of() { echo "$PASSES/$(printf '%s\n' "$TREE" "$CONDITIONS" "$(command_of "$1")" | git hash-object --stdin)"; }

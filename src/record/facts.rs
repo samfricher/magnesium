@@ -274,13 +274,12 @@ fn unwritten_checks(schedule: &Schedule) -> Option<String> {
 
 pub(crate) fn requests_fact(
     conn: Option<&Connection>,
-    others: &[(&'static str, String)],
+    others: &[String],
     room: usize,
-) -> Option<(&'static str, String)> {
-    let taken: usize = others.iter().map(|(_, fact)| fact.len()).sum();
+) -> Option<String> {
+    let taken: usize = others.iter().map(String::len).sum();
     let room = room.saturating_sub(taken + 1);
-    standing::line(conn, room.min(standing::MESSAGE_BYTES))
-        .map(|line| ("standing requests", format!(" {line}")))
+    standing::line(conn, room.min(standing::MESSAGE_BYTES)).map(|line| format!(" {line}"))
 }
 
 pub(crate) fn with_standing(conn: Option<&Connection>, brief: &str) -> String {
@@ -290,11 +289,7 @@ pub(crate) fn with_standing(conn: Option<&Connection>, brief: &str) -> String {
     }
 }
 
-pub(crate) fn turn_facts(
-    schedule: &Schedule,
-    thread: &str,
-    room: usize,
-) -> Vec<(&'static str, String)> {
+pub(crate) fn turn_facts(schedule: &Schedule, thread: &str, room: usize) -> Vec<String> {
     let book = schedule.book;
     let task = book.open_task(thread);
     let open: Vec<&str> = task
@@ -304,7 +299,7 @@ pub(crate) fn turn_facts(
         .collect();
     let next = schedule.next_fact(&open);
     let mut facts = Vec::new();
-    facts.extend(next.map(|fact| ("what is next in line", fact)));
+    facts.extend(next);
     if let Some(task) = task {
         let words = task_words(book, task, false);
         let line = if words.chars().count() > OPEN_TASK_CHARS {
@@ -313,8 +308,8 @@ pub(crate) fn turn_facts(
         } else {
             format!(" Open task: {words}.")
         };
-        facts.push(("the open task", line));
-        facts.extend(steps_to_watch(book, task).map(|line| ("the steps to watch", line)));
+        facts.push(line);
+        facts.extend(steps_to_watch(book, task));
     }
     facts.splice(0..0, requests_fact(Some(book.conn), &facts, room));
     facts

@@ -1,5 +1,4 @@
 use chrono::Datelike;
-use sha2::{Digest, Sha256};
 
 use super::map::{Map, Target};
 use super::plan::{Forms, Standing, TaskState};
@@ -7,8 +6,9 @@ use super::request::word;
 use super::scope::{Scoped, share_basis};
 use super::store::fail;
 use super::views::{coverage_by_top, group_title};
-use super::write::date_in;
 use super::{Open, days_left, today};
+use crate::adapter::sha256_hex;
+use crate::record::day_in;
 use crate::sql::Sql;
 use crate::workspace::{CONTROL_DIR, reject_symlink_components};
 
@@ -45,7 +45,7 @@ fn section(title: &str, body: String) -> String {
 
 pub(crate) fn when(target: &Target) -> String {
     let at = target.at.as_deref().unwrap_or("no date");
-    let Some(date) = date_in(at) else {
+    let Some(date) = day_in(at) else {
         return at.to_owned();
     };
     let day = format!("{date} ({}) {}", date.weekday(), at[10..].trim());
@@ -467,36 +467,25 @@ fn plan_page(standing: &Standing<'_>) -> String {
     )
 }
 
-fn sha(bytes: &[u8]) -> String {
-    let digest = Sha256::digest(bytes);
-    digest.iter().map(|byte| format!("{byte:02x}")).collect()
-}
-
 fn write_page(open: &Open<'_>, page: &str, text: &str) -> Result<Option<String>, String> {
-    let (root, control) = (open.workspace.root(), open.workspace.control());
+    let root = open.workspace.root();
     let io = |error: std::io::Error| error.to_string();
     let path = root.join(page);
     reject_symlink_components(&path, root).map_err(io)?;
     std::fs::create_dir_all(path.parent().unwrap_or(root)).map_err(io)?;
-    let there = path.try_exists().map_err(io)?;
-    if there && !path.is_file() {
-        return Err(format!(
-            "{page} is not a regular file, so Magnesium did not write it"
-        ));
-    }
-    let current = there.then(|| std::fs::read(&path)).transpose();
-    let current = current.map_err(io)?;
+    let current = match std::fs::read(&path) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        read => Some(read.map_err(io)?),
+    };
     let by_hand = current.filter(|current| current != text.as_bytes());
     let known = "SELECT sha256 FROM pages WHERE path = ?1";
     let known = open.conn.row::<(String,)>(known, [page]).map_err(fail)?;
     let mut warning = None;
-    if let Some(by_hand) = by_hand.filter(|found| known != Some((sha(found),))) {
+    if let Some(by_hand) = by_hand.filter(|found| known != Some((sha256_hex(found),))) {
         let stamp = crate::study_day::now().format("%Y%m%dT%H%M%S%3f");
         let name = page.trim_start_matches("Study/").trim_end_matches(".md");
         let kept = format!("backups/map/{}-{stamp}.md", name.replace('/', "-"));
-        let backup = control.join(&kept);
-        reject_symlink_components(&backup, control).map_err(io)?;
-        std::fs::create_dir_all(control.join("backups/map")).map_err(io)?;
+        let backup = open.workspace.private_file(&kept).map_err(io)?;
         crate::workspace::write_private_atomic(&backup, &by_hand).map_err(io)?;
         warning = Some(format!(
             "{page} was edited outside Magnesium or written by hand, so it was saved to {CONTROL_DIR}/{kept} before Magnesium wrote it from the map"
@@ -504,7 +493,9 @@ fn write_page(open: &Open<'_>, page: &str, text: &str) -> Result<Option<String>,
     }
     crate::workspace::write_user_owned_atomic(&path, text.as_bytes()).map_err(io)?;
     let remember = "INSERT OR REPLACE INTO pages(path, sha256) VALUES (?1, ?2)";
-    let remember = open.conn.execute(remember, [page, &sha(text.as_bytes())]);
+    let remember = open
+        .conn
+        .execute(remember, [page, &sha256_hex(text.as_bytes())]);
     remember.map_err(fail)?;
     Ok(warning)
 }

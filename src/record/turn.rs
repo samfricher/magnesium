@@ -392,7 +392,7 @@ pub(super) fn kept_words(text: Option<&str>) -> Option<&str> {
     text.map(str::trim).filter(|text| !text.is_empty())
 }
 
-pub(super) fn day_in(text: &str) -> Option<NaiveDate> {
+pub(crate) fn day_in(text: &str) -> Option<NaiveDate> {
     NaiveDate::parse_from_str(text.trim().get(..10)?, "%Y-%m-%d").ok()
 }
 

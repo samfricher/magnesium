@@ -21,8 +21,11 @@ use chrono::NaiveDate;
 use serde_json::{Value, json};
 
 use crate::ids::target_slug;
+use crate::record::day_in;
+use crate::study_day::now_ms;
 use crate::workspace::{Workspace, source_index_path};
 use evidence::Evidence;
+pub(crate) use files::relative_path;
 pub(crate) use find::{found_on_the_map, nearest_items};
 pub(crate) use for_record::{
     Plan, PlanFacts, RecordTarget, RecordView, cut_from_lesson, record_view,
@@ -37,17 +40,13 @@ use rusqlite::Connection;
 pub(crate) use scope::{Scoped, Slot};
 pub(crate) use store::Json;
 use store::fail;
-use write::{Report, Writing, date_in};
+use write::{Report, Writing};
 
 const TOPICS_LISTED: usize = 40;
 const A_GUESS_WITH_REPAIR: f64 = 1.5;
 
 fn today() -> NaiveDate {
     crate::study_day::local_day(now_ms())
-}
-
-fn now_ms() -> i64 {
-    crate::study_day::now_ms()
 }
 
 fn day(ms: i64) -> String {
@@ -59,7 +58,7 @@ fn tenth(number: f64) -> f64 {
 }
 
 pub(crate) fn days_left(at: Option<&str>, today: NaiveDate) -> Option<i64> {
-    let date = date_in(at?)?;
+    let date = day_in(at?)?;
     Some((date - today).num_days())
 }
 
@@ -131,10 +130,6 @@ impl<'a> Open<'a> {
     fn evidence(&self, target: Option<&str>) -> Result<Evidence<'_>, String> {
         Evidence::on_file(self.workspace, &self.map, Some(&self.view), target)
     }
-
-    fn earlier_values(&self, slug: &str) -> Vec<Value> {
-        history::earlier_values(&self.conn, slug)
-    }
 }
 
 pub(crate) fn handle(cwd: &Path, mut request: CourseMapRequest) -> Result<Value, String> {
@@ -179,10 +174,6 @@ fn act(workspace: &Workspace, request: &CourseMapRequest) -> Result<Value, Strin
                 None => views::overview(evidence),
             })
         }
-        MapAction::Reach => {
-            let open = Open::existing(workspace)?.ok_or("no course map yet")?;
-            views::reach(&open.evidence(slug)?, slug, &request.candidates)
-        }
     }
 }
 
@@ -193,6 +184,7 @@ fn write(workspace: &Workspace, request: &CourseMapRequest) -> Result<Value, Str
     let tx = store::begin(&mut conn)?;
     let mut writing = Writing {
         map: store::read(&tx)?,
+        workspace,
         root: workspace.root(),
         index: source_index_path(workspace.root()),
         marks: &marks,
@@ -283,34 +275,21 @@ pub(crate) fn notice_clause(workspace: &Workspace) -> Option<String> {
     })?;
     let evidence = open.evidence(Some(&target.slug)).ok()?;
     let counts = views::target_counts(&Standing::new(&evidence, target));
-    Some(format!(
-        " Course map, {}: {} items in scope, {} never asked, {} asked by no planned task, {} due.",
-        target.slug,
-        counts["items"],
-        counts["never_asked"],
-        counts["asked_by_no_planned_task"],
-        counts["due"]
-    ))
+    let line = counts_line(&target.slug, &counts);
+    Some(format!(" Course map, {line}, {} due.", counts["due"]))
+}
+
+fn counts_line(name: &str, counts: &Value) -> String {
+    format!(
+        "{name}: {} items in scope, {} never asked, {} asked by no planned task",
+        counts["items"], counts["never_asked"], counts["asked_by_no_planned_task"]
+    )
 }
 
 pub(crate) fn print_map(target: Option<&str>, as_of: Option<&str>, as_json: bool) -> ExitCode {
     let cwd = std::env::current_dir().map_err(|e| e.to_string());
     let value = cwd.and_then(|cwd| told(&Workspace::needed_at(&cwd)?, target, as_of));
-    match value {
-        Ok(value) if as_json => {
-            let text = serde_json::to_string_pretty(&value).unwrap_or_default();
-            println!("{text}");
-            ExitCode::SUCCESS
-        }
-        Ok(value) => {
-            print!("{}", text_view(&value));
-            ExitCode::SUCCESS
-        }
-        Err(error) => {
-            eprintln!("magnesium: {error}");
-            ExitCode::FAILURE
-        }
-    }
+    crate::cli::show(value, as_json, text_view)
 }
 
 fn told(workspace: &Workspace, target: Option<&str>, as_of: Option<&str>) -> Result<Value, String> {
@@ -364,16 +343,7 @@ fn text_view(value: &Value) -> String {
         }
         return format!("The map as it stood at {as_of}\n{lines}");
     }
-    let counts = |value: &Value| {
-        let coverage = &value["coverage"];
-        format!(
-            "{}: {} items in scope, {} never asked, {} asked by no planned task",
-            word(&value["label"]),
-            coverage["items"],
-            coverage["never_asked"],
-            coverage["asked_by_no_planned_task"]
-        )
-    };
+    let counts = |value: &Value| counts_line(&word(&value["label"]), &value["coverage"]);
     if value["targets"].is_array() {
         let targets = each(&value["targets"], &|target| counts(target) + ".\n");
         return format!(

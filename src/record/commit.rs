@@ -212,7 +212,7 @@ fn capture(
     let text = kept_words(learner_text)
         .and(learner_text)
         .ok_or(NO_MESSAGE)?;
-    let words = native_capture::learner_text(host, text);
+    let words = native_capture::learner_text(text);
     let words = kept_words(Some(&words)).map_or(text, |_| &words);
     let message = NewMessage {
         key: format!("turn:{turn_id}"),
@@ -776,7 +776,7 @@ fn record(
     let conn = store::open(workspace)?;
     let rows = Rows::read(&conn, FOREVER)?;
     let marks = adapt::read(&rows, None);
-    let view = record_view(workspace, Some(&marks)).unwrap_or_default();
+    let view = record_view(workspace, &marks).unwrap_or_default();
     let book = Book::of(&conn, &rows, &view, now_ms);
     let unplaced = place_items(&book, &mut request)?;
     let request = &request;
@@ -812,7 +812,7 @@ fn record(
     let sent = Sent {
         thread: &thread,
         request,
-        said: Said::of(&conn, host, &captured, request),
+        said: Said::of(&conn, &captured, request),
         target,
         id,
         event: captured.event.as_deref(),
@@ -823,9 +823,7 @@ fn record(
     let mut committed = write(&conn, &view, rows, sent)?;
     let carried_on = hosts::process_host_identity()
         .filter(|found| found.stored_session_id() == host.host_thread_id)
-        .filter(|found| {
-            hosts::still_to_be(workspace, found, hosts::Carried::Taught).unwrap_or(false)
-        });
+        .filter(|found| hosts::still_to_be(workspace, found, hosts::TAUGHT).unwrap_or(false));
     committed.first |= carried_on.is_some();
     committed.warnings.extend(unplaced);
     cut_from_plans(workspace, &mut committed);
@@ -840,7 +838,7 @@ fn record(
     } = &committed;
     let view = match answers.is_empty() && corrected.is_empty() && cuts.is_empty() {
         true => view,
-        false => record_view(workspace, Some(&adapt::read(&rows, None))).unwrap_or_default(),
+        false => record_view(workspace, &adapt::read(&rows, None)).unwrap_or_default(),
     };
     let book = Book::of(&conn, &rows, &view, now_ms);
     let schedule = Schedule::of(&book, committed.target.as_deref());
@@ -867,7 +865,7 @@ fn record(
         }));
     }
     if let Some(conversation) = &carried_on {
-        let _ = hosts::mark_carried(workspace, conversation, hosts::Carried::Taught);
+        let _ = hosts::mark_carried(workspace, conversation, hosts::TAUGHT);
     }
     if request.reply.is_none() && !request.end_sitting {
         out["reply"] = json!(NO_REPLY);

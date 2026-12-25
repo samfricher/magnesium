@@ -1,4 +1,4 @@
-use crate::adapter::host::{self, Carried, HostIdentity};
+use crate::adapter::host::{self, HANDED, HostIdentity};
 use crate::adapter::native_capture::{self, learner_message};
 use crate::message::HostContext;
 use crate::workspace::Workspace;
@@ -6,14 +6,12 @@ use crate::workspace::Workspace;
 const CLAUDE_CODE_TAKES: usize = 10_000;
 const STANDING_ROOM: usize = 9_500;
 const START_ROOM: usize = 4096;
-const PROMPT_ROOM: usize = 1024;
 
 const TURN_GUIDANCE: &str = "Magnesium. A lesson is active: call turn once for this learner message, before you reply, and read what it returns.";
-const FACTS_ROOM: usize = PROMPT_ROOM - TURN_GUIDANCE.len();
+const FACTS_ROOM: usize = 1024 - TURN_GUIDANCE.len();
 const TURN_GUIDANCE_AT_START: &str = "Magnesium. A lesson is active: call turn once for each learner message, before you reply, and read what it returns.";
-const LESSON_RELOAD: &str = " If the lesson's guidance, which the first turn result of this conversation returned, is no longer in the conversation, as after a compaction, load it with context(action:\"instructions\", host:\"claude\", stage:\"lesson\") before you reply.";
+const LESSON_RELOAD: &str = " If the lesson's guidance, which the first turn result of this conversation returned, is no longer in the conversation, as after a compaction, load it with context(stage:\"lesson\") before you reply.";
 const NO_LESSON_AT_START: &str = "Magnesium. Magnesium is on in this session and no lesson is open here, so nothing typed is kept yet: when the learner wants to study, your first turn call opens the lesson. For practice papers for an exam, the learner types /magnesium:papers.";
-const NEW_LEARNER: &str = " No lesson is recorded in this study folder, and no study folder on this machine has greeted the learner yet, so they are probably new to Magnesium: when it fits, tell them \"New here? Type /magnesium:help.\"";
 const STANDING: &str = "\n\nWhere this lesson stands, from the record:";
 const REST_OF_STANDING: &str = "\n(The rest comes with your first turn.)";
 const NO_TICKET: &str = "Magnesium. No lesson is open here, so this message was not kept. If it is about studying, call turn before you reply, with learner_text set to the learner's exact words: that opens the lesson.";
@@ -31,7 +29,7 @@ pub(super) fn session_start(
     let host = conversation.context();
     let now_ms = crate::study_day::now_ms();
     let open = crate::record::lesson_open(workspace, &host)?;
-    if open && host::still_to_be(workspace, conversation, Carried::Handed)? {
+    if open && host::still_to_be(workspace, conversation, HANDED)? {
         let standing = where_the_lesson_stands(workspace, conversation, &host, now_ms);
         return Ok(format!("{TURN_GUIDANCE_AT_START}{standing}"));
     }
@@ -40,9 +38,6 @@ pub(super) fn session_start(
         (true, false) => format!("{TURN_GUIDANCE_AT_START}{LESSON_RELOAD}"),
         (false, _) => NO_LESSON_AT_START.to_owned(),
     };
-    if first_greeting_on_this_machine() && !crate::record::any_lesson(workspace)? {
-        notice.push_str(NEW_LEARNER);
-    }
     if let Some(state) = crate::record::state_text(workspace, &host, now_ms) {
         let limit = if open { STANDING_ROOM } else { START_ROOM };
         let (kept, _) = lines_within(state.lines(), limit.saturating_sub(notice.len() + 2));
@@ -85,20 +80,6 @@ fn lines_within<'a>(lines: impl Iterator<Item = &'a str>, room: usize) -> (Strin
     (kept, true)
 }
 
-fn first_greeting_on_this_machine() -> bool {
-    let Ok(paths) = crate::workspace::GlobalPaths::resolve() else {
-        return true;
-    };
-    let greeted = paths.root().join("greeted");
-    if greeted.exists() {
-        return false;
-    }
-    if paths.root().exists() {
-        let _ = crate::workspace::write_private_atomic(&greeted, b"");
-    }
-    true
-}
-
 pub(super) fn prompt(
     workspace: &Workspace,
     conversation: &HostIdentity,
@@ -108,13 +89,13 @@ pub(super) fn prompt(
     let host = conversation.context();
     let now_ms = crate::study_day::now_ms();
     let mut notice = prompt_notice(workspace, &host, turn, text, now_ms)?;
-    let goes_on = host::still_to_be(workspace, conversation, Carried::Handed)?;
+    let goes_on = host::still_to_be(workspace, conversation, HANDED)?;
     let room = CLAUDE_CODE_TAKES.saturating_sub(notice.encode_utf16().count() + 2);
     let carried = goes_on
         .then(|| crate::record::carried(workspace, &host, now_ms, room))
         .flatten();
     if goes_on {
-        let _ = host::mark_carried(workspace, conversation, Carried::Handed);
+        let _ = host::mark_carried(workspace, conversation, HANDED);
     }
     if let Some(carried) = carried {
         notice.push_str("\n\n");
@@ -130,56 +111,24 @@ fn prompt_notice(
     text: &str,
     now_ms: i64,
 ) -> Result<String, String> {
-    let message = learner_message(context, native_capture::event_key(turn), text);
+    let message = learner_message(native_capture::event_key(turn), text);
     let map = crate::sittings::learner_wrote(workspace, now_ms)
         .unwrap_or(false)
         .then(|| crate::course_map::notice_clause(workspace))
         .flatten();
     if !crate::record::lesson_open(workspace, context)? {
-        let mut notice = match native_capture::issue(workspace, context, &message, now_ms) {
+        let mut notice = match native_capture::issue(workspace, context, &message) {
             Ok(ticket) => ticket_notice(&ticket),
             Err(_) => NO_TICKET.to_owned(),
         };
-        if let Some(map) = map.filter(|map| notice.len() + map.len() <= PROMPT_ROOM) {
-            notice.push_str(&map);
-        }
+        notice.extend(map);
         return Ok(notice);
     }
     host::unmark(workspace, &context.host_thread_id, host::TICKET)?;
     crate::record::keep_prompt(workspace, context, &message, now_ms)?;
     let room = FACTS_ROOM.saturating_sub(map.as_ref().map_or(0, String::len));
-    let mut clauses = crate::record::turn_facts(workspace, context, now_ms, room);
-    clauses.extend(map.map(|clause| ("the course map's counts", clause)));
-    Ok(turn_notice(&clauses))
-}
-
-fn turn_notice(clauses: &[(&'static str, String)]) -> String {
-    let notice = |kept: &[bool]| {
-        let mut notice = TURN_GUIDANCE.to_owned();
-        let mut left_out = Vec::new();
-        for ((name, clause), kept) in std::iter::zip(clauses, kept) {
-            if *kept {
-                notice.push_str(clause);
-            } else {
-                left_out.push(*name);
-            }
-        }
-        if !left_out.is_empty() {
-            notice.push_str(&format!(" Left out for room: {}.", left_out.join(", ")));
-        }
-        notice
-    };
-    let mut room = FACTS_ROOM;
-    let mut kept = Vec::new();
-    for (_, clause) in clauses {
-        let fits = clause.len() <= room;
-        room -= if fits { clause.len() } else { 0 };
-        kept.push(fits);
-    }
-    while notice(&kept).len() > PROMPT_ROOM
-        && let Some(last) = kept.iter().rposition(|kept| *kept)
-    {
-        kept[last] = false;
-    }
-    notice(&kept)
+    let mut notice = TURN_GUIDANCE.to_owned();
+    notice.extend(crate::record::turn_facts(workspace, context, now_ms, room));
+    notice.extend(map);
+    Ok(notice)
 }

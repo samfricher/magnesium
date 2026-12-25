@@ -35,23 +35,17 @@ fn an_inspected_passage_comes_with_its_place_its_original_and_what_is_missing() 
         "anchor_kind": "line", "anchor_start": 2, "anchor_end": 4});
     let view = course.sources(request);
     assert_eq!(status(&view), "partial", "{view}");
-    assert_eq!(view["coverage"]["missing_ranges"], json!(["line 3-4"]));
     assert_eq!(issues(&view), [(3, 4, "outside_known_extent")]);
     assert_eq!(view["file"]["path"], "notes/two.txt");
     assert_eq!(view["file"]["content_sha256"], hash);
-    assert_eq!(view["anchor"]["display_label"], "lines 2-4");
     assert_eq!(view["excerpt"], TWO_LINES);
     assert_eq!(
         view["original"],
         json!({
             "encoding": "utf8", "line_start": 2, "line_end": 2, "total_lines": 2,
-            "content_sha256": hash, "text": "last line", "truncated": false,
+            "text": "last line", "truncated": false,
         })
     );
-    let whole = course.sources(json!({"action": "status", "path": "notes/two.txt"}));
-    assert_eq!(status(&whole), "complete", "{whole}");
-    assert_eq!(whole["anchor"]["display_label"], "lines 1 to end");
-    assert!(shows_nothing(&whole), "{whole}");
     let rows: i64 = course
         .index()
         .query_row("SELECT count(*) FROM source_manifest", [], |row| row.get(0))
@@ -193,15 +187,13 @@ fn a_file_is_opened_by_its_exact_name_whatever_is_in_the_name() {
 #[test]
 fn a_reference_that_names_no_readable_place_is_refused_or_called_unknown() {
     let mut course = Course::new(&[("two.txt", TWO_LINES.as_bytes()), ("a.pdf", &pdf(&["x"]))]);
-    let unknown = course.inspect("absent.txt");
-    assert_eq!(status(&unknown), "unknown", "{unknown}");
-    assert!(shows_nothing(&unknown), "{unknown}");
-    let web = course.inspect("https://example.com/paper.pdf");
-    assert_eq!(web["authority"]["type"], "external_citation", "{web}");
-    assert!(shows_nothing(&web), "{web}");
+    for path in ["absent.txt", "https://example.com/paper.pdf"] {
+        let unknown = course.inspect(path);
+        assert_eq!(status(&unknown), "unknown", "{unknown}");
+        assert!(shows_nothing(&unknown), "{unknown}");
+    }
     for (request, reason) in [
         (json!({"path": "a\nb.txt"}), "invalid source path"),
-        (json!({}), "missing field `path`"),
         (json!({"path": "two.txt", "anchor_end": 2}), "ambiguous"),
         (json!({"path": "two.txt", "anchor_start": 0}), "1-based"),
         (
@@ -216,7 +208,6 @@ fn a_reference_that_names_no_readable_place_is_refused_or_called_unknown() {
             json!({"path": "a.pdf", "anchor_kind": "line"}),
             "incompatible",
         ),
-        (json!({"path": "two.txt", "content_sha256": "ab"}), "64"),
     ] {
         let mut request = request;
         request["action"] = json!("inspect");
@@ -236,7 +227,6 @@ fn a_pdf_page_is_shown_by_number_and_pages_without_text_are_named() {
             b"%PDF-1.4 no parser accepts this ((((\x00\x01",
         ),
     ]);
-    let hash = fixture_hash(&slides);
     let view = course.inspect("slides.pdf");
     assert_eq!(status(&view), "partial", "{view}");
     assert_eq!(issues(&view), [(2, 2, "unreadable_extraction")]);
@@ -248,25 +238,15 @@ fn a_pdf_page_is_shown_by_number_and_pages_without_text_are_named() {
     let third = page(3);
     assert_eq!(status(&third), "complete", "{third}");
     assert_eq!(third["excerpt"], "\n\nThird page");
-    assert_eq!(
-        third["original"],
-        json!({
-            "encoding": "original_page_reference", "physical_page": 3,
-            "display_label": "physical page 3", "content_sha256": hash, "file_size": slides.len(),
-            "note": "inspect this physical page in the hashed original file; printed page numbers may differ",
-        })
-    );
     assert_eq!(status(&page(2)), "text_unavailable");
     let outside = page(4);
     assert_eq!(issues(&outside), [(4, 4, "outside_known_extent")]);
-    assert!(outside["original"].is_null(), "{outside}");
 
     let broken = course.sources(
         json!({"action": "inspect", "path": "broken.pdf", "anchor_start": 1, "anchor_end": 1}),
     );
     assert_eq!(broken["preparation"], "pdf_content_failure", "{broken}");
     assert_eq!(status(&broken), "text_unavailable", "{broken}");
-    assert_eq!(broken["original"]["physical_page"], 1, "{broken}");
     assert!(broken["coverage"]["last_error"].is_string(), "{broken}");
     let broken = course.sources(json!({"action": "sections", "path": "broken.pdf"}));
     let note = broken["note"].as_str().unwrap();

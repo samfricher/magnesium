@@ -11,7 +11,7 @@ mod windows;
 
 pub(crate) use init::run_init;
 pub(crate) use paths::{
-    GlobalPaths, decode_native_path, native_path_key, reject_symlink_components, shown_path,
+    decode_native_path, native_path_key, reject_symlink_components, shared_folder, shown_path,
 };
 
 #[cfg(unix)]
@@ -87,10 +87,6 @@ impl Workspace {
         self.control.join("config.toml")
     }
 
-    pub(crate) fn configured(&self) -> bool {
-        self.config_path().is_file()
-    }
-
     pub(crate) fn id(&self) -> io::Result<String> {
         config::load(&self.config_path())
             .map(|config| config.workspace_id)
@@ -104,35 +100,9 @@ impl Workspace {
     }
 
     pub(crate) fn private_file(&self, relative: &str) -> io::Result<PathBuf> {
-        let path = match relative {
-            "" => self.control.clone(),
-            _ => self.control.join(relative),
-        };
+        let path = self.control.join(relative);
         reject_symlink_components(&path, &self.control)?;
         Ok(path)
-    }
-}
-
-#[derive(Clone, Debug)]
-pub(crate) struct ResolvedWorkspace {
-    workspace: Workspace,
-    workspace_id: String,
-}
-
-impl ResolvedWorkspace {
-    pub(crate) fn new(workspace: Workspace) -> io::Result<Self> {
-        Ok(Self {
-            workspace_id: workspace.id()?,
-            workspace,
-        })
-    }
-
-    pub(crate) fn workspace(&self) -> &Workspace {
-        &self.workspace
-    }
-
-    pub(crate) fn workspace_id(&self) -> &str {
-        &self.workspace_id
     }
 }
 
@@ -160,10 +130,7 @@ pub(crate) fn os_random_hex(byte_count: usize) -> io::Result<String> {
 }
 
 pub(crate) fn syncs_to_disk() -> bool {
-    static SYNCS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *SYNCS.get_or_init(|| {
-        !cfg!(test) && std::env::var_os(NO_SYNC_ENV).is_none_or(|value| value != "1")
-    })
+    !cfg!(test) && std::env::var_os(NO_SYNC_ENV).is_none_or(|value| value != "1")
 }
 
 #[allow(clippy::disallowed_methods)]

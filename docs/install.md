@@ -47,7 +47,7 @@ Ask the user which folder holds their course, and run `magnesium init` in it. It
 - `.claude/settings.local.json` in the study folder. It turns the plugin on for this folder only, and lets Magnesium's own tools, skills and `magnesium digest` run without a prompt.
 - The plugin, in a folder for this user: `~/Library/Application Support/magnesium` on macOS, `$XDG_DATA_HOME/magnesium` or `~/.local/share/magnesium` on Linux, and `%LOCALAPPDATA%\magnesium` on Windows.
 - One `extraKnownMarketplaces` entry in `~/.claude/settings.json`, or in `$CLAUDE_CONFIG_DIR/settings.json`. It names the plugin folder and turns nothing on.
-- In a Git repository, lines for `.magnesium/` and `.claude/settings.local.json` in `.git/info/exclude`.
+- In a Git repository, lines for `.magnesium/` and `**/.claude/settings.local.json` in `.git/info/exclude`.
 
 Check: in a new Claude Code session in the study folder, `/magnesium:help` answers with a short guide.
 

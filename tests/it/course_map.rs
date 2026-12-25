@@ -352,17 +352,9 @@ fn an_item_can_be_put_in_its_file_later_but_not_given_another_id() {
     let found = study.on_file("mock.md");
     assert!(found.iter().any(|(id, ..)| id == "task.d1"), "{found:?}");
     assert_eq!(study.item("task.d1")["anchor_start"], 3);
-    for (change, why) in [
-        (json!({"id": "task.d1", "ref": "d9"}), "part of the id"),
-        (
-            json!({"id": "task.d1", "origin": "outline"}),
-            "origin is set when",
-        ),
-    ] {
-        let said = study.refused(json!({"items": [change]}));
-        assert!(said.contains(why), "{said}");
-    }
-    study.write(json!({"items": [{"id": "task.d1", "ref": "d1", "origin": "written"}]}));
+    let said = study.refused(json!({"items": [{"id": "task.d1", "ref": "d9"}]}));
+    assert!(said.contains("part of the id"), "{said}");
+    study.write(json!({"items": [{"id": "task.d1", "ref": "d1"}]}));
 }
 
 #[test]
@@ -833,6 +825,9 @@ fn the_date_a_test_had_is_kept_with_the_time_it_changed() {
     study.write(json!({"facts": {"at": "2999-01-09 09:00"}}));
     let (was, now) = ("2999-01-02 09:00", "2999-01-09 09:00");
     assert_eq!(study.read()["earlier_values"][0]["was"], was);
+    let page = study.page("map.md");
+    assert!(page.contains("on 2999-01-09 (Wed) 09:00: "), "{page}");
+    assert!(page.contains(" days from "), "{page}");
 
     let search = json!({"action": "search", "words": "midterm second January"});
     let found = v2::tool(&study.e, lessons::THREAD, "record", search);

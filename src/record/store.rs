@@ -83,21 +83,18 @@ pub(crate) fn open(workspace: &Workspace) -> Done<Connection> {
         &path,
         OpenFlags::SQLITE_OPEN_READ_WRITE,
     )?)?;
-    if workspace.configured() {
-        let id = workspace.id().map_err(fail)?;
-        let owner = conn.row("SELECT value FROM meta WHERE key = 'workspace_id'", [])?;
-        match owner {
-            Some((owner,)) if owner == id => {}
-            Some::<(String,)>(_) => {
-                return Err(fail(
-                    "workspace_mismatch: this record belongs to another study folder",
-                )
-                .into());
-            }
-            None => {
-                let own = "INSERT OR IGNORE INTO meta(key, value) VALUES('workspace_id', ?1)";
-                conn.execute(own, [id])?;
-            }
+    let id = workspace.id().map_err(fail)?;
+    let owner = conn.row("SELECT value FROM meta WHERE key = 'workspace_id'", [])?;
+    match owner {
+        Some((owner,)) if owner == id => {}
+        Some::<(String,)>(_) => {
+            return Err(
+                fail("workspace_mismatch: this record belongs to another study folder").into(),
+            );
+        }
+        None => {
+            let own = "INSERT OR IGNORE INTO meta(key, value) VALUES('workspace_id', ?1)";
+            conn.execute(own, [id])?;
         }
     }
     Ok(conn)
