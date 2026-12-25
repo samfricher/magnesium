@@ -1,8 +1,8 @@
 #![cfg(unix)]
 
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
@@ -35,8 +35,13 @@ static SURROUNDINGS: LazyLock<()> = LazyLock::new(|| {
 });
 
 fn executable(path: &Path, script: &str) {
-    fs::write(path, script).unwrap();
-    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+    let written_outside_this_process = Command::new("/bin/sh")
+        .args(["-c", r#"printf %s "$2" > "$1" && chmod 755 "$1""#, "sh"])
+        .arg(path)
+        .arg(script)
+        .status()
+        .unwrap();
+    assert!(written_outside_this_process.success());
 }
 
 struct Bench {
@@ -278,7 +283,8 @@ fn the_plan_pays_even_with_an_api_key_on_the_mac_and_another_payer_is_named() {
 
     let mut bench = Bench::new("STAND_IN_KEY_SOURCE=apiKeyHelper", HOUR);
     let account = bench.manager.account();
-    assert!(account.problem.unwrap().contains("not your Claude plan"));
+    let problem = account.problem.unwrap();
+    assert!(problem.contains("not your Claude plan"), "{problem}");
     bench.open(false);
     bench.say("hello");
     let notices = bench.notices();
