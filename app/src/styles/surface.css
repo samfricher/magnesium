@@ -162,7 +162,7 @@ button.next:hover { color: color-mix(in srgb, var(--text) 82%, var(--ink)); }
   color: var(--quiet);
 }
 
-.now > .keys {
+.now > .ways {
   margin: 0.9rem 0 0;
   font: 400 0.765rem/1.5 var(--app);
   color: var(--quiet);
@@ -277,6 +277,7 @@ button.next:hover { color: color-mix(in srgb, var(--text) 82%, var(--ink)); }
 }
 .mark-acts { display: flex; flex-wrap: wrap; gap: 0 0.9rem; margin-top: 0.1rem; font-size: 0.765rem; line-height: 1.6; color: var(--quiet); }
 .mark-acts .mark-act { margin-left: 0; }
+.mark-act:disabled { color: var(--off); cursor: default; }
 
 .record.closing { margin: 0.6rem 0 0; font-size: 0.882rem; }
 .record.closing p { margin: 0; }
@@ -340,11 +341,11 @@ button.next:hover { color: color-mix(in srgb, var(--text) 82%, var(--ink)); }
   color: var(--ink);
 }
 :root[data-input="key"] .act:focus-visible { outline: none; }
-.card-always { margin: 0.1rem 0 0 -0.5rem; }
 .act[aria-pressed="true"] { color: var(--ink); background: var(--tint); }
 .card-several { color: var(--quiet); }
 .card-send { color: var(--ink); }
 .card-send:disabled { color: var(--off); background: none; cursor: default; }
+.card-always { margin: 0.1rem 0 0 -0.5rem; }
 .card-always .act { padding: 0.15rem 0.5rem; font: 400 0.765rem/1.5 var(--app); color: var(--quiet); }
 .card-always .act:hover { color: var(--text); }
 .card-always .act:focus::before { top: 0.15rem; font-size: 0.765rem; line-height: 1.148rem; }
@@ -483,6 +484,7 @@ dialog.layer::backdrop { background: transparent; }
 }
 .sheet .layer-keys { border-top: 0; }
 .sheet > .sheet-name,
+.sheet > .record.note,
 .sheet > .layer-keys { padding-left: max(calc(1.1rem + var(--hang)), var(--beside)); padding-right: max(1.1rem, var(--beside)); }
 .paste-field {
   flex: 1;

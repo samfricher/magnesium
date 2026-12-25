@@ -5,14 +5,14 @@ import { api } from "../bridge";
 import { fitPanelWidth } from "../docs";
 import { keptAmong, markedSince, marksSoFar, NO_DRAFT, type Draft, type Sent } from "../draft";
 import { answerLabel } from "../formats";
-import { busy as isReplying, disputeWords, emptySession, joinDiffs, opening, openingWords, pickedWords, reduce, unanswered, withMark, type LessonTurn, type Said, type SessionState } from "../lesson";
+import { busy as isReplying, disputeWords, emptySession, joinDiffs, openingWords, pickedWords, reduce, unanswered, withMark, type LessonTurn, type Said, type SessionState } from "../lesson";
 import { openTaskOf, taskText, type OpenTask } from "../openTask";
 import { actionOf, keepChange, keepPlace, keyFor, movePlace, placeKey, placeOf } from "../prefs";
 import { AT_FOOT, fromFootOf, readingSpot } from "../reading";
 import { hasTask, liftMath, poses } from "../render";
 import { onCopyMaths, quotable, selectedWords } from "../selection";
 import { setupReady } from "../setup";
-import { claim, handles, onBusy, onSession, onShowPanel, onTitle, setupWait, signIn, tellLesson } from "../shell";
+import { claim, folderName, handles, onBusy, onSession, onTitle, setupWait, signIn, tellLesson } from "../shell";
 import { onPanelWidth } from "../space";
 import { useLatest, useMoved, useStable } from "../stable";
 import { useShell } from "../state";
@@ -28,7 +28,7 @@ import { Composer, type Sending } from "./Composer";
 import { Cards, Notices, Turn, Working } from "./Conversation";
 import { useModelPicker } from "./ModelPicker";
 import { PlanPanel } from "./PlanPanel";
-import { markArrived, SessionRecord } from "./Record";
+import { markArrived, SessionRecord, type AskedMark } from "./Record";
 import { Rest, restingOn, upNext } from "./Rest";
 import { Line } from "./Rich";
 import { SidePanel } from "./SidePanel";
@@ -84,7 +84,7 @@ export function Session({ tab }: { tab: SessionTab }) {
   const [error, setError] = useState<string | null>(null);
   const [changed, setChanged] = useState<PlanDiff | null>(null);
   const [markSaid, setMarkSaid] = useState("");
-  const [askedMark, setAskedMark] = useState<string | null>(null);
+  const [askedMark, setAskedMark] = useState<AskedMark | null>(null);
   const [settling, setSettling] = useState(false);
   const [deciding, setDeciding] = useState(false);
   const [onlyTask, setOnlyTask] = useState(false);
@@ -116,12 +116,14 @@ export function Session({ tab }: { tab: SessionTab }) {
     return task && poses(last.tutor, task.text) ? null : { text: taskText(last.tutor), at: turns.length - 1, check: false, known: false };
   }, [settling, replying, last?.tutor, task, turns.length]);
   const cardTask = early ?? task;
-  const cardWas = useRef<{ n: number; text: string | null; early: boolean }>({ n: 0, text: null, early: false });
+  const cardWas = useRef<{ n: number; text: string | null; at: number; early: boolean }>({ n: 0, text: null, at: -1, early: false });
   if (cardTask && cardTask.text !== cardWas.current.text) {
-    const { n, text, early: wasEarly } = cardWas.current;
-    const same = wasEarly && text !== null && poses(text, cardTask.text);
-    cardWas.current = { n: same ? n : n + 1, text: cardTask.text, early: early !== null };
+    const { n, text, at, early: wasEarly } = cardWas.current;
+    const sameReply = wasEarly || (at >= 0 && at === cardTask.at);
+    const same = sameReply && text !== null && (poses(cardTask.text, text) || poses(text, cardTask.text));
+    cardWas.current = { n: same ? n : n + 1, text: cardTask.text, at: cardTask.at, early: early !== null };
   }
+  if (cardTask) cardWas.current.at = cardTask.at;
   const cardNumber = cardTask ? cardWas.current.n : 0;
   const answering = live?.said === "answer" && (replying || deciding || (settling && early === null));
   const cardUp = cardTask !== null && !answering && !asking;
@@ -187,6 +189,7 @@ export function Session({ tab }: { tab: SessionTab }) {
     try {
       const fresh = await api.home(folder);
       setHome(fresh);
+      setError(null);
       return fresh;
     } catch (problem) {
       setError(String(problem));
@@ -583,11 +586,11 @@ export function Session({ tab }: { tab: SessionTab }) {
   });
 
   const openMark = useStable((mark: Mark) => {
-    setAskedMark(mark.id);
-    onShowPanel();
+    setAskedMark({ id: mark.id });
+    beside.showPlan();
   });
   const dispute = useStable((mark: Mark) => {
-    if (!replying) void say(disputeWords(mark), { signals: { dispute: mark.id } });
+    if (!busy) void say(disputeWords(mark), { signals: { dispute: mark.id } });
   });
   const close = async () => {
     if (!hasTutor || !session.open) return;
@@ -704,7 +707,7 @@ export function Session({ tab }: { tab: SessionTab }) {
   const modelLine = { model: picker.name, modelOpen: picker.open, modelList: picker.list, onModel: togglePicker };
   const links = { folder, linksOpen: beside.linksOpen, opensNow: beside.isPaper, onSource: beside.onSource, onNote: note };
 
-  const resting = phase === "rest" ? restingOn(home, plan) : null;
+  const resting = phase === "rest" ? restingOn(home, plan, folderName(folder), error !== null) : null;
   const shownFrom = Math.max(0, turns.length - DRAWN_AT_MOST);
   const undrawn = shownFrom > 0 || (kept.unloaded > 0 && turns.length >= DRAWN_AT_MOST);
   const recorded = useMemo(() => {
@@ -730,7 +733,7 @@ export function Session({ tab }: { tab: SessionTab }) {
         last={at === turns.length - 1}
         open={at === task?.at}
         writing={turn === live && replying}
-        divider={at > shownFrom && (turn.said === "opening" || opening(turn.learner) !== null)}
+        divider={at > shownFrom && turn.said === "opening"}
         task={at === task?.at ? task.text : undefined}
         showQuestion={!questionShown}
         onMark={openMark}
@@ -880,7 +883,7 @@ export function Session({ tab }: { tab: SessionTab }) {
         <SidePanel
           plan={
             <PlanPanel plan={plan} changed={changed}>
-              <SessionRecord turns={kept.recorded} asked={askedMark} onDispute={dispute} />
+              <SessionRecord turns={kept.recorded} asked={askedMark} busy={busy} onDispute={dispute} />
             </PlanPanel>
           }
           folder={folder}

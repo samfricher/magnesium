@@ -1,6 +1,6 @@
 import { memo, useEffect, useRef, useState, type ComponentProps } from "react";
 
-import { opening, splitAttached, splitQuote, type Card, type LessonTurn, type Live, type Notice } from "../lesson";
+import { splitAttached, splitQuote, type Card, type LessonTurn, type Live, type Notice } from "../lesson";
 import { boxOf } from "../lineBox";
 import { largeTex } from "../maths";
 import { renderPlain } from "../render";
@@ -36,7 +36,7 @@ type LearnerProps = { turn: LessonTurn; showQuestion: boolean; onMark: (mark: Ma
 
 function Learner({ turn, showQuestion, onMark }: LearnerProps) {
   const { learner, marks = [], question } = turn;
-  if (learner.trim() === "" || turn.said === "opening" || opening(learner)) return null;
+  if (learner.trim() === "" || turn.said === "opening") return null;
   const { quote, text } = splitQuote(learner);
   const { text: words, files, working } = splitAttached(text);
   const wrote = words.trim() !== "";
