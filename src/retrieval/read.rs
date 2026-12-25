@@ -219,8 +219,7 @@ pub(crate) fn read_file(
         "UPDATE source_manifest SET file_size = ?2, modified_unix_ns = ?3 WHERE manifest_id = ?1",
         params![manifest_id, stamp.size, stamp.modified],
     )?;
-    let shown = relative.to_string_lossy();
-    let failure = publish(&transaction, manifest_id, &shown, sha256, outcome)?;
+    let failure = publish(&transaction, manifest_id, sha256, outcome)?;
     transaction.commit()?;
     Ok(failure.map_or(Reading::Done, Reading::Failed))
 }
@@ -279,7 +278,6 @@ fn extract(
 fn publish(
     transaction: &Transaction<'_>,
     manifest_id: i64,
-    shown: &str,
     sha256: Option<String>,
     outcome: Result<Outcome, SourceError>,
 ) -> Result<Option<SourceError>, SourceError> {
@@ -307,7 +305,7 @@ fn publish(
         Ok(Outcome::Passages(passages)) => {
             settle("indexed", None)?;
             for passage in &passages {
-                store(transaction, manifest_id, shown, passage)?;
+                store(transaction, manifest_id, passage)?;
             }
             None
         }
@@ -377,7 +375,6 @@ fn passage_id(manifest_id: i64, draft: &ChunkDraft) -> String {
 fn store(
     transaction: &Transaction<'_>,
     manifest_id: i64,
-    shown: &str,
     passage: &Passage,
 ) -> rusqlite::Result<()> {
     let draft = &passage.draft;
@@ -385,8 +382,10 @@ fn store(
     let number: i64 = transaction.value(
         "INSERT INTO source_candidates(
              candidate_id, manifest_id, anchor_kind, anchor_start, anchor_end, body, chunk_kind,
-             structural_path, defined_names_json
-         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9) RETURNING candidate_no",
+             structural_path, defined_names_json, names, ranked_path, ranked_title, ranked_body,
+             ranked_symbols
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
+         RETURNING candidate_no",
         params![
             passage.id,
             manifest_id,
@@ -397,31 +396,22 @@ fn store(
             draft.kind.as_str(),
             draft.structural_path,
             serde_json::to_string(&draft.defines).expect("names are plain JSON"),
-        ],
-    )?;
-    transaction
-        .prepare_cached(
-            "INSERT INTO source_search(rowid, path, structural_path, body, symbols)
-             VALUES (?1, ?2, ?3, ?4, ?5)",
-        )?
-        .execute(params![
-            number,
-            shown,
-            draft.structural_path,
-            words.plain_body,
             words.names,
-        ])?;
-    transaction
-        .prepare_cached(
-            "INSERT INTO source_search_ranked(rowid, path, structural_path, body, symbols)
-             VALUES (?1, ?2, ?3, ?4, ?5)",
-        )?
-        .execute(params![
-            number,
             words.path,
             words.title,
             words.body,
             words.symbols,
-        ])?;
+        ],
+    )?;
+    for sql in [
+        "INSERT INTO source_search(rowid, path, structural_path, body, symbols)
+         SELECT candidate_no, path, structural_path, body, symbols
+         FROM source_words WHERE candidate_no = ?1",
+        "INSERT INTO source_search_ranked(rowid, path, structural_path, body, symbols)
+         SELECT candidate_no, path, structural_path, body, symbols
+         FROM source_words_ranked WHERE candidate_no = ?1",
+    ] {
+        transaction.prepare_cached(sql)?.execute([number])?;
+    }
     Ok(())
 }

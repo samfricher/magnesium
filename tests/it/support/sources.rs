@@ -145,6 +145,18 @@ impl Course {
         open_index(&self.environment)
     }
 
+    pub fn search_words_match_the_passages(&self) {
+        let index = Connection::open(self.index().path().unwrap()).unwrap();
+        for table in ["source_search", "source_search_ranked"] {
+            index
+                .execute(
+                    &format!("INSERT INTO {table}({table}, rank) VALUES ('integrity-check', 1)"),
+                    [],
+                )
+                .unwrap_or_else(|error| panic!("{table}: {error}"));
+        }
+    }
+
     pub fn close(self) {
         self.client.close_cleanly();
     }

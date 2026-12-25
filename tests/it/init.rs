@@ -230,7 +230,7 @@ fn a_store_init_cannot_use_is_refused_and_left_as_it_is() {
         .unwrap()
         .pragma_query_value(None, "user_version", |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 11);
+    assert_eq!(version, 12);
 
     let other = TestEnvironment::study();
     let copied = other.control("record.sqlite");
