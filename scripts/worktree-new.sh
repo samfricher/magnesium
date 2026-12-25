@@ -13,6 +13,13 @@ for name in CLAUDE.md AGENTS.md; do
     cp "$MAIN/$name" "$(git -C "$DEST" rev-parse --absolute-git-dir)/$name"
   fi
 done
+clone() {
+  python3 -c 'import ctypes, os, sys; sys.exit(ctypes.CDLL(None).clonefile(os.fsencode(sys.argv[1]), os.fsencode(sys.argv[2]), 0) != 0)' "$1" "$2" 2>/dev/null && return
+  rm -rf "$2"
+  cp -cR "$1" "$2" 2>/dev/null && return
+  rm -rf "$2"
+  return 1
+}
 latest_build() {
   latest="" found=""
   git worktree list --porcelain | sed -n 's/^worktree //p' | {
@@ -29,14 +36,21 @@ latest_build() {
 for built in target app/target; do
   source=$(latest_build "$built")
   if [ -n "$source" ] && [ -d "$(dirname "$DEST/$built")" ]; then
-    cp -cR "$source" "$DEST/$built" 2>/dev/null || { rm -rf "${DEST:?}/$built"; echo "worktree-new: $built was not copied, so the first build is a full one" >&2; }
+    clone "$source" "$DEST/$built" || echo "worktree-new: $built was not copied, so the first build is a full one" >&2
   fi
 done
 git -C "$DEST" ls-files -z | (cd "$DEST" && xargs -0 touch -ch)
 if [ -f "$DEST/app/package-lock.json" ]; then
-  (cd "$DEST/app" && npm ci --cache "${MAGNESIUM_DEV_CACHE:-$HOME/Library/Caches/magnesium-dev}/npm" --prefer-offline --no-audit --no-fund >&2) || {
-    rm -rf "$DEST/app/node_modules"
-    echo "worktree-new: npm ci failed, so there is no app/node_modules yet" >&2
-  }
+  CACHE=${MAGNESIUM_DEV_CACHE:-$HOME/Library/Caches/magnesium-dev}
+  KEPT=$CACHE/node_modules-$({ node -v; npm -v; uname -m; cat "$DEST/app/package.json" "$DEST/app/package-lock.json"; } | git hash-object --stdin)
+  if [ ! -d "$KEPT" ] || ! clone "$KEPT" "$DEST/app/node_modules"; then
+    if (cd "$DEST/app" && npm ci --cache "$CACHE/npm" --prefer-offline --no-audit --no-fund >&2); then
+      find "$CACHE" -maxdepth 1 -name 'node_modules-*' -mtime +7 -exec rm -rf {} +
+      clone "$DEST/app/node_modules" "$KEPT.$$" && mv "$KEPT.$$" "$KEPT" || rm -rf "$KEPT.$$"
+    else
+      rm -rf "$DEST/app/node_modules"
+      echo "worktree-new: npm ci failed, so there is no app/node_modules yet" >&2
+    fi
+  fi
 fi
 echo "$DEST"
