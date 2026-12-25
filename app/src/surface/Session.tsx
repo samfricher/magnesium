@@ -761,9 +761,15 @@ export function Session({ tab }: { tab: SessionTab }) {
                   }}
                   onAnswer={(id, answers) => {
                     dispatch({ type: "picked", learner: pickedWords(answers), ms: Date.now() });
-                    void api.answer(id, answers).then(
-                      () => dispatch({ type: "event", event: { type: "withdrawn", id } }),
-                      (problem) => note(String(problem)),
+                    return api.answer(id, answers).then(
+                      () => {
+                        dispatch({ type: "event", event: { type: "withdrawn", id } });
+                        return true;
+                      },
+                      (problem) => {
+                        note(String(problem));
+                        return false;
+                      },
                     );
                   }}
                 />

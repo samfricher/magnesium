@@ -210,8 +210,9 @@ await check("a card with several questions goes only when each has an answer", a
   assert.equal(await by("send-choices").isDisabled(), true);
   await pick("Friday");
   await pick("Monday");
-  await by("send-choices").click();
+  await by("send-choices").evaluate((send) => (send.click(), send.click()));
   await said('You chose: {"How are slopes?": "Shaky", "Which days?": "Monday, Friday"}');
+  assert.equal(await page.locator(".in-front .you.pick").filter({ hasText: "Shaky" }).count(), 1, "a double click sends the card once");
 });
 
 await check("a half-typed answer moves to the line when its question gives way to another", async () => {
