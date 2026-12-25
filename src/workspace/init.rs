@@ -133,6 +133,12 @@ fn exclude_from_git(root: &Path, pattern: &str) -> Result<(), String> {
     let Some(exclude) = git_exclude_file(root)? else {
         return Ok(());
     };
+    if exclude.is_symlink() {
+        return Err(format!(
+            "Git private exclude {} is a symbolic link; replace it with a regular file before rerunning initialization",
+            exclude.display()
+        ));
+    }
     let current = match fs::read(&exclude) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => Vec::new(),
         current => current.told("read Git private exclude", &exclude)?,

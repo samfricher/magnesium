@@ -53,7 +53,10 @@ jobs:
         with:
           python-version: "3.13"
       - name: Install Python math libraries for compute tests
-        run: python -m pip install --disable-pip-version-check --no-cache-dir sympy mpmath numpy scipy
+        shell: bash
+        run: |
+          python -m pip install --disable-pip-version-check --no-cache-dir sympy mpmath numpy scipy
+          echo "MAGNESIUM_COMPUTE_PYTHON=$(python -c 'import sys; print(sys.executable)')" >> "$GITHUB_ENV"
       - name: Enable Bubblewrap OS sandbox on Ubuntu
         if: runner.os == 'Linux'
         run: |

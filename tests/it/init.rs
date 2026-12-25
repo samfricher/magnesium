@@ -125,6 +125,29 @@ fn init_makes_an_empty_study_folder_once_and_leaves_the_learners_files_alone() {
     assert_eq!(shared, ["claude-plugin"], "no learner state is shared");
 }
 
+#[cfg(unix)]
+#[test]
+fn init_does_not_write_through_a_link_in_place_of_the_git_exclude_file() {
+    let e = new_folder();
+    let outside = e.root.join("shared-ignore");
+    write(&outside, "their own\n");
+    let info = e.workspace.join(".git/info");
+    fs::create_dir_all(&info).unwrap();
+    for (file, text) in [
+        ("HEAD", "ref: refs/heads/main\n"),
+        ("config", "[core]\n\trepositoryformatversion = 0\n"),
+    ] {
+        write(&e.workspace.join(".git").join(file), text);
+    }
+    for folder in ["objects", "refs"] {
+        fs::create_dir(e.workspace.join(".git").join(folder)).unwrap();
+    }
+    std::os::unix::fs::symlink(&outside, info.join("exclude")).unwrap();
+    let said = e.refused(&["init"]);
+    assert!(said.contains("is a symbolic link"), "{said}");
+    assert_eq!(fs::read_to_string(&outside).unwrap(), "their own\n");
+}
+
 #[test]
 fn the_plugin_is_this_binarys_own_and_is_enabled_for_this_folder_only() {
     let e = new_folder();
