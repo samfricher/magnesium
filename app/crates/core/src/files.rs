@@ -10,7 +10,7 @@ use serde::Serialize;
 
 use crate::keys::looks_like_a_key;
 use crate::paths;
-use crate::study::named;
+use crate::study::{enclosing_root, named};
 
 const IMAGES: [&str; 9] = [
     "heic", "heif", "jpg", "jpeg", "png", "tif", "tiff", "webp", "bmp",
@@ -186,10 +186,14 @@ pub fn inside(root: &Path, path: &str) -> Result<PathBuf, String> {
     Ok(resolved)
 }
 
+fn stays_closed(path: &Path) -> bool {
+    !path.starts_with("Study/handed-in/working") && looks_like_a_key(path)
+}
+
 fn unlocked(root: &Path, path: &str) -> Result<PathBuf, String> {
     let resolved = inside(root, path)?;
-    let root = root.canonicalize().map_err(|e| e.to_string())?;
-    if looks_like_a_key(resolved.strip_prefix(root).unwrap_or(&resolved)) {
+    let root = enclosing_root(&root.canonicalize().map_err(|e| e.to_string())?);
+    if stays_closed(resolved.strip_prefix(root).unwrap_or(&resolved)) {
         return Err(A_KEY.into());
     }
     Ok(resolved)
@@ -246,7 +250,7 @@ pub struct Source {
 
 pub fn shareable(root: &Path, path: &str) -> Result<PathBuf, String> {
     let given = Path::new(path.trim());
-    if !given.is_absolute() && looks_like_a_key(given) {
+    if !given.is_absolute() && stays_closed(given) {
         return Err(A_KEY.into());
     }
     let file = unlocked(root, path)?;
@@ -267,6 +271,23 @@ fn small_enough_pdf(file: &Path) -> Result<(), String> {
         return Err("That PDF is larger than 64 MB.".into());
     }
     Ok(())
+}
+
+fn decoded(bytes: &[u8]) -> String {
+    let wide = |from: fn([u8; 2]) -> u16| {
+        let units: Vec<u16> = bytes[2..]
+            .as_chunks()
+            .0
+            .iter()
+            .map(|&pair| from(pair))
+            .collect();
+        String::from_utf16_lossy(&units)
+    };
+    match bytes {
+        [0xff, 0xfe, ..] => wide(u16::from_le_bytes),
+        [0xfe, 0xff, ..] => wide(u16::from_be_bytes),
+        _ => String::from_utf8_lossy(bytes).into_owned(),
+    }
 }
 
 pub fn source(root: &Path, path: &str) -> Result<Source, String> {
@@ -291,7 +312,7 @@ pub fn source(root: &Path, path: &str) -> Result<Source, String> {
                 .and_then(|file| file.take(MAX_TEXT_BYTES).read_to_end(&mut bytes))
                 .map_err(|e| e.to_string())?;
             source.kind = "text";
-            source.text = Some(String::from_utf8_lossy(&bytes).into_owned());
+            source.text = Some(decoded(&bytes));
             source.truncated = size(&file)? > MAX_TEXT_BYTES;
         }
         _ => {
@@ -311,18 +332,15 @@ pub fn source_pdf(root: &Path, path: &str) -> Result<Vec<u8>, String> {
     }
     small_enough_pdf(&file)?;
     let bytes = fs::read(&file).map_err(|_| "That file could not be read.")?;
-    if !bytes.starts_with(b"%PDF") {
+    let start = &bytes[..bytes.len().min(1024)];
+    if !start.windows(4).any(|four| four == b"%PDF") {
         return Err("That file is not a PDF.".into());
     }
     Ok(bytes)
 }
 
 pub fn image(root: &Path, path: &str) -> Result<String, String> {
-    let file = inside(root, path)?;
-    if looks_like_a_key(&file) {
-        return Err("That looks like an answer key.".into());
-    }
-    picture(&file)
+    picture(&unlocked(root, path)?)
 }
 
 fn picture(file: &Path) -> Result<String, String> {
@@ -456,6 +474,41 @@ mod tests {
             source_pdf(root.path(), "Study/slides.pdf").unwrap(),
             b"%PDF-1.4"
         );
+    }
+
+    #[test]
+    fn a_course_in_a_folder_of_solutions_and_the_learners_own_answers_are_no_key() {
+        let parent = course(&[
+            "Solutions/Course/Study/fig.png",
+            "Solutions/Course/Study/answer-key.png",
+            "Solutions/Course/Study/handed-in/working/2026-12-01/My-answers.png",
+            "Solutions/Course/Study/handed-in/attached/2026-12-01/Test-1-Solutions.png",
+        ]);
+        let root = parent.path().join("Solutions/Course");
+        let shown = |path: &str| {
+            let drawn = image(&root, path).is_ok();
+            assert_eq!(source(&root, path).is_ok(), drawn, "{path}");
+            drawn
+        };
+        assert!(shown("Study/fig.png"));
+        assert!(shown("Study/handed-in/working/2026-12-01/My-answers.png"));
+        assert!(!shown("Study/answer-key.png"));
+        assert!(!shown(
+            "Study/handed-in/attached/2026-12-01/Test-1-Solutions.png"
+        ));
+    }
+
+    #[test]
+    fn a_pdf_after_blank_lines_and_a_utf_16_note_open_as_what_they_are() {
+        let root = course(&[]);
+        fs::write(root.path().join("syllabus.pdf"), "\n\n\n%PDF-1.4").unwrap();
+        assert!(source_pdf(root.path(), "syllabus.pdf").is_ok());
+        for order in [u16::to_le_bytes, u16::to_be_bytes] {
+            let note = "\u{feff}caf\u{e9}".encode_utf16().flat_map(order);
+            fs::write(root.path().join("notes.txt"), note.collect::<Vec<_>>()).unwrap();
+            let shown = source(root.path(), "notes.txt").unwrap().text;
+            assert_eq!(shown.as_deref(), Some("caf\u{e9}"));
+        }
     }
 
     #[test]
