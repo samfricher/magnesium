@@ -64,7 +64,7 @@ impl SessionNote {
     pub fn is_over(&self, lesson: &str, last_turn_ms: Option<i64>, quiet_ms: i64) -> bool {
         let began = self.conversations.last().map_or(0, |later| later.began_ms);
         self.over.as_deref() == Some(self.conversation(lesson))
-            || last_turn_ms.is_some_and(|last| now_ms() - last.max(began) > quiet_ms)
+            || last_turn_ms.is_some_and(|last| now_ms() - last.max(began) >= quiet_ms)
     }
 }
 
