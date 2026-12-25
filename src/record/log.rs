@@ -287,9 +287,18 @@ pub(crate) fn keep_reply(
         captured => captured?,
     };
     conn.execute(
-        "UPDATE turns SET reply_event = ?2
-          WHERE turn_no = (SELECT max(turn_no) FROM turns WHERE thread = ?1) AND reply_event IS NULL",
-        params![thread_key(host), event],
+        "WITH heard(turn_no, message_no) AS (
+           SELECT t.turn_no, m.message_no FROM turns t JOIN messages m ON m.event_id = t.learner_event
+            WHERE t.thread = ?1),
+         answered(message_no) AS (
+           SELECT coalesce(
+             (SELECT message_no FROM messages
+               WHERE thread = ?1 AND external_event_key = ?3 AND kind = 'message'),
+             (SELECT message_no FROM heard ORDER BY turn_no DESC LIMIT 1)))
+         UPDATE turns SET reply_event = ?2
+          WHERE reply_event IS NULL AND turn_no IN
+            (SELECT turn_no FROM heard JOIN answered ON heard.message_no >= answered.message_no)",
+        params![thread_key(host), event, crate::adapter::native_capture::event_key(key)],
     )
     .map_err(fail)?;
     Ok(())
