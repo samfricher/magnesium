@@ -110,5 +110,6 @@ fn a_folder_not_set_up_yet_is_judged_by_the_rules_it_will_have() {
     );
     let reasons: Vec<Option<&str>> = files.iter().map(|file| file["reason"].as_str()).collect();
     assert_eq!(reasons, [Some("scanned"), None, None, Some("name_word")]);
+    assert_eq!(files[3]["word"], "token");
     assert!(!bare.join(".magnesium").exists(), "it set nothing up");
 }

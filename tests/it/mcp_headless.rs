@@ -31,5 +31,9 @@ fn the_server_offers_its_seven_tools_and_each_stage_of_guidance_and_nothing_else
         assert_eq!(served["status"], "served", "{stage}: {served}");
         assert!(served["text"].as_str().is_some_and(|text| text.len() > 500));
     }
+    if cfg!(unix) {
+        let sum = c.call_value(3, "compute", json!({"code": "print(equiv('1/2', '0.5'))"}));
+        assert_eq!(sum["stdout"], "True\n", "{sum}");
+    }
     c.close_cleanly();
 }
