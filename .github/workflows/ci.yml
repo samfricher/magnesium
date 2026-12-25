@@ -2,8 +2,9 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, rebuild]
   pull_request:
+    branches-ignore: [main]
   workflow_dispatch:
     inputs:
       run_cross_os:
@@ -15,7 +16,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 env:
@@ -73,6 +74,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: core
+          save-if: ${{ github.event_name == 'push' }}
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-nextest@0.9.152
@@ -151,6 +153,7 @@ jobs:
             . -> target
             app -> target
           shared-key: window
+          save-if: ${{ github.event_name == 'push' }}
       - name: Run window Rust checks
         run: sh app/scripts/check.sh --rust
 
@@ -158,7 +161,7 @@ jobs:
     name: "Core: ${{ matrix.architecture }}"
     runs-on: ${{ matrix.os }}
     needs: [python-and-docs, core]
-    if: github.event_name == 'push' || inputs.run_cross_os
+    if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || inputs.run_cross_os
     timeout-minutes: 30
     strategy:
       fail-fast: false
