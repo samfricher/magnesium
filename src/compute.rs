@@ -50,21 +50,30 @@ const BOOTSTRAP: &str = r#"def _magnesium_boot():
             raise PermissionError(f"blocked in compute: {event}")
     def equiv(a, b, tol=None):
         def near(gap, size):
-            return gap <= (max(1e-15, 1e-9 * min(1, size)) if tol is None else tol)
+            return gap <= (max(1e-15, 1e-9 * min(1, size())) if tol is None else tol)
         def turned(x):
             return x.reversed if x.func in (sympy.Lt, sympy.Le) else x
+        def read(v):
+            if isinstance(v, (list, tuple)):
+                return [read(part) for part in v]
+            if isinstance(v, str) and ("==" in v or "!=" in v):
+                left, sign, right = re.split("(==|!=)", v)
+                return (sympy.Eq if sign == "==" else sympy.Ne)(*map(sympy.sympify, (left, right)), evaluate=False)
+            return sympy.sympify(v)
         def same(x, y):
             x, y = (v.tolist() if hasattr(v, "tolist") else v for v in (x, y))
             lists = [isinstance(v, (list, tuple, sympy.Tuple)) for v in (x, y)]
             if any(lists):
                 return all(lists) and len(x) == len(y) and all(map(same, x, y))
             if x == y:
-                return x is not sympy.nan
+                return not sympy.sympify(x).has(sympy.nan, sympy.zoo)
             if isinstance(x, sympy.core.relational.Relational) and isinstance(y, sympy.core.relational.Relational):
                 x, y = turned(x), turned(y)
                 if x.func != y.func:
                     return False
                 if same(x.lhs, y.lhs) and same(x.rhs, y.rhs):
+                    return True
+                if x.func in (sympy.Eq, sympy.Ne) and same(x.lhs, y.rhs) and same(x.rhs, y.lhs):
                     return True
                 ratio = sympy.simplify((x.lhs - x.rhs) / (y.lhs - y.rhs))
                 if x.func in (sympy.Gt, sympy.Ge):
@@ -75,15 +84,15 @@ const BOOTSTRAP: &str = r#"def _magnesium_boot():
                 return True
             if diff.free_symbols:
                 return False
-            size = 1 if x.free_symbols else max(abs(complex(v.evalf())) for v in (x, y))
+            size = lambda: 1 if x.free_symbols or y.free_symbols else max(abs(complex(v.evalf())) for v in (x, y))
             return near(abs(complex(diff.evalf())), size)
         try:
-            import sympy
-            return same(sympy.sympify(a), sympy.sympify(b))
+            import re, sympy
+            return same(read(a), read(b))
         except Exception:
             try:
                 a, b = complex(a), complex(b)
-                return near(abs(a - b), max(abs(a), abs(b)))
+                return near(abs(a - b), lambda: max(abs(a), abs(b)))
             except Exception:
                 return a == b
     sys.addaudithook(audit)

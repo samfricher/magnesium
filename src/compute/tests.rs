@@ -53,14 +53,27 @@ fn it_prints_exact_results_and_tells_each_right_typed_answer_from_a_wrong_one() 
         ("2e-12", "2/10**12", "3e-12"),
         ("0.1 + 0.2 - 0.3", "0", "1e-12"),
         ("x + 0.1 + 0.2", "x + 0.3", "x + 0.4"),
+        (
+            "1.0",
+            "sin(t)**2 + cos(t)**2 + 1e-12",
+            "sin(t)**2 + cos(t)**2 + 1",
+        ),
+        ("x == 2", "2 == x", "x == 3"),
+        ("x == 1, y == 2", "x == 1, y == 2", "x == 3, y == 4"),
+        ("oo", "oo", "-oo"),
     ] {
         let result = ran(&format!(
             "print(equiv({typed:?}, {key:?}), equiv({typed:?}, {wrong:?}))"
         ));
         assert_eq!(result["stdout"], "True False\n", "{typed}: {result}");
     }
-    let result = ran("print(equiv(0.0228, 0.023, 0.001), equiv('nan', 'nan'))");
-    assert_eq!(result["stdout"], "True False\n", "{result}");
+    let result = ran(
+        "print(equiv(0.0228, 0.023, 0.001), equiv('2.718', 'exp(x)/exp(x - 1)', 0.001), equiv('Eq(x, 1)', 'Eq(1.0001, x)', 0.001))\nprint(equiv('nan', 'nan'), equiv('1/0', '2/0'), equiv('x == 1', False))",
+    );
+    assert_eq!(
+        result["stdout"], "True True True\nFalse False False\n",
+        "{result}"
+    );
 }
 
 #[test]
