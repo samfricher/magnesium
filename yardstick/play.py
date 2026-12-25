@@ -13,7 +13,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 import model
-from common import load, opened, save
+from common import json_lines, load, opened, save
 from course_world import World, courses, outside_instructions
 
 APP = Path(__file__).resolve().parents[1] / "app"
@@ -30,9 +30,6 @@ if "--append-system-prompt" in args:
         if flag in args:
             del args[args.index(flag):args.index(flag) + 2]
         args += [flag, value]
-if "--system-prompt" in args:
-    n = args.index("--system-prompt") + 1
-    args[n] = told + "\\n\\n" + args[n]
 if "--agents" in args:
     n = args.index("--agents") + 1
     args[n] = json.dumps({{name: {{**agent, "prompt": told + "\\n\\n" + agent["prompt"]}} for name, agent in json.loads(args[n]).items()}})
@@ -104,9 +101,11 @@ class Play:
         return f"{self.must(self.op(op='text')).get('text', '')}\n\n[picture: {path}]"
 
     def why(self) -> str:
-        lesson = self.world.run("lesson").stdout.strip()
+        return f"{self.world.run('lesson').stdout.strip()}\n\n{self.next_up()}"
+
+    def next_up(self) -> str:
         plan = self.world.run("schedule", "--target", self.world.target)
-        return f"{lesson}\n\n{(plan.stdout or plan.stderr).strip()}"
+        return (plan.stdout or plan.stderr).strip()
 
     def later(self, minutes: float) -> str:
         self.world.pass_minutes(minutes)
@@ -122,7 +121,8 @@ class Play:
         self.world.set(to)
         self.must(self.ask("open"))
         left = datetime.fromisoformat(self.told["test_at"]) - to
-        return f"It is now {to:%A %-d %B %Y, %H:%M}. The test is in {left.days} days and {left.seconds // 3600} hours."
+        far = f"{abs(left).days} days and {abs(left).seconds // 3600} hours"
+        return f"It is now {to:%A %-d %B %Y, %H:%M}. The test {f'is in {far}' if left > timedelta() else f'was {far} ago'}."
 
     def rows(self) -> list[dict]:
         found: dict[int, dict] = {}
@@ -140,8 +140,8 @@ class Play:
     def ran_on(self) -> dict[str, int]:
         found: dict[str, set] = {}
         for path in (self.world.home / ".claude/projects").rglob("*.jsonl"):
-            for line in path.read_text(encoding="utf-8").splitlines():
-                message = json.loads(line).get("message") or {}
+            for row in json_lines(path):
+                message = row.get("message") or {}
                 if message.get("role") == "assistant" and message.get("model"):
                     found.setdefault(message["model"], set()).add(message.get("id"))
         return {model: len(ids) for model, ids in found.items()}

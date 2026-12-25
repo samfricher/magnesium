@@ -105,6 +105,11 @@ fn an_answer_never_marked_is_handed_over_and_counts_for_the_day_it_was_sent() {
     let kept = l.rows("SELECT day, source FROM answers");
     assert_eq!(kept, [[json!(day), json!("closed")]]);
     assert_eq!(l.outcome("outline.d1"), "pass");
+    let refused = l.refused(json!({"message": "talk"}));
+    assert!(
+        refused.contains("no learner message was captured"),
+        "{refused}"
+    );
     l.replies("Yes, and it is right.");
     l.moves_to("third");
     let handed = l.says("go on\n\n(Study window)");
@@ -223,5 +228,23 @@ fn a_compaction_gives_a_conversation_its_open_task_back() {
     assert!(
         told.contains("load it with context") && told.contains("Solve $2x + 1 = 7$."),
         "{told}"
+    );
+}
+
+#[test]
+fn an_answer_in_a_lesson_with_nothing_recorded_is_handed_over_as_unrecorded() {
+    let l = drills();
+    l.says("/magnesium:learn the drills");
+    l.replies("Q1. Solve 2x + 1 = 7.");
+    l.says("x = 3, I halved\n\n(Study window)");
+    l.moves_to("second");
+    let handed = l.says("did you get it?\n\n(Study window)");
+    in_order(
+        &handed,
+        &[
+            "Solve 2x + 1 = 7",
+            "NOT ON THE RECORD YET]",
+            "x = 3, I halved",
+        ],
     );
 }

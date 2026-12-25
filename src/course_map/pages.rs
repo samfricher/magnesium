@@ -21,7 +21,7 @@ fn cell(text: impl AsRef<str>) -> String {
     text.as_ref().replace('|', "\\|").replace('\n', " ")
 }
 
-fn many(n: usize, one: &str) -> String {
+pub(crate) fn many(n: usize, one: &str) -> String {
     format!("{n} {one}{}", if n == 1 { "" } else { "s" })
 }
 
@@ -513,7 +513,13 @@ pub(crate) fn write_pages(open: &Open<'_>) -> (Vec<String>, Vec<String>) {
     let mut pages = Vec::new();
     let mut problems = Vec::new();
     for target in &open.map.targets {
-        let evidence = open.evidence(Some(&target.slug));
+        let evidence = match open.evidence(Some(&target.slug)) {
+            Ok(evidence) => evidence,
+            Err(error) => {
+                problems.push(error);
+                continue;
+            }
+        };
         let standing = Standing::new(&evidence, target);
         for (name, text) in [("map", map_page(&standing)), ("plan", plan_page(&standing))] {
             let page = format!("Study/{}/{name}.md", target.slug);

@@ -7,7 +7,7 @@ const groupOf = (working: boolean) => (working ? "working" : "attached");
 
 type Given = {
   folder: string;
-  boxInFront: () => () => ComposerHandle | null;
+  boxInFront: () => ComposerHandle | null;
   toWorking: () => boolean;
   onNote: (text: string) => void;
 };
@@ -31,8 +31,10 @@ export function useAttaching({ folder, boxInFront, toWorking, onNote }: Given) {
     const own = paths.filter((path) => KINDS.test(path));
     const material = paths.filter((path) => !KINDS.test(path));
     if (own.length > 0) {
-      const to = boxInFront();
-      void onAttach(own, toWorking()).then((saved) => to()?.add(saved));
+      const saving = onAttach(own, toWorking());
+      const box = boxInFront();
+      if (box) box.expect(saving, own.length);
+      else void saving.then((saved) => boxInFront()?.add(saved));
     }
     if (material.length > 0) {
       void api.addMaterial(material, folder).then(

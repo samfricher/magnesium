@@ -7,6 +7,7 @@ import { useShell } from "../state";
 import type { Setup } from "../types";
 import { displayName } from "../words";
 import { Act, Part, stepRows, useMargin, usePlacesFocus } from "./Margin";
+import { PageNotes } from "./PageNotes";
 
 const GUIDE = "https://github.com/samfricher/magnesium/blob/main/docs/install.md";
 const INSTALL_PAGE = "https://code.claude.com/docs/en/setup";
@@ -93,7 +94,7 @@ function AddSpace({ first }: { first: boolean }) {
 }
 
 export function HomePage({ focus }: { focus: boolean }) {
-  const { spaces, setup, signingIn, notes, tabs } = useShell();
+  const { spaces, setup, signingIn, tabs } = useShell();
   const places = usePlacesFocus();
   const column = useRef<HTMLDivElement>(null);
   const [chosen, setChosen] = useState<string | null>(null);
@@ -155,15 +156,7 @@ export function HomePage({ focus }: { focus: boolean }) {
           )}
           {!step && <AddSpace key={spaces.length === 0 ? "first" : "more"} first={spaces.length === 0} />}
         </Part>
-        {notes.length > 0 && (
-          <div className="notices home-notices">
-            {notes.map((text) => (
-              <p key={text} className="record note">
-                {text}
-              </p>
-            ))}
-          </div>
-        )}
+        <PageNotes className="home-notices" />
       </div>
     </div>
   );

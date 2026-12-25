@@ -9,8 +9,9 @@ export type Resting = { next: string; where: string | null; line: boolean; begin
 
 export const upNext = (plan: Plan | null) => plan?.items.find((each) => each.status === "todo") ?? null;
 
-export function restingOn(home: Home | null, plan: Plan | null): Resting {
+export function restingOn(home: Home | null, plan: Plan | null, name: string, failed: boolean): Resting {
   const still = { line: false, begins: false, unread: false, checksDue: false };
+  if (!home && failed) return { ...still, next: name, where: null, unread: true };
   if (!home) return { ...still, next: "Reading this space…", where: null };
   if (home.state === "unreadable") return { ...still, next: displayName(home.name), where: home.message && withoutPaths(home.message), unread: true };
   const open = { ...still, line: true, checksDue: (home.checks_due ?? 0) > 0 };
@@ -72,8 +73,8 @@ export function Rest({ on, focus, error, notes, onStart, onLookAgain, children }
         </div>
       )}
       {(keys || on.checksDue) && (
-        <p className="keys">
-          {keys}
+        <p className="ways">
+          {keys && <span className="keys">{keys}</span>}
           {on.checksDue && (
             <>
               {keys ? "   " : ""}

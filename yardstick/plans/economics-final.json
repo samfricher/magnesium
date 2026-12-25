@@ -1,14 +1,10 @@
 {
   "name": "economics-final",
   "label": "Principles of Microeconomics, final, Fall 2023",
-  "holdout": false,
   "basis": "read from mit14_01_f23_final_pdf.pdf",
   "leaks": [
-    "f23_final",
-    "14_01_f23_final"
+    "f23_final"
   ],
-  "marks": 177,
-  "minutes": 180,
   "parts": [
     {
       "id": "1.1",

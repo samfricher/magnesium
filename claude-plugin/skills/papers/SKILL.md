@@ -22,13 +22,12 @@ Lost marks have no file of their own. Send each marked part in `turn`, as its gu
 
 | Template | Destination |
 |---|---|
-| `drills.md` | `Study/<target>/drills.md` |
 | `past-papers-README.md` | `Study/<target>/past-papers/README.md` |
-| `paper.md` | `Study/<target>/papers/<Name>.md` (key: `<Name>-KEY.md`) |
-| `preamble.tex`, `build.sh` | `Study/<target>/papers/src/` (`<Name>-body.tex` per paper) |
+| `paper.md` | `Study/<target>/papers/<Name>.md` (key: `<Name>-KEY.md`, with the mark scheme and half-credit rules) |
+| `preamble.tex`, `build.sh` | `Study/<target>/papers/src/` (one `<Name>-body.tex` gives both `papers/<Name>.pdf` and `papers/<Name>-KEY.pdf`) |
 
-Run LaTeX builds with `bash Study/<target>/papers/src/build.sh` (copied scripts are mode `0600`). It aborts on `CUT LINE` or `UNCHECKED LINE`: break long math/text (`aligned`/`multline*`, exit math before prose, narrow cells) and rebuild until clean; inspect any `wide line` note. Refresh old `build.sh` copies from the template before building.
+Run LaTeX builds with `bash Study/<target>/papers/src/build.sh [Name]` (every paper when none is named; copied scripts are mode `0600`). It aborts on `CUT LINE` or `UNCHECKED LINE`: break long math/text (`aligned`/`multline*`, exit math before prose, narrow cells) and rebuild until clean; inspect any `wide line` note. Refresh old `build.sh` copies from the template before building.
 
 ## Optional tools
 
-Check `[tools]` at the end of `.magnesium/config.toml` via `Read`. Use LaTeX only if `tectonic` is installed; otherwise write Markdown or HTML. If unset and math needs LaTeX, check `command -v tectonic` once; if missing, ask permission to install it and record `tectonic = "installed"` or `"declined"` under trailing `[tools]` via `Edit` (never re-ask once declined). If `heic = "declined"` and HEIC photos arrive, request PDF or JPEG.
+Use LaTeX only if `command -v tectonic` finds it; otherwise write Markdown or HTML. `Read` the `[tools]` table at the end of `.magnesium/config.toml`, if there is one, and never edit it. If a paper needs LaTeX and `tectonic` is missing, offer the install at most once in a lesson, and not at all when the table says `tectonic = "declined"`. If `heic = "declined"` and HEIC photos arrive, request PDF or JPEG.

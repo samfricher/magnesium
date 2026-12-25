@@ -31,10 +31,6 @@ export function useBoxes({ cardNumber, cardUp, place, loading, settled, replying
   };
   const onCard = useStable(() => cardUp && sideNow.current === "answer" && card.current !== null);
   const front = useStable(() => (onCard() ? card.current : line.current));
-  const boxInFront = () => {
-    const answering = onCard();
-    return () => (answering ? card.current : null) ?? line.current;
-  };
   const toCard = useStable(() => {
     setSide("answer");
     card.current?.focus();
@@ -112,5 +108,5 @@ export function useBoxes({ cardNumber, cardUp, place, loading, settled, replying
     keepPlace(place, { answer: card.current?.draft() ?? NO_DRAFT });
   }, [settled, cardNumber, place]);
 
-  return { line, card, side, setSide, onCard, front, boxInFront, toCard, toChat, cardWaits, lineWaits, onGone, giveBack, unqueue };
+  return { line, card, side, setSide, onCard, front, toCard, toChat, cardWaits, lineWaits, onGone, giveBack, unqueue };
 }

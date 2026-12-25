@@ -31,6 +31,9 @@ const pages = [pageOf(null, FIRST_PAGE)];
 while (pages[0].from > 0) pages.unshift(pageOf(pages[0].turns[0].ms, OLDER_PAGE));
 assert.deepEqual(pages.flatMap((page) => drawn(page, marks)), whole, "a lesson read page by page from its end is the lesson read whole");
 
+const saidBy = (signals) => rebuild([{ ...all[0], learner: "Let's work on question 3.", signals }], null, "s")[0].said;
+assert.deepEqual([saidBy({}), saidBy(undefined)], [undefined, "opening"], "words typed in a lesson are never taken for the window's own opening");
+
 const [older, first] = pages.slice(-2);
 const shown = reduce(emptySession, { type: "shown", turns: drawn(first, null) });
 const grown = reduce(shown, { type: "older", turns: drawn(older, null) });

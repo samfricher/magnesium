@@ -1,54 +1,39 @@
-use super::{TestEnvironment, run_hook_off, v2};
-use rusqlite::Connection;
+use super::{TestEnvironment, clock::study_day_of, lesson::noon_of, run_hook_off, v2};
+use chrono::{Days, Local};
 use serde_json::{Value, json};
 
 pub const THREAD: &str = "lesson";
 
-pub fn map(e: &TestEnvironment, target: &str, label: &str, tasks: &[(&str, &str)]) -> Value {
-    let items: Vec<Value> = tasks
-        .iter()
-        .map(|(reference, title)| json!({"kind": "task", "title": title, "ref": reference}))
-        .collect();
-    v2::tool(
-        e,
-        "claude",
-        "map",
-        "course_map",
-        json!({"action": "write", "target": target,
-               "facts": {"label": label, "at": "2999-01-02 09:00"}, "items": items}),
-    )
+pub fn map(e: &TestEnvironment) {
+    let map = json!({"action": "write", "target": "m",
+        "facts": {"label": "Midterm", "at": "2999-01-02 09:00"},
+        "items": [{"kind": "task", "title": "sign of b", "ref": "d1"}]});
+    v2::tool(e, "map", "course_map", map);
 }
 
 pub fn prompt(e: &TestEnvironment, id: &str, text: &str) -> String {
     let input = json!({"session_id": THREAD, "prompt": text, "prompt_id": id});
-    let output = run_hook_off(e, "user-prompt-submit", input);
+    let output = run_hook_off(e, "UserPromptSubmit", input);
     assert!(output.status.success(), "{output:?}");
     v2::context(&output)
 }
 
 pub fn turn(e: &TestEnvironment, request: Value) -> Value {
-    v2::tool(e, "claude", THREAD, "turn", request)
+    v2::tool(e, THREAD, "turn", request)
 }
 
-pub fn stop_in(e: &TestEnvironment, thread: &str, id: &str, said: &str) -> Value {
-    let input = json!({"session_id": thread, "prompt_id": id, "last_assistant_message": said});
-    let output = run_hook_off(e, "stop", input);
+pub fn stop(e: &TestEnvironment, id: &str, said: &str) -> Value {
+    let input = json!({"session_id": THREAD, "prompt_id": id, "last_assistant_message": said});
+    let output = run_hook_off(e, "Stop", input);
     assert!(output.status.success(), "{output:?}");
     serde_json::from_slice(&output.stdout).unwrap_or(json!({}))
 }
 
-pub fn stop(e: &TestEnvironment, id: &str, said: &str) -> Value {
-    stop_in(e, THREAD, id, said)
-}
-
-pub fn record(e: &TestEnvironment) -> Connection {
-    v2::record(e)
-}
-
 pub fn answered_before(e: &TestEnvironment, item: &str, days_ago: u64, mark: &str, outcome: &str) {
-    let at = super::clock::study_days_ago(days_ago);
-    let day = super::clock::study_day_of(at).to_string();
-    let conn = record(e);
+    let day = study_day_of(Local::now().timestamp_millis()) - Days::new(days_ago);
+    let at = noon_of(day);
+    let day = day.to_string();
+    let conn = v2::record(e);
     let id = format!("before-{item}-{days_ago}");
     conn.execute(
         "INSERT INTO turns(turn_id, thread, at_ms, day, message, record_json) VALUES(?1, 'earlier', ?2, ?3, 'answer', '{}')",

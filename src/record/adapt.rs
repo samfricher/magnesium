@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 
 use super::book::{Book, Rows, Turn};
 use super::commit::Committed;
-use super::facts::named;
+use super::facts::{clip, named};
 use super::schedule::Schedule;
 use super::turn::{Mark, PLANNER_BRIEF_BYTES, TurnRequest};
 use crate::course_map::{Plan, PlanFacts};
@@ -85,13 +85,7 @@ fn lines_for(facts: &PlanFacts) -> Vec<String> {
 }
 
 fn cuts_line(reasons: &[String]) -> Option<String> {
-    let clipped = |reason: &str| {
-        let reason = reason.trim().trim_end_matches('.');
-        match reason.char_indices().nth(CUT_CHARS) {
-            Some((end, _)) => format!("{}…", reason[..end].trim_end()),
-            None => reason.to_owned(),
-        }
-    };
+    let clipped = |reason: &str| clip(reason.trim().trim_end_matches('.'), CUT_CHARS);
     let named = named(reasons, CUTS_NAMED, "; ", clipped);
     (!named.is_empty()).then(|| {
         format!(

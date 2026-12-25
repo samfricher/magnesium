@@ -139,7 +139,7 @@ const mapItem = (id, parent, title, evidence, more = {}) => ({
   ...more,
 });
 const noticed = (line, saw, words, more = {}) => ({ line, saw, words, day: "2026-11-05", event: `e${line}`, ...more });
-const untried = (n, coming_up = null) => ({ item: `q${n}`, title: `Problem ${n}: read $K_m$ from the slope`, kind: "form", idea: null, section: null, file: "Study/materials/Problem set 3.pdf", page: n, coming_up });
+const untried = (n, coming_up = null) => ({ item: `q${n}`, title: `Problem ${n}: read $K_m$ from the slope`, idea: null, section: null, file: "Study/materials/Problem set 3.pdf", page: n, coming_up });
 const MAP = {
   target: "midterm-1",
   label: "Midterm 1",
@@ -158,7 +158,6 @@ const MAP = {
   not_tried: { count: 14, planned: true, items: Array.from({ length: 14 }, (_, n) => untried(n + 1, n < 3 ? { n: 2, title: "Paper B" } : null)) },
   noticed_beside: [{ id: "steady-state", title: null, noticed: [noticed(9, "used", "the steady state")] }],
   sureness: [{ said: "sure", parts: 5, right: 4, asked_later: 3, held: 2 }, { said: "guess", parts: 1, right: 0, asked_later: 0, held: 0 }],
-  sure_later: { asked: 3, held: 2 },
   errors: { slips: 1, gaps: 2, unsaid: 1, latest_slips: [{ item: "recip", title: "taking reciprocals", note: "a sign", day: "2026-11-05" }] },
 };
 const RECORD = {
@@ -214,7 +213,7 @@ const writes =
     if (cut < reply.length) return;
     await on.say({ type: "text_done", text: reply });
     await on.say({ type: "turn_ended", ok: true, interrupted: false, error: null });
-    await on.say({ type: "open_task", task, posed: task !== null && reply.endsWith(task) });
+    await on.say({ type: "open_task", task: task !== null && reply.endsWith(task) ? reply : task, posed: task !== null && reply.endsWith(task) });
     await on.say({ type: "settled" });
     if (mark) await on.say({ type: "marked", mark: markOf({ ms: Date.now(), session: "now" }, mark) });
   };

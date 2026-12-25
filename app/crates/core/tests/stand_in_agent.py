@@ -223,6 +223,13 @@ def reply_to(text, count):
         if reply and reply["behavior"] == "allow":
             return "The command ran and it is remembered." if reply.get("updatedPermissions") else "The command ran."
         return reply and "The command was refused: " + reply["message"]
+    if "QUESTIONS" in text:
+        options = [{"label": label, "description": ""} for label in ("Shaky", "Solid", "Not sure")]
+        reply = ask("AskUserQuestion", {"questions": [
+            {"question": "How are slopes?", "header": "Slopes", "multiSelect": False, "options": options},
+            {"question": "Which days?", "header": "Days", "multiSelect": True,
+             "options": [{"label": label, "description": ""} for label in ("Monday", "Tuesday", "Friday")]}]})
+        return reply and "You chose: " + json.dumps(reply["updatedInput"]["answers"], sort_keys=True)
     if "QUESTION" in text:
         reply = ask("AskUserQuestion", {"questions": [{
             "question": "Which did you have in mind?", "header": "Your idea", "multiSelect": False,

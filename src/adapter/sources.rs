@@ -30,10 +30,8 @@ pub(crate) fn handle_sources(cwd: &Path, request: &SourcesRequest) -> Result<Val
             "outcome": "inactive",
         }));
     };
-    if let Some(path) = request.path.as_deref()
-        && path.contains("://")
-    {
-        return Ok(external_citation(request.action, path));
+    if request.path.contains("://") {
+        return Ok(external_citation(request.action, &request.path));
     }
     Lookup::new(&workspace, request)?.view()
 }
@@ -52,10 +50,6 @@ struct Lookup<'a> {
 
 impl<'a> Lookup<'a> {
     fn new(workspace: &'a ResolvedWorkspace, request: &'a SourcesRequest) -> Result<Self, String> {
-        let path = request
-            .path
-            .as_deref()
-            .ok_or("sources reference must supply a workspace-relative path")?;
         let expected_hash = request.content_sha256.as_deref();
         if expected_hash.is_some_and(|hash| !is_lowercase_sha256(hash)) {
             return Err("invalid content_sha256: expected 64 lowercase hex characters".to_owned());
@@ -78,8 +72,8 @@ impl<'a> Lookup<'a> {
             action: request.action,
             root: workspace.workspace().root(),
             workspace_id: workspace.workspace_id(),
-            path: path.to_owned(),
-            relative: relative_path(path)?,
+            path: request.path.clone(),
+            relative: relative_path(&request.path)?,
             expected_hash,
             kind,
             start,
@@ -222,6 +216,13 @@ impl<'a> Lookup<'a> {
             })).collect::<Vec<_>>(),
             "count": listed.sections.len(),
         });
+        if row.index_status == "failed" {
+            view["last_error"] = json!(row.last_error);
+            view["note"] = json!(
+                "The runtime cannot read this file's text, so asking again gives the same answer. Read the file by eye to name its sections."
+            );
+            return view;
+        }
         if row.index_status != "indexed" {
             let folder = folder_files(&source_index_path(self.root)).ok();
             let summary = folder
@@ -470,10 +471,8 @@ fn external_citation(action: SourceAction, reference: &str) -> Value {
 }
 
 fn relative_path(path: &str) -> Result<PathBuf, String> {
-    if path.is_empty() || path.chars().count() > 256 || path.chars().any(char::is_control) {
-        return Err(
-            "invalid source path: expected 1-256 chars without control characters".to_owned(),
-        );
+    if path.is_empty() || path.chars().any(char::is_control) {
+        return Err("invalid source path: expected a path without control characters".to_owned());
     }
     let relative = PathBuf::from(path);
     if relative

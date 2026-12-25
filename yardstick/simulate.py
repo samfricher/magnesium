@@ -7,12 +7,10 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from common import opened
-from course_world import LEAVES, Course, World, blocks_in, items_in
+from course_world import START, Course, World, asks_of, blocks_in, items_in
 from learner import MARKS, Learner, after
 from scenarios import Scenario
 
-START = datetime.fromisoformat("2027-02-01T09:00:00-05:00").astimezone()
-AT_ONCE = 6
 IN_A_ROW = 5
 ONCE_STOPPED = {"follows_up": 0.08, "solutions": 0.3}
 TAUGHT = {"explained": "taught", "worked": "shown", "read": "shown", "hinted": "shown"}
@@ -37,11 +35,11 @@ class Study:
         self.course, self.scenario, self.seed = course, scenario, seed
         self.dice = random.Random(f"{course.name}:{scenario.name}:{seed}")
         test = (START + timedelta(days=int(scenario.days))).replace(hour=course.test_at.hour, minute=course.test_at.minute)
+        self.first = self.at_hour(0, scenario.diary[0][1] if scenario.diary else scenario.sittings[0][0])
         if scenario.days < 1:
             test = START.replace(hour=course.test_at.hour, minute=course.test_at.minute) + timedelta(days=1)
+        if scenario.days <= 0.1:
             self.first = test - timedelta(days=scenario.days)
-        else:
-            self.first = self.at_hour(0, scenario.diary[0][1] if scenario.diary else scenario.sittings[0][0])
         self.world = World(course, root, binary).begin(self.first, test)
         self.items = items_in(self.world.store / "map.sqlite")
         self.planned = [task for block in blocks_in(self.world.store / "map.sqlite") for task in block["tasks"]]
@@ -50,7 +48,6 @@ class Study:
         self.learner.events = practised(self.world.store / "record.sqlite")
         self.log: list[dict] = []
         self.odd: list[dict] = []
-        self.minutes = 0.0
         self.sitting_no = 0
         self.met: set[str] = set()
         self.stopped = False
@@ -66,11 +63,6 @@ class Study:
 
     def stamp(self) -> str:
         return self.world.at.isoformat(timespec="minutes")
-
-    def asks_of(self, ref: str, carries: list[str] = ()) -> list[str]:
-        used = [u for u in (self.items.get(ref) or {"uses": []})["uses"] if u in self.items]
-        asked = [u for u in used if self.items[u]["kind"] in LEAVES] or used or [ref]
-        return list(dict.fromkeys([*carries, *asked]))[:max(AT_ONCE, len(carries))]
 
     def cost(self, ref: str, asks: list[str]) -> float:
         whole = self.items.get(ref) or {"kind": "idea", "uses": []}
@@ -93,11 +85,11 @@ class Study:
             if entry["paper"]:
                 return entry["item"], entry["paper"], "as_source", "paper"
             if entry["why"] == "new":
-                return entry["item"], self.asks_of(entry["item"], entry["carries"]), "as_source", "new"
+                return entry["item"], asks_of(self.items, entry["item"], entry["carries"]), "as_source", "new"
             return self.check(sitting, entry["item"])
         for ref in self.planned:
             if ref not in self.done_here and ref not in self.met:
-                return ref, self.asks_of(ref), "as_source", "new"
+                return ref, asks_of(self.items, ref), "as_source", "new"
         for item in [] if self.stopped else [*sitting["checks"], *sitting["repeats"]]:
             if item not in self.done_here:
                 return self.check(sitting, item)
@@ -117,8 +109,6 @@ class Study:
         world.says("/magnesium:learn let's go")
         world.turn({"message": "talk", "target": world.target})
         plan = world.schedule()
-        begun = {"at": self.stamp(), "sitting": self.sitting_no, "planned": round(minutes), "checks": len(plan["sitting"]["checks"]), "later": len(plan["sitting"]["later"]),
-                 "untried": plan["untried"]["count"], "stopped": self.stopped}
         answered, again, row = 0, None, 0
         while world.at < ends:
             tired = scenario.patience is not None and self.on_checks >= scenario.patience and plan["untried"]["count"]
@@ -136,12 +126,10 @@ class Study:
             if took is None:
                 continue
             answered += 1
-            self.minutes += took
             self.on_checks = 0.0 if chosen[3] in ("new", "paper") else self.on_checks + (took if chosen[3] in ("check", "check again") else 0)
             plan = world.schedule()
         world.says("that's it for now")
         world.turn({"message": "talk", "end_sitting": True})
-        self.log.append({"sitting": {**begun, "answers": answered, "ended": self.stamp()}})
 
     def stop_checks(self):
         self.world.says(STOP)
@@ -190,7 +178,7 @@ class Study:
         world = self.world
         asked, spent = [], 0.0
         for ref in questions:
-            asks = self.asks_of(ref)
+            asks = asks_of(self.items, ref)
             took = self.cost(ref, asks)
             if asked and world.at + timedelta(minutes=spent + took) > ends:
                 break
@@ -232,8 +220,8 @@ class Study:
                     entry["error"] = "slip" if mark == "partly" and dice.random() < scenario.slips else "gap"
                 marks.append(entry)
             sure = "guess" if guess else "sure" if dice.random() < scenario.sure else None
-            answers.append({"ref": ref, "items": marks, "help": helped, "confidence": sure, "source": "open" if peeked else "closed", "posed": posed, "guess": guess})
-            rows.append({"at": self.stamp(), "ref": ref, "why": why, "posed": posed, "clean": helped == "none" and not peeked and not guess, "minutes": round(took, 1),
+            answers.append({"ref": ref, "items": marks, "help": helped, "confidence": sure, "source": "open" if peeked else "closed", "posed": posed})
+            rows.append({"at": self.stamp(), "ref": ref, "why": why, "posed": posed, "clean": helped == "none" and not peeked, "minutes": round(took, 1),
                          "marks": {m["item"]: m["mark"] for m in marks}})
         broke = list(dict.fromkeys(item for row in rows for item, mark in row["marks"].items() if mark != "right"))
         world.says("my answers to the paper" if why == "paper" else f"my answer to {asked[0][0]}")
@@ -259,7 +247,6 @@ class Study:
                 if number == day and act == "move-test":
                     world.set(max(world.at, self.at_hour(day, 8)))
                     world.move_test(world.test_at + timedelta(days=amount))
-                    self.log.append({"at": self.stamp(), "test_moved_to": world.test_at.isoformat()})
                 if number == day and act == "only-checks":
                     self.scenario = replace(self.scenario, only_checks=True)
                 stop = stop or number == day and act == "stop-checks"
@@ -278,5 +265,4 @@ class Study:
                 world.set(when)
                 self.stop_soon = stop and not self.stopped
                 self.sitting(minutes)
-        world.set(max(world.at, world.test_at - timedelta(minutes=5)))
-        return {"course": self.course.name, "scenario": scenario.name, "seed": self.seed, "minutes": round(self.minutes), "planned_tasks": self.planned, "log": self.log, "odd": self.odd, "refused": world.refused}
+        return {"course": self.course.name, "scenario": scenario.name, "seed": self.seed, "planned_tasks": self.planned, "log": self.log, "odd": self.odd, "refused": world.refused}

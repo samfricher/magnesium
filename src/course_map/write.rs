@@ -14,7 +14,6 @@ use super::request::{
     ScopeState, ScopeWrite, SlotWrite, TargetFacts, TraceWrite, word,
 };
 use super::store::Json;
-use crate::ids::TargetSlug;
 use crate::record::PlanEvidence;
 use crate::sql::Sql;
 
@@ -74,10 +73,6 @@ pub(crate) fn clean_text(text: &str, limit: usize) -> String {
 fn cleaned(text: Option<&str>, limit: usize) -> Option<String> {
     let text = clean_text(text?, limit);
     (!text.is_empty()).then_some(text)
-}
-
-pub(crate) fn valid_slug(slug: &str) -> Result<String, String> {
-    TargetSlug::parse(slug).map(|slug| slug.to_string())
 }
 
 fn valid_ref(text: &str) -> Result<String, String> {
@@ -151,7 +146,7 @@ const FORM_NEEDS_ITS_IDEA: &str = "a form needs parent: the idea it is one way o
 
 impl Writing<'_> {
     pub(crate) fn apply(&mut self, request: &CourseMapRequest) -> Result<(), String> {
-        let slug = request.target.as_deref().map(valid_slug).transpose()?;
+        let slug = request.target.clone();
         let revision = self.map.revision;
         if let Some(base) = request.base_revision.filter(|base| *base != revision) {
             return Err(format!(
@@ -269,6 +264,13 @@ impl Writing<'_> {
         Ok(ids)
     }
 
+    fn need_file(&mut self, reference: &str) -> Result<String, String> {
+        match self.map.file_by_ref(reference) {
+            Some(file) => Ok(file.code.clone()),
+            None => self.add_file(reference, None),
+        }
+    }
+
     fn add_item(&mut self, item: &ItemWrite) -> Result<(), String> {
         let kind = item
             .kind
@@ -280,10 +282,7 @@ impl Writing<'_> {
             return Err(FORM_NEEDS_ITS_IDEA.into());
         }
         let file = match item.file.as_deref() {
-            Some(reference) => Some(match self.map.file_by_ref(reference) {
-                Some(file) => file.code.clone(),
-                None => self.add_file(reference, None)?,
-            }),
+            Some(reference) => Some(self.need_file(reference)?),
             None => parent
                 .as_deref()
                 .and_then(|parent| self.map.item(parent)?.file.clone()),
@@ -380,7 +379,7 @@ impl Writing<'_> {
         after + 1
     }
 
-    fn on_the_record(&self, sql: &str, id: &str) -> Result<Option<String>, String> {
+    fn record(&self) -> Result<Option<Connection>, String> {
         let control = self.root.join(crate::workspace::CONTROL_DIR);
         let store = control.join(crate::record::store::STORE_FILE);
         if !store.is_file() {
@@ -390,7 +389,7 @@ impl Writing<'_> {
             return Ok(None);
         };
         crate::record::store::version(&conn)?;
-        Ok(conn.value(sql, [id]).ok())
+        Ok(Some(conn))
     }
 
     fn change_item(&mut self, id: &str, write: &ItemWrite) -> Result<(), String> {
@@ -405,11 +404,17 @@ impl Writing<'_> {
                 "{id} takes its title from the file's own heading; add an item inside it instead"
             ));
         }
-        let answered = "SELECT item FROM answer_items WHERE item = ?1";
-        if renamed.is_some() && self.on_the_record(answered, &id)?.is_some() {
+        if renamed.is_some()
+            && let Some(conn) = self.record()?
+            && crate::record::has_answers(&conn, &id)?
+        {
             return Err(format!(
                 "{id} already has answers recorded against it, so its title stays; add a new item for the new meaning"
             ));
+        }
+        self.stays_as_named(&id, write)?;
+        if let Some(reference) = &write.file {
+            self.stand_in_file(&id, reference)?;
         }
         let Some(item) = self.map.item_mut(&id) else {
             return Ok(());
@@ -444,6 +449,50 @@ impl Writing<'_> {
         Ok(())
     }
 
+    fn stays_as_named(&self, id: &str, write: &ItemWrite) -> Result<(), String> {
+        let Some(item) = self.map.item(id) else {
+            return Ok(());
+        };
+        let reference = write.r#ref.as_deref().map(valid_ref).transpose()?;
+        if reference.is_some() && reference != item.r#ref {
+            return Err(format!(
+                "ref is part of the id {id}, so it stays; to change it, add a new item, remove {id} and name both in move_items"
+            ));
+        }
+        let origin = write.origin.as_deref().map(str::trim);
+        let foundation = origin == Some("foundation") && item.kind == "foundation";
+        if !foundation && origin.is_some_and(|origin| origin != item.origin) {
+            return Err(format!(
+                "origin is set when an item is added, and {id} has origin {}; leave it out",
+                item.origin
+            ));
+        }
+        Ok(())
+    }
+
+    fn stand_in_file(&mut self, id: &str, reference: &str) -> Result<(), String> {
+        let code = self.need_file(reference)?;
+        let file = self.map.file(&code);
+        let content_sha256 = file.and_then(|file| file.content_sha256.clone());
+        let item = self.map.item(id);
+        let moves = item.is_some_and(|item| item.file.as_ref() != Some(&code));
+        if moves && item.is_some_and(|item| item.origin == "extracted") {
+            return Err(format!(
+                "{id} is a heading of its own file, so it cannot stand in another"
+            ));
+        }
+        let position = moves.then(|| self.make_room(Some(&code), None));
+        if let Some(item) = self.map.item_mut(id) {
+            item.content_sha256 = content_sha256;
+            if let Some(position) = position {
+                item.file = Some(code);
+                item.position = position;
+                (item.anchor_start, item.anchor_end) = (None, None);
+            }
+        }
+        Ok(())
+    }
+
     fn remove_item(&mut self, id: &str) -> Result<(), String> {
         let id = self.need_item(id)?;
         let under = self.map.under(&id).into_iter();
@@ -472,7 +521,9 @@ impl Writing<'_> {
         let from = if self.map.retired.contains(&from) {
             from
         } else {
-            self.on_the_record(answered, &from)?.ok_or_else(|| {
+            let conn = self.record()?;
+            let found = conn.and_then(|conn| conn.value(answered, [&from]).ok());
+            found.ok_or_else(|| {
                 format!("{from} was never on the map and the record has no answers on it")
             })?
         };
@@ -576,7 +627,7 @@ impl Writing<'_> {
 
     fn scope_refs(&mut self, reference: &str) -> Result<Vec<String>, String> {
         let reference = reference.trim();
-        if reference.ends_with('/') {
+        if reference.ends_with('/') || reference == "." {
             return self.add_folder(reference);
         }
         if let Ok(id) = self.need_item(reference) {

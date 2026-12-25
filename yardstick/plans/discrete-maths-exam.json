@@ -1,14 +1,11 @@
 {
  "name": "discrete-maths-exam",
  "label": "Mathematics for Computer Science 6.042J, final, Fall 2010",
- "holdout": false,
  "basis": "read from 6-042j-mathematics-for-computer-science-fall-2010__MIT6_042JF10_final.pdf",
  "leaks": [
   "MIT6_042JF10_final.pdf",
   "MIT6_042JF10_final_sol"
  ],
- "marks": 180,
- "minutes": 180.0,
  "parts": [
   {
    "id": "1a",

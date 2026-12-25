@@ -23,7 +23,6 @@ CREATE TABLE touches(
   how TEXT NOT NULL CHECK (how IN ('explained','hinted','worked','read')),
   PRIMARY KEY(turn_no, item, how)
 );
-CREATE INDEX touches_item ON touches(item, turn_no);
 
 CREATE TABLE tasks(
   task_no INTEGER PRIMARY KEY,
@@ -40,7 +39,6 @@ CREATE TABLE task_items(
   item TEXT NOT NULL,
   PRIMARY KEY(task_no, item)
 );
-CREATE INDEX task_items_item ON task_items(item);
 
 CREATE TABLE answers(
   answer_no INTEGER PRIMARY KEY,
@@ -86,7 +84,6 @@ CREATE TABLE choices(
   holds TEXT,
   at_ms INTEGER NOT NULL
 );
-CREATE INDEX choices_item ON choices(item, choice_no);
 
 CREATE TABLE threads(
   thread TEXT PRIMARY KEY,
@@ -140,22 +137,12 @@ CREATE TABLE amendments(
   record_json TEXT NOT NULL CHECK (json_valid(record_json))
 );
 
-CREATE VIEW turn_kinds AS
-SELECT t.turn_no AS turn_no, t.at_ms AS at_ms,
-       CASE WHEN EXISTS(SELECT 1 FROM answers a WHERE a.turn_no = t.turn_no) THEN 'answer'
-            ELSE coalesce(
-              (SELECT json_extract(m.record_json, '$.message') FROM amendments m
-                WHERE m.turn_no = t.turn_no AND json_extract(m.record_json, '$.message') IS NOT NULL
-                ORDER BY m.amendment_no DESC LIMIT 1),
-              t.message) END AS message
-  FROM turns t;
-
 CREATE VIEW marks AS
 SELECT i.answer_no AS answer_no, i.item AS item,
        coalesce(c.mark, i.mark) AS mark,
        coalesce(c.outcome, i.outcome) AS outcome,
        coalesce(c.why, i.why) AS why,
-       i.mark AS first_mark, c.turn_no AS corrected_turn,
+       c.turn_no AS corrected_turn,
        CASE WHEN c.correction_no IS NULL THEN i.error ELSE c.error END AS error,
        coalesce((SELECT s.source FROM corrections s
                   WHERE s.answer_no = i.answer_no AND s.source IS NOT NULL
@@ -188,7 +175,6 @@ CREATE TABLE observations(
   at_ms INTEGER NOT NULL,
   UNIQUE(turn_no, item)
 ) STRICT;
-CREATE INDEX observations_item ON observations(item, observation_no);
 
 CREATE TABLE explained_as(
   turn_no INTEGER NOT NULL REFERENCES turns(turn_no),
@@ -196,7 +182,6 @@ CREATE TABLE explained_as(
   form TEXT NOT NULL CHECK (length(trim(form)) > 0),
   PRIMARY KEY(turn_no, item)
 ) STRICT;
-CREATE INDEX explained_as_item ON explained_as(item, turn_no);
 
 CREATE VIEW noticed AS
   SELECT o.turn_no, o.item, o.kind AS saw, o.text AS words, o.at_ms
@@ -217,7 +202,6 @@ CREATE TABLE item_moves(
   moved_to TEXT CHECK (moved_to IS NULL OR (length(trim(moved_to)) > 0 AND moved_to <> item)),
   at_ms INTEGER NOT NULL
 ) STRICT;
-CREATE INDEX item_moves_item ON item_moves(item, move_no);
 
 CREATE TABLE task_openings(
   task_no INTEGER NOT NULL REFERENCES tasks(task_no),

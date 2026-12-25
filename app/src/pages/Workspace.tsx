@@ -79,15 +79,20 @@ function Sessions({ folder, blocked }: { folder: string; blocked: boolean }) {
 function Work({ folder }: { folder: string }) {
   const { map, mapFailed } = knownOf(folder);
   if (map && !mapFailed && map.map !== "none") return <CourseMapParts folder={folder} map={map} />;
-  const failed = mapFailed || map === undefined;
+  if (map === undefined && !mapFailed)
+    return (
+      <Part head="Your work" className="mg-work">
+        <p className="mg-cue">&nbsp;</p>
+      </Part>
+    );
   return (
     <>
       <Part head="Your work" className="mg-work">
         <p className="mg-cue">
-          {failed ? "The record could not be read." : "No course map yet. Name a test or goal in a lesson, and the map of its material fills in here with your work on each part."}
+          {mapFailed ? "The record could not be read." : "No course map yet. Name a test or goal in a lesson, and the map of its material fills in here with your work on each part."}
         </p>
       </Part>
-      {!failed && <Beside folder={folder} items={map?.noticed_beside ?? []} head="From your lessons" cue="What you got right, what was missing and what was explained." />}
+      {!mapFailed && <Beside folder={folder} items={map?.noticed_beside ?? []} head="From your lessons" cue="What you got right, what was missing and what was explained." />}
     </>
   );
 }

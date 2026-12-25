@@ -38,10 +38,9 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Check the version, and that the tag and release are new
+      - name: Check the version, and that the tag is new
         env:
           TAG: ${{ inputs.tag }}
-          GH_TOKEN: ${{ github.token }}
         run: |
           version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)
           wanted=${TAG#v}
@@ -50,12 +49,13 @@ jobs:
             echo "::error::Cargo.toml says $version and the tag says $wanted. Raise the version on main first, or use a tag for $version."
             exit 1
           fi
-          if git ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null; then
+          code=0
+          git ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null || code=$?
+          if [ "$code" = 0 ]; then
             echo "::error::The tag $TAG already exists."
             exit 1
-          fi
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            echo "::error::A release named $TAG already exists."
+          elif [ "$code" != 2 ]; then
+            echo "::error::The tags could not be read, so $TAG may already exist. Run this again."
             exit 1
           fi
 
@@ -65,30 +65,11 @@ jobs:
           cache: npm
           cache-dependency-path: app/package-lock.json
 
-      - name: Activate pinned Rust toolchain
-        run: |
-          rustup show active-toolchain
-          rustc -vV
-
-      - name: Restore Cargo downloads
-        uses: actions/cache@v6
-        with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-          key: cargo-download-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', 'app/Cargo.lock') }}
-          restore-keys: |
-            cargo-download-${{ runner.os }}-${{ runner.arch }}-
-
       - name: Build, sign and check the disk image
         env:
           TAG: ${{ inputs.tag }}
           MAGNESIUM_BUILD_COMMIT: ${{ github.sha }}
-        run: |
-          cd app
-          npm ci
-          scripts/package.sh "${TAG#v}"
+        run: app/scripts/package.sh "${TAG#v}"
 
       - name: Hand the disk image to the upload job
         uses: actions/upload-artifact@v7

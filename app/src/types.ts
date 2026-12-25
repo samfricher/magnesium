@@ -87,7 +87,7 @@ export type Plan = {
 
 export type Choice = { label: string; description: string | null };
 
-export type Question = { question: string; header: string | null; options: Choice[] };
+export type Question = { question: string; header: string | null; options: Choice[]; several: boolean };
 
 export type Decision = "allow_once" | "allow_always" | "refuse";
 
@@ -196,9 +196,9 @@ export type NoticedLine = {
 
 export type NoticedBeside = { id: string; title: string | null; noticed: NoticedLine[] };
 
-export type StandingWish = { id: string; words: string; every_course: boolean; at_ms: number };
+export type StandingWish = { id: string; words: string; every_course: boolean; no_checks: boolean; at_ms: number };
 
-export type StandingChange = { add?: string; end?: string; move?: string; every_course?: boolean };
+export type StandingChange = { add?: string; end?: string; move?: string; every_course?: boolean; no_checks?: boolean };
 
 export type LoggedMessage = { speaker: string; text: string };
 
@@ -219,7 +219,6 @@ export type MapItem = {
 export type NotTriedItem = {
   item: string;
   title: string;
-  kind: string;
   idea: string | null;
   section: { id: string; title: string } | null;
   file: string | null;
@@ -239,7 +238,6 @@ export type CourseMap = {
   beside_scope?: { count: number; files: string[] };
   targets: { target: string; label: string | null }[];
   sureness?: Sureness[];
-  sure_later?: SureLater | null;
   carrying?: Carrying[];
   not_tried?: NotTried | null;
   noticed_beside?: NoticedBeside[] | null;
@@ -248,6 +246,5 @@ export type CourseMap = {
 
 export type Errors = { slips: number; gaps: number; unsaid: number; latest_slips: { item: string; title: string | null; note: string | null; day: string }[] };
 
-export type SureLater = { asked: number; held: number };
 export type Carrying = { task: string; title: string; carries: { item: string; title: string }[] };
 export type Sureness = { said: "sure" | "unsure" | "guess"; parts: number; right: number; asked_later: number; held: number };

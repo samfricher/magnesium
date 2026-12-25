@@ -28,21 +28,16 @@ pub(crate) struct RecordRequest {
         description = "search finds the learner's messages, your replies and the notes on marks that hold every one of the words; read returns a run of messages and replies as written, from an event id or the latest; query runs one read-only SQL SELECT over the record."
     )]
     pub(crate) action: RecordAction,
-    #[serde(default)]
     #[schemars(description = "search: the words to find, all of them, in any order.")]
     pub(crate) words: Option<String>,
-    #[serde(default)]
     #[schemars(description = "search: learner or tutor, to search only one side.")]
     pub(crate) speaker: Option<String>,
-    #[serde(default)]
     #[schemars(description = "read: the event id to start from. Leave it out to read the latest.")]
     pub(crate) from: Option<String>,
-    #[serde(default)]
     #[schemars(
         description = "search and read: how many to return, at most 20. query: rows, at most 200."
     )]
     pub(crate) count: Option<u32>,
-    #[serde(default)]
     #[schemars(
         description = "query: one SELECT. messages is the verbatim log (event_id, thread, speaker, kind, text, captured_ms); turns.learner_event and turns.reply_event are its event_ids. The per-item record is turns, touches, tasks, task_items, answers, answer_items, marks (each answer item's mark and outcome after any correction), corrections, disputes (marks the learner disputed), notes, choices, noticed (item, saw, words: what a message showed, gap or used, or how it was explained)."
     )]
@@ -156,7 +151,7 @@ fn search(workspace: &Workspace, conn: &Connection, request: &RecordRequest) -> 
 
 fn read(conn: &Connection, request: &RecordRequest) -> Done<Value> {
     let count = request.count.unwrap_or(8).clamp(1, 20);
-    let said = if let Some(from) = &request.from {
+    let mut said = if let Some(from) = &request.from {
         let number = super::log::number_of(conn, from)?;
         let number = number.ok_or_else(|| format!("record: no event {from}"))?;
         conn.rows::<Said>(
@@ -168,25 +163,27 @@ fn read(conn: &Connection, request: &RecordRequest) -> Done<Value> {
         )?
     } else {
         let latest = format!("{SAID} ORDER BY message_no DESC LIMIT ?1");
-        let mut said = conn.rows::<Said>(&latest, [count])?;
-        said.reverse();
-        said
+        conn.rows::<Said>(&latest, [count])?
     };
+    let clipped = |said: &Said| said.text.chars().take(TEXT_CHARS).collect::<String>();
     let mut used = 0;
+    let fits = said.iter().take_while(|said| {
+        used += clipped(said).len();
+        used <= BYTES_BACK
+    });
+    let fits = fits.count().max(1);
+    let more = said.len() > fits;
+    said.truncate(fits);
+    if request.from.is_none() {
+        said.reverse();
+    }
     let mut turns = Vec::new();
-    for Said {
-        event,
-        speaker,
-        at,
-        text,
-    } in said
-    {
-        let length = text.chars().count();
-        let text: String = text.chars().take(TEXT_CHARS).collect();
-        used += text.len();
-        if used > BYTES_BACK && !turns.is_empty() {
-            break;
-        }
+    for one in said {
+        let text = clipped(&one);
+        let length = one.text.chars().count();
+        let Said {
+            event, speaker, at, ..
+        } = one;
         let mut row =
             json!({"event": event, "speaker": speaker, "at": local_time(at), "text": text});
         if length > TEXT_CHARS {
@@ -197,7 +194,11 @@ fn read(conn: &Connection, request: &RecordRequest) -> Done<Value> {
         }
         turns.push(row);
     }
-    Ok(json!({"messages": turns}))
+    let mut value = json!({"messages": turns});
+    if more {
+        value["more"] = json!(true);
+    }
+    Ok(value)
 }
 
 pub(super) fn authorize(context: AuthContext<'_>) -> Authorization {
@@ -264,13 +265,11 @@ fn query(conn: &Connection, request: &RecordRequest) -> Done<Value> {
 }
 
 pub(crate) fn handle(workspace: &Workspace, request: &RecordRequest) -> Result<Value, String> {
-    let conn = || {
-        super::store::open_read(workspace)?
-            .ok_or_else(|| "record: nothing is recorded in this study folder yet".to_owned())
-    };
+    let conn = super::store::open_read(workspace)?
+        .ok_or("record: nothing is recorded in this study folder yet")?;
     Ok(match request.action {
-        RecordAction::Search => search(workspace, &*conn()?, request)?,
-        RecordAction::Read => read(&*conn()?, request)?,
-        RecordAction::Query => query(&*conn()?, request)?,
+        RecordAction::Search => search(workspace, &conn, request)?,
+        RecordAction::Read => read(&conn, request)?,
+        RecordAction::Query => query(&conn, request)?,
     })
 }
