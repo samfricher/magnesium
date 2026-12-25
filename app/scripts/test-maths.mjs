@@ -57,7 +57,24 @@ for (const [typed, text] of [
   ["6.02 x 10^-23", "$6.02 \\cdot 10^{-23}$"],
   ["x10^3", "$x_{10}^{3}$"],
   ["5!=120", "5!=120"],
-  ["(n - 1)!=2^3", "$\\left( n - 1 \\right)! = 2^{3}$"],
+  ["5!=120 so 6!=720", "5!=120 so 6!=720"],
+  ["10!=3,628,800", "10!=3,628,800"],
+  ["5!/3!=20", "$\\frac{5!}{3!} = 20$"],
+  ["P(X=2)=e^-3*3^2/2!=0.224", "$P\\left( X = 2 \\right) = \\frac{e^{-3} \\cdot 3^{2}}{2!} = 0.224$"],
+  ["x^2-4!=0", "$x^{2} - 4 \\ne 0$"],
+  ["1/2!=2/3", "$\\frac{1}{2} \\ne \\frac{2}{3}$"],
+  ["(x-2)!=x^2", "$\\left( x - 2 \\right) \\ne x^{2}$"],
+  ["mu-5!=0", "$\\mu - 5 \\ne 0$"],
+  ["1!=2", "$1 \\ne 2$"],
+  ["5/2!=3", "$\\frac{5}{2} \\ne 3$"],
+  ["2^3!=64", "$2^{3} \\ne 64$"],
+  ["5≠120", "$5 \\ne 120$"],
+  ["df/dx = 2x", "$\\frac{d f}{d x} = 2 x$"],
+  ["P = F/dA", "$P = \\frac{F}{d} A$"],
+  ["2 10/5", "$\\frac{2 \\cdot 10}{5}$"],
+  ["3 x 10^2 + 2 x 10 + 1", "$3 \\cdot 10^{2} + 2 \\cdot 10 + 1$"],
+  ["log_{2}{8}", "$\\log_{2}\\left( 8 \\right)$"],
+  ["sum_{i=1}^{n}{x_i}", "$\\sum_{i = 1}^{n} x_{i}$"],
   ["f(x)!=2^3", "$f\\left( x \\right) \\ne 2^{3}$"],
   ["x ∈ {1,2}", "$x \\in \\left\\{ 1, 2 \\right\\}$"],
   ["A = {1,2}", "A = {1,2}"],
@@ -88,6 +105,8 @@ for (const [keys, line] of [
   ["the total is sum i=1 to n x_i", "the total is ∑i=1 to n xᵢ"],
   ["5!=120", "5!=120"],
   ["x1!=120", "x1≠120"],
+  ["x^2-4!=0", "x²-4≠0"],
+  ["5!=120 so 6!=720", "5!=120 so 6!=720"],
   ["$a <= b$ and b != c", "$a <= b$ and b ≠ c"],
 ]) assert.equal(typedOut(keys), line, keys);
 
@@ -100,6 +119,7 @@ for (const [latex, line] of [
   ["x\\in\\left\\{1,2\\right\\}", "x ∈ {1,2}"],
   ["\\weird{a}", "$\\weird{a}$"],
 ]) assert.equal(lineFromTex(latex), line);
+assert.equal(sentMaths(lineFromTex("5\\ne120")), "$5 \\ne 120$");
 assert.equal(fieldMaths("2\\cdot\\exponentialE^{-x}"), "2\\cdot e^{-x}");
 assert.deepEqual(fieldFromLine("so z is (xbar-mu)/"), { before: "so z is ", tex: "\\frac{\\bar{x} - \\mu}{\\placeholder{}}" });
 

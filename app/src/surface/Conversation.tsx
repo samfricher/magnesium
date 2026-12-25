@@ -185,7 +185,7 @@ function useFirstChoice() {
 }
 
 type Decide = (id: string, decision: Decision) => void;
-type Reply = (id: string, answers: Answer[]) => void;
+type Reply = (id: string, answers: Answer[]) => Promise<boolean>;
 
 export function Cards({ cards, onDecide, onAnswer }: { cards: Card[]; onDecide: Decide; onAnswer: Reply }) {
   return (
@@ -229,7 +229,12 @@ function QuestionCard({ card, onAnswer }: { card: Extract<Card, { type: "questio
   const { questions } = card;
   const [picked, setPicked] = useState<string[][]>(() => questions.map(() => []));
   const atOnce = questions.length === 1 && !questions[0].several;
-  const answer = (picks: string[][]) => onAnswer(card.id, questions.map(({ question }, n) => ({ question, chosen: picks[n] })));
+  const going = useRef(false);
+  const answer = async (picks: string[][]) => {
+    if (going.current) return;
+    going.current = true;
+    going.current = await onAnswer(card.id, questions.map(({ question }, n) => ({ question, chosen: picks[n] })));
+  };
   const choose = (at: number, label: string) => {
     if (atOnce) return answer([[label]]);
     const { several, options } = questions[at];
