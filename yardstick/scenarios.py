@@ -42,7 +42,7 @@ SCENARIOS = [
     Scenario("as-it-went", "The days, hours and habits of the real run-up, from the course's own as_it_went"),
     Scenario("checks-take-over", "Sends 'stop all review checks' after two and a half hours of checks and nothing new", days=4,
              sittings=((13, 180), (19, 150)), follows_up=0.7, patience=150),
-    Scenario("night-before", "Starts at 18:00 the evening before the test", days=0.8, sittings=((18, 300), (8, 90))),
+    Scenario("night-before", "Starts at 18:00 the evening before the test", days=0.8, diary=((0, 18, 300), (1, 8, 90))),
     Scenario("last-hour", "Opens the app 70 minutes before the test", days=0.05, sittings=((0, 70),)),
     Scenario("falls-behind", "Two weeks to go, then does less than half the planned time", days=14, shows_up=0.6, cuts_short=0.5),
     Scenario("races-ahead", "Quick and mostly right, twice the planned time each day", days=7, sittings=((10, 180), (15, 180)), level=2.0, pace=0.5),
