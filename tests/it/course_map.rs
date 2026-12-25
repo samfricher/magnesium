@@ -645,6 +645,47 @@ fn time_goes_where_the_instructor_puts_the_marks_and_no_section_gets_none() {
 }
 
 #[test]
+fn parts_set_from_a_question_stand_on_its_page_and_add_nothing_to_its_sections_share() {
+    let _one = source_test_guard();
+    let study = Study::estimators(40, &["task.d1"]);
+    let path = "Materials/list.md";
+    study.file(
+        path,
+        "# List\n\n## Exercise 1\n\n(a) Find the bias.\n(b) Is it consistent?\n\n## Exercise 2\n\nFind the variance.\n",
+    );
+    study.call(json!({"action": "add_files", "files": [{"path": path}]}));
+    let found = study.on_file(path);
+    let exercise = |title: &str| {
+        let found = found.iter().find(|(.., known)| known == title);
+        found.map(|(id, ..)| id.clone()).unwrap()
+    };
+    let (one, two) = (exercise("Exercise 1"), exercise("Exercise 2"));
+    study.write(json!({
+        "scope": [{"ref": path, "state": "in"}],
+        "items": [
+            {"kind": "question", "title": "Last year's question 1", "ref": "q1", "marks": 4},
+            {"kind": "question", "title": "Last year's question 2", "ref": "q2", "marks": 6}],
+        "links": [
+            {"item": one, "uses": ["outline.bias"]},
+            {"item": two, "uses": ["outline.variance"]},
+            {"item": "outline.q1", "uses": ["outline.bias"]},
+            {"item": "outline.q2", "uses": ["outline.variance"]}]}));
+    let whole = shares(&study.read());
+    let part = format!("{one}.b");
+    study.write(json!({
+        "items": [
+            {"parent": one, "kind": "exercise", "title": "Exercise 1, part (b)", "ref": "b"},
+            {"parent": "outline.q2", "kind": "question", "title": "Last year's question 2, part (a)", "ref": "a", "marks": 3}],
+        "links": [
+            {"item": part, "uses": ["outline.bias"]},
+            {"item": "outline.q2.a", "uses": ["outline.variance"]}]}));
+    assert_eq!(shares(&study.read()), whole);
+    let page = study.item(&one)["anchor_start"].clone();
+    assert!(page.is_number(), "{page}");
+    assert_eq!(study.item(&part)["anchor_start"], page);
+}
+
+#[test]
 fn a_plan_is_held_to_the_time_the_learner_has() {
     let study = Study::estimators(800, &["task.d1", "task.d2", "task.d3"]);
     let check = study.read()["time_check"].clone();

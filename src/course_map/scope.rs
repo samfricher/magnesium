@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::map::{Map, ScopeRow, Target};
+use super::map::{Item, Map, ScopeRow, Target};
 use super::request::SlotWrite;
 use super::tenth;
 
@@ -167,7 +167,12 @@ impl<'a> Scoped<'a> {
             .flat_map(|other| Scoped::new(map, other).items)
             .filter(|id| !self.holds(id) && !self.leaves_out(id))
             .collect::<BTreeSet<_>>();
-        for item in map.items.iter().filter(|item| item.kind == "exercise") {
+        let whole = |item: &Item| {
+            let parent = map.item(item.parent.as_deref()?)?;
+            matches!(parent.kind.as_str(), "exercise" | "question" | "example").then_some(parent)
+        };
+        let exercises = map.items.iter().filter(|item| item.kind == "exercise");
+        for item in exercises.filter(|item| whole(item).is_none()) {
             let listed = self.holds(&item.id)
                 || (!self.leaves_out(&item.id)
                     && !map.uses(&item.id).any(|used| elsewhere.contains(used)));
@@ -175,7 +180,10 @@ impl<'a> Scoped<'a> {
                 rows[at].listed += 1;
             }
         }
-        for question in map.items.iter().filter(|item| item.kind == "question") {
+        let questions = map.items.iter().filter(|item| item.kind == "question");
+        for question in
+            questions.filter(|item| whole(item).is_none_or(|whole| whole.marks.is_none()))
+        {
             let traces = map.traces.iter();
             let traced = traces.filter(|trace| trace.question == question.id);
             let from = std::iter::once(&question.id).chain(traced.map(|trace| &trace.source));
