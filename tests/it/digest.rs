@@ -21,6 +21,8 @@ fn the_digest_tells_of_each_target_what_is_planned_today_and_what_is_due() {
         "If I miss one, then I do it the next morning.".to_owned(),
         "Some time next week.".to_owned(),
         format!("If it is {today} at noon, then I eat."),
+        "None planned.".to_owned(),
+        format!("- **If it is {today} at 21:30**, then I sleep."),
     ];
     v2::tool(
         &e,
@@ -63,7 +65,10 @@ fn the_digest_tells_of_each_target_what_is_planned_today_and_what_is_due() {
         ("title", json!("Final exam")),
         ("date", json!("2999-01-02")),
         ("blocks", json!(["Section A"])),
-        ("planned_sessions_today", json!(["07:30", "18:00", "20:15"])),
+        (
+            "planned_sessions_today",
+            json!(["07:30", "18:00", "20:15", "21:30"]),
+        ),
         ("checks_due", json!(1)),
         ("first_check", first),
     ] {

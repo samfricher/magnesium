@@ -23,6 +23,7 @@ const WRAPPER: [&str; 3] = [
     "2. Go through each lost mark with them and sort it: a gap (could not do it), recognised but not recalled (knew it on sight, could not produce it), or a slip (could do it, did it wrong).",
     "3. Have them state one rule for next time, aimed at the largest kind, as \"If <situation>, then I <action>\". Save their words with course_map write, facts.study_rule, on this target; the next plan is built on it.",
 ];
+pub(crate) const DISPUTED: &str = "The learner disputes these marks. Look again at what they sent, attachments included, and at your key. Send correct for a mark that was wrong; where it stands, say why in a line or two.";
 pub(crate) const OWN_IDS: &str = "No course map yet: name each item by a short id of your own for the idea, such as variance-definition, and use the same id every time. The record cannot tell two ids apart, so an id first named in a reply that explains, works or hints at another counts as practice that day, not a pass.";
 
 pub(super) fn clip(text: &str, chars: usize) -> String {
@@ -608,7 +609,11 @@ pub(crate) fn result(schedule: &Schedule, committed: &Committed, request: &TurnR
         let note = note.unwrap_or_default();
         format!("{} in {}: marked {}{note}", one.item, one.answer, one.mark)
     });
-    say("disputed", some(disputed.collect()));
+    let disputed = some(disputed.collect());
+    say(
+        "disputed",
+        disputed.map(|marks| json!({"marks": marks, "note": DISPUTED})),
+    );
     say("tell_learner", tell_learner(committed).map(Value::from));
     let sure = |one: &&Answered| one.answer.sure == Some(Sureness::Sure) && !one.answer.guess;
     let answers = committed.answers.iter();

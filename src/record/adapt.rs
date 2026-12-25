@@ -223,6 +223,9 @@ fn overrun(book: &Book, slug: &str, facts: &PlanFacts) -> Option<(String, String
             brief.push(format!("{what}: {}.", tasks(facts, ids)));
         }
     }
+    brief.push(
+        "Read the target, then write the blocks again for what is left, in a new order where one serves better, timed to the hours left. Keep a task for every form not tried yet; where time is short, repeat less. A cut is a topic: name it by its content, as a question for the learner, and write it as not yet agreed.".to_owned(),
+    );
     let mut brief = brief.join("\n");
     brief.truncate(brief.floor_char_boundary(PLANNER_BRIEF_BYTES));
     Some((brief, why))

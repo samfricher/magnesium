@@ -66,6 +66,7 @@ CREATE TABLE answer_items(
   error TEXT CHECK (error IS NULL OR error IN ('slip','gap')),
   PRIMARY KEY(answer_no, item)
 );
+CREATE INDEX answer_items_item ON answer_items(item, answer_no);
 
 CREATE TABLE notes(
   answer_no INTEGER NOT NULL REFERENCES answers(answer_no),

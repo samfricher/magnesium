@@ -1,6 +1,6 @@
 use chrono::{Datelike, NaiveDate, NaiveTime, Weekday, WeekdaySet};
 
-const NOT_A_SESSION: &str = "the line is not a session (\"If it is <days> at HH:MM, then I ...\") or a backup (\"If I miss ...\")";
+const NOT_A_SESSION: &str = "the line is not a session (\"If it is <days> at HH:MM, then I ...\"), a backup (\"If I miss ...\") or \"none planned\"";
 const NO_THEN: &str = "the line has no \", then I ...\" after the days and start time";
 const BAD_DAYS: &str =
     "the days are not day names, a range such as Monday to Friday, a list, weekdays or the weekend";
@@ -15,11 +15,15 @@ pub(super) struct PlannedSessions<'a> {
 pub(super) fn read(lines: &[String], today: NaiveDate) -> PlannedSessions<'_> {
     let mut found = PlannedSessions::default();
     for text in lines {
-        let line = text.replace(['–', '—'], "-").to_lowercase();
-        if line.starts_with("if i miss") {
+        let line = text
+            .replace(['*', '_'], "")
+            .replace(['–', '—'], "-")
+            .to_lowercase();
+        let line = line.trim().trim_start_matches('-').trim_start();
+        if line.trim_end_matches('.') == "none planned" || line.starts_with("if i miss") {
             continue;
         }
-        match planned_session(&line) {
+        match planned_session(line) {
             Ok((days, start)) if days.contains(today.weekday()) => {
                 found.today.push(start.format("%H:%M").to_string());
             }
