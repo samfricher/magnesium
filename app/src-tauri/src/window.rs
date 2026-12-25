@@ -2,12 +2,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
 
+use mg_core::Manager;
 use tauri::http::Response;
 use tauri::{App, AppHandle, Manager as _, UriSchemeResponder, WebviewWindow};
 
 #[cfg(target_os = "macos")]
 use crate::still;
-use crate::{webkit, Shell};
+use crate::webkit;
 
 const HOLD_AT_MOST: Duration = Duration::from_millis(500);
 #[cfg(target_os = "macos")]
@@ -104,7 +105,7 @@ pub fn show_window() {}
 
 fn leave(app: &AppHandle) {
     if !LEFT.swap(true, Ordering::SeqCst) {
-        app.state::<Shell>().manager.shut_down();
+        app.state::<Manager>().shut_down();
         app.exit(0);
     }
 }

@@ -4,7 +4,7 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::agent::{AgentError, Answer, Decision, Payment, Permissions, Signals};
+use crate::agent::{Answer, Decision, Payment, Permissions, Signals};
 use crate::runtime::{self, StandingChange};
 use crate::study;
 use crate::{Manager, files, find, material, paths, plan, workspace};
@@ -18,12 +18,6 @@ pub enum Out {
 pub type Reply = Result<Out, String>;
 pub type Handler<Host = Manager> = fn(&Host, &Value) -> Reply;
 
-impl From<AgentError> for String {
-    fn from(error: AgentError) -> Self {
-        error.0
-    }
-}
-
 pub fn json<T: Serialize>(value: T) -> Reply {
     serde_json::to_string(&value)
         .map(Out::Json)
@@ -35,7 +29,7 @@ pub fn named(folder: &Option<String>) -> Option<&Path> {
 }
 
 fn at(manager: &Manager, folder: Option<String>) -> Result<PathBuf, String> {
-    Ok(manager.at(named(&folder))?)
+    manager.at(named(&folder))
 }
 
 fn root(manager: &Manager, folder: Option<String>) -> Result<PathBuf, String> {
@@ -85,7 +79,7 @@ pub static SHARED: &[(&str, Handler)] = commands![manager;
         manager.touch_session(&at(manager, folder)?, &session);
         json(())
     };
-    window_state() => json(manager.window_state());
+    window_state() => json(manager.store().settings().window);
     set_window_state(value: Value) => {
         manager.store().set(|all| all.window = Some(value));
         json(())
@@ -129,7 +123,7 @@ pub static SHARED: &[(&str, Handler)] = commands![manager;
         session.as_deref(),
         title.as_deref(),
     )?);
-    send(text: String, signals: Option<Signals>) => json(manager.send_beside(&text, signals)?);
+    send(text: String, signals: Option<Signals>) => json(manager.send(&text, signals)?);
     send_new_lesson(goal: String) => json(manager.send_new_lesson(&goal)?);
     interrupt() => json(manager.interrupt()?);
     decide(id: String, decision: Decision) => json(manager.decide(&id, decision)?);
@@ -142,7 +136,7 @@ pub static SHARED: &[(&str, Handler)] = commands![manager;
     attach(folder: Option<String>, path: PathBuf, group: String) =>
         json(files::hand_in(&at(manager, folder)?, &group, &path)?);
     attach_bytes(folder: Option<String>, name: String, bytes: Vec<u8>, group: String) =>
-        json(manager.attach_bytes_at(named(&folder), &name, &bytes, &group)?);
+        json(files::hand_in_bytes(&at(manager, folder)?, &group, &name, &bytes)?);
     add_material(folder: Option<String>, paths: Vec<PathBuf>) =>
         json(material::add(&root(manager, folder)?, &paths));
     add_pasted_text(folder: Option<String>, text: String) =>

@@ -8,8 +8,8 @@ use serde::Serialize;
 use serde_json::json;
 
 use crate::agent::{
-    Account, AgentError, AgentEvent, AgentResult, Answer, Decision, EventSink, NoticeKind, Payment,
-    Permissions, Signals, StartOptions, WINDOW_SAYS, lock,
+    Account, AgentEvent, Answer, Decision, EventSink, NoticeKind, Payment, Permissions, Signals,
+    StartOptions, WINDOW_SAYS, lock,
 };
 use crate::claude::{ClaudeCode, Conversation};
 use crate::clock::now_ms;
@@ -49,12 +49,12 @@ struct Inner {
 }
 
 impl Inner {
-    fn going(&self) -> AgentResult<&Conversation> {
+    fn going(&self) -> Result<&Conversation, String> {
         let ended = lock(&self.buffer).ended;
         self.conversation
             .as_ref()
             .filter(|_| !ended)
-            .ok_or_else(|| AgentError(NOT_RUNNING.into()))
+            .ok_or_else(|| NOT_RUNNING.to_owned())
     }
 }
 
@@ -554,26 +554,8 @@ impl Manager {
         &self.desk.store
     }
 
-    pub fn window_state(&self) -> Option<serde_json::Value> {
-        self.store().settings().window
-    }
-
-    pub fn transcript_file(&self, folder: &Path) -> PathBuf {
-        self.store().transcript_file(folder)
-    }
-
-    pub fn shareable_at(&self, folder: Option<&Path>, path: &str) -> AgentResult<PathBuf> {
-        files::shareable(&study::enclosing_root(&self.at(folder)?), path).map_err(AgentError)
-    }
-
-    pub fn attach_bytes_at(
-        &self,
-        folder: Option<&Path>,
-        name: &str,
-        bytes: &[u8],
-        group: &str,
-    ) -> AgentResult<String> {
-        files::hand_in_bytes(&self.at(folder)?, group, name, bytes).map_err(AgentError)
+    pub fn shareable_at(&self, folder: Option<&Path>, path: &str) -> Result<PathBuf, String> {
+        files::shareable(&study::enclosing_root(&self.at(folder)?), path)
     }
 
     fn inner(&self) -> MutexGuard<'_, Inner> {
@@ -607,25 +589,20 @@ impl Manager {
         self.models()
     }
 
-    fn checked_pick(&self, model: &str, effort: Option<&str>) -> AgentResult<Pick> {
+    fn checked_pick(&self, model: &str, effort: Option<&str>) -> Result<Pick, String> {
         let effort = effort.filter(|e| !e.is_empty());
         if !models::usable_model(model) || effort.is_some_and(|e| !models::usable_effort(e)) {
-            return Err(AgentError("That model cannot be picked.".into()));
+            return Err("That model cannot be picked.".to_owned());
         }
         let list = self.store().models().models;
         let row = models::find(&list, model);
         if !list.is_empty() && row.is_none() {
-            return Err(AgentError(
-                "That model is not on the agent's list now.".into(),
-            ));
+            return Err("That model is not on the agent's list now.".to_owned());
         }
         if let (Some(row), Some(effort)) = (row, effort)
             && !row.efforts.iter().any(|level| level == effort)
         {
-            return Err(AgentError(format!(
-                "{} does not take that effort.",
-                row.name
-            )));
+            return Err(format!("{} does not take that effort.", row.name));
         }
         let id = named_in(&list, model);
         let name = match models::find(&list, &id).or(row) {
@@ -673,7 +650,7 @@ impl Manager {
         live: bool,
         model: &str,
         effort: Option<&str>,
-    ) -> AgentResult<ModelChoice> {
+    ) -> Result<ModelChoice, String> {
         let pick = self.checked_pick(model, effort)?;
         let folder = self.at(folder)?;
         let session = session.filter(|id| !id.is_empty());
@@ -695,7 +672,7 @@ impl Manager {
         session: Option<&str>,
         live: bool,
         pick: Option<&Pick>,
-    ) -> Option<(AgentResult<()>, Option<On>)> {
+    ) -> Option<(Result<(), String>, Option<On>)> {
         let inner = self.inner();
         let ours = match session {
             Some(id) => lock(&inner.buffer).session.as_deref() == Some(id),
@@ -789,20 +766,20 @@ impl Manager {
         self.inner().folder.clone()
     }
 
-    pub fn at(&self, folder: Option<&Path>) -> AgentResult<PathBuf> {
+    pub fn at(&self, folder: Option<&Path>) -> Result<PathBuf, String> {
         match folder {
             Some(path) => path
                 .canonicalize()
                 .ok()
                 .filter(|p| p.is_dir())
-                .ok_or_else(|| AgentError("That folder is not there any more.".into())),
+                .ok_or_else(|| "That folder is not there any more.".to_owned()),
             None => self
                 .folder()
-                .ok_or_else(|| AgentError("Open a space first.".into())),
+                .ok_or_else(|| "Open a space first.".to_owned()),
         }
     }
 
-    pub fn visit_folder(&self, path: &Path) -> AgentResult<Home> {
+    pub fn visit_folder(&self, path: &Path) -> Result<Home, String> {
         let folder = self.at(Some(path))?;
         self.store().opened(&folder);
         Ok(study::home(&folder))
@@ -824,14 +801,11 @@ impl Manager {
         self.store().forget(&folder);
     }
 
-    pub fn new_folder(&self, path: &Path) -> AgentResult<Home> {
+    pub fn new_folder(&self, path: &Path) -> Result<Home, String> {
         if path.exists() {
-            return Err(AgentError(
-                "A file or folder with that name is already there.".into(),
-            ));
+            return Err("A file or folder with that name is already there.".to_owned());
         }
-        std::fs::create_dir_all(path)
-            .map_err(|e| AgentError(format!("The folder could not be made: {e}.")))?;
+        std::fs::create_dir_all(path).map_err(|e| format!("The folder could not be made: {e}."))?;
         self.visit_folder(path)
     }
 
@@ -857,7 +831,7 @@ impl Manager {
         self.harness.account(payment)
     }
 
-    pub fn set_permissions(&self, permissions: Permissions) -> AgentResult<()> {
+    pub fn set_permissions(&self, permissions: Permissions) -> Result<(), String> {
         self.store().set(|all| all.permissions = permissions);
         match self.inner().going() {
             Ok(conversation) => conversation.set_permissions(permissions),
@@ -865,7 +839,7 @@ impl Manager {
         }
     }
 
-    pub fn sign_in(&self) -> AgentResult<()> {
+    pub fn sign_in(&self) -> Result<(), String> {
         self.harness.sign_in(self.payment())
     }
 
@@ -875,7 +849,7 @@ impl Manager {
         resume: bool,
         session: Option<&str>,
         title: Option<&str>,
-    ) -> AgentResult<()> {
+    ) -> Result<(), String> {
         let folder = self.at(folder)?;
         let chosen = session.filter(|id| resume && !id.is_empty());
         let title = trimmed(title);
@@ -944,7 +918,7 @@ impl Manager {
         lesson: Option<String>,
         title: Option<String>,
         allowed: HashSet<String>,
-    ) -> AgentResult<()> {
+    ) -> Result<(), String> {
         let saved = self.store().folder(folder);
         let resume = lesson.as_deref().and_then(|lesson| {
             let note = saved.sessions.get(lesson).cloned().unwrap_or_default();
@@ -1033,7 +1007,7 @@ impl Manager {
         }
     }
 
-    fn start_again_if_it_ended(&self, inner: &mut Inner) -> AgentResult<()> {
+    fn start_again_if_it_ended(&self, inner: &mut Inner) -> Result<(), String> {
         let (ended, lesson, title) = {
             let buffer = lock(&inner.buffer);
             (buffer.ended, buffer.session.clone(), buffer.title.clone())
@@ -1046,7 +1020,7 @@ impl Manager {
         }
     }
 
-    fn send_as(&self, shown: &str, sent: &str, signals: Option<Signals>) -> AgentResult<()> {
+    fn send_as(&self, shown: &str, sent: &str, signals: Option<Signals>) -> Result<(), String> {
         let message = Sent {
             shown: shown.to_owned(),
             sent: sent.to_owned(),
@@ -1105,11 +1079,7 @@ impl Manager {
         }
     }
 
-    pub fn send(&self, text: &str) -> AgentResult<()> {
-        self.send_beside(text, None)
-    }
-
-    pub fn send_beside(&self, text: &str, signals: Option<Signals>) -> AgentResult<()> {
+    pub fn send(&self, text: &str, signals: Option<Signals>) -> Result<(), String> {
         let text = text.trim();
         if text.is_empty() {
             return Ok(());
@@ -1122,7 +1092,7 @@ impl Manager {
         self.send_as(text, &signals.after(text), Some(signals))
     }
 
-    pub fn send_new_lesson(&self, goal: &str) -> AgentResult<()> {
+    pub fn send_new_lesson(&self, goal: &str) -> Result<(), String> {
         let goal = goal.trim();
         if goal.is_empty() {
             return Ok(());
@@ -1130,15 +1100,15 @@ impl Manager {
         self.send_as(goal, &format!("/magnesium:learn {goal}"), None)
     }
 
-    pub fn interrupt(&self) -> AgentResult<()> {
+    pub fn interrupt(&self) -> Result<(), String> {
         self.inner().going()?.interrupt()
     }
 
-    pub fn decide(&self, id: &str, decision: Decision) -> AgentResult<()> {
+    pub fn decide(&self, id: &str, decision: Decision) -> Result<(), String> {
         self.inner().going()?.decide(id, decision)
     }
 
-    pub fn answer(&self, id: &str, answers: &[Answer]) -> AgentResult<()> {
+    pub fn answer(&self, id: &str, answers: &[Answer]) -> Result<(), String> {
         self.inner().going()?.answer(id, answers)
     }
 

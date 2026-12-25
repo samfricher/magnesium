@@ -95,7 +95,7 @@ fn main() -> io::Result<()> {
     let hear = |event: AgentEvent| tell(&json!({"event": "agent", "payload": event}).to_string());
     let manager = Arc::new(Manager::new(
         Arc::new(Store::open()),
-        Arc::new(ClaudeCode::new()),
+        Arc::new(ClaudeCode::default()),
         Arc::new(hear),
     ));
 

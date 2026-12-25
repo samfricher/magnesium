@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use serde_json::Value;
 
-use crate::agent::{Account, AgentError, AgentResult, Payment, clip};
+use crate::agent::{Account, Payment, clip};
 use crate::claude::{ClaudeCode, apply_payment, wait_or_kill};
 use crate::paths;
 
@@ -99,7 +99,7 @@ impl ClaudeCode {
         }
     }
 
-    pub fn sign_in(&self, payment: Payment) -> AgentResult<()> {
+    pub fn sign_in(&self, payment: Payment) -> Result<(), String> {
         let program = self.locate()?;
         let mut command = paths::light_command(&program);
         apply_payment(&mut command, payment);
@@ -113,11 +113,7 @@ impl ClaudeCode {
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn()
-            .map_err(|e| {
-                AgentError(format!(
-                    "The window could not start Claude Code's sign-in: {e}."
-                ))
-            })?;
+            .map_err(|e| format!("The window could not start Claude Code's sign-in: {e}."))?;
         thread::spawn(move || wait_or_kill(&mut child, SIGN_IN_LIMIT));
         Ok(())
     }

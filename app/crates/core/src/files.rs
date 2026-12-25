@@ -211,15 +211,19 @@ pub fn openable(root: &Path, path: &str) -> Result<PathBuf, String> {
 }
 
 pub fn open(root: &Path, path: &str) -> Result<(), String> {
+    hand_to_system(openable(root, path)?.as_os_str())
+}
+
+pub fn hand_to_system(target: &OsStr) -> Result<(), String> {
     let opener = if cfg!(target_os = "macos") {
         "open"
     } else {
         "xdg-open"
     };
     let mut child = Command::new(opener)
-        .arg(openable(root, path)?)
+        .arg(target)
         .spawn()
-        .map_err(|e| format!("The file could not be opened: {e}."))?;
+        .map_err(|e| format!("It could not be opened: {e}."))?;
     std::thread::spawn(move || child.wait());
     Ok(())
 }

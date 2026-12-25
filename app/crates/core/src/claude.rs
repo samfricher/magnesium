@@ -14,8 +14,8 @@ use serde_json::{Value, json};
 
 use crate::account::payment_notice;
 use crate::agent::{
-    AgentError, AgentEvent, AgentResult, Answer, Applied, Decision, EventSink, NoticeKind, Payment,
-    Permissions, Question, StartOptions, clip, lock,
+    AgentEvent, Answer, Applied, Decision, EventSink, NoticeKind, Payment, Permissions, Question,
+    StartOptions, clip, lock,
 };
 use crate::asks;
 use crate::helpers::{Helpers, Picked, Planning};
@@ -176,10 +176,6 @@ pub struct ClaudeCode {
 }
 
 impl ClaudeCode {
-    pub fn new() -> Self {
-        Self::default()
-    }
-
     pub fn with_program(program: PathBuf) -> Self {
         Self {
             program: Some(program),
@@ -187,21 +183,18 @@ impl ClaudeCode {
         }
     }
 
-    pub(crate) fn locate(&self) -> AgentResult<PathBuf> {
+    pub(crate) fn locate(&self) -> Result<PathBuf, String> {
         let named = || env::var_os(PROGRAM_ENV).filter(|name| !name.is_empty());
         match self.program.clone().or_else(|| named().map(PathBuf::from)) {
             Some(program) => Some(program).filter(|program| program.is_file()),
             None => paths::find_program("claude"),
         }
         .ok_or_else(|| {
-            AgentError(
-                "Claude Code is not installed, or the window cannot find it. Install it, then check again from the start screen."
-                    .into(),
-            )
+            "Claude Code is not installed, or the window cannot find it. Install it, then check again from the start screen.".to_owned()
         })
     }
 
-    pub fn start(&self, options: StartOptions, sink: EventSink) -> AgentResult<Conversation> {
+    pub fn start(&self, options: StartOptions, sink: EventSink) -> Result<Conversation, String> {
         let program = self.locate()?;
         let runtime = runtime::program();
         let guidance = runtime
@@ -229,10 +222,10 @@ impl ClaudeCode {
             .stderr(Stdio::piped());
         let mut child = command
             .spawn()
-            .map_err(|e| AgentError(format!("The window could not start Claude Code: {e}.")))?;
+            .map_err(|e| format!("The window could not start Claude Code: {e}."))?;
         let stdin = child.stdin.take();
         let (Some(stdout), Some(stderr)) = (child.stdout.take(), child.stderr.take()) else {
-            return Err(AgentError("Claude Code gave no output pipe.".into()));
+            return Err("Claude Code gave no output pipe.".to_owned());
         };
         let root = enclosing_root(&options.folder);
         let helpers = runtime.map(|runtime| Helpers {
@@ -368,17 +361,17 @@ impl Shared {
         }
     }
 
-    fn write(&self, value: &Value) -> AgentResult<()> {
+    fn write(&self, value: &Value) -> Result<(), String> {
         let mut stdin = lock(&self.stdin);
         let stdin = stdin
             .as_mut()
-            .ok_or_else(|| AgentError("The tutor is not running.".into()))?;
+            .ok_or_else(|| "The tutor is not running.".to_owned())?;
         stdin
             .write_all(format!("{value}\n").as_bytes())
-            .map_err(|e| AgentError(format!("The tutor stopped listening: {e}.")))
+            .map_err(|e| format!("The tutor stopped listening: {e}."))
     }
 
-    fn say(&self, text: &str) -> AgentResult<()> {
+    fn say(&self, text: &str) -> Result<(), String> {
         self.write(&user_message(text))?;
         let mut state = self.state();
         if state.turn == Turn::Idle {
@@ -391,7 +384,7 @@ impl Shared {
         &self,
         request: Value,
         reply: impl FnOnce(Result<Value, String>) + Send + 'static,
-    ) -> AgentResult<()> {
+    ) -> Result<(), String> {
         let id = format!("req_{}", self.requests.fetch_add(1, Ordering::SeqCst));
         lock(&self.asked).insert(id.clone(), Box::new(reply));
         self.write(&control_request(&id, request))
@@ -401,8 +394,7 @@ impl Shared {
         let (tell, answer) = channel();
         self.request(request, move |reply| {
             let _ = tell.send(reply);
-        })
-        .map_err(|why| why.0)?;
+        })?;
         answer.recv_timeout(ASK_LIMIT).unwrap_or_else(|why| {
             Err(match why {
                 RecvTimeoutError::Timeout => "it did not answer in time".into(),
@@ -411,12 +403,8 @@ impl Shared {
         })
     }
 
-    fn applied(&self) -> AgentResult<Applied> {
-        let unsaid = |why: String| {
-            AgentError(format!(
-                "Claude Code did not say which model it runs on{why}."
-            ))
-        };
+    fn applied(&self) -> Result<Applied, String> {
+        let unsaid = |why: String| format!("Claude Code did not say which model it runs on{why}.");
         let settings = self
             .ask(json!({"subtype": "get_settings"}))
             .map_err(|why| unsaid(format!(": {why}")))?;
@@ -430,14 +418,14 @@ impl Shared {
         })
     }
 
-    fn respond(&self, id: &str, response: Value) -> AgentResult<()> {
+    fn respond(&self, id: &str, response: Value) -> Result<(), String> {
         self.write(&json!({
             "type": "control_response",
             "response": {"subtype": "success", "request_id": id, "response": response},
         }))
     }
 
-    fn interrupt(&self) -> AgentResult<()> {
+    fn interrupt(&self) -> Result<(), String> {
         self.request(
             json!({"subtype": "interrupt", "cancel_queued": true}),
             |_| {},
@@ -1102,12 +1090,12 @@ pub struct Conversation {
 }
 
 impl Conversation {
-    pub fn send(&self, text: &str) -> AgentResult<()> {
+    pub fn send(&self, text: &str) -> Result<(), String> {
         self.shared.state().interrupting = false;
         self.shared.say(text)
     }
 
-    pub fn interrupt(&self) -> AgentResult<()> {
+    pub fn interrupt(&self) -> Result<(), String> {
         let mine = {
             let mut state = self.shared.state();
             if state.turn == Turn::Idle {
@@ -1138,10 +1126,10 @@ impl Conversation {
         Ok(())
     }
 
-    pub fn decide(&self, id: &str, decision: Decision) -> AgentResult<()> {
+    pub fn decide(&self, id: &str, decision: Decision) -> Result<(), String> {
         let mut state = self.shared.state();
         let Some(Pending::Permission { input, rules }) = state.pending.remove(id) else {
-            return Err(AgentError("That request is no longer waiting.".into()));
+            return Err("That request is no longer waiting.".to_owned());
         };
         let always = decision == Decision::AllowAlways && !rules.is_empty();
         if always && rules.iter().all(|rule| rule["destination"] == "session") {
@@ -1159,10 +1147,10 @@ impl Conversation {
         self.shared.respond(id, response)
     }
 
-    pub fn answer(&self, id: &str, answers: &[Answer]) -> AgentResult<()> {
+    pub fn answer(&self, id: &str, answers: &[Answer]) -> Result<(), String> {
         let waiting = self.shared.state().pending.remove(id);
         let Some(Pending::Question { mut input }) = waiting else {
-            return Err(AgentError("That question is no longer waiting.".into()));
+            return Err("That question is no longer waiting.".to_owned());
         };
         input["answers"] = answers
             .iter()
@@ -1172,12 +1160,12 @@ impl Conversation {
         self.shared.respond(id, allowed(&input, &[]))
     }
 
-    pub fn change_model(&self, model: &str, effort: Option<&str>) -> AgentResult<Applied> {
+    pub fn change_model(&self, model: &str, effort: Option<&str>) -> Result<Applied, String> {
         let shared = &self.shared;
         let ask = |what: &str, request: Value| {
             shared
                 .ask(request)
-                .map_err(|why| AgentError(format!("Claude Code did not change the {what}: {why}.")))
+                .map_err(|why| format!("Claude Code did not change the {what}: {why}."))
         };
         ask("model", json!({"subtype": "set_model", "model": model}))?;
         ask(
@@ -1186,10 +1174,10 @@ impl Conversation {
         )?;
         let now = shared.applied()?;
         if let Some(wanted) = effort.filter(|wanted| now.effort.as_deref() != Some(*wanted)) {
-            return Err(AgentError(format!(
+            return Err(format!(
                 "Claude Code runs this session at {}, not {wanted}.",
                 now.effort.as_deref().unwrap_or("no effort level")
-            )));
+            ));
         }
         let mut state = shared.state();
         state.model = Some(now.model.clone());
@@ -1204,18 +1192,18 @@ impl Conversation {
         Ok(now)
     }
 
-    pub fn applied(&self) -> AgentResult<Applied> {
+    pub fn applied(&self) -> Result<Applied, String> {
         self.shared.applied()
     }
 
-    pub fn set_permissions(&self, permissions: Permissions) -> AgentResult<()> {
+    pub fn set_permissions(&self, permissions: Permissions) -> Result<(), String> {
         let mode = match permissions {
             Permissions::Auto => "auto",
             Permissions::Ask => "default",
         };
         self.shared
             .ask(json!({"subtype": "set_permission_mode", "mode": mode}))
-            .map_err(|why| AgentError(format!("Claude Code did not change who decides: {why}.")))?;
+            .map_err(|why| format!("Claude Code did not change who decides: {why}."))?;
         self.shared.state().permissions = permissions;
         Ok(())
     }

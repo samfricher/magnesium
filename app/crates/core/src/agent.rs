@@ -110,8 +110,8 @@ fn is_one_line(text: Option<&String>, limit: usize) -> bool {
 }
 
 impl Signals {
-    pub fn check(&self) -> AgentResult<()> {
-        let refuse = |why: &str| Err(AgentError(why.into()));
+    pub fn check(&self) -> Result<(), String> {
+        let refuse = |why: &str| Err(why.to_owned());
         if !is_one_line(self.picture.as_ref(), 4000) {
             return refuse(
                 "What the picture showed cannot go with the message: it is not one short line.",
@@ -234,17 +234,6 @@ pub struct Applied {
 }
 
 pub type EventSink = Arc<dyn Fn(AgentEvent) + Send + Sync>;
-
-#[derive(Debug)]
-pub struct AgentError(pub String);
-
-impl std::fmt::Display for AgentError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.0)
-    }
-}
-
-pub type AgentResult<T> = Result<T, AgentError>;
 
 pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex

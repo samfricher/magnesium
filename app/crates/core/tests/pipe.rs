@@ -118,12 +118,12 @@ impl Bench {
     }
 
     fn say(&mut self, words: &str) -> String {
-        self.manager.send(words).unwrap();
+        self.manager.send(words, None).unwrap();
         self.reply()
     }
 
     fn say_and_decide(&mut self, words: &str, decision: Decision) -> String {
-        self.manager.send(words).unwrap();
+        self.manager.send(words, None).unwrap();
         let asked = self.until("request", |e| matches!(e, AgentEvent::Permission { .. }));
         let AgentEvent::Permission { id, .. } = asked else {
             unreachable!()
@@ -227,7 +227,7 @@ fn making_a_new_space_leaves_the_lesson_in_another_one_running() {
     bench.open(false);
     bench.say("first");
     let lesson = bench.lesson();
-    bench.manager.send("SLOW").unwrap();
+    bench.manager.send("SLOW", None).unwrap();
     bench.until("words", |e| matches!(e, AgentEvent::TextDelta { .. }));
     let made = bench.dir.path().join("another");
     bench.manager.new_folder(&made).unwrap();
@@ -313,7 +313,7 @@ fn a_tutor_that_hangs_is_ended_and_the_same_lesson_takes_the_next_message() {
     bench.open(false);
     bench.say("first");
     let lesson = bench.lesson();
-    bench.manager.send("HANGS").unwrap();
+    bench.manager.send("HANGS", None).unwrap();
     bench.manager.interrupt().unwrap();
     let ended = bench.until("end of turn", |e| matches!(e, AgentEvent::TurnEnded { .. }));
     assert!(matches!(
@@ -397,7 +397,7 @@ fn a_message_a_clean_conversation_dies_on_reaches_the_one_before_it_whole() {
         line: true,
         ..Signals::default()
     };
-    bench.manager.send_beside("HISTORY", Some(signals)).unwrap();
+    bench.manager.send("HISTORY", Some(signals)).unwrap();
     assert_eq!(bench.reply(), format!("This is turn 2 of {lesson}."));
     assert_eq!(bench.notices(), []);
     let told = bench.logged("received").last().unwrap().to_string();
