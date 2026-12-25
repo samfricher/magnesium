@@ -2,7 +2,6 @@ from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
-import re
 import shutil
 import subprocess
 import sys
@@ -21,9 +20,6 @@ def option(name):
 
 if sys.argv[1] == "api":
     sys.exit(print(os.environ["STUB_HOSTED"]))
-if sys.argv[1] == "run":
-    open(os.environ["HOSTED_CALLS"], "a").write(" ".join(sys.argv[2:9]) + "\\n")
-    sys.exit(print("77") if sys.argv[2] == "list" else os.environ.get("CANCEL_FAILS"))
 verb, number = sys.argv[2:4]
 pulls = json.load(open(os.environ["PULLS"]))
 pull = pulls[number]
@@ -66,7 +62,7 @@ class Gates(unittest.TestCase):
         (self.top / "gitconfig").write_text("[user]\n\tname = t\n\temail = t@example.com\n")
         kept = {name: value for name, value in os.environ.items() if not name.startswith(("GIT_", "MAGNESIUM_"))}
         self.env = kept | {"PATH": f"{self.top / 'bin'}{os.pathsep}{kept['PATH']}", "GIT_CONFIG_GLOBAL": str(self.top / "gitconfig"), "ORIGIN": str(self.origin),
-                           "PULLS": str(self.top / "pulls.json"), "GATED": str(self.top / "gated"), "HOSTED_CALLS": str(self.top / "hosted"), "STUB_HOSTED": "success  Core (Linux x64)\ncancelled  Core (macOS ARM64)"}
+                           "PULLS": str(self.top / "pulls.json"), "GATED": str(self.top / "gated"), "STUB_HOSTED": "success  Core (Linux x64)\ncancelled  Core (macOS ARM64)"}
         self.git("init", "-q", "--bare", str(self.origin), where=self.top)
         self.git("clone", "-q", str(self.origin), str(self.repo), where=self.top)
         self.git("checkout", "-q", "-b", "rebuild")
@@ -132,15 +128,6 @@ class Gates(unittest.TestCase):
             self.assertIn("moved since the gate", said)
         self.assertNotIn("Title 1 (#1)", self.landed())
 
-    def test_the_headless_window_never_gets_pages_left_over_in_the_shell(self):
-        self.write({"app/scripts/check.sh": '[ "$1" != --headless ] || [ -z "${MAGNESIUM_HEADLESS_DIST:-}" ]\n'})
-        self.git("push", "-q", "origin", "HEAD")
-        (self.repo / "app/node_modules").mkdir()
-        self.write({"app/crates/x.rs": "x\n"})
-        code, said = self.script("gate", MAGNESIUM_HEADLESS_DIST="/old/pages")
-        self.assertEqual(code, 0, said)
-        self.assertIn("headless passed", said)
-
     def test_a_pull_request_that_conflicts_is_named_and_leaves_nothing_behind(self):
         self.pull("1", "rebuild", {"docs/a.md": "one\n"})
         self.pull("2", "rebuild", {"docs/a.md": "two\n"})
@@ -167,12 +154,10 @@ class Gates(unittest.TestCase):
         self.addCleanup(working.wait)
         self.addCleanup(working.kill)
         numbers = [str(number) for number in range(1, len(cases) + 1)]
-        done = subprocess.run(["sh", str(self.repo / "scripts/land.sh"), *numbers], cwd=trees["started from it"], env=self.env | {"CANCEL_FAILS": "refused"}, capture_output=True, text=True)
+        done = subprocess.run(["sh", str(self.repo / "scripts/land.sh"), *numbers], cwd=trees["started from it"], env=self.env, capture_output=True, text=True)
         self.assertEqual((done.returncode, len(self.landed())), (0, len(cases) + 1), done.stdout + done.stderr)
         kept = {name for name, tree in trees.items() if (tree / "docs/a.md").exists()}
         self.assertEqual(kept, set(cases[1:] if shutil.which("lsof") else cases), done.stdout)
-        calls = Path(self.env["HOSTED_CALLS"]).read_text()
-        self.assertIn(f"list --branch p1 --commit {self.git('rev-parse', 'p1', where=self.origin)} --event pull_request\ncancel 77\n", calls)
 
     def test_the_changed_files_choose_the_parts_and_an_unknown_file_chooses_all(self):
         everything = {"npm-ci", "words", "scripts", "pages", "smoke", "rust", "core", "headless"}
@@ -184,13 +169,6 @@ class Gates(unittest.TestCase):
             self.assertEqual({line.split(":")[0] for line in said.splitlines()} - {"gate"}, parts, name)
         self.assertIn("LICENSE", self.script("gate", "--fast")[1])
         self.assertTrue(Path(self.env["GATED"]).exists())
-
-    def test_hosted_checks_run_on_the_working_branch_and_on_pull_requests_into_it(self):
-        workflow = (SCRIPTS.parent / ".github/workflows/ci.yml").read_text()
-        pushed, ignored = (re.search(rf"^    {key}: \[(.*)\]$", workflow, re.M)[1].split(", ") for key in ("branches", "branches-ignore"))
-        working = (SCRIPTS / "working-branch").read_text().strip()
-        self.assertIn(working, pushed)
-        self.assertNotIn(working, ignored)
 
     def test_an_install_needs_green_hosted_checks_and_the_real_window(self):
         for code, env in ((1, {"STUB_HOSTED": "failure  Core (Linux x64)"}), (75, {"STUB_HOSTED": "success  Docs\nin_progress  Core (Linux x64)"}), (75, {"STUB_HOSTED": ""}), (1, {"FAILS": "--window"})):

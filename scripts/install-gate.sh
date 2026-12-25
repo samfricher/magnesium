@@ -1,19 +1,16 @@
 #!/bin/sh
 set -eu
-USAGE="usage: scripts/install-gate.sh [--no-hosted] [--no-window] [--again]
+USAGE="usage: scripts/install-gate.sh [--no-hosted] [--again]
        says whether the working branch is safe to install: reads the hosted checks, then runs every check that has not passed on these files, and the real window, here
        --no-hosted  go on without the hosted checks
-       --no-window  stop before the real window, so nothing is proven
        --again      repeat the checks that already passed here
        exits 75 when hosted checks are not finished, or the Mac slept through a failure: run it again"
 die() { echo "install-gate: $*" >&2; exit 1; }
 HOSTED=1
-WINDOW=1
 PROVE="sh app/scripts/prove.sh --all"
 for given in "$@"; do
   case "$given" in
     --no-hosted) HOSTED="" ;;
-    --no-window) WINDOW="" ;;
     --again) PROVE="$PROVE --again" ;;
     -h|--help) echo "$USAGE"; exit 0 ;;
     *) echo "$USAGE" >&2; exit 64 ;;
@@ -38,7 +35,6 @@ if [ -n "$HOSTED" ]; then
     exit 75
   fi
 fi
-[ -n "$WINDOW" ] || { echo "install-gate: the real window did not run, so $SHA is not proven safe to install"; exit 0; }
 
 STAMPS=$(git rev-parse --path-format=absolute --git-common-dir)/magnesium-install-gate
 mkdir -p "$STAMPS"

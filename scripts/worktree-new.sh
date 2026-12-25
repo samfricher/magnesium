@@ -20,11 +20,7 @@ for name in CLAUDE.md AGENTS.md; do
   fi
 done
 clone() {
-  python3 -c 'import ctypes, os, sys; sys.exit(ctypes.CDLL(None).clonefile(os.fsencode(sys.argv[1]), os.fsencode(sys.argv[2]), 0) != 0)' "$1" "$2" 2>/dev/null && return
-  rm -rf "$2"
-  cp -cR "$1" "$2" 2>/dev/null && return
-  rm -rf "$2"
-  return 1
+  python3 -c 'import ctypes, os, sys; sys.exit(ctypes.CDLL(None).clonefile(os.fsencode(sys.argv[1]), os.fsencode(sys.argv[2]), 0) != 0)' "$1" "$2" 2>/dev/null || { rm -rf "$2"; return 1; }
 }
 latest_build() {
   latest="" found=""
