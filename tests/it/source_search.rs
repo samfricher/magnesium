@@ -255,7 +255,7 @@ fn an_edited_renamed_ignored_or_deleted_file_is_never_answered_from_its_old_text
     let mut found = course.found("otter");
     found.sort();
     assert_eq!(found, ["case.md", "deleted.md", "ignored.md", "moved.md"]);
-    course.word_counts_match_the_passages();
+    course.search_words_match_the_passages();
 
     course.write(".magnesium/magnesiumignore", "a/../b\n");
     let error = course
