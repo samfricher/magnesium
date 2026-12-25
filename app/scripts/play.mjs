@@ -1,4 +1,4 @@
-import { createWriteStream, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { createWriteStream, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -15,6 +15,8 @@ const log = createWriteStream(join(root, "window.log"), { flags: "a" });
 const ahead = () => Number(readFileSync(given.ahead, "utf8"));
 const env = { ...clean(process.env), ...given.env };
 
+const PATIENCE = 120;
+let quiet = 0;
 let open = null;
 let page = null;
 let kept = {};
@@ -63,6 +65,7 @@ async function launch() {
   page = open.page;
   page.on("pageerror", ({ message }) => errors.push(message));
   await page.exposeFunction("told", (data) => {
+    quiet = 0;
     const { event, payload } = JSON.parse(data);
     if (event === "agent") HEARD[payload.type]?.(payload);
   });
@@ -127,20 +130,33 @@ const MOVES = {
   stop: () => close().then(() => void setTimeout(() => process.exit(0), 100)),
 };
 
+function leave(code) {
+  rmSync(join(root, "player.json"), { force: true });
+  setTimeout(() => process.exit(code), 30_000);
+  return close().finally(() => process.exit(code));
+}
+
 const server = createServer(async (request, response) => {
   let text = "";
   for await (const chunk of request) text += chunk;
   const asked = JSON.parse(text);
+  quiet = 0;
   const answer = await Promise.resolve()
     .then(() => MOVES[asked.move](asked))
     .then(
       (said) => ({ ok: true, ...said }),
       (error) => ({ ok: false, error: String(error) }),
     );
+  quiet = 0;
   response.end(JSON.stringify(answer));
 });
 
-for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => close().finally(() => process.exit(130)));
+for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => leave(130));
+
+setInterval(() => {
+  quiet += 1;
+  if (quiet === PATIENCE) leave(0);
+}, 60_000);
 
 const first = await launch().catch((error) => ({ ok: false, error: String(error) }));
 server.listen(0, "127.0.0.1", () => {

@@ -20,6 +20,7 @@ LOCK = threading.Lock()
 SIGNED_OUT = ("not logged in", "please run /login", "invalid api key", "authentication_error", "oauth token has expired")
 NO_FORMS = "The learner cannot answer a question form here. Ask it in your reply."
 QUIET, QUIET_AFTER_RESULT = 180, 10
+ONCE_LEFT = 'read _; sleep 5; kill -9 -- "-$0"'
 
 
 class SignedOut(RuntimeError):
@@ -104,6 +105,7 @@ class Conversation:
         command = [program(), "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--permission-prompt-tool", "stdio", *args]
         self.proc = subprocess.Popen(command, cwd=cwd, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=open(self.errors, "a"), text=True, bufsize=1,
                                      start_new_session=True)
+        self.guard = subprocess.Popen(["/bin/sh", "-c", ONCE_LEFT, str(self.proc.pid)], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
         self.lines: queue.Queue = queue.Queue()
         self.background: set[str] = set()
         self.ended, self.spent = False, 0.0
@@ -201,4 +203,6 @@ class Conversation:
             except ProcessLookupError:
                 pass
             self.proc.wait()
+        self.guard.kill()
+        self.guard.communicate()
         self.log.close()
