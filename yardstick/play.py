@@ -48,13 +48,13 @@ class Play:
         self.world = World(self.course, self.root / "world", Path(self.told["binary"]))
 
     def ask(self, move: str, limit: float = LONG, **more) -> dict:
-        port = load(self.root / "player.json")["port"]
-        request = urllib.request.Request(f"http://127.0.0.1:{port}", data=json.dumps({"move": move, **more}).encode())
         try:
+            port = load(self.root / "player.json")["port"]
+            request = urllib.request.Request(f"http://127.0.0.1:{port}", data=json.dumps({"move": move, **more}).encode())
             with urllib.request.urlopen(request, timeout=limit) as response:
                 return json.loads(response.read())
-        except urllib.error.URLError as error:
-            if isinstance(error.reason, ConnectionRefusedError):
+        except (FileNotFoundError, urllib.error.URLError) as error:
+            if isinstance(getattr(error, "reason", error), (ConnectionRefusedError, FileNotFoundError)):
                 raise SystemExit("This window is closed: it closes itself after two hours without a move. Its record stays in the folder; start a new play to go on.") from None
             raise
 

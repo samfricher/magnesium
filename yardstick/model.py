@@ -105,7 +105,7 @@ class Conversation:
         command = [program(), "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--permission-prompt-tool", "stdio", *args]
         self.proc = subprocess.Popen(command, cwd=cwd, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=open(self.errors, "a"), text=True, bufsize=1,
                                      start_new_session=True)
-        self.guard = subprocess.Popen(["/bin/sh", "-c", ONCE_LEFT, str(self.proc.pid)], stdin=subprocess.PIPE, start_new_session=True)
+        self.guard = subprocess.Popen(["/bin/sh", "-c", ONCE_LEFT, str(self.proc.pid)], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
         self.lines: queue.Queue = queue.Queue()
         self.background: set[str] = set()
         self.ended, self.spent = False, 0.0
