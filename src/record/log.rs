@@ -305,8 +305,9 @@ pub(crate) fn keep_reply(
         captured => captured?,
     };
     conn.execute(
-        "WITH heard(turn_no, message_no) AS (
-           SELECT t.turn_no, m.message_no FROM turns t JOIN messages m ON m.event_id = t.learner_event
+        "WITH heard(turn_no, message_no, reported, key) AS (
+           SELECT t.turn_no, m.message_no, t.learner_reported, m.external_event_key
+             FROM turns t JOIN messages m ON m.event_id = t.learner_event
             WHERE t.thread = ?1),
          answered(message_no) AS (
            SELECT coalesce(
@@ -315,8 +316,13 @@ pub(crate) fn keep_reply(
              (SELECT message_no FROM heard ORDER BY turn_no DESC LIMIT 1)))
          UPDATE turns SET reply_event = ?2
           WHERE reply_event IS NULL AND turn_no IN
-            (SELECT turn_no FROM heard JOIN answered ON heard.message_no >= answered.message_no)",
-        params![thread_key(host), event, crate::adapter::native_capture::event_key(key)],
+            (SELECT turn_no FROM heard JOIN answered ON heard.message_no >= answered.message_no
+              WHERE heard.reported OR heard.key = ?3 OR heard.key LIKE ?3 || ':%')",
+        params![
+            thread_key(host),
+            event,
+            crate::adapter::native_capture::event_key(key)
+        ],
     )
     .map_err(fail)?;
     Ok(())
