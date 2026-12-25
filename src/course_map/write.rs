@@ -312,7 +312,15 @@ impl Writing<'_> {
                 "item {id:?} was on the map before and was removed; its answers stay with it, so give the new item another ref"
             ));
         }
-        let (anchor_start, anchor_end) = anchors(item.anchor_start, item.anchor_end)?;
+        let given = anchors(item.anchor_start, item.anchor_end)?;
+        let whole = parent.as_deref().and_then(|parent| self.map.item(parent));
+        let whole = whole.filter(|whole| {
+            item.file.is_none()
+                && given.0.is_none()
+                && matches!(whole.kind.as_str(), "exercise" | "question" | "example")
+        });
+        let (anchor_start, anchor_end) =
+            whole.map_or(given, |whole| (whole.anchor_start, whole.anchor_end));
         let kind = word(kind);
         let marks = paper_marks(item.marks, &kind)?;
         let mapped = file.as_deref().and_then(|code| self.map.file(code));
