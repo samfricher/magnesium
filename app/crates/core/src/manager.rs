@@ -421,7 +421,8 @@ impl Settling {
     }
 
     fn is_latest(&self) -> bool {
-        lock(&self.desk.watch).seq == self.seq && *lock(&self.desk.current) == self.generation
+        let current = lock(&self.desk.current);
+        *current == self.generation && lock(&self.desk.watch).seq == self.seq
     }
 
     fn say_if_latest(&self, event: AgentEvent) {
