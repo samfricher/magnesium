@@ -16,7 +16,7 @@ from pathlib import Path
 
 from common import PRIVATE, load, save, table
 from course_world import courses
-from learner import load_params
+from learner import DEFAULTS
 from scenarios import BY_NAME, SCENARIOS
 from simulate import Study
 
@@ -40,16 +40,11 @@ def chosen(args, found: dict, before: dict | None = None) -> list[tuple[str, str
             kept = [c for c in ran_on((before or {}).get("scenarios", {}).get(name)) if c in pool]
             picked = fits if args.full or args.course else kept or [usual]
         jobs += [(course, name, seed) for course in picked for seed in range(1, args.seeds + 1)]
-    return sorted(jobs, key=lambda job: -length(BY_NAME[job[1]]))
+    return jobs
 
 
 def ran_on(row: dict | None) -> list[str]:
     return (row or {}).get("courses") or ([row["course"]] if row else [])
-
-
-def length(scenario) -> float:
-    minutes = sum(m for _, _, m in scenario.diary) or scenario.days * scenario.shows_up * sum(m for _, m in scenario.sittings)
-    return minutes / scenario.pace
 
 
 def end_with_the_study():
@@ -148,13 +143,13 @@ def main() -> int:
     before = load(args.against) if args.against else None
     began, jobs, work = time.monotonic(), chosen(args, found, before), Path(tempfile.mkdtemp(prefix="magnesium-study-"))
     try:
-        params = load_params(args.courses / "learner.json")
+        params = {**DEFAULTS, **load(args.courses / "learner.json")["params"]}
         with ProcessPoolExecutor(args.parallel, initializer=end_with_the_study) as pool:
             runs = list(pool.map(one, [(args.courses, args.binary.resolve(), work, params, job) for job in jobs]))
     finally:
         shutil.rmtree(work, ignore_errors=True)
     lines: dict[str, list[dict]] = {}
-    for run in sorted(runs, key=lambda run: list(BY_NAME).index(run["scenario"])):
+    for run in runs:
         lines.setdefault(run["scenario"], []).append(counted(run))
     result = {"binary": str(args.binary.resolve()), "seeds": args.seeds, "scenarios": {n: {"course": on(v), "courses": sorted({r["course"] for r in v}), **averaged(v)} for n, v in lines.items()},
               "all": averaged([r for v in lines.values() for r in v]), "refused": sum(len(run["refused"]) for run in runs),

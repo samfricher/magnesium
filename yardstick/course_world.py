@@ -16,6 +16,7 @@ import model
 from common import load, now_local, opened
 
 LEAVES = {"form", "idea", "foundation", "bridge"}
+START, AT_ONCE = datetime.fromisoformat("2027-02-01T09:00:00-05:00").astimezone(), 6
 HOOKS = {"user-prompt-submit": "UserPromptSubmit", "session-start": "SessionStart", "stop": "Stop"}
 PLUGIN = "Library/Application Support/magnesium/claude-plugin"
 TURN_TOOL = "mcp__plugin_magnesium_magnesium__turn"
@@ -49,6 +50,12 @@ def items_in(map_file: Path) -> dict[str, dict]:
         for item, used in db.execute("SELECT item, uses FROM uses ORDER BY rowid"):
             found[item]["uses"].append(used)
     return found
+
+
+def asks_of(items: dict[str, dict], ref: str, carries: list[str] = ()) -> list[str]:
+    used = [u for u in (items.get(ref) or {"uses": []})["uses"] if u in items]
+    asked = [u for u in used if items[u]["kind"] in LEAVES] or used or [ref]
+    return list(dict.fromkeys([*carries, *asked]))[:max(AT_ONCE, len(carries))]
 
 
 class Folder:
