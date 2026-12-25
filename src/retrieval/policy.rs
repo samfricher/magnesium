@@ -15,6 +15,7 @@ pub(crate) const MAX_PDF_SOURCE_BYTES: usize = 64 * 1024 * 1024;
 
 const EXCLUDED_DIRECTORIES: &[&str] = &[
     ".git",
+    ".claude",
     CONTROL_DIR,
     ".learn",
     "node_modules",
