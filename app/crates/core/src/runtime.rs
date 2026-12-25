@@ -38,6 +38,7 @@ fn run<A: AsRef<OsStr>>(folder: &Path, args: &[A], seconds: u64) -> Result<Strin
     let mut command = command(&program);
     command.current_dir(folder).args(args);
     paths::run(command, Duration::from_secs(seconds))
+        .map_err(|e| e.trim_start_matches("magnesium: ").to_owned())
 }
 
 fn asked<A: AsRef<OsStr>>(folder: &Path, args: &[A]) -> Result<Value, String> {
@@ -52,7 +53,7 @@ fn by_hand(
 ) -> Result<Value, String> {
     let mut args = vec!["_internal".to_owned(), what.to_owned()];
     args.extend(named);
-    asked(folder, &args).map_err(|e| e.trim_start_matches("magnesium: ").to_owned())
+    asked(folder, &args)
 }
 
 pub fn text(value: &Value) -> Option<String> {
@@ -136,13 +137,9 @@ fn next_up(first: &Value) -> Option<NextUp> {
 }
 
 fn checks_in(schedule: &Value) -> Checks {
-    let today = schedule["today"].as_str();
     let items = schedule["items"].as_array().into_iter().flatten();
     Checks {
-        checks_due: items
-            .filter(|item| item["on_list"] == true)
-            .filter(|item| item["due"].is_string() && item["due"].as_str() <= today)
-            .count(),
+        checks_due: items.filter(|item| item["due_now"] == true).count(),
         next_up: next_up(&schedule["sitting"]["queue"][0]),
     }
 }
@@ -153,8 +150,8 @@ pub fn checks(folder: &Path) -> Checks {
         .unwrap_or_default()
 }
 
-pub fn course_map(folder: &Path, target: Option<&str>) -> Option<Value> {
-    let mut overview = asked(folder, &["map", "--json"]).ok()?;
+pub fn course_map(folder: &Path, target: Option<&str>) -> Result<Value, String> {
+    let mut overview = asked(folder, &["map", "--json"])?;
     let targets = overview["targets"].take();
     let all = targets.as_array().map(Vec::as_slice).unwrap_or_default();
     let Some(chosen) = all
@@ -162,12 +159,12 @@ pub fn course_map(folder: &Path, target: Option<&str>) -> Option<Value> {
         .find(|known| target.is_some() && known["target"].as_str() == target)
         .or_else(|| plan::nearest(all))
     else {
-        return Some(json!({"map": "none", "noticed_beside": overview["noticed_beside"]}));
+        return Ok(json!({"map": "none", "noticed_beside": overview["noticed_beside"]}));
     };
-    let args = ["map", "--target", chosen["target"].as_str()?, "--json"];
-    let mut view = asked(folder, &args).ok()?;
+    let target = chosen["target"].as_str().ok_or("a target has no name")?;
+    let mut view = asked(folder, &["map", "--target", target, "--json"])?;
     view["targets"] = targets;
-    Some(view)
+    Ok(view)
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -290,16 +287,13 @@ mod tests {
     #[test]
     fn the_schedule_says_what_is_due_and_what_comes_first() {
         let mut schedule = json!({
-            "today": "2026-12-06",
             "sitting": {"queue": [
                 {"item": "b", "title": "drill two", "last_day": "2026-12-03", "paper": [],
                     "block": {"n": 2, "title": "Certificates"}}]},
             "items": [
-                {"item": "a", "on_list": true, "due": "2026-12-05"},
-                {"item": "b", "on_list": true, "due": "2026-12-06"},
-                {"item": "c", "on_list": true, "due": "2026-12-07"},
-                {"item": "d", "on_list": true, "due": null},
-                {"item": "e", "on_list": false, "due": "2026-12-01"}]});
+                {"item": "a", "on_list": true, "due": "2026-12-05", "due_now": true},
+                {"item": "b", "on_list": true, "due": "2026-12-06", "due_now": true},
+                {"item": "c", "on_list": true, "due": "2026-12-06", "due_now": false}]});
         let said = |schedule: &Value| {
             let checks = checks_in(schedule);
             let next = checks.next_up.map(|next| (next.name, next.day));
