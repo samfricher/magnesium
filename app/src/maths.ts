@@ -301,6 +301,7 @@ function parse(run: Tok[]): { top: N; whole: boolean } {
   let holes = 0;
   let inBars = false;
   let inInt = false;
+  let grouped = -1;
 
   const next = (): Tok | undefined => toks[at];
   const done = () => at >= toks.length;
@@ -348,7 +349,7 @@ function parse(run: Tok[]): { top: N; whole: boolean } {
   const factorial = (from: number): N | null => {
     const sign = toks[at];
     if (!sign.bang || sign.sp || toks[at - 1].v === "!") return null;
-    const was = { toks, at, holes, inBars, inInt };
+    const was = { toks, at, holes, inBars, inInt, grouped };
     const split = [...toks.slice(0, at), { ...sign, v: "!", bang: false }, { ...sign, v: "=", bang: false }, ...toks.slice(at + 1)];
     toks = split;
     at = from;
@@ -365,7 +366,7 @@ function parse(run: Tok[]): { top: N; whole: boolean } {
       const ofFactorials = left.t !== "add" && toks.slice(from, was.at).some((tok) => tok.v === "!");
       clear = right !== null && (ofFactorials || comesTo(left, right) || (digits !== "" && comesTo(left, { t: "num", v: digits })));
     }
-    ({ toks, at, holes, inBars, inInt } = was);
+    ({ toks, at, holes, inBars, inInt, grouped } = was);
     if (!clear) return null;
     toks = split;
     at += 1;
@@ -465,7 +466,7 @@ function parse(run: Tok[]): { top: N; whole: boolean } {
     return { t: "sym", v, kind, accent };
   };
   const bracket = (groups = false): N => {
-    const loose = is("{") && toks[at - 1]?.v === "}";
+    const loose = is("{") && grouped === at;
     const open = toks[at++].v;
     const wasInBars = inBars;
     if (open !== "{") inBars = false;
@@ -478,6 +479,7 @@ function parse(run: Tok[]): { top: N; whole: boolean } {
     if (rows.length > 1) return { t: "matrix", rows, open };
     const a = asOne(rows[0]);
     if (open !== "{" || !(groups || loose)) return { t: "group", a, open, close };
+    grouped = at;
     return { t: "group", a, open: !groups && ["add", "neg", "rel", "list"].includes(a.t) ? "(" : "", close: ")" };
   };
   const bars = (): N => {

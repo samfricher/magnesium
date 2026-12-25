@@ -82,6 +82,7 @@ for (const [typed, text] of [
   ["sum_{i=1}^{n} {x_i}", "$\\sum_{i = 1}^{n} x_{i}$"],
   ["f(x)!=2^3", "$f\\left( x \\right) \\ne 2^{3}$"],
   ["x ∈ {1,2}", "$x \\in \\left\\{ 1, 2 \\right\\}$"],
+  ["x ∈ {1,2}{3,4}", "$x \\in \\left\\{ 1, 2 \\right\\} \\left\\{ 3, 4 \\right\\}$"],
   ["A = {1,2}", "A = {1,2}"],
   ["x^{1,2}", "$x^{1, 2}$"],
   ["x = 3/4 I think", "$x = \\frac{3}{4}$ I think"],
