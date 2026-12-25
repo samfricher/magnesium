@@ -1,15 +1,22 @@
 #!/bin/sh
 set -eu
-USAGE="usage: scripts/gate.sh [--list | --fast] [base]
+USAGE="usage: scripts/gate.sh [--list | --fast] [--all] [--again] [base]
        runs the checks that the files changed since base need, and stamps the exact tree when they pass
+       a check that already passed on the same committed files with the same tools is not repeated
+       --all   every check, whatever changed
+       --again repeat the checks that already passed
        --list  only show them
-       --fast  leave out clippy, tests/it and the headless window, and stamp nothing
+       --fast  leave out clippy, tests/it and the headless window, and give no stamp to merge on
        exits 75 when the Mac slept through a failure: run it again with the lid open"
 MODE=gate
+ALL=""
+AGAIN=""
 while :; do
   case "${1:-}" in
     --list) MODE=list; shift ;;
     --fast) MODE=fast; shift ;;
+    --all) ALL=1; shift ;;
+    --again) AGAIN=1; shift ;;
     -h|--help) echo "$USAGE"; exit 0 ;;
     -*) echo "$USAGE" >&2; exit 64 ;;
     *) break ;;
@@ -41,6 +48,7 @@ if [ -n "$OTHER" ] && [ "$MODE" != fast ]; then
   echo "gate: every part runs, because no rule covers" $OTHER
   want words pages smoke rust core headless
 fi
+[ -z "$ALL" ] || want words pages smoke rust core headless
 if wanted headless && { [ ! -d app/node_modules ] || touched '^app/package'; }; then want npm-ci; fi
 
 command_of() {
@@ -64,24 +72,45 @@ if [ "$MODE" = list ]; then
 fi
 
 if command -v caffeinate >/dev/null 2>&1; then caffeinate -i -w $$ & fi
-for name in $(env | grep -E '^(CLAUDE|ANTHROPIC)[A-Za-z0-9_]*=' | cut -d= -f1); do unset "$name"; done
+for name in $(env | grep -E '^((CLAUDE|ANTHROPIC)[A-Za-z0-9_]*|MAGNESIUM_TEST_BINARY)=' | cut -d= -f1); do unset "$name"; done
 clean_tree() { [ -z "$(git status --porcelain)" ] && git rev-parse 'HEAD^{tree}'; }
 TREE=$(clean_tree) || TREE=""
 SINCE=$(date '+%Y-%m-%d %H:%M:%S')
+STAMPS=$(git rev-parse --path-format=absolute --git-common-dir)/magnesium-gate
+PASSES=$STAMPS-passes
+mkdir -p "$STAMPS" "$PASSES"
 LOGS=$(mktemp -d "${TMPDIR:-/tmp}/mg-gate.XXXXXX")
+
+conditions() {
+  set +e
+  command -v python3; sw_vers; uname -mrs; rustc -vV; cargo nextest --version; cc --version; node -v; git --version; tectonic --version
+  for python in $({ ls /usr/local/bin/python3 /opt/homebrew/bin/python3 /usr/bin/python3; which -a python3; } | sort -u); do
+    "$python" -E -c 'import sys, importlib.metadata as m; print(sys.version, sorted(str((d.metadata["Name"], d.version)) for d in m.distributions()))'
+  done
+  cat "${CARGO_HOME:-$HOME/.cargo}/config.toml" app/node_modules/.package-lock.json
+  env | grep -E '^((CARGO|RUST|PROPTEST|NEXTEST|NODE|NPM|npm|PYTHON|VITE|TAURI|PLAYWRIGHT|MAGNESIUM|MACOSX|LC)_?[A-Za-z0-9_]*|CC|CXX|[A-Z]*FLAGS|SDKROOT|LANG|TZ)=' | grep -Ev '^[A-Z_]*(JOBS|THREADS)=' | sort
+}
+CONDITIONS=""
+pass_of() { echo "$PASSES/$(printf '%s\n' "$TREE" "$CONDITIONS" "$(command_of "$1")" | git hash-object --stdin)"; }
 
 run() {
   wanted "$1" || return 0
   if [ -e "$LOGS/failed" ]; then echo "gate: $1 skipped after a failure"; return 0; fi
+  PASS=""
+  [ -z "$CONDITIONS" ] || PASS=$(pass_of "$1")
+  if [ -z "$AGAIN" ] && [ -n "$PASS" ] && [ -f "$PASS" ]; then echo "gate: $1 already passed on these files"; return 0; fi
   began=$(date +%s)
   if sh -c "$(command_of "$1")" >"$LOGS/$1.log" 2>&1 </dev/null; then
     echo "gate: $1 passed in $(($(date +%s) - began)) s"
+    if [ -n "$PASS" ] && [ "$(clean_tree)" = "$TREE" ]; then echo "$1 $TREE" >"$PASS"; fi
   else
     : >"$LOGS/failed"
+    [ -z "$PASS" ] || rm -f "$PASS" "$STAMPS/$TREE"
     { echo "gate: $1 FAILED; the end of $LOGS/$1.log:"; tail -n 35 "$LOGS/$1.log"; } >&2
   fi
 }
 run npm-ci
+[ -z "$TREE" ] || CONDITIONS=$(conditions 2>&1 | git hash-object --stdin)
 run words & words=$!
 run pages & pages=$!
 run smoke & wait "$words" "$pages" $!
@@ -100,8 +129,6 @@ rm -rf "$LOGS"
 if [ "$MODE" = fast ]; then
   echo "gate: the quick checks passed; clippy, tests/it and the headless window did not run"
 elif [ -n "$TREE" ] && [ "$(clean_tree)" = "$TREE" ]; then
-  STAMPS=$(git rev-parse --path-format=absolute --git-common-dir)/magnesium-gate
-  mkdir -p "$STAMPS"
   echo "$BASE" >"$STAMPS/$TREE"
   echo "gate: passed; stamped $STAMPS/$TREE"
 else
