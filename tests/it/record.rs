@@ -110,11 +110,17 @@ fn the_commands_that_print_the_lesson_change_nothing() {
         (&open["text"], &open["kind"]),
         (&json!("Do it."), &json!("task"))
     );
+    l.tool(
+        "course_map",
+        json!({"action": "write", "target": "m", "facts": {"label": "Midterm", "at": "2027-03-01 09:00"},
+        "items": [{"kind": "task", "title": "sign of b", "ref": "d1"}]}),
+    );
     let before = std::fs::read(file(&l)).unwrap();
     for command in ["lesson", "attempts", "schedule", "closing", "map", "info"] {
         l.read(&[command]);
         l.prints(&[command]);
     }
+    l.prints(&["digest"]);
     assert_eq!(std::fs::read(file(&l)).unwrap(), before);
 }
 

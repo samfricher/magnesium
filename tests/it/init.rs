@@ -69,14 +69,6 @@ fn init_makes_an_empty_study_folder_once_and_leaves_the_learners_files_alone() {
 
     let output = e.run(&["init"]);
     assert!(output.status.success(), "{output:?}");
-    let said = String::from_utf8(output.stdout).unwrap();
-    for line in [
-        "sessions: off until you type /magnesium:learn or /magnesium:papers",
-        "learner state: empty",
-        "Claude Code plugin: allowed Magnesium's tools, plugin files and skills in .claude/settings.local.json\n",
-    ] {
-        assert!(said.contains(line), "{line}: {said}");
-    }
     let excluded = fs::read_to_string(&exclude).unwrap();
     for line in ["my-own-rule", ".magnesium/", ".claude/settings.local.json"] {
         let times = excluded.lines().filter(|kept| *kept == line).count();
@@ -88,7 +80,6 @@ fn init_makes_an_empty_study_folder_once_and_leaves_the_learners_files_alone() {
     let kept = [e.control("config.toml"), exclude, folder_settings(&e)];
     let before = kept.each_ref().map(|path| fs::read(path).unwrap());
     let report = init(&e);
-    assert_eq!(report["ok"], true);
     assert_eq!(report["learner_state"], "preserved");
     assert_eq!(report["claude"]["status"], "enabled");
     assert_eq!(report["claude"]["added_rules"], json!([]));

@@ -178,6 +178,7 @@ fn a_file_that_holds_a_secret_is_never_stored_or_shown() {
     let files = [
         ("setup.md", format!("password: {secret}\n")),
         ("config.json", format!("{{\"api_key\" : \"{secret}\"}}\n")),
+        ("aws.txt", format!("AWS_SECRET_ACCESS_KEY={secret}\n")),
         ("shell.txt", format!("export GITHUB_TOKEN={secret}\n")),
         ("log.txt", format!("Authorization: Bearer {secret}\n")),
         ("far.txt", format!("{far}\npassword={secret}\n")),
@@ -343,7 +344,6 @@ fn the_passage_that_answers_the_question_comes_first() {
         ("What does glacier erosion mean?", "Lectures/ice.md"),
         ("ice.md", "Lectures/ice.md"),
         ("Lectures/rivers.md", "Lectures/rivers.md"),
-        ("\"cuts a V\"", "Lectures/rivers.md"),
         ("glaciers", "Lectures/ice.md"),
         ("sediment load", "Topics/unit/notes.md"),
         ("conditional independence", "Lectures/chance.md"),

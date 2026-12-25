@@ -77,7 +77,6 @@ fn a_running_server_keeps_up_with_the_folder_without_a_search() {
     });
     write_lessons(&course.environment);
     wait_for_lessons(&course.environment);
-    course.write("node_modules/deep/readme.md", "generated\n");
     course.write("notes/early.md", "edited afterwards\n");
     eventually("the edit is indexed", || {
         let body: String = course

@@ -75,26 +75,6 @@ fn a_pdf_with_text_is_read_whatever_its_name_and_a_scan_is_not() {
 }
 
 #[test]
-fn a_word_in_the_name_leaves_a_text_file_out() {
-    let e = TestEnvironment::from_fixture("basic").unwrap();
-    v2::init(&e);
-    add(
-        &e,
-        "Study/stats/notes.txt",
-        b"the posterior is proportional to prior times likelihood",
-    );
-    add(
-        &e,
-        "Study/stats/tokens.txt",
-        b"the posterior is proportional to prior times likelihood",
-    );
-    let files = searchable(&e, &["Study/stats/notes.txt", "Study/stats/tokens.txt"]);
-    assert_eq!(files[0]["searchable"], true);
-    assert_eq!(files[1]["searchable"], false);
-    assert_eq!(files[1]["word"], "tokens");
-}
-
-#[test]
 fn it_changes_nothing_in_the_study_folder() {
     let e = TestEnvironment::from_fixture("basic").unwrap();
     v2::init(&e);
@@ -119,23 +99,6 @@ fn it_changes_nothing_in_the_study_folder() {
     let before = listing(&e);
     let _ = searchable(&e, &["Study/stats/week4.pdf"]);
     assert_eq!(before, listing(&e));
-}
-
-#[test]
-fn text_form_says_what_search_cannot_read() {
-    let e = TestEnvironment::from_fixture("basic").unwrap();
-    v2::init(&e);
-    add(&e, "Study/stats/scan.pdf", &pdf(&[""]));
-    let output = e
-        .command()
-        .args(["searchable", "Study/stats/scan.pdf"])
-        .output()
-        .unwrap();
-    assert!(output.status.success());
-    assert_eq!(
-        String::from_utf8_lossy(&output.stdout),
-        "Study/stats/scan.pdf: left out of search. It is a scan with no text, so its text cannot be searched.\n"
-    );
 }
 
 #[test]

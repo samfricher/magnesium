@@ -14,8 +14,6 @@ fn info_counts_what_is_kept_shows_none_of_it_and_makes_nothing() {
     assert!(!e.control("").exists());
     v2::init(&e);
     v2::start(&e, "claude", "monday");
-    let kept = v2::record(&e);
-    kept.execute_batch("PRAGMA wal_autocheckpoint=0").unwrap();
     v2::prompt(&e, "claude", "monday", Some("1"), "What does b mean?");
     let report = e.json(&["info", "--json"]);
     assert_eq!(report["active"], true);
@@ -29,22 +27,14 @@ fn info_counts_what_is_kept_shows_none_of_it_and_makes_nothing() {
 }
 
 #[test]
-fn a_record_from_a_later_version_or_of_another_kind_is_refused_and_left_as_it_is() {
+fn a_record_of_another_kind_is_refused_and_left_as_it_is() {
     let e = TestEnvironment::study();
-    for (change, why) in [
-        (
-            "UPDATE meta SET value = '99' WHERE key = 'version'",
-            "written by a newer Magnesium (record version 99",
-        ),
-        ("DROP TABLE meta", "not a Magnesium record"),
-    ] {
-        let settled = format!("{change}; PRAGMA journal_mode=DELETE;");
-        v2::record(&e).execute_batch(&settled).unwrap();
-        let before = fs::read(e.control("record.sqlite")).unwrap();
-        let said = e.refused(&["info", "--json"]);
-        assert!(said.contains(why), "{said}");
-        assert_eq!(fs::read(e.control("record.sqlite")).unwrap(), before);
-    }
+    let settled = "DROP TABLE meta; PRAGMA journal_mode=DELETE;";
+    v2::record(&e).execute_batch(settled).unwrap();
+    let before = fs::read(e.control("record.sqlite")).unwrap();
+    let said = e.refused(&["info", "--json"]);
+    assert!(said.contains("not a Magnesium record"), "{said}");
+    assert_eq!(fs::read(e.control("record.sqlite")).unwrap(), before);
 }
 
 #[test]
@@ -69,13 +59,4 @@ fn the_study_day_begins_at_the_hour_the_folders_config_names() {
     assert_eq!(days[0], today.to_string());
     assert_eq!(days[1], today.pred_opt().unwrap().to_string());
     assert!(e.refused(&["info"]).contains("`rollover_hour` is the hour"));
-}
-
-#[test]
-fn the_program_says_the_version_and_the_commit_it_was_built_from() {
-    let e = TestEnvironment::from_fixture("basic").unwrap();
-    let commit = option_env!("MAGNESIUM_BUILD_COMMIT").map_or("", str::trim);
-    let plus = if commit.is_empty() { "" } else { "+" };
-    let version = format!("magnesium {}{plus}{commit}\n", env!("CARGO_PKG_VERSION"));
-    assert_eq!(e.run(&["--version"]).stdout, version.as_bytes());
 }

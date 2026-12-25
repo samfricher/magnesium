@@ -11,7 +11,6 @@ pub mod clock;
 pub mod lesson;
 pub mod lessons;
 pub mod mcp;
-pub mod snapshot;
 pub mod sources;
 pub mod v2;
 
@@ -75,7 +74,6 @@ impl TestEnvironment {
         }
         command
             .current_dir(current_dir)
-            .env("XDG_CONFIG_HOME", self.root.join("config"))
             .env("MAGNESIUM_UNSAFE_NO_SYNC", "1")
             .env("MAGNESIUM_NO_BACKGROUND_INDEX", "1")
             .env("MAGNESIUM_TEST_AHEAD", self.root.join("ahead"))

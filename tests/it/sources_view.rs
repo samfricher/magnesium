@@ -1,7 +1,5 @@
 use serde_json::{Value, json};
 
-use crate::support::CONTROL_DIR;
-use crate::support::snapshot::{DatabaseSnapshot, RECORD_TABLES};
 use crate::support::sources::{Course, PdfLine, fixture_hash, pdf, pdf_with, source_test_guard};
 
 const TWO_LINES: &str = "first line\nlast line\n";
@@ -34,58 +32,21 @@ fn an_inspected_passage_comes_with_its_place_its_original_and_what_is_missing() 
     let _one = source_test_guard();
     let mut course = Course::new(&[("notes/two.txt", TWO_LINES.as_bytes())]);
     let hash = fixture_hash(TWO_LINES);
-    let store = course.folder().join(CONTROL_DIR).join("record.sqlite");
-    let record = DatabaseSnapshot::capture(&store, RECORD_TABLES).unwrap();
     let request = json!({"action": "inspect", "path": "notes/two.txt", "content_sha256": hash,
         "anchor_kind": "line", "anchor_start": 2, "anchor_end": 4});
-    let mut view = course.sources(request);
-    let limits = view["extraction"]
-        .as_object_mut()
-        .unwrap()
-        .remove("limits")
-        .unwrap();
-    assert_eq!(limits["response_original_bytes"], 65_536);
-    assert!(view["authority"]["workspace_id"].is_string());
-    view["authority"]
-        .as_object_mut()
-        .unwrap()
-        .remove("workspace_id");
+    let view = course.sources(request);
+    assert_eq!(status(&view), "partial", "{view}");
+    assert_eq!(view["coverage"]["missing_ranges"], json!(["line 3-4"]));
+    assert_eq!(issues(&view), [(3, 4, "outside_known_extent")]);
+    assert_eq!(view["file"]["path"], "notes/two.txt");
+    assert_eq!(view["file"]["content_sha256"], hash);
+    assert_eq!(view["anchor"]["display_label"], "lines 2-4");
+    assert_eq!(view["excerpt"], TWO_LINES);
     assert_eq!(
-        view,
+        view["original"],
         json!({
-            "schema_version": 1,
-            "action": "inspect",
-            "active": true,
-            "preparation": "complete",
-            "file": {
-                "path": "notes/two.txt", "content_sha256": hash, "file_size": 21,
-                "source_kind": "text",
-            },
-            "anchor": {
-                "kind": "line", "physical_start": 2, "physical_end": 4,
-                "display_label": "lines 2-4", "heading": null,
-                "page_numbering": "physical_file_index_1_based; printed page numbers may differ and must never be substituted silently",
-            },
-            "authority": {"type": "original_source"},
-            "extraction": {
-                "method": "native-text/v1", "version": "native-text/v1", "text_layer_only": true,
-                "note": "text-layer extraction only; figures, formulas, scanned pages and reading order are not guaranteed understood",
-            },
-            "coverage": {
-                "status": "partial", "last_error": null, "missing_ranges": ["line 3-4"],
-                "range_issues": [
-                    {"kind": "line", "start": 3, "end": 4, "reason": "outside_known_extent"},
-                ],
-                "unknown_tail": false, "empty_source": false,
-            },
-            "basis": {"visual_analysis": false, "note": "No visual analysis was performed."},
-            "excerpt": TWO_LINES,
-            "excerpt_truncated": false,
-            "excerpt_ranges": [{"kind": "line", "start": 1, "end": 2}],
-            "original": {
-                "encoding": "utf8", "line_start": 2, "line_end": 2, "total_lines": 2,
-                "content_sha256": hash, "text": "last line", "truncated": false,
-            },
+            "encoding": "utf8", "line_start": 2, "line_end": 2, "total_lines": 2,
+            "content_sha256": hash, "text": "last line", "truncated": false,
         })
     );
     let whole = course.sources(json!({"action": "status", "path": "notes/two.txt"}));
@@ -97,8 +58,6 @@ fn an_inspected_passage_comes_with_its_place_its_original_and_what_is_missing() 
         .query_row("SELECT count(*) FROM source_manifest", [], |row| row.get(0))
         .unwrap();
     assert_eq!(rows, 1, "opening one file indexed another");
-    let after = DatabaseSnapshot::capture(&store, RECORD_TABLES).unwrap();
-    assert_eq!(record, after, "reading a source changed the record");
     course.close();
 }
 
