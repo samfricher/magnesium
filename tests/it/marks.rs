@@ -1,5 +1,4 @@
-use crate::support::lesson::{Lesson, first_day, marked, task, with};
-use chrono::Days;
+use crate::support::lesson::{Lesson, marked, task, with};
 use serde_json::{Value, json};
 
 fn answered_with(more: Value) -> String {
@@ -79,13 +78,12 @@ fn on_a_course_map_a_first_sight_right_answer_passes_and_without_one_an_id_named
 
 #[test]
 fn a_mark_on_a_remark_is_taken_out_whatever_slips_came_before_it() {
-    let passes = |l: &Lesson| l.plan("a")["pass_days"].as_array().unwrap().len();
     let marks = |l: &Lesson| l.read(&["attempts"])["attempts"].as_array().unwrap().len();
     let slip = json!({"items": [{"item": "a", "mark": "wrong", "error": "slip"}], "help": "none", "source": "closed"});
     let remark = |l: &Lesson| {
         l.asks(&["a"]);
         let gap = l.answers(marked("a", "wrong"));
-        assert_eq!(passes(l), 0);
+        assert_eq!(l.passes("a"), 0);
         let fix = json!({"answer": gap["answer"], "item": "a", "mark": "wrong", "no_answer": true});
         l.turn(json!({"message": "talk", "correct": [fix]}));
         fix
@@ -97,27 +95,27 @@ fn a_mark_on_a_remark_is_taken_out_whatever_slips_came_before_it() {
     }
     for _ in 0..2 {
         remark(&l);
-        assert_eq!((passes(&l), marks(&l)), (2, 2));
+        assert_eq!((l.passes("a"), marks(&l)), (2, 2));
         l.days(1);
     }
     l.asks(&["a"]);
     l.answers(slip);
     assert_eq!(
-        passes(&l),
+        l.passes("a"),
         2,
         "a first real slip after two remarks is still a slip"
     );
     l.days(1);
     let fix = remark(&l);
     assert_eq!(
-        (passes(&l), marks(&l)),
+        (l.passes("a"), marks(&l)),
         (2, 3),
         "a remark after a real slip is no second slip"
     );
 
     l.turn(json!({"message": "talk", "correct": [with(fix, json!({"no_answer": false}))]}));
     assert_eq!(
-        (passes(&l), marks(&l)),
+        (l.passes("a"), marks(&l)),
         (0, 4),
         "a mark taken out by mistake can be put back"
     );
@@ -125,7 +123,6 @@ fn a_mark_on_a_remark_is_taken_out_whatever_slips_came_before_it() {
 
 #[test]
 fn a_gap_starts_the_passes_again_a_slip_does_not_and_a_second_slip_is_a_gap() {
-    let passes = |l: &Lesson| l.plan("a")["pass_days"].as_array().unwrap().len();
     let miss = |l: &Lesson, error: &str| {
         l.asks(&["a"]);
         l.wait(5);
@@ -137,13 +134,13 @@ fn a_gap_starts_the_passes_again_a_slip_does_not_and_a_second_slip_is_a_gap() {
     l.answers_alone("a", "right");
     l.days(1);
     l.answers_alone("a", "right");
-    assert_eq!(passes(&l), 2);
+    assert_eq!(l.passes("a"), 2);
     l.days(1);
     miss(&l, "slip");
-    assert_eq!(passes(&l), 2, "a slip clears nothing");
+    assert_eq!(l.passes("a"), 2, "a slip clears nothing");
     l.days(1);
     let told = miss(&l, "slip");
-    assert_eq!(passes(&l), 0, "the second slip is a gap: {told}");
+    assert_eq!(l.passes("a"), 0, "the second slip is a gap: {told}");
 
     l.days(1);
     l.answers_alone("a", "right");
@@ -153,10 +150,14 @@ fn a_gap_starts_the_passes_again_a_slip_does_not_and_a_second_slip_is_a_gap() {
     l.answers_alone("a", "right");
     l.days(1);
     miss(&l, "slip");
-    assert_eq!(passes(&l), 2, "a pass between two slips keeps them slips");
+    assert_eq!(
+        l.passes("a"),
+        2,
+        "a pass between two slips keeps them slips"
+    );
     l.days(1);
     miss(&l, "gap");
-    assert_eq!(passes(&l), 0);
+    assert_eq!(l.passes("a"), 0);
 }
 
 #[test]
@@ -266,15 +267,7 @@ fn a_test_counts_on_the_day_it_was_sat() {
     let refusal = l.refused(send(json!({"test": "a quiz", "sat_on": "2027-02-15"})));
     assert!(refusal.contains("after today"), "{refusal}");
     let days: Vec<Value> = l.rows("SELECT day FROM answers").concat();
-    let sat = |days: u64| {
-        json!(
-            first_day()
-                .checked_add_days(Days::new(days))
-                .unwrap()
-                .to_string()
-        )
-    };
-    assert_eq!(days, [sat(2), sat(4)]);
+    assert_eq!(days, ["2027-01-13", "2027-01-15"]);
 }
 
 #[test]

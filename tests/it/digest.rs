@@ -24,7 +24,6 @@ fn the_digest_tells_of_each_target_what_is_planned_today_and_what_is_due() {
     ];
     v2::tool(
         &e,
-        "claude",
         "plan",
         "course_map",
         json!({
@@ -94,7 +93,7 @@ fn the_digest_tells_of_each_target_what_is_planned_today_and_what_is_due() {
 
 #[test]
 fn the_digest_of_an_empty_folder_is_empty_and_of_any_other_folder_says_so() {
-    let e = TestEnvironment::from_fixture("basic").unwrap();
+    let e = TestEnvironment::new();
     assert_eq!(
         e.json(&["digest"]),
         json!({"active": false, "reason": "workspace_not_initialized"})

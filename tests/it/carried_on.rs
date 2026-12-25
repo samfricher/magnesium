@@ -105,6 +105,11 @@ fn an_answer_never_marked_is_handed_over_and_counts_for_the_day_it_was_sent() {
     let kept = l.rows("SELECT day, source FROM answers");
     assert_eq!(kept, [[json!(day), json!("closed")]]);
     assert_eq!(l.outcome("outline.d1"), "pass");
+    let refused = l.refused(json!({"message": "talk"}));
+    assert!(
+        refused.contains("no learner message was captured"),
+        "{refused}"
+    );
     l.replies("Yes, and it is right.");
     l.moves_to("third");
     let handed = l.says("go on\n\n(Study window)");

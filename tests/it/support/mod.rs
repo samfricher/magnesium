@@ -1,6 +1,5 @@
 use std::env;
 use std::fs;
-use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{self, Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -11,7 +10,6 @@ pub mod clock;
 pub mod lesson;
 pub mod lessons;
 pub mod mcp;
-pub mod snapshot;
 pub mod sources;
 pub mod v2;
 
@@ -29,26 +27,25 @@ pub struct TestEnvironment {
 }
 
 impl TestEnvironment {
-    pub fn from_fixture(name: impl AsRef<Path>) -> io::Result<Self> {
+    pub fn new() -> Self {
         let number = NEXT_TEST_ROOT.fetch_add(1, Ordering::Relaxed);
         let root = env::temp_dir()
             .join("magnesium-tests")
             .join(format!("{}-{number}", process::id()));
         let _ = fs::remove_dir_all(&root);
-        let folder = |name: &str| fs::create_dir_all(root.join(name)).map(|()| root.join(name));
+        let folder = |name: &str| {
+            fs::create_dir_all(root.join(name)).unwrap();
+            root.join(name)
+        };
         let environment = Self {
-            workspace: folder("workspace")?,
-            global_data: folder("global-data")?,
-            fake_home: folder("home")?,
-            temp: folder("tmp")?,
+            workspace: folder("workspace"),
+            global_data: folder("global-data"),
+            fake_home: folder("home"),
+            temp: folder("tmp"),
             root,
         };
-        let fixture = repo_root().join("tests/fixtures/workspaces").join(name);
-        for entry in fs::read_dir(fixture)? {
-            let entry = entry?;
-            fs::copy(entry.path(), environment.workspace.join(entry.file_name()))?;
-        }
-        Ok(environment)
+        fs::write(environment.workspace.join("lesson.md"), "A lesson.\n").unwrap();
+        environment
     }
 
     pub fn command(&self) -> Command {
@@ -75,7 +72,6 @@ impl TestEnvironment {
         }
         command
             .current_dir(current_dir)
-            .env("XDG_CONFIG_HOME", self.root.join("config"))
             .env("MAGNESIUM_UNSAFE_NO_SYNC", "1")
             .env("MAGNESIUM_NO_BACKGROUND_INDEX", "1")
             .env("MAGNESIUM_TEST_AHEAD", self.root.join("ahead"))
@@ -84,7 +80,7 @@ impl TestEnvironment {
     }
 
     pub fn study() -> Self {
-        let environment = Self::from_fixture("basic").unwrap();
+        let environment = Self::new();
         v2::init(&environment);
         environment
     }
@@ -166,22 +162,11 @@ pub fn plugin_command(from: &str, at: &str) -> Vec<String> {
 }
 
 pub fn run_hook(environment: &TestEnvironment, event: &str, input: Value) -> process::Output {
-    spawn_hook(environment, &environment.workspace, event, input, &[])
+    spawn_hook(environment, event, input, &[])
 }
 
 pub fn run_hook_off(environment: &TestEnvironment, event: &str, input: Value) -> process::Output {
-    let off = [("MAGNESIUM_SESSION", "off")];
-    spawn_hook(environment, &environment.workspace, event, input, &off)
-}
-
-pub fn run_hook_in_window_with(
-    environment: &TestEnvironment,
-    event: &str,
-    input: Value,
-    variables: &[(&str, &str)],
-) -> process::Output {
-    let window = [&[("MAGNESIUM_SURFACE", "window")], variables].concat();
-    spawn_hook(environment, &environment.workspace, event, input, &window)
+    spawn_hook(environment, event, input, &[("MAGNESIUM_SESSION", "off")])
 }
 
 pub fn run_hook_for_the_windows_engine(
@@ -189,43 +174,23 @@ pub fn run_hook_for_the_windows_engine(
     event: &str,
     input: Value,
 ) -> process::Output {
-    let engine = [("MAGNESIUM_FACTS_BEFORE_REPLY", "1")];
-    run_hook_in_window_with(environment, event, input, &engine)
-}
-
-pub fn run_hook_with_host_flag(
-    environment: &TestEnvironment,
-    current_dir: &Path,
-    event: &str,
-    input: Value,
-    _host: &str,
-) -> process::Output {
-    spawn_hook(environment, current_dir, event, input, &[])
+    let engine = [
+        ("MAGNESIUM_SURFACE", "window"),
+        ("MAGNESIUM_FACTS_BEFORE_REPLY", "1"),
+    ];
+    spawn_hook(environment, event, input, &engine)
 }
 
 pub fn spawn_hook(
     environment: &TestEnvironment,
-    current_dir: &Path,
     event: &str,
     mut input: Value,
     variables: &[(&str, &str)],
 ) -> process::Output {
-    let name = match event {
-        "session-start" => "SessionStart",
-        "user-prompt-submit" => "UserPromptSubmit",
-        "stop" => "Stop",
-        _ => "SessionEnd",
-    };
-    for (field, value) in [
-        ("hook_event_name", Value::from(name)),
-        ("cwd", current_dir.to_str().into()),
-    ] {
-        if input.get(field).is_none() {
-            input[field] = value;
-        }
-    }
-    let mut command = environment.command_in(current_dir);
-    let at = format!("/hooks/{name}/0/hooks/0/command");
+    input["hook_event_name"] = event.into();
+    input["cwd"] = environment.workspace.to_str().into();
+    let mut command = environment.command();
+    let at = format!("/hooks/{event}/0/hooks/0/command");
     command
         .envs(variables.iter().copied())
         .args(plugin_command("hooks/hooks.json", &at));

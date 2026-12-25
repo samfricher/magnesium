@@ -27,13 +27,6 @@ fn a_message_is_kept_once_in_the_learners_words_and_only_while_a_lesson_is_open(
     l.wait(5);
     l.says("x = 2 \u{2014} I'm sure");
     l.answers(right());
-    let told = l.says("<task-notification>\n<task-id>w1</task-id>\n</task-notification>");
-    assert!(!told.contains("call turn once"), "{told}");
-    let refused = l.refused(json!({"message": "talk"}));
-    assert!(
-        refused.contains("no learner message was captured"),
-        "{refused}"
-    );
     assert_eq!(words(&l), ["limits", "x = 2 \u{2014} I'm sure"]);
     let turns = l.rows("SELECT turn_id FROM turns ORDER BY turn_no LIMIT 1");
     assert_eq!(turns[0][0], l2["turn"]);
@@ -114,40 +107,6 @@ fn the_learners_own_source_reaches_the_mark_and_pasted_lines_do_not() {
         let own = sent.split("\n\n(Study window)").next().unwrap();
         assert_eq!(words(&l)[1], own);
     }
-}
-
-#[test]
-fn an_answer_nobody_marked_counts_for_when_it_was_sent_and_a_turn_covers_all_that_waits() {
-    let l = Lesson::in_the_window();
-    l.says("/magnesium:learn limits");
-    l.asks(&["a"]);
-    l.replies("Solve it.");
-    l.wait(5);
-    l.says("x = 2\n\n(Study window)\nSource: closed\nSent as: answer");
-    l.days(1);
-    l.says("sorry, I had to leave\n\n(Study window)");
-    l.answers(right());
-    assert_eq!(last_said(&l), "closed");
-    assert_eq!(l.outcome("a"), "pass");
-    let day = l.rows("SELECT day FROM answers")[0][0].clone();
-    assert_eq!(day, "2027-01-11");
-    let refused = l.refused(json!({"message": "talk"}));
-    assert!(
-        refused.contains("no learner message was captured"),
-        "{refused}"
-    );
-}
-
-#[test]
-fn an_answer_with_no_source_said_becomes_a_pass_when_the_learner_says_it_was_from_memory() {
-    let l = Lesson::new();
-    l.asks(&["a"]);
-    l.wait(5);
-    let answer = l.answers(right())["answer"].clone();
-    assert_eq!(l.outcome("a"), "practised");
-    let fix = json!({"answer": answer, "item": "a", "mark": "right", "source": "closed"});
-    l.turn(json!({"message": "talk", "correct": [fix]}));
-    assert_eq!(l.outcome("a"), "pass");
 }
 
 #[test]

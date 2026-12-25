@@ -2,12 +2,7 @@ use crate::support::lesson::Lesson;
 use serde_json::{Value, json};
 
 fn wishes(l: &Lesson, change: &[&str]) -> Vec<Value> {
-    let arguments: Vec<&str> = ["_internal", "standing"]
-        .iter()
-        .chain(change)
-        .copied()
-        .collect();
-    let printed: Value = serde_json::from_str(&l.prints(&arguments)).unwrap();
+    let printed = l.e.json(&[&["_internal", "standing"][..], change].concat());
     printed["standing"].as_array().unwrap().clone()
 }
 
