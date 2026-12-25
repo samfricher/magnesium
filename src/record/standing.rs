@@ -151,11 +151,24 @@ fn add_line(
     Ok(lines)
 }
 
+fn lacks_no_checks(conn: &Connection) -> rusqlite::Result<bool> {
+    conn.value(
+        "SELECT NOT EXISTS(SELECT 1 FROM pragma_table_info('standing') WHERE name = 'no_checks')",
+        [],
+    )
+}
+
 fn of_course(conn: &Connection) -> Result<Vec<Wish>, String> {
+    let no_checks = match lacks_no_checks(conn).map_err(fail)? {
+        true => "0",
+        false => "no_checks",
+    };
     let kept = conn.rows::<(i64, String, bool, i64)>(
-        "SELECT standing_no, text, no_checks, at_ms FROM standing s
-          WHERE NOT EXISTS (SELECT 1 FROM standing_ends e WHERE e.standing_no = s.standing_no)
-          ORDER BY standing_no",
+        &format!(
+            "SELECT standing_no, text, {no_checks}, at_ms FROM standing s
+              WHERE NOT EXISTS (SELECT 1 FROM standing_ends e WHERE e.standing_no = s.standing_no)
+              ORDER BY standing_no"
+        ),
         [],
     );
     let wish = |(no, words, no_checks, at_ms)| Wish {
@@ -262,6 +275,11 @@ pub(crate) fn add(
     let before = replaced(&of_course(conn)?)?;
     if let Some(wish) = before.clone().filter(says_it_all) {
         return Ok(wish);
+    }
+    if lacks_no_checks(conn)? {
+        conn.execute_batch(
+            "ALTER TABLE standing ADD COLUMN no_checks INTEGER NOT NULL DEFAULT 0 CHECK (no_checks IN (0,1))",
+        )?;
     }
     conn.execute(
         "INSERT INTO standing(turn_no, text, at_ms, no_checks) VALUES(?1, ?2, ?3, ?4)",
