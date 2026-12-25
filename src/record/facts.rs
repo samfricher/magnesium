@@ -584,6 +584,18 @@ fn written_for(book: &Book, committed: &Committed, request: &TurnRequest) -> Opt
     }))
 }
 
+pub(super) fn answer_ids<'a>(answers: impl Iterator<Item = &'a Answer>) -> Option<(String, Value)> {
+    let answers: Vec<&Answer> = answers.collect();
+    match &answers[..] {
+        [] => None,
+        [only] => Some(("answer".to_owned(), json!(only.id))),
+        several => {
+            let id = |answer: &&Answer| json!({"ref": answer.reference, "answer": answer.id});
+            Some(("answers".to_owned(), several.iter().map(id).collect()))
+        }
+    }
+}
+
 pub(crate) fn result(schedule: &Schedule, committed: &Committed, request: &TurnRequest) -> Value {
     let book = schedule.book;
     let mut out = Map::new();
@@ -593,13 +605,8 @@ pub(crate) fn result(schedule: &Schedule, committed: &Committed, request: &TurnR
     let some = |list: Vec<String>| (!list.is_empty()).then(|| json!(list));
     say("turn", Some(json!(committed.turn_id)));
     say("recorded", some(recorded(committed)));
-    match &committed.answers[..] {
-        [] => {}
-        [only] => say("answer", Some(json!(only.answer.id))),
-        several => {
-            let id = |a: &Answered| json!({"ref": a.answer.reference, "answer": a.answer.id});
-            say("answers", Some(several.iter().map(id).collect()));
-        }
+    if let Some((name, ids)) = answer_ids(committed.answers.iter().map(|one| &one.answer)) {
+        say(&name, Some(ids));
     }
     let fixes = committed.corrected.iter().map(|(answer, fix)| {
         if fix.verdict.why == NO_ANSWER {

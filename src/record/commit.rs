@@ -612,7 +612,7 @@ pub(crate) fn write(
         .sent_ms
         .filter(|sent| *sent < turn.at)
         .unwrap_or(turn.at);
-    noticed::write(&tx, turn.no, sent_ms, &saw, &answers)?;
+    warnings.extend(noticed::write(&tx, turn.no, sent_ms, &saw, &answers)?);
     let (mut standing, ended) = standing::from_turn(
         &tx,
         turn.no,
@@ -736,8 +736,9 @@ fn replay(book: &Book, thread: &str, request: &TurnRequest) -> Done<Option<Value
         return Ok(None);
     }
     let mut out = json!({"turn": turn.id, "replayed": REPLAYED});
-    if let Some(answer) = book.answers.iter().find(|answer| answer.turn == turn.no) {
-        out["answer"] = json!(answer.id);
+    let answers = book.answers.iter().filter(|answer| answer.turn == turn.no);
+    if let Some((name, ids)) = facts::answer_ids(answers) {
+        out[name] = ids;
     }
     if turn.ended {
         out["sitting_ended"] = json!("Sitting ended.");
