@@ -21,6 +21,12 @@ const MAX_DRAIN_BYTES: usize = 256 * 1024;
 const TIMEOUT: Duration = Duration::from_secs(5);
 const PYTHON_ENV_OVERRIDE: &str = "MAGNESIUM_COMPUTE_PYTHON";
 const MATH_LIBS: usize = 4;
+const ONE_THREAD_EACH: [&str; 4] = [
+    "OPENBLAS_NUM_THREADS",
+    "OMP_NUM_THREADS",
+    "MKL_NUM_THREADS",
+    "VECLIB_MAXIMUM_THREADS",
+];
 
 const PROBE: &str = r#"import importlib.util, json, os, sys
 roots = (sys.prefix, sys.base_prefix, sys.exec_prefix, sys.base_exec_prefix, *sys.path)
@@ -33,7 +39,7 @@ print(json.dumps({
 
 const BOOTSTRAP: &str = r#"def _magnesium_boot():
     import resource, sys
-    resource.setrlimit(resource.RLIMIT_CPU, (5, 5))
+    resource.setrlimit(resource.RLIMIT_CPU, (60, 60))
     resource.setrlimit(resource.RLIMIT_FSIZE, (1048576, 1048576))
     code = sys.stdin.read()
     sys.stdin.close()
@@ -43,12 +49,32 @@ const BOOTSTRAP: &str = r#"def _magnesium_boot():
         if event.startswith(starts_a_process) or (event == "ctypes.dlsym" and args[1] in c_names):
             raise PermissionError(f"blocked in compute: {event}")
     def equiv(a, b, tol=1e-9):
-        try:
-            import sympy
-            diff = sympy.simplify(sympy.sympify(a) - sympy.sympify(b))
+        def turned(x):
+            return x.reversed if x.func in (sympy.Lt, sympy.Le) else x
+        def same(x, y):
+            x, y = (v.tolist() if hasattr(v, "tolist") else v for v in (x, y))
+            lists = [isinstance(v, (list, tuple, sympy.Tuple)) for v in (x, y)]
+            if any(lists):
+                return all(lists) and len(x) == len(y) and all(map(same, x, y))
+            if x == y:
+                return True
+            if isinstance(x, sympy.core.relational.Relational) and isinstance(y, sympy.core.relational.Relational):
+                x, y = turned(x), turned(y)
+                if x.func != y.func:
+                    return False
+                if same(x.lhs, y.lhs) and same(x.rhs, y.rhs):
+                    return True
+                ratio = sympy.simplify((x.lhs - x.rhs) / (y.lhs - y.rhs))
+                if x.func in (sympy.Gt, sympy.Ge):
+                    return bool(ratio.is_positive)
+                return bool(ratio.is_number and ratio.is_nonzero)
+            diff = sympy.simplify(x - y)
             if diff == 0:
                 return True
             return not diff.free_symbols and abs(complex(diff.evalf())) <= tol
+        try:
+            import sympy
+            return same(sympy.sympify(a), sympy.sympify(b))
         except Exception:
             try:
                 return abs(complex(a) - complex(b)) <= tol
@@ -303,6 +329,7 @@ fn run(code: String, limit: Duration) -> Result<Value, String> {
         .envs(["HOME", "TMPDIR", "TEMP", "TMP"].map(|name| (name, &scratch.0)))
         .envs([("LC_ALL", "C.UTF-8"), ("LANG", "C.UTF-8")])
         .env("PYTHONHASHSEED", "0")
+        .envs(ONE_THREAD_EACH.map(|name| (name, "1")))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -332,6 +359,8 @@ fn run(code: String, limit: Duration) -> Result<Value, String> {
             stderr = format!("timed out after {} seconds", limit.as_secs());
         } else if flooded {
             stderr = format!("output exceeded {MAX_DRAIN_BYTES} bytes");
+        } else if let Some(status) = status.filter(|status| !status.success()) {
+            stderr = format!("the snippet ended early and gave no reason ({status})");
         }
     }
     Ok(json!({
