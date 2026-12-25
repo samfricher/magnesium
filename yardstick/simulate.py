@@ -37,11 +37,11 @@ class Study:
         self.course, self.scenario, self.seed = course, scenario, seed
         self.dice = random.Random(f"{course.name}:{scenario.name}:{seed}")
         test = (START + timedelta(days=int(scenario.days))).replace(hour=course.test_at.hour, minute=course.test_at.minute)
+        self.first = self.at_hour(0, scenario.diary[0][1] if scenario.diary else scenario.sittings[0][0])
         if scenario.days < 1:
             test = START.replace(hour=course.test_at.hour, minute=course.test_at.minute) + timedelta(days=1)
-            self.first = test - timedelta(days=scenario.days) if scenario.days <= 0.1 else self.at_hour(0, scenario.sittings[0][0])
-        else:
-            self.first = self.at_hour(0, scenario.diary[0][1] if scenario.diary else scenario.sittings[0][0])
+        if scenario.days <= 0.1:
+            self.first = test - timedelta(days=scenario.days)
         self.world = World(course, root, binary).begin(self.first, test)
         self.items = items_in(self.world.store / "map.sqlite")
         self.planned = [task for block in blocks_in(self.world.store / "map.sqlite") for task in block["tasks"]]
