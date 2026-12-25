@@ -2,18 +2,15 @@ use std::fs;
 use std::path::Path;
 use std::process::ExitCode;
 
-use chrono::NaiveDate;
 use serde_json::{Value, json};
 
 use crate::course_map::{Map, Scoped};
-use crate::study_day::local_day;
 use crate::workspace::Workspace;
 
 mod sessions;
 
 const MAX_LISTED_FILES: usize = 60;
 const MAX_SCANNED_ENTRIES: usize = 2000;
-const MAX_TEXT_CHARS: usize = 300;
 const MAX_RECENT_SESSIONS: usize = 3;
 const SKIPPED_NAMES: [&str; 2] = ["AGENTS.md", "CLAUDE.md"];
 
@@ -26,20 +23,14 @@ fn digest_here() -> Result<Value, String> {
         return Ok(json!({"active": false, "reason": "workspace_not_initialized"}));
     };
     let now_ms = crate::study_day::now_ms();
-    let today = local_day(now_ms);
+    let today = crate::study_day::local_day(now_ms);
     let map = crate::course_map::current(&workspace)?;
-    let sessions = recent_sessions(&workspace, map.as_ref(), today)?;
+    let sessions = recent_sessions(&workspace, map.as_ref(), now_ms)?;
     let mut plans = Vec::new();
     for target in map.iter().flat_map(|map| &map.targets) {
         let due = checks(&workspace, map.as_ref(), Some(&target.slug), now_ms)?;
         let path = format!("Study/{}/plan.md", target.slug);
         let planned = sessions::read(&target.sessions, today);
-        let page = fs::read_to_string(workspace.root().join(&path)).unwrap_or_default();
-        let line_of = |session: &str| {
-            page.lines()
-                .position(|line| line.strip_prefix("- ") == Some(session))
-                .map(|index| index + 1)
-        };
         let days_left = crate::course_map::days_left(target.at.as_deref(), today);
         plans.push(json!({
             "target": target.slug,
@@ -52,9 +43,7 @@ fn digest_here() -> Result<Value, String> {
             "planned_sessions_today": planned.today,
             "session": sessions.iter().find(|session| session["target"] == target.slug.as_str()),
             "unreadable": planned.unreadable.iter().map(|(session, reason)| json!({
-                "file": path,
-                "section": "Sessions",
-                "line": line_of(session),
+                "session": session,
                 "reason": reason,
             })).collect::<Vec<_>>(),
             "checks_due": due["due"],
@@ -96,7 +85,7 @@ fn checks(
         .filter(|row| {
             scope.as_ref().is_none_or(|scope| {
                 let has = |ids: &[&str]| ids.iter().any(|id| row["item"] == *id);
-                !has(&scope.cut) && (scope.items.is_empty() || has(&scope.items))
+                scope.items.is_empty() || has(&scope.items)
             })
         })
         .collect();
@@ -110,31 +99,22 @@ fn checks(
     }))
 }
 
-fn clip(text: &str) -> String {
-    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    match text.char_indices().nth(MAX_TEXT_CHARS) {
-        Some((end, _)) => format!("{}...", &text[..end]),
-        None => text,
-    }
-}
-
 fn recent_sessions(
     workspace: &Workspace,
     map: Option<&Map>,
-    today: NaiveDate,
+    now_ms: i64,
 ) -> Result<Vec<Value>, String> {
+    let today = crate::study_day::local_day(now_ms);
     let conversations = crate::record::conversations(workspace)?;
     let sessions = conversations.into_iter().map(|found| {
         let target = map
             .zip(found.target.as_deref())
             .and_then(|(map, slug)| map.target(slug));
         let goal = target.map(|target| target.label.as_str());
-        let last = local_day(found.last_ms);
+        let last = crate::study_day::local_day(found.last_ms);
         json!({
-            "goal": clip(goal.or(found.target.as_deref()).unwrap_or("Lesson")),
+            "goal": goal.or(found.target.as_deref()).unwrap_or("Lesson"),
             "target": found.target,
-            "status": "active",
-            "last_active": last.to_string(),
             "days_ago": (today - last).num_days(),
             "has_pending_task": found.open_task,
         })

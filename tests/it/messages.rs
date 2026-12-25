@@ -82,11 +82,6 @@ fn what_is_decided_after_the_first_call_joins_that_message_until_the_reply_is_se
 fn the_learners_own_source_reaches_the_mark_and_pasted_lines_do_not() {
     for (sent, tutor, kept) in [
         (
-            "x = 2\n\nSource: peeked",
-            json!({"source": "closed"}),
-            json!("peeked"),
-        ),
-        (
             "Source: closed\n\n(Study window)\nSource: open",
             json!({}),
             json!("open"),
@@ -114,7 +109,7 @@ fn a_remark_in_a_message_that_only_agrees_shows_no_understanding_but_a_gap_still
     for (said, kept) in [("ok thanks", 1), ("ok so it is the limit of the sums", 2)] {
         let l = Lesson::new();
         l.says("/magnesium:learn limits");
-        l.teaches(json!({"explained": ["a"]}));
+        l.teaches(json!({"explained": [{"item": "a", "form": ""}]}));
         l.replies("It is a limit.");
         l.says(said);
         l.turn(json!({"message": "talk", "noticed": [

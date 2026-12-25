@@ -1,15 +1,5 @@
 use chrono::{Datelike, NaiveDate, NaiveTime, Weekday, WeekdaySet};
 
-const DAY_NAMES: [(&str, Weekday); 7] = [
-    ("monday", Weekday::Mon),
-    ("tuesday", Weekday::Tue),
-    ("wednesday", Weekday::Wed),
-    ("thursday", Weekday::Thu),
-    ("friday", Weekday::Fri),
-    ("saturday", Weekday::Sat),
-    ("sunday", Weekday::Sun),
-];
-
 const NOT_A_SESSION: &str = "the line is not a session (\"If it is <days> at HH:MM, then I ...\"), a backup (\"If I miss ...\") or \"none planned\"";
 const NO_THEN: &str = "the line has no \", then I ...\" after the days and start time";
 const BAD_DAYS: &str =
@@ -102,13 +92,10 @@ fn day_set(phrase: &str) -> Option<WeekdaySet> {
 }
 
 fn weekday(word: &str) -> Option<Weekday> {
-    let named = |word: &str| {
-        DAY_NAMES
-            .iter()
-            .find(|(name, _)| word.len() >= 3 && name.starts_with(word))
-            .map(|(_, day)| *day)
-    };
-    named(word).or_else(|| named(word.strip_suffix('s')?))
+    match word.trim_end_matches('s') {
+        "thur" => Some(Weekday::Thu),
+        name => name.parse().ok(),
+    }
 }
 
 fn day_range(first: Weekday, last: Weekday) -> WeekdaySet {

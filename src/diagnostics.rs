@@ -27,12 +27,10 @@ fn info_here() -> Result<Value, String> {
         return Ok(json!({
             "active": false,
             "reason": "workspace_not_initialized",
-            "schema": crate::record::SCHEMA,
         }));
     };
     Ok(json!({
         "active": true,
-        "schema": crate::record::SCHEMA,
         "workspace_id": workspace.id().map_err(|error| error.to_string())?,
         "workspace_path": workspace.root().to_string_lossy(),
         "runtime_version": env!("CARGO_PKG_VERSION"),

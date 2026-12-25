@@ -18,10 +18,6 @@ const STANDING: &str = "\n\nWhere this lesson stands, from the record:";
 const REST_OF_STANDING: &str = "\n(The rest comes with your first turn.)";
 const NO_TICKET: &str = "Magnesium. No lesson is open here, so this message was not kept. If it is about studying, call turn before you reply, with learner_text set to the learner's exact words: that opens the lesson.";
 
-fn facts_before_reply() -> bool {
-    std::env::var("MAGNESIUM_FACTS_BEFORE_REPLY").is_ok_and(|value| value == "1")
-}
-
 fn ticket_notice(ticket: &str) -> String {
     format!(
         "Magnesium. No lesson is open here, so this message was not kept. If it is about studying, call turn before you reply, with ticket \"{ticket}\" and learner_text set to the learner's exact words: that opens the lesson and keeps the message as they sent it."
@@ -36,11 +32,7 @@ pub(super) fn session_start(
     let now_ms = crate::study_day::now_ms();
     let open = crate::record::lesson_open(workspace, &host)?;
     if open && host::still_to_be(workspace, conversation, Carried::Handed)? {
-        let standing = if facts_before_reply() {
-            String::new()
-        } else {
-            where_the_lesson_stands(workspace, conversation, &host, now_ms)
-        };
+        let standing = where_the_lesson_stands(workspace, conversation, &host, now_ms);
         return Ok(format!("{TURN_GUIDANCE_AT_START}{standing}"));
     }
     let mut notice = match (open, crate::mcp::catalog::guided_by_the_window()) {
@@ -121,17 +113,12 @@ pub(super) fn prompt(
     let carried = goes_on
         .then(|| crate::record::carried(workspace, &host, now_ms, room))
         .flatten();
-    let facts = if facts_before_reply() {
-        crate::record::opening_facts(workspace, &host, now_ms, carried)
-    } else {
-        carried.map(|carried| format!("\n{carried}"))
-    };
     if goes_on {
         let _ = host::mark_carried(workspace, conversation, Carried::Handed);
     }
-    if let Some(facts) = facts {
-        notice.push('\n');
-        notice.push_str(&facts);
+    if let Some(carried) = carried {
+        notice.push_str("\n\n");
+        notice.push_str(&carried);
     }
     Ok(notice)
 }

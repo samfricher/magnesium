@@ -1,6 +1,6 @@
 import { Fragment, useMemo, useState, type ReactNode } from "react";
 
-import { carriedBy, carryingWords, detailLines, errorRows, groupsOf, itemName, markCount, shortWords, stateOf, sureLaterWords, surenessRow, tally, testsOf } from "../courseMap";
+import { carriedBy, carryingWords, detailLines, errorRows, groupsOf, itemName, markCount, shortWords, stateOf, surenessRow, tally, testsOf } from "../courseMap";
 import { besideName } from "../noticed";
 import { firstRows, pageOf, untriedGroups, untriedWords, whereWords, type UntriedRow } from "../notTried";
 import { setNext } from "../shell";
@@ -310,7 +310,7 @@ export function CourseMapParts({ folder, map }: { folder: string; map: CourseMap
       {sureness.length > 0 && (
         <Part head="How sure you were" className="map-sureness">
           <p className="mg-cue" data-role="sure-later">
-            {sureLaterWords(map.sure_later) ?? "Your own sureness on each marked part, set against the same idea asked again on a later day with no help."}
+            Your own sureness on each marked part, set against the same idea asked again on a later day with no help.
           </p>
           <div role="list">
             {sureness.map((row) => (

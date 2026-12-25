@@ -3,12 +3,10 @@ use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 
-use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 const FIRST_READ: u64 = 8 * 1024 * 1024;
 const MOST_READ: u64 = 512 * 1024 * 1024;
-const LONGEST_LINE: usize = 1024 * 1024;
 const MOST_KEPT: usize = 60_000;
 
 pub(crate) struct Said {
@@ -67,25 +65,10 @@ fn tail(transcript: &Path, length: u64, read: u64) -> Option<String> {
     Some(String::from_utf8_lossy(&bytes).into_owned())
 }
 
-#[derive(Deserialize, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct Head {
-    r#type: String,
-    prompt_id: Option<String>,
-    #[serde(default)]
-    is_sidechain: bool,
-}
-
 fn entries(transcript: &str) -> Vec<Value> {
     transcript
         .lines()
-        .filter_map(|line| {
-            if line.len() <= LONGEST_LINE {
-                serde_json::from_str(line).ok()
-            } else {
-                serde_json::to_value(serde_json::from_str::<Head>(line).ok()?).ok()
-            }
-        })
+        .filter_map(|line| serde_json::from_str(line).ok())
         .collect()
 }
 

@@ -8,10 +8,8 @@ use super::book::{Answer, Book};
 use super::commit::Answered;
 use super::rules::Past;
 use super::state::{Event, History, ItemState, Kind};
-use super::turn::{Help, Noticed, Posed, SourceState};
+use super::turn::{Help, Noticed, Posed, Saw, SourceState};
 use crate::sql::{Sql, rows_of};
-
-pub(crate) use super::turn::Saw;
 
 rows_of! {
     struct Row {
@@ -162,8 +160,8 @@ pub(super) fn write(
     for saw in [Saw::Gap, Saw::Used] {
         for one in found.iter().filter(|one| one.saw == saw) {
             let named = one.named_answer();
-            let answer = answers.iter().find(|answer| {
-                named.is_some() && (answers.len() == 1 || answer.named.as_deref() == named)
+            let answer = answers.iter().find(|one| {
+                named.is_some() && (answers.len() == 1 || one.answer.reference.as_deref() == named)
             });
             let kept = tx.execute(
                 "INSERT OR IGNORE INTO observations(turn_no, answer_no, item, kind, text, at_ms)
@@ -248,10 +246,8 @@ pub(crate) fn to_json(book: &Book, history: &History, forms: &[Form]) -> Value {
             "saw": row.saw,
             "words": row.words,
             "day": row.day.to_string(),
-            "at_ms": row.at,
             "in_an_answer": row.answer.is_some(),
             "credit": row.credit(&history.events),
-            "thread": turn.thread,
             "event": late.then(own_message).flatten().or_else(|| turn.learner_event.clone()),
         });
         (row.turn, 0, line)
@@ -264,9 +260,7 @@ pub(crate) fn to_json(book: &Book, history: &History, forms: &[Form]) -> Value {
             "saw": "explained",
             "words": form.form,
             "day": turn.day.to_string(),
-            "at_ms": turn.at,
             "after": form.after,
-            "thread": turn.thread,
             "event": turn.reply_event.as_ref().or(turn.learner_event.as_ref()),
         });
         (form.turn, 1, line)

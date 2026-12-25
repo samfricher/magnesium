@@ -532,7 +532,6 @@ fn everything(
         "carried": carried.map(|c| json!({"idea": c.idea, "by": c.by_item, "reserve": c.reserve})).collect::<Vec<_>>(),
         "traces": traces(map, |_| true),
         "not_tried": crate::record::not_tried(workspace, &after_answers, slug, now_ms()),
-        "sure_later": crate::record::sure_later(&sureness),
         "sureness": sureness,
         "carrying": carrying.collect::<Vec<_>>(),
         "errors": crate::record::errors(workspace, Some(&open.view)),

@@ -877,7 +877,7 @@ fn closes_the_task() -> Value {
 #[test]
 fn a_long_block_is_planned_again_once_and_never_in_the_middle_of_a_task() {
     let study = past_twice_its_minutes();
-    let asked = json!({"message": "question", "reply": {"explained": ["outline.variance"]}});
+    let asked = json!({"message": "question", "reply": {"explained": [{"item": "outline.variance", "form": ""}]}});
     let stuck = study.turn_in("window", asked);
     assert!(stuck.get("planning").is_none(), "a task is open: {stuck}");
     let closed = study.turn_in("window", closes_the_task());

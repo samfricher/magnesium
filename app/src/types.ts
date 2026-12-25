@@ -229,7 +229,6 @@ export type MapItem = {
 export type NotTriedItem = {
   item: string;
   title: string;
-  kind: string;
   idea: string | null;
   section: { id: string; title: string } | null;
   file: string | null;
@@ -249,7 +248,6 @@ export type CourseMap = {
   beside_scope?: { count: number; files: string[] };
   targets: { target: string; label: string | null }[];
   sureness?: Sureness[];
-  sure_later?: SureLater | null;
   carrying?: Carrying[];
   not_tried?: NotTried | null;
   noticed_beside?: NoticedBeside[] | null;
@@ -258,6 +256,5 @@ export type CourseMap = {
 
 export type Errors = { slips: number; gaps: number; unsaid: number; latest_slips: { item: string; title: string | null; note: string | null; day: string }[] };
 
-export type SureLater = { asked: number; held: number };
 export type Carrying = { task: string; title: string; carries: { item: string; title: string }[] };
 export type Sureness = { said: "sure" | "unsure" | "guess"; parts: number; right: number; asked_later: number; held: number };

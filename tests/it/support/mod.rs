@@ -161,18 +161,6 @@ pub fn run_hook_off(environment: &TestEnvironment, event: &str, input: Value) ->
     spawn_hook(environment, event, input, &[("MAGNESIUM_SESSION", "off")])
 }
 
-pub fn run_hook_for_the_windows_engine(
-    environment: &TestEnvironment,
-    event: &str,
-    input: Value,
-) -> process::Output {
-    let engine = [
-        ("MAGNESIUM_SURFACE", "window"),
-        ("MAGNESIUM_FACTS_BEFORE_REPLY", "1"),
-    ];
-    spawn_hook(environment, event, input, &engine)
-}
-
 pub fn spawn_hook(
     environment: &TestEnvironment,
     event: &str,

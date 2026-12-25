@@ -349,7 +349,7 @@ fn an_item_that_moved_keeps_what_was_shown_put_aside_and_marked_under_its_old_id
     let moves = |from: &str, to: &str| {
         l.tool("course_map", json!({"action": "write", "target": "m", "move_items": {from: to}, "remove_items": [from]}));
     };
-    l.teaches(json!({"explained": ["outline.a"]}));
+    l.teaches(json!({"explained": [{"item": "outline.a", "form": ""}]}));
     moves("outline.a", "outline.b");
     assert_eq!(l.answers_alone("outline.b", "right"), "practised");
 
@@ -359,7 +359,7 @@ fn an_item_that_moved_keeps_what_was_shown_put_aside_and_marked_under_its_old_id
     moves("outline.c", "outline.d");
     moves("outline.e", "outline.f");
     let told = l.turn(json!({"message": "talk", "dispute": [{"item": "outline.d"}]}));
-    assert!(told["disputed"].is_object(), "{told}");
+    assert!(told["disputed"]["marks"].is_array(), "{told}");
     let fix = json!({"answer": marked_c["answer"], "item": "outline.d", "mark": "right"});
     l.turn(json!({"message": "talk", "correct": [fix]}));
     assert_eq!(l.outcome("outline.c"), "pass");

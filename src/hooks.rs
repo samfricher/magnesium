@@ -106,7 +106,6 @@ fn read_input() -> Option<Input> {
 }
 
 fn handle(input: &Input, workspace: &Workspace) -> Result<Option<Value>, String> {
-    let _once = crate::record::OpenedOnce::begin();
     let host = HostIdentity::new(&input.session_id)?.in_this_process();
     let session = host.stored_session_id();
     match &input.event {

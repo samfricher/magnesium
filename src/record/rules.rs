@@ -1,10 +1,10 @@
 use std::collections::BTreeMap;
 
-use super::book::{Answer, Book, Rows};
+use super::book::{Answer, Book};
 use super::state::Moves;
 use super::turn::{AnswerKind, ErrorKind, Help, Mark, Posed, SourceState, day_in, wire};
 use crate::attempts::local_time;
-use crate::study_day::{PassWait, Rollover, earliest_pass_ms, pass_wait};
+use crate::study_day::{PassWait, earliest_pass_ms, pass_wait};
 
 pub(crate) const SOURCE_NOT_SAID: &str = "nobody said whether it was from memory";
 pub(super) const FOREVER: i64 = 1 << 50;
@@ -34,7 +34,6 @@ pub(super) struct Fix {
     pub(super) no_answer: bool,
     pub(super) error: Option<ErrorKind>,
     pub(super) source: Option<SourceState>,
-    pub(super) at_ms: i64,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -89,7 +88,7 @@ pub(super) struct Past {
     met: BTreeMap<String, Vec<Meeting>>,
     replies: BTreeMap<i64, Reply>,
     tasks: BTreeMap<i64, i64>,
-    answers: BTreeMap<i64, Answer>,
+    pub(super) answers: BTreeMap<i64, Answer>,
     marks: BTreeMap<String, BTreeMap<(i64, i64, String), Marked>>,
 }
 
@@ -106,13 +105,26 @@ impl Past {
     pub(super) fn of(book: &Book) -> Self {
         let mut past = Self {
             own_ids: book.view.has_no_map(),
-            ..Self::taught(book)
+            moves: book.moves.clone(),
+            tasks: book.tasks.iter().map(|task| (task.no, task.turn)).collect(),
+            ..Self::default()
         };
+        for touch in &book.touches {
+            let at_ms = book.turn(touch.turn).at;
+            past.meet(&touch.item, touch.turn, at_ms, Met::Taught);
+            let reply = past.replies.entry(touch.turn).or_default();
+            reply.at_ms = at_ms;
+            reply.taught.push((touch.home.clone(), touch.how.clone()));
+        }
         for (item, task, turn, at_ms) in &book.asked {
             past.meet(item, *turn, *at_ms, Met::Asked(*task));
         }
         for (answer, part) in book.marks() {
-            past.meet(&part.item, answer.turn, answer.at, Met::by(answer.kind));
+            let how = match answer.kind {
+                AnswerKind::Practice => Met::Answered,
+                AnswerKind::Test => Met::Tested,
+            };
+            past.meet(&part.item, answer.turn, answer.at, how);
             let marked = Marked::of(
                 answer.kind,
                 answer.help,
@@ -130,22 +142,6 @@ impl Past {
         past
     }
 
-    pub(super) fn taught(rows: &Rows) -> Self {
-        let mut past = Self {
-            moves: rows.moves.clone(),
-            ..Self::default()
-        };
-        for touch in &rows.touches {
-            let at_ms = rows.turn(touch.turn).at;
-            past.meet(&touch.item, touch.turn, at_ms, Met::Taught);
-            let reply = past.replies.entry(touch.turn).or_default();
-            reply.at_ms = at_ms;
-            reply.taught.push((touch.home.clone(), touch.how.clone()));
-        }
-        past.tasks = rows.tasks.iter().map(|task| (task.no, task.turn)).collect();
-        past
-    }
-
     pub(super) fn meet(&mut self, item: &str, turn: i64, at_ms: i64, how: Met) {
         let meeting = Meeting { turn, at_ms, how };
         let home = self.moves.home(item);
@@ -157,10 +153,6 @@ impl Past {
             .entry(self.moves.home(item))
             .or_default()
             .insert((at, answer, item.to_owned()), marked);
-    }
-
-    pub(super) fn give(&mut self, answer: Answer) {
-        self.answers.insert(answer.no, answer);
     }
 
     fn marked(&self, answer: i64, item: &str) -> Option<&Marked> {
@@ -199,7 +191,7 @@ impl Past {
             let answered = matches!(met.how, Met::Answered | Met::Tested);
             met.turn < posed || (met.turn == posed && answered)
         });
-        if known || pass_wait(Some(reply.at_ms), now_ms, Rollover::current()).is_open() {
+        if known || pass_wait(Some(reply.at_ms), now_ms).is_open() {
             return None;
         }
         let how = match how.as_str() {
@@ -254,7 +246,7 @@ impl Past {
             return verdict("practised", GUESSED.into());
         }
         if given.help != Help::None {
-            return verdict("helped", format!("help given: {}", wire(&given.help)));
+            return verdict("helped", format!("help given: {}", wire(given.help)));
         }
         if mark != Mark::Right {
             let kind = match error {
@@ -263,7 +255,7 @@ impl Past {
                 Some(ErrorKind::Gap) => "a gap",
                 None => "no kind said, so it counts as a gap",
             };
-            return verdict("missed", format!("{}, {kind}", wire(&mark)));
+            return verdict("missed", kind.into());
         }
         if given.posed == Posed::StepSupplied {
             return verdict("practised", "the task supplied a step it tests".into());
@@ -297,8 +289,7 @@ impl Past {
         shown: Option<i64>,
         now_ms: i64,
     ) -> Option<String> {
-        let rollover = Rollover::current();
-        let why = match pass_wait(shown, given.at, rollover) {
+        let why = match pass_wait(shown, given.at) {
             PassWait::SameDay { shown_ms } => {
                 format!(
                     "shown or asked earlier the same day, at {}",
@@ -311,7 +302,7 @@ impl Past {
             ),
             PassWait::Open => self.named_beside(item, given.task, given.at)?,
         };
-        let from = earliest_pass_ms(given.at, rollover);
+        let from = earliest_pass_ms(given.at);
         Some(if from > now_ms {
             format!("{why}, so it can count from {}", moment(from, now_ms))
         } else {
@@ -349,19 +340,18 @@ impl Past {
     }
 
     pub(super) fn step_passes(&self, answer: i64, item: &str) -> bool {
-        self.answers.get(&answer).is_some_and(|given| {
-            let verdict = self.judge(answer, item, Mark::Right, None, given.at);
-            matches!(verdict.outcome, "pass" | "test")
-        })
+        let at_ms = self.answers[&answer].at;
+        let verdict = self.judge(answer, item, Mark::Right, None, at_ms);
+        matches!(verdict.outcome, "pass" | "test")
     }
 
-    pub(super) fn correct(&mut self, sent: &[Fix]) -> Vec<(Fix, Verdict)> {
-        let sources: BTreeMap<i64, (SourceState, i64)> = sent
+    pub(super) fn correct(&mut self, sent: &[Fix], now_ms: i64) -> Vec<(Fix, Verdict)> {
+        let sources: BTreeMap<i64, SourceState> = sent
             .iter()
-            .filter_map(|fix| Some((fix.answer, (fix.source?, fix.at_ms))))
+            .filter_map(|fix| Some((fix.answer, fix.source?)))
             .collect();
         let mut all = sent.to_vec();
-        for (&answer, &(source, at_ms)) in &sources {
+        for (&answer, &source) in &sources {
             let items: Vec<String> = self
                 .marks
                 .values()
@@ -373,7 +363,7 @@ impl Past {
                 .map(|((_, _, item), _)| item.clone())
                 .collect();
             let whys = |past: &Self| -> Vec<String> {
-                let why = |item: &String| past.judge(answer, item, Mark::Right, None, at_ms).why;
+                let why = |item: &String| past.judge(answer, item, Mark::Right, None, now_ms).why;
                 items.iter().map(why).collect()
             };
             let was = whys(self);
@@ -390,7 +380,6 @@ impl Past {
                         no_answer: false,
                         error: None,
                         source: None,
-                        at_ms,
                     });
                 }
             }
@@ -401,25 +390,16 @@ impl Past {
                     let verdict = self.take_out(fix.answer, &fix.item);
                     return (fix, verdict);
                 }
-                fix.source = sources.get(&fix.answer).map(|(source, _)| *source);
+                fix.source = sources.get(&fix.answer).copied();
                 let before = self.marked(fix.answer, &fix.item);
                 let kept = before
                     .filter(|marked| marked.mark == fix.mark)
                     .and_then(|marked| marked.error);
                 let said = fix.error.or(kept);
-                let verdict = self.mark(fix.answer, &fix.item, fix.mark, said, fix.at_ms);
+                let verdict = self.mark(fix.answer, &fix.item, fix.mark, said, now_ms);
                 (fix, verdict)
             })
             .collect()
-    }
-}
-
-impl Met {
-    pub(super) fn by(kind: AnswerKind) -> Self {
-        match kind {
-            AnswerKind::Practice => Self::Answered,
-            AnswerKind::Test => Self::Tested,
-        }
     }
 }
 

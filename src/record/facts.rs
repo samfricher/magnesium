@@ -10,6 +10,7 @@ use super::rules::{NO_ANSWER, SOURCE_NOT_SAID, Verdict};
 use super::schedule::Schedule;
 use super::standing;
 use super::turn::{AnswerKind, Choice, IF_FROM_MEMORY, Mark, Sureness, TurnRequest, wire};
+use crate::course_map::{Json, many};
 use crate::sql::{Sql, rows_of};
 
 const LISTED: usize = 6;
@@ -58,10 +59,7 @@ pub(crate) fn phrase(book: &Book, item: &str) -> String {
             .count()
     };
     if let Some(last) = practice.iter().map(|(answer, _)| answer.at).max() {
-        let answers = match practice.len() {
-            1 => "1 answer".to_owned(),
-            n => format!("{n} answers"),
-        };
+        let answers = many(practice.len(), "answer");
         parts.push(match credited("pass") {
             0 => format!("{answers}, no pass"),
             1 => format!("{answers}, 1 pass"),
@@ -77,7 +75,7 @@ pub(crate) fn phrase(book: &Book, item: &str) -> String {
     }
     for (answer, part) in tests {
         let test = answer.test.as_deref().unwrap_or_default();
-        parts.push(format!("on {test}: {}", wire(&part.mark)));
+        parts.push(format!("on {test}: {}", wire(part.mark)));
     }
     let mut choices = book.choices.iter();
     let chosen = choices.rfind(|chosen| chosen.home == item || chosen.item == item);
@@ -177,16 +175,12 @@ fn latest_misses(book: &Book) -> Vec<String> {
         .collect()
 }
 
-fn decided(mark: Mark, verdict: &Verdict) -> String {
+fn decided(verdict: &Verdict) -> String {
     let why = verdict.why.as_str();
     match verdict.outcome {
         "pass" => format!("a pass, {why}"),
         "practised" => format!("practised, not a pass, {why}"),
         "helped" => format!("helped, not a pass, {why}"),
-        "missed" => why
-            .strip_prefix(&wire(&mark))
-            .map_or(why, |kind| kind.trim_start_matches(", "))
-            .to_owned(),
         _ => why.to_owned(),
     }
 }
@@ -213,18 +207,16 @@ fn target_line(schedule: &Schedule) -> Option<String> {
 rows_of! {
     struct Written {
         reference: String,
-        items_json: String,
+        items: Json<Vec<String>>,
         text: String,
         key: String,
         posed: bool,
-    } and {
-        items: Vec<String>,
     }
 }
 
 pub(crate) fn written_openings(book: &Book) -> Vec<Written> {
     let found = book.conn.rows::<Written>(
-        "SELECT max(o.opening_no), o.ref AS reference, o.items_json, o.text, o.key,
+        "SELECT max(o.opening_no), o.ref AS reference, o.items_json AS items, o.text, o.key,
                 EXISTS(SELECT 1 FROM tasks k WHERE k.ref = o.ref AND k.turn_no >= o.turn_no)
                   OR EXISTS(SELECT 1 FROM task_openings l JOIN task_items i ON i.task_no = l.task_no
                               JOIN json_each(o.items_json) asked ON asked.value = i.item
@@ -232,11 +224,7 @@ pub(crate) fn written_openings(book: &Book) -> Vec<Written> {
            FROM openings o WHERE o.at_ms >= ?1 GROUP BY o.ref ORDER BY 1",
         [book.since],
     );
-    let mut found = found.unwrap_or_default();
-    for one in &mut found {
-        one.items = serde_json::from_str(&one.items_json).unwrap_or_default();
-    }
-    found
+    found.unwrap_or_default()
 }
 
 fn opening_lines(book: &Book) -> Vec<String> {
@@ -309,15 +297,11 @@ pub(crate) fn turn_facts(
 ) -> Vec<(&'static str, String)> {
     let book = schedule.book;
     let task = book.open_task(thread);
-    let mut open: Vec<&str> = Vec::new();
-    if let Some(task) = task {
-        open.extend(
-            task.items
-                .iter()
-                .chain([&task.reference])
-                .map(String::as_str),
-        );
-    }
+    let open: Vec<&str> = task
+        .iter()
+        .flat_map(|task| task.items.iter().chain([&task.reference]))
+        .map(String::as_str)
+        .collect();
     let next = schedule.next_fact(&open);
     let mut facts = Vec::new();
     facts.extend(next.map(|fact| ("what is next in line", fact)));
@@ -502,11 +486,11 @@ fn recorded(committed: &Committed) -> Vec<String> {
         let head = question
             .map(|question| format!("{question}: "))
             .unwrap_or_default();
-        let sure = answer.answer.sure.map(|sure| format!(" ({})", wire(&sure)));
+        let sure = answer.answer.sure.map(|sure| format!(" ({})", wire(sure)));
         let sure = sure.unwrap_or_default();
         lines.extend(answer.marks.iter().map(|part| {
-            let decided = decided(part.mark, &part.verdict);
-            format!("{head}{} {}{sure}: {decided}", part.item, wire(&part.mark))
+            let decided = decided(&part.verdict);
+            format!("{head}{} {}{sure}: {decided}", part.item, wire(part.mark))
         }));
     }
     let mut unsaid = lines.iter_mut();
@@ -616,8 +600,8 @@ pub(crate) fn result(schedule: &Schedule, committed: &Committed, request: &TurnR
         if fix.verdict.why == NO_ANSWER {
             return format!("{} in {answer} {NO_ANSWER}", fix.item);
         }
-        let decided = decided(fix.mark, &fix.verdict);
-        let mark = wire(&fix.mark);
+        let decided = decided(&fix.verdict);
+        let mark = wire(fix.mark);
         format!("{} in {answer} now {mark}: {decided}", fix.item)
     });
     say("corrected", some(fixes.collect()));
