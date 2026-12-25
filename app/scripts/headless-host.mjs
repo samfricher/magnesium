@@ -25,8 +25,6 @@ function scratchEnv(work) {
     ...clean(process.env),
     HOME: home,
     PATH: `${bin}:${process.env.PATH}`,
-    MAGNESIUM_APP_INSTALL_TO: join(work, "installed", "magnesium"),
-    MAGNESIUM_HEADLESS_NOTED: join(work, "noted.log"),
   };
 }
 

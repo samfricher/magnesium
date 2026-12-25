@@ -9,7 +9,7 @@ import threading
 import time
 import uuid
 
-LOG = os.environ.get("STAND_IN_LOG")
+LOG = os.environ["STAND_IN_LOG"]
 STATE = os.environ["STAND_IN_STATE"]
 SCRIPT = os.environ.get("STAND_IN_SCRIPT")
 OWN = "mcp__plugin_magnesium_magnesium__"
@@ -23,10 +23,6 @@ MODELS = [
      "description": "Efficient for routine tasks", "supportsEffort": True, "supportedEffortLevels": EFFORTS},
     {"value": "haiku", "resolvedModel": "claude-haiku-5-5", "displayName": "Haiku 5.5",
      "description": "Fastest for quick answers", "supportsEffort": True, "supportedEffortLevels": ["low", "medium", "high"]},
-    {"value": "claude-opus-4-6", "resolvedModel": "claude-opus-4-6", "displayName": "Opus 4.6",
-     "description": "Newer version available \u00b7 select opus for Opus 5.5", "supportsEffort": True, "supportedEffortLevels": ["low", "medium", "high", "max"]},
-    {"value": "claude-haiku-4-5", "resolvedModel": "claude-haiku-4-5", "displayName": "Haiku 4.5",
-     "description": "Newer version available \u00b7 select haiku for Haiku 5.5"},
 ]
 
 args = sys.argv[1:]
@@ -37,9 +33,8 @@ interrupted = threading.Event()
 
 
 def log(kind, value):
-    if LOG:
-        with open(LOG, "a", encoding="utf-8") as handle:
-            handle.write(json.dumps({"kind": kind, "value": value}) + "\n")
+    with open(LOG, "a", encoding="utf-8") as handle:
+        handle.write(json.dumps({"kind": kind, "value": value}) + "\n")
 
 
 def emit(value):
@@ -176,11 +171,6 @@ def own_error(said, code, status):
     result(said, is_error=True, api_error_status=status)
 
 
-def quits(text, when):
-    found = re.search(rf"QUITS {when}(\w*)", text)
-    return found is not None and once(f"quits-{when}{found.group(1)}")
-
-
 def hook(event, **fields):
     told = {"session_id": session, "cwd": os.getcwd(), "hook_event_name": event, **fields}
     subprocess.run(["magnesium", "_internal", "hook"], input=json.dumps(told), text=True, check=True, stdout=subprocess.DEVNULL)
@@ -260,9 +250,7 @@ def turn(text):
         return own_error("Failed to authenticate: OAuth session expired and could not be refreshed", "authentication_failed", 401)
     if "DROPPED" in text and once("dropped"):
         return own_error("API Error: 529 Overloaded", "overloaded_error", 529)
-    if quits(text, "before"):
-        os._exit(3)
-    if quits(text, "during"):
+    if "QUITS during" in text and once("quits"):
         stream("message_start")
         stream("content_block_delta", index=0, delta={"type": "text_delta", "text": "The first words of a reply"})
         time.sleep(0.3)
@@ -277,17 +265,12 @@ def turn(text):
         return result("You've hit your limit \u00b7 resets 3pm", error="error_during_execution")
     if "WEEKLY" in text:
         return own_error("You've hit your weekly limit \u00b7 resets Dec 29 at 10am", "rate_limit", 429)
-    if "WAIT" in text:
-        interrupted.wait(5)
     if "HANGS" in text and once("hangs"):
         time.sleep(60)
     answer = None if interrupted.is_set() else reply_to(text, count)
     if answer is None or not say(answer, slow=0.15 if "SLOW" in text else 0):
         return stopped()
     result(answer)
-    if quits(text, "after"):
-        time.sleep(0.3)
-        os._exit(3)
 
 
 def turn_after(earlier, text):

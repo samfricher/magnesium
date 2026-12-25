@@ -6,10 +6,6 @@ description = "Magnesium's window pages served to a headless browser, over the s
 license = "MIT OR Apache-2.0"
 publish = false
 
-[[bin]]
-name = "mg-headless"
-path = "src/main.rs"
-
 [dependencies]
 serde_json = "1"
 mg-core = { path = "../core" }
