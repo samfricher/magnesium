@@ -54,7 +54,6 @@ export function App() {
         {tabs.map((tab) => {
           const here = tab.key === active;
           if (tab.kind === "session" || !(here || state.drawn)) return null;
-          if (tab.kind === "settings" && !settings) return null;
           return (
             <TabPage key={tab.key} tab={tab.key} front={here}>
               {tab.kind === "settings" ? (
@@ -64,7 +63,7 @@ export function App() {
               ) : (
                 <HomePage focus={here && !covered} />
               )}
-              {(tab.kind === "settings" || tab.folder) && <PageNotes className="page-notes" />}
+              <PageNotes />
             </TabPage>
           );
         })}

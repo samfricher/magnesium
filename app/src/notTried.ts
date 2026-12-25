@@ -17,14 +17,14 @@ export function whereWords(file: string, start: number | null, end: number | nul
   return `${title}, lines ${start}–${last}`;
 }
 
-export type UntriedRow = { item: string; name: string; where: string | null; file: string | null; page: number | null; comingUp: string | null; ask: string };
+export type UntriedRow = NotTriedItem & { name: string; where: string | null };
 export type UntriedGroup = { key: string; title: string; from: string | null; rows: UntriedRow[] };
 
 const untriedName = (item: NotTriedItem) => (item.idea ? `${item.idea}: ${item.title}` : item.title);
 
-export function untriedGroups(found: NotTried | null | undefined): UntriedGroup[] {
+export function untriedGroups(items: NotTriedItem[]): UntriedGroup[] {
   const groups = new Map<string, { title: string; items: NotTriedItem[] }>();
-  for (const item of found?.items ?? []) {
+  for (const item of items) {
     const key = item.section?.id ?? item.file ?? "";
     const group = groups.get(key) ?? { title: item.section?.title ?? (item.file ? fileTitle(item.file) : "Written for the plan"), items: [] };
     group.items.push(item);
@@ -39,24 +39,11 @@ export function untriedGroups(found: NotTried | null | undefined): UntriedGroup[
       title,
       from,
       rows: items.map((item) => ({
-        item: item.item,
+        ...item,
         name: untriedName(item),
         where: item.file === null ? null : one ? (item.page ? `p. ${item.page}` : null) : whereWords(item.file, item.page, null),
-        file: item.file,
-        page: item.page,
-        comingUp: item.coming_up?.title ?? null,
-        ask: `Set me ${untriedName(item)}`,
       })),
     };
-  });
-}
-
-export function firstRows(groups: UntriedGroup[], most: number): UntriedGroup[] {
-  let left = most;
-  return groups.flatMap((group) => {
-    const rows = group.rows.slice(0, Math.max(0, left));
-    left -= rows.length;
-    return rows.length > 0 ? [{ ...group, rows }] : [];
   });
 }
 

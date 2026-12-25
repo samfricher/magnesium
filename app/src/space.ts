@@ -53,16 +53,14 @@ const mapReads = new Map<string, number>();
 
 const pickedTargets = new Map<string, string>();
 
-async function readMapAgain(folder: string, target: string | null): Promise<void> {
-  const mine = (mapReads.get(folder) ?? 0) + 1;
-  mapReads.set(folder, mine);
-  const fresh = await api.courseMap(folder, target).then((map): Known => ({ map, mapFailed: false }), (): Known => ({ mapFailed: true }));
-  if (mapReads.get(folder) === mine) keepKnown(folder, fresh);
-}
-
 export function readMap(folder: string): Promise<void> {
   const target = pickedTargets.get(folder) ?? null;
-  return once(`map:${folder}:${target}`, () => readMapAgain(folder, target));
+  return once(`map:${folder}:${target}`, async () => {
+    const mine = (mapReads.get(folder) ?? 0) + 1;
+    mapReads.set(folder, mine);
+    const fresh = await api.courseMap(folder, target).then((map): Known => ({ map, mapFailed: false }), (): Known => ({ mapFailed: true }));
+    if (mapReads.get(folder) === mine) keepKnown(folder, fresh);
+  });
 }
 
 export function pickTarget(folder: string, target: string): Promise<void> {

@@ -13,17 +13,14 @@ function onChange(seen: () => void): MutationObserver {
   return watch;
 }
 
-const giveUp = (finish: () => void) => window.setTimeout(finish, Math.max(0, GIVE_UP_MS - performance.now()));
-
 export function whenBuilt(): Promise<void> {
   return new Promise((done) => {
     if (frontDrawn()) return done();
-    const finish = () => {
+    const watch = onChange(() => {
+      if (!frontDrawn()) return;
       watch.disconnect();
       done();
-    };
-    const watch = onChange(() => frontDrawn() && finish());
-    giveUp(finish);
+    });
   });
 }
 
@@ -47,7 +44,7 @@ export function whenDrawn(): Promise<void> {
       const still = frontDrawn() && (document.hasFocus() || frame > KEY_FRAMES) && frame - changed > QUIET_FRAMES;
       requestAnimationFrame(still ? finish : tick);
     };
-    giveUp(finish);
+    window.setTimeout(finish, Math.max(0, GIVE_UP_MS - performance.now()));
     requestAnimationFrame(tick);
   });
 }

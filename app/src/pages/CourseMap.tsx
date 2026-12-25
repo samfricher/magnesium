@@ -2,14 +2,14 @@ import { Fragment, useMemo, useState, type ReactNode } from "react";
 
 import { carriedBy, carryingWords, detailLines, errorRows, groupsOf, itemName, markCount, shortWords, stateOf, sureLaterWords, surenessRow, tally, testsOf } from "../courseMap";
 import { besideName } from "../noticed";
-import { firstRows, pageOf, untriedGroups, untriedWords, whereWords, type UntriedRow } from "../notTried";
+import { pageOf, untriedGroups, untriedWords, whereWords, type UntriedRow } from "../notTried";
 import { setNext } from "../shell";
 import { openBeside, pickTarget } from "../space";
 import { Line } from "../surface/Line";
 import type { CourseMap, Errors, MapItem, NotTried, NoticedBeside } from "../types";
 import { materialTitle, shortDay } from "../words";
 import { ItemMarks } from "./ItemMarks";
-import { Act, More, Part, Row } from "./Margin";
+import { Act, More, Part, Row, useFirst } from "./Margin";
 import { NoticedLines } from "./Noticed";
 
 const UNTRIED_SHOWN = 10;
@@ -21,8 +21,8 @@ function UntriedName({ folder, row }: { folder: string; row: UntriedRow }) {
         <Line text={row.name} />
       </span>{" "}
       {row.where && <span className="map-untried-note">{row.where}</span>}{" "}
-      {row.comingUp && (
-        <span className="map-untried-note" title={row.comingUp}>
+      {row.coming_up && (
+        <span className="map-untried-note" title={row.coming_up.title}>
           in the plan
         </span>
       )}
@@ -38,15 +38,13 @@ function UntriedName({ folder, row }: { folder: string; row: UntriedRow }) {
 }
 
 function Untried({ folder, found }: { folder: string; found: NotTried }) {
-  const [all, setAll] = useState(false);
-  const groups = useMemo(() => untriedGroups(found), [found]);
-  const long = found.count > UNTRIED_SHOWN + 2;
+  const { shown, long, ...more } = useFirst(found.items, UNTRIED_SHOWN, 2);
   return (
     <Part head="Not tried yet" className="map-untried">
       <p className="mg-cue" data-role="untried-count">
         {untriedWords(found)}
       </p>
-      {(all || !long ? groups : firstRows(groups, UNTRIED_SHOWN)).map((group) => (
+      {untriedGroups(shown).map((group) => (
         <div key={group.key} className="map-untried-group">
           <p className="map-group-title">
             <Line text={group.title} />
@@ -60,7 +58,7 @@ function Untried({ folder, found }: { folder: string; found: NotTried }) {
                 data-item={row.item}
                 name={<UntriedName folder={folder} row={row} />}
                 end={
-                  <Act drive={`untried-set-${row.item}`} title="Put it on the lesson’s line as the next thing to be set" onClick={() => setNext(folder, row.ask)}>
+                  <Act drive={`untried-set-${row.item}`} title="Put it on the lesson’s line as the next thing to be set" onClick={() => setNext(folder, `Set me ${row.name}`)}>
                     Set it
                   </Act>
                 }
@@ -69,17 +67,17 @@ function Untried({ folder, found }: { folder: string; found: NotTried }) {
           </div>
         </div>
       ))}
-      {long && <More drive="untried-all" className=" map-untried-all" label={`All ${found.count}`} all={all} onAll={setAll} />}
+      {long && <More drive="untried-all" className=" map-untried-all" label={`All ${found.count}`} {...more} />}
     </Part>
   );
 }
 
 type Opening = { open: boolean; onPick: () => void };
 
-function OpenRow({ name, end, drive, item, row, quiet, open, onPick, children }: Opening & { name: ReactNode; end: ReactNode; drive: string; item?: string; row?: boolean; quiet?: boolean; children: ReactNode }) {
+function OpenRow({ name, end, drive, item, quiet, open, onPick, children }: Opening & { name: ReactNode; end: ReactNode; drive: string; item?: string; quiet?: boolean; children: ReactNode }) {
   return (
     <div role="listitem" className={item && `map-item${open ? " open" : ""}`} data-item={item}>
-      <button className={`mg-row mg-hit${item ? " map-row" : ""}${quiet ? " quiet" : ""}`} data-drive={drive} data-row={row ? "" : undefined} aria-expanded={open} onClick={onPick}>
+      <button className={`mg-row mg-hit${item ? " map-row" : ""}${quiet ? " quiet" : ""}`} data-drive={drive} aria-expanded={open} onClick={onPick}>
         <span className="mg-row-name">{name}</span>
         <span className="mg-row-end">{end}</span>
       </button>
@@ -156,7 +154,6 @@ function Outline({ open, ...around }: Around & { open: string | null }) {
               <OpenRow
                 key={item.id}
                 item={item.id}
-                row
                 drive={`map-item-${item.id}`}
                 name={<Line text={itemName(item, byId, group.id)} />}
                 end={
