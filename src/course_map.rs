@@ -239,7 +239,13 @@ fn write(workspace: &Workspace, request: &CourseMapRequest) -> Result<Value, Str
     }
     if let Some(slug) = &request.target {
         let slug = valid_slug(slug)?;
-        let evidence = open.evidence(Some(&slug))?;
+        let evidence = match open.evidence(Some(&slug)) {
+            Ok(evidence) => evidence,
+            Err(problem) => {
+                value["coverage_not_read"] = json!(problem);
+                return Ok(value);
+            }
+        };
         let nothing = Target::default();
         let target = open.map.target(&slug).unwrap_or(&nothing);
         let standing = Standing::new(&evidence, target);
