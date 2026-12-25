@@ -183,6 +183,18 @@ pub fn pdf(pages: &[&str]) -> Vec<u8> {
     pdf_with(&pages, &[])
 }
 
+pub fn with_operations(bytes: &[u8], pages: &[&[Operation]]) -> Vec<u8> {
+    let mut document = Document::load_mem(bytes).unwrap();
+    for (operations, page) in pages.iter().zip(document.get_pages().into_values()) {
+        let operations = operations.to_vec();
+        let content = Content { operations }.encode().unwrap();
+        document.change_page_content(page, content).unwrap();
+    }
+    let mut bytes = Vec::new();
+    document.save_to(&mut bytes).unwrap();
+    bytes
+}
+
 pub fn pdf_that_takes_minutes() -> Vec<u8> {
     let text = "recursion base case induction proof lemma";
     let line = |at: i64| PdfLine {

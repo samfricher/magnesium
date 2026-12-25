@@ -1,4 +1,5 @@
 use std::collections::{HashMap, HashSet};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use pdf_extract::{Document, MediaBox, OutputDev, OutputError, Transform};
 
@@ -28,18 +29,26 @@ struct TopLine {
     top: f64,
 }
 
-pub(super) fn read_pdf(bytes: &[u8]) -> Result<Vec<Page>, OutputError> {
-    let mut document = Document::load_mem(bytes)?;
+pub(super) fn read_pdf(bytes: &[u8]) -> Result<Vec<Page>, String> {
+    let failed = |error: OutputError| error.to_string();
+    let mut document = Document::load_mem(bytes).map_err(|error| failed(error.into()))?;
     if document.is_encrypted() {
-        document.decrypt("")?;
+        document.decrypt("").map_err(|error| failed(error.into()))?;
     }
     let mut texts = Vec::new();
     let mut tops = Vec::new();
     let mut sizes: HashMap<i64, usize> = HashMap::new();
-    loop {
+    let mut read = 0;
+    let mut last_failure = None;
+    for number in document.get_pages().into_keys() {
         let mut page = PageText::default();
-        if pdf_extract::output_doc_page(&document, &mut page, texts.len() as u32 + 1).is_err() {
-            break;
+        let output = AssertUnwindSafe(|| {
+            pdf_extract::output_doc_page(&document, &mut page, number).map_err(failed)
+        });
+        match catch_unwind(output) {
+            Ok(Ok(())) => read += 1,
+            Ok(Err(error)) => last_failure = Some(error),
+            Err(_) => last_failure = Some("the PDF parser panicked on every page".to_owned()),
         }
         page.close_line();
         for (size, chars) in page.sizes {
@@ -47,6 +56,12 @@ pub(super) fn read_pdf(bytes: &[u8]) -> Result<Vec<Page>, OutputError> {
         }
         tops.push(page.tops);
         texts.push(page.text);
+    }
+    if read == 0
+        && texts.iter().all(|text| text.trim().is_empty())
+        && let Some(failure) = last_failure
+    {
+        return Err(failure);
     }
     let mut outline = Vec::new();
     for entry in document.get_toc().map(|toc| toc.toc).unwrap_or_default() {
@@ -70,11 +85,37 @@ pub(super) fn read_pdf(bytes: &[u8]) -> Result<Vec<Page>, OutputError> {
         .collect())
 }
 
+#[derive(Clone, Copy, Default, Eq, PartialEq)]
+enum Turn {
+    #[default]
+    Upright,
+    Left,
+    Over,
+    Right,
+}
+
+impl Turn {
+    fn of(trm: &Transform) -> Self {
+        if trm.m11.abs() >= trm.m12.abs() {
+            if trm.m11 < 0.0 {
+                Self::Over
+            } else {
+                Self::Upright
+            }
+        } else if trm.m12 > 0.0 {
+            Self::Left
+        } else {
+            Self::Right
+        }
+    }
+}
+
 #[derive(Default)]
 struct PageText {
     text: String,
     last_end: f64,
     last_y: f64,
+    turned: Turn,
     first_char: bool,
     height: f64,
     ury: f64,
@@ -134,12 +175,20 @@ impl OutputDev for PageText {
         font_size: f64,
         char: &str,
     ) -> Result<(), OutputError> {
-        let x = trm.m31;
-        let y = self.height - trm.m32;
+        let turned = Turn::of(trm);
+        let (x, y) = match turned {
+            Turn::Upright => (trm.m31, self.height - trm.m32),
+            Turn::Left => (trm.m32, trm.m31),
+            Turn::Over => (-trm.m31, trm.m32),
+            Turn::Right => (-trm.m32, -trm.m31),
+        };
         let scaled_x = font_size * trm.m11 + font_size * trm.m21;
         let scaled_y = font_size * trm.m12 + font_size * trm.m22;
-        let transformed_font_size = (scaled_x * scaled_y).sqrt();
-        if self.first_char {
+        let transformed_font_size = (scaled_x * scaled_y).abs().sqrt();
+        if turned != self.turned && !self.text.is_empty() {
+            self.text.push('\n');
+            self.close_line();
+        } else if self.first_char {
             if (y - self.last_y).abs() > transformed_font_size * 1.5 {
                 self.text.push('\n');
                 self.close_line();
@@ -155,15 +204,16 @@ impl OutputDev for PageText {
         }
         self.text.push_str(char);
         self.line.push_str(char);
-        let size = (scaled_x * scaled_y).abs().sqrt();
+        let size = transformed_font_size;
         if size.is_finite() && size > 0.0 && !char.trim().is_empty() {
             *self.line_sizes.entry(size_key(size)).or_insert(0) += 1;
         }
-        if self.line_top.is_none() && self.height > 0.0 {
+        if self.line_top.is_none() && self.height > 0.0 && turned == Turn::Upright {
             let top = (self.ury - trm.m32) / self.height;
             self.line_top = top.is_finite().then_some(top);
         }
         self.first_char = false;
+        self.turned = turned;
         self.last_y = y;
         self.last_end = x + width * transformed_font_size;
         Ok(())
@@ -274,5 +324,6 @@ fn plausible_title(text: &str) -> bool {
     (1..=MAX_TITLE_WORDS).contains(&words)
         && text.chars().count() <= MAX_TITLE_CHARS
         && text.chars().any(char::is_alphabetic)
+        && !text.contains(char::is_control)
         && !text.ends_with(',')
 }

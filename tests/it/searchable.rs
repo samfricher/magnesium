@@ -1,4 +1,4 @@
-use crate::support::sources::{pdf, write_source};
+use crate::support::sources::{PdfLine, pdf, pdf_with, write_source};
 use crate::support::{TestEnvironment, files_under};
 use serde_json::Value;
 use std::fs;
@@ -32,6 +32,17 @@ fn a_pdf_with_text_is_read_whatever_its_name_and_a_scan_is_not() {
     );
     add(&e, "Study/stats/notes.txt", b"posterior");
     add(&e, "Study/stats/slides.pptx", b"x");
+    let page = vec![PdfLine {
+        size: 18,
+        y: 720,
+        text: "Bayes rule prior",
+    }];
+    let bookmark = [("password: hunter2walrus", 0)];
+    add(
+        &e,
+        "Study/stats/bookmark.pdf",
+        &pdf_with(&[page], &bookmark),
+    );
 
     let files = searchable(
         &e,
@@ -42,6 +53,7 @@ fn a_pdf_with_text_is_read_whatever_its_name_and_a_scan_is_not() {
             "Study/stats/answer-key.pdf",
             "Study/stats/notes.txt",
             "Study/stats/slides.pptx",
+            "Study/stats/bookmark.pdf",
             "Study/stats/missing.pdf",
             "../outside.pdf",
         ],
@@ -58,6 +70,7 @@ fn a_pdf_with_text_is_read_whatever_its_name_and_a_scan_is_not() {
             (true, None),
             (true, None),
             (false, Some("unsupported_type")),
+            (false, Some("secret_content")),
             (false, Some("missing")),
             (false, Some("outside")),
         ]

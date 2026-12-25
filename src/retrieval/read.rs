@@ -8,12 +8,12 @@ use rusqlite::{Transaction, params};
 use same_file::Handle;
 use sha2::{Digest, Sha256};
 
-use super::chunking::{ChunkDraft, ChunkKind, chunk_text, page_chunk};
+use super::chunking::{ChunkDraft, ChunkKind, chunk_text, page_chunks};
 use super::index::Index;
 use super::policy::{Policy, SourceKind};
 use super::ranking::{SearchWords, navigation_lines, search_words};
 use super::refresh::{Stamp, exclude, forget_passages};
-use super::secrets::{has_real_key, has_secret, passages_have_secret, text_has_secret};
+use super::secrets::{passages_have_secret, text_has_secret};
 use super::text::decode_text;
 use super::{SourceError, pdf};
 use crate::adapter::sha256_hex;
@@ -22,7 +22,6 @@ use crate::sql::Sql;
 use crate::workspace::{hex, native_path_key};
 
 const WINDOW: usize = 64 * 1024;
-const WINDOW_TAIL: usize = 128;
 const MAX_DIAGNOSTIC_CHARS: usize = 240;
 
 pub(crate) enum Reading {
@@ -33,7 +32,7 @@ pub(crate) enum Reading {
 
 enum Outcome {
     Unchanged,
-    Secret(&'static str),
+    Secret,
     Passages(Vec<Passage>),
 }
 
@@ -100,7 +99,6 @@ fn each_part(
 
 struct Scan {
     sha256: String,
-    has_secret: bool,
     text: Vec<u8>,
 }
 
@@ -111,22 +109,14 @@ fn scan(
 ) -> Result<Scan, SourceError> {
     let mut hasher = Sha256::new();
     let mut text = Vec::new();
-    let mut window = Vec::new();
-    let mut found = false;
     each_part(source, kind, cancellation, |part| {
         hasher.update(part);
-        if !found {
-            window.drain(..window.len().saturating_sub(WINDOW_TAIL));
-            window.extend_from_slice(part);
-            found = has_secret(&window);
-        }
         if kind == SourceKind::Text {
             text.extend_from_slice(part);
         }
     })?;
     Ok(Scan {
         sha256: hex(&hasher.finalize()),
-        has_secret: found,
         text,
     })
 }
@@ -232,9 +222,6 @@ fn extract(
     scan: Scan,
     cancellation: &OperationCancellation,
 ) -> Result<Outcome, SourceError> {
-    if scan.has_secret {
-        return Ok(Outcome::Secret("sensitive_content"));
-    }
     let has_passages: bool = index.value(
         "SELECT EXISTS(SELECT 1 FROM source_candidates WHERE manifest_id = ?1)",
         [row.manifest_id],
@@ -247,26 +234,18 @@ fn extract(
             let text = decode_text(scan.text).ok_or_else(|| {
                 SourceError::Invalid(format!("{} is not valid UTF-8 text", relative.display()))
             })?;
-            if has_real_key(relative, &text) {
-                return Ok(Outcome::Secret("sensitive_content"));
-            }
             let drafts = chunk_text(relative, &text);
             if text_has_secret(relative, &text, &drafts) {
-                return Ok(Outcome::Secret("sensitive_extracted"));
+                return Ok(Outcome::Secret);
             }
             drafts
         }
         SourceKind::Pdf => {
             let io = |error| SourceError::io("read source", relative, error);
             file.seek(SeekFrom::Start(0)).map_err(io)?;
-            let pages = pdf::extract(file.try_clone().map_err(io)?, cancellation)?;
-            let drafts = pages
-                .into_iter()
-                .zip(1..)
-                .map(|(page, number)| page_chunk(number, page.text, page.title))
-                .collect::<Vec<_>>();
+            let drafts = page_chunks(pdf::extract(file, cancellation)?);
             if passages_have_secret(&drafts) {
-                return Ok(Outcome::Secret("sensitive_extracted"));
+                return Ok(Outcome::Secret);
             }
             drafts
         }
@@ -298,8 +277,8 @@ fn publish(
             )?;
             None
         }
-        Ok(Outcome::Secret(reason)) => {
-            exclude(transaction, manifest_id, reason, None)?;
+        Ok(Outcome::Secret) => {
+            exclude(transaction, manifest_id, "sensitive_content", None)?;
             None
         }
         Ok(Outcome::Passages(passages)) => {

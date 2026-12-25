@@ -355,46 +355,60 @@ fn is_macro_parameter(raw: &str) -> bool {
     })
 }
 
+const ACCENTS: &[&str] = &[
+    "'", "`", "^", "\"", "~", "=", ".", "c", "d", "H", "k", "r", "u", "v",
+];
+
 fn latex_text(source: &str) -> String {
     let mut text = String::new();
-    let mut chars = source.chars().peekable();
-    while let Some(character) = chars.next() {
-        match character {
+    let mut rest = source;
+    while let Some(first) = rest.chars().next() {
+        if let Some(end) = math_end(rest) {
+            text.push_str(&rest[..end]);
+            rest = &rest[end..];
+            continue;
+        }
+        rest = &rest[first.len_utf8()..];
+        match first {
             '\\' => {
-                let mut name = String::new();
-                while let Some(next) = chars.peek().copied().filter(char::is_ascii_alphabetic) {
-                    name.push(next);
-                    chars.next();
-                }
-                if name.is_empty() {
-                    if let Some(next) = chars.next()
-                        && next != '\\'
-                    {
-                        text.push(next);
+                let letters = rest.bytes().take_while(u8::is_ascii_alphabetic).count();
+                let length = letters.max(rest.chars().next().map_or(0, char::len_utf8));
+                let (name, after) = rest.split_at(length);
+                rest = after;
+                match name {
+                    "label" => {
+                        let open = blanks(rest.as_bytes(), 0);
+                        rest = &rest[braced(rest.as_bytes(), open).unwrap_or(0)..];
                     }
-                    text.push(' ');
-                } else if name == "label" {
-                    let mut depth = 0_usize;
-                    for next in chars.by_ref() {
-                        match next {
-                            '{' => depth += 1,
-                            '}' => {
-                                depth = depth.saturating_sub(1);
-                                if depth == 0 {
-                                    break;
-                                }
-                            }
-                            _ => {}
-                        }
+                    "&" | "%" | "#" | "$" | "_" | "{" | "}" => text.push_str(name),
+                    "i" | "j" => {
+                        text.push_str(name);
+                        rest = rest.trim_start();
                     }
-                } else {
-                    text.push(' ');
+                    "-" | "/" | "!" => {}
+                    _ if ACCENTS.contains(&name) => rest = rest.trim_start(),
+                    _ => text.push(' '),
                 }
             }
             '{' | '}' => {}
             '~' => text.push(' '),
-            _ => text.push(character),
+            _ => text.push(first),
         }
     }
     text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn math_end(text: &str) -> Option<usize> {
+    let (open, close) = [("$$", "$$"), ("$", "$"), ("\\(", "\\)")]
+        .into_iter()
+        .find(|(open, _)| text.starts_with(open))?;
+    let bytes = text.as_bytes();
+    let mut at = open.len();
+    while at < bytes.len() {
+        if bytes[at..].starts_with(close.as_bytes()) {
+            return Some(at + close.len());
+        }
+        at += if bytes[at] == b'\\' { 2 } else { 1 };
+    }
+    None
 }

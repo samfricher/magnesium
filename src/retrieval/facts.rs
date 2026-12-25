@@ -262,8 +262,8 @@ pub(crate) const IMAGE_EXTENSIONS: &[&str] = &[
     "png", "jpg", "jpeg", "gif", "webp", "heic", "heif", "tif", "tiff", "bmp", "svg", "eps",
 ];
 pub(crate) const DOCUMENT_EXTENSIONS: &[&str] = &[
-    "doc", "docx", "ppt", "pptx", "key", "pages", "xls", "xlsx", "numbers", "odt", "odp", "ods",
-    "rtf", "epub", "djvu",
+    "doc", "docx", "ppt", "pptx", "pages", "xls", "xlsx", "numbers", "odt", "odp", "ods", "rtf",
+    "epub", "djvu",
 ];
 pub(crate) const PAGE_CODE_EXTENSIONS: &[&str] =
     &["css", "scss", "less", "js", "mjs", "cjs", "map"];
@@ -314,7 +314,7 @@ fn unreadable_group(file: &IndexedFile) -> Option<&'static str> {
         "unsupported" if has_extension(path, DOCUMENT_EXTENSIONS) => Some("document"),
         "unsupported" => Some("other"),
         "sensitive" => Some("name_word"),
-        "sensitive_content" | "sensitive_extracted" => Some("password_like"),
+        "sensitive_content" => Some("password_like"),
         "too_large" => Some("too_large"),
         "unreadable" => Some("unreadable"),
         _ => None,
