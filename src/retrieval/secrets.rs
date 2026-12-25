@@ -4,6 +4,7 @@ use super::chunking::{ChunkDraft, plain_text};
 use super::policy::key_word_in_note_name;
 
 const SHORTEST_KEY: usize = 24;
+const SHORTEST_CODE: usize = 16;
 const SHORTEST_TOKEN: usize = 6;
 
 const TOKEN_MARKS: &[&str] = &[
@@ -37,22 +38,28 @@ const TYPES_AND_BLANKS: &[&str] = &[
 ];
 
 pub(super) fn has_secret(bytes: &[u8]) -> bool {
-    let text = String::from_utf8_lossy(bytes).to_ascii_lowercase();
-    if text.contains("-----begin ") && text.contains(" private key-----")
-        || TOKEN_MARKS.iter().any(|mark| text.contains(mark))
+    let text = String::from_utf8_lossy(bytes);
+    let lower = text.to_ascii_lowercase();
+    if lower.contains("-----begin ") && lower.contains(" private key-----")
+        || TOKEN_MARKS.iter().any(|mark| lower.contains(mark))
     {
         return true;
     }
     ASSIGNED_NAMES.iter().any(|name| {
         let quoted = format!("\"{name}\"");
-        text.match_indices(&quoted)
+        lower
+            .match_indices(&quoted)
             .any(|(at, _)| is_given_a_secret(name, &text[at + quoted.len()..]))
     }) || text.lines().map(str::trim_start).any(|line| {
         ASSIGNED_NAMES.iter().any(|name| {
-            line.strip_prefix(name)
-                .is_some_and(|rest| is_given_a_secret(name, rest))
+            without_prefix(line, name).is_some_and(|rest| is_given_a_secret(name, rest))
         })
     })
+}
+
+fn without_prefix<'a>(text: &'a str, prefix: &str) -> Option<&'a str> {
+    let (start, rest) = text.split_at_checked(prefix.len())?;
+    start.eq_ignore_ascii_case(prefix).then_some(rest)
 }
 
 fn is_given_a_secret(name: &str, rest: &str) -> bool {
@@ -71,43 +78,87 @@ fn is_given_a_secret(name: &str, rest: &str) -> bool {
         Some(string) if string.starts_with(quotes) => string,
         _ => value,
     };
-    let has_digit = |word: &str| word.contains(|c: char| c.is_ascii_digit());
-    let has_letter = |word: &str| word.contains(char::is_alphabetic);
-    let word = if let Some(quote) = value.chars().next().filter(|c| quotes.contains(c)) {
-        let word = value[1..].split(quote).next().unwrap_or_default();
+    let without_scheme = |value| without_prefix(value, "bearer ").unwrap_or(value);
+    if let Some(quote) = value.chars().next().filter(|c| quotes.contains(c)) {
+        let word = without_scheme(value[1..].split(quote).next().unwrap_or_default());
         let is_placeholder =
             word.starts_with(['<', '{', '[', '(']) && word.ends_with(['>', '}', ']', ')']);
-        if is_placeholder || is_course_word && word.contains(char::is_whitespace) {
-            return false;
-        }
-        word
-    } else {
-        let (word, after) = value.split_once(char::is_whitespace).unwrap_or((value, ""));
-        let after = after.trim_start();
-        let is_alone = after.is_empty() || after.starts_with(['#', '/', ';']);
-        let literal = word.trim_end_matches([',', ';']);
-        let is_an_expression = literal
-            .trim_start_matches(|c: char| c.is_alphanumeric() || "_.&*$!".contains(c))
-            .starts_with(['(', '[', '{', '<']);
-        let names_something = !has_digit(literal)
-            && (literal.len() < word.len()
-                || literal.contains(['.', '_']) && literal.contains(name)
-                || literal == name
-                || TYPES_AND_BLANKS.contains(&literal));
-        if is_an_expression
-            || names_something
-            || !(is_alone || has_digit(literal) && literal.len() >= SHORTEST_TOKEN)
-        {
-            return false;
-        }
-        literal
-    };
-    if is_course_word {
-        word.len() >= SHORTEST_KEY
-            || word.len() >= SHORTEST_TOKEN && has_digit(word) && has_letter(word)
-    } else {
-        !word.is_empty()
+        return !is_placeholder
+            && if is_course_word {
+                !word.contains(char::is_whitespace) && looks_random(word)
+            } else {
+                !word.is_empty()
+            };
     }
+    let value = without_scheme(value);
+    if let Some(after) = after_an_expression(value) {
+        return is_given_a_secret(name, after);
+    }
+    let (word, after) = value.split_once(char::is_whitespace).unwrap_or((value, ""));
+    let after = after.trim_start();
+    let literal = word.trim_end_matches([',', ';', ')']);
+    if TYPES_AND_BLANKS.contains(&literal.to_ascii_lowercase().as_str()) {
+        return is_given_a_secret(name, after);
+    }
+    if names_a_variable(name, literal) {
+        return false;
+    }
+    if !is_course_word {
+        return !word.is_empty();
+    }
+    let has_digit = literal.contains(|c: char| c.is_ascii_digit());
+    let is_alone = after.is_empty() || after.starts_with(['#', '/', ';']);
+    !literal.contains(['(', '[', '{', '<'])
+        && (has_digit || is_alone && literal.len() == word.len())
+        && looks_random(literal)
+}
+
+fn after_an_expression(value: &str) -> Option<&str> {
+    let called = value
+        .trim_start_matches(['&', '*', '$', '!'])
+        .trim_start_matches(|c: char| c.is_alphanumeric() || "_.".contains(c));
+    let open = called.chars().next()?;
+    let close = match open {
+        '(' => ')',
+        '[' => ']',
+        '{' => '}',
+        '<' => '>',
+        _ => return None,
+    };
+    if called[1..].trim().is_empty() {
+        return Some("");
+    }
+    let mut depth = 0;
+    let end = called.find(|c| {
+        depth += i32::from(c == open) - i32::from(c == close);
+        depth == 0
+    })?;
+    let after = &called[end + 1..];
+    after
+        .chars()
+        .next()
+        .is_none_or(|c| c.is_whitespace() || ".,;:?()[]{}".contains(c))
+        .then_some(after)
+}
+
+fn names_a_variable(name: &str, literal: &str) -> bool {
+    let is_path = literal
+        .chars()
+        .all(|c| c.is_alphabetic() || "_.&*$!".contains(c));
+    let has_parts = literal.contains(['.', '_', '$'])
+        || literal.contains(char::is_lowercase) && literal.chars().skip(1).any(char::is_uppercase);
+    literal.eq_ignore_ascii_case(name)
+        || is_path && has_parts && literal.to_ascii_lowercase().contains(name)
+}
+
+fn looks_random(word: &str) -> bool {
+    let has_digit = word.contains(|c: char| c.is_ascii_digit());
+    word.len() >= SHORTEST_KEY
+        || word.len() >= SHORTEST_TOKEN && has_digit && word.contains(char::is_alphabetic)
+        || word.len() >= SHORTEST_CODE
+            && word
+                .chars()
+                .all(|c| c.is_ascii_digit() || c.is_ascii_uppercase())
 }
 
 pub(super) fn has_real_key(path: &Path, text: &str) -> bool {
@@ -165,7 +216,22 @@ mod tests {
             "{\"api_key\":\n  \"a1b2c3d4\"}",
             "api_key: 9f8e7d6c5b4a",
             "client_secret = $2a$10$UYRgUSgekzBp6hYe8pAdc.cgB4",
+            "PASSWORD=Xk9(mP2vQz",
+            "password=aB3{kL9pQ2",
+            "password=p(a)ss",
+            "password=swordfish;",
+            "Password=letmein;Persist Security Info=True;User ID=sa",
+            "API_KEY=abcdefghijklmnop;",
+            "Password: swordfish (lab wifi)",
+            "password: correct horse battery",
+            "password: str = \"hunter2\"",
+            "password: Optional[str] = \"hunter2\"",
+            "password=mypassword",
             "secret: hunter2",
+            "secret = JBSWYDPEHPKPXPAB",
+            "token = 12345678901234567890",
+            "token: Bearer eyJhbGciOiJIUzI1NiJ9.e30.abc",
+            "\"token\": \"Bearer eyJhbGciOiJIUzI1NiJ9.e30.abc\"",
             "SECRET_KEY = 9pCviYTWSb",
             "token = hunter2walrus",
             "token: abcdefghijklmnopqrstuvwxyz",
@@ -195,6 +261,14 @@ mod tests {
             "password: str",
             "password: string;",
             "password: password,",
+            "password: userPassword,",
+            "password: str = None",
+            "password: Optional[str] = None",
+            "password = hash_it(",
+            "password: ${{ secrets.STORE }}",
+            "api_key=config.api_key)",
+            "token = \"Bearer {token}\"",
+            "token = tokenizer_v2.decode(outputs[0],",
             "password = self.password",
             "password = hashed_password",
             "password = input(\"Password: \")",
