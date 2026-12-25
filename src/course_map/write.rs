@@ -147,7 +147,7 @@ impl Writing<'_> {
         let owed = match self.map.target(&slug) {
             Some(target) if request.blocks.is_some() => {
                 let evidence = Evidence::of_marks(&self.map, self.marks);
-                Standing::new(&evidence, target).owed()
+                Standing::new(&evidence, target).owed(self.now_ms)
             }
             _ => Vec::new(),
         };
@@ -569,6 +569,7 @@ impl Writing<'_> {
             && !rules.iter().any(|r| r.target == slug && r.rule == rule)
         {
             let rule = StudyRule {
+                rule_no: rules.first().map_or(0, |last| last.rule_no) + 1,
                 target: slug.to_owned(),
                 rule,
                 at_ms: self.now_ms,
@@ -811,6 +812,7 @@ impl Writing<'_> {
                 task,
                 from_block: closed.title.clone(),
                 closed: closed.done.clone().unwrap_or_default(),
+                at_ms: self.now_ms,
             });
         }
     }

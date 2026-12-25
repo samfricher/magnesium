@@ -67,10 +67,12 @@ impl Writing<'_> {
         let (row, sections) = found.unzip();
         let sections = sections.unwrap_or_default();
         let readable = row.as_ref().is_some_and(|r| r.index_status == "indexed");
+        let anchor_kind = row.as_ref().and_then(anchor_kind);
         self.map.files.push(File {
             code: code.clone(),
             path: path.to_owned(),
             content_sha256: row.and_then(|row| row.content_sha256),
+            anchor_kind: anchor_kind.map(str::to_owned),
             readable,
         });
         let (made, _) = self.sync_sections(&code, &sections, ByPath::new());
@@ -110,6 +112,7 @@ impl Writing<'_> {
         }
         if let Some(file) = self.map.files.iter_mut().find(|file| file.code == code) {
             file.readable = true;
+            file.anchor_kind = anchor_kind(&row).map(str::to_owned);
             file.content_sha256 = row.content_sha256;
         }
         let earlier = self.extracted_paths(code);
@@ -312,6 +315,14 @@ impl Writing<'_> {
             }
         }
         Ok(None)
+    }
+}
+
+fn anchor_kind(row: &ManifestRow) -> Option<&'static str> {
+    match row.source_kind.as_str() {
+        "pdf" => Some("page"),
+        "text" => Some("line"),
+        _ => None,
     }
 }
 

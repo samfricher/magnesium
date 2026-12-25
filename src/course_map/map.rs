@@ -12,6 +12,7 @@ table! { "files" File {
     code: String,
     path: String,
     content_sha256: Option<String>,
+    anchor_kind: Option<String>,
     readable: bool,
 } }
 
@@ -60,6 +61,7 @@ table! { "targets" Target {
 } }
 
 table! { "study_rules" StudyRule {
+    rule_no: i64,
     target: String,
     rule: String,
     at_ms: i64,
@@ -105,6 +107,7 @@ table! { "rolled" Rolled {
     task: String,
     from_block: String,
     closed: String,
+    at_ms: i64,
 } }
 
 table! { "left_out" LeftOut {
@@ -112,6 +115,7 @@ table! { "left_out" LeftOut {
     item: String,
     what: String,
     from_block: String,
+    at_ms: i64,
 } }
 
 impl Block {
@@ -214,7 +218,7 @@ impl Map {
             items: Item::load(conn, "", [])?,
             traces: Trace::load(conn, "ORDER BY question, source", [])?,
             targets: Target::load(conn, "ORDER BY slug", [])?,
-            rules: StudyRule::load(conn, "ORDER BY at_ms DESC", [])?,
+            rules: StudyRule::load(conn, "ORDER BY rule_no DESC", [])?,
             ..Map::default()
         };
         let retired: Vec<String> = conn.values("SELECT id FROM retired", [])?;

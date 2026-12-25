@@ -146,7 +146,7 @@ impl<'a> Standing<'a> {
             .collect()
     }
 
-    pub(crate) fn owed(&self) -> Vec<LeftOut> {
+    pub(crate) fn owed(&self, now_ms: i64) -> Vec<LeftOut> {
         let mut out = self.target.left_out.clone();
         let mut add = |item: &str, what: &str, block: &Block| {
             if !out.iter().any(|row| row.item == item) {
@@ -155,6 +155,7 @@ impl<'a> Standing<'a> {
                     item: item.to_owned(),
                     what: what.to_owned(),
                     from_block: block.title.clone(),
+                    at_ms: now_ms,
                 });
             }
         };

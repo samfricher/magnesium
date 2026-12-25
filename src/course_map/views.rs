@@ -106,7 +106,7 @@ pub(crate) fn group_title(map: &Map, group: &str) -> String {
 
 pub(crate) fn left_out(standing: &Standing<'_>, removed: &[(String, LeftOut)]) -> Value {
     let row = |row: &LeftOut, title: &str| json!({"id": row.item, "what": row.what, "title": title, "from": row.from_block});
-    let still_out = standing.left_out(&standing.owed());
+    let still_out = standing.left_out(&standing.owed(0));
     let still_out = still_out.iter();
     let still_out = still_out.map(|out| row(out, &standing.map.title(&out.item)));
     let removed = removed.iter().map(|(title, out)| {

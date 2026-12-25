@@ -286,7 +286,7 @@ fn task_line(standing: &Standing<'_>, task: &str) -> Option<String> {
 }
 
 fn left_out(standing: &Standing<'_>) -> String {
-    let left_out = standing.left_out(&standing.owed());
+    let left_out = standing.left_out(&standing.owed(0));
     if left_out.is_empty() {
         return String::new();
     }
