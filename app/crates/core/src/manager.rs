@@ -32,7 +32,6 @@ struct Buffer {
     learner: String,
     tutor: Vec<String>,
     writing: String,
-    clean: bool,
     ready: bool,
     ended: bool,
     title: Option<String>,
@@ -168,7 +167,7 @@ impl Desk {
             return;
         };
         *lock(&self.current) = kept.generation;
-        let dead = inner.conversation.replace(kept.conversation);
+        let _dead = inner.conversation.replace(kept.conversation);
         inner.buffer = kept.buffer;
         for message in &kept.sent {
             message.hand_to(&inner.buffer);
@@ -177,9 +176,6 @@ impl Desk {
             }
         }
         drop(inner);
-        if let Some(dead) = dead {
-            dead.close();
-        }
     }
 
     fn heard(
@@ -410,7 +406,9 @@ impl Settling {
         if late || self.closed.is_empty() {
             self.look_at_the_closing();
         }
-        self.say_if_latest(AgentEvent::Settled);
+        if self.is_latest() {
+            self.say(AgentEvent::Settled);
+        }
     }
 
     fn say(&self, event: AgentEvent) {
@@ -422,12 +420,6 @@ impl Settling {
 
     fn is_latest(&self) -> bool {
         lock(&self.desk.watch).seq == self.seq && *lock(&self.desk.current) == self.generation
-    }
-
-    fn say_if_latest(&self, event: AgentEvent) {
-        if self.is_latest() {
-            self.say(event);
-        }
     }
 
     fn keep(&self, found: serde_json::Value) {
@@ -460,7 +452,7 @@ impl Settling {
         if self.told.as_ref() != Some(&noted) {
             self.keep(task_line(&noted, posed));
             let NotedTask { task, check } = noted.clone();
-            self.say_if_latest(AgentEvent::OpenTask { task, posed, check });
+            self.say(AgentEvent::OpenTask { task, posed, check });
             self.told = Some(noted);
         }
     }
@@ -498,11 +490,9 @@ impl Settling {
             }
             let mut fresh = Vec::new();
             for mark in rows {
-                if before.get(&mark.id) == Some(&mark) {
-                    continue;
-                }
                 match before.get_mut(&mark.id) {
                     None => fresh.push(mark),
+                    Some(was) if *was == mark => {}
                     Some(was) => {
                         let quiet = was.same_answer(&mark);
                         was.clone_from(&mark);
@@ -590,31 +580,19 @@ impl Manager {
     }
 
     fn checked_pick(&self, model: &str, effort: Option<&str>) -> Result<Pick, String> {
-        let effort = effort.filter(|e| !e.is_empty());
-        if !models::usable_model(model) || effort.is_some_and(|e| !models::usable_effort(e)) {
-            return Err("That model cannot be picked.".to_owned());
-        }
         let list = self.store().models().models;
-        let row = models::find(&list, model);
-        if !list.is_empty() && row.is_none() {
+        let Some(row) = models::find(&list, model) else {
             return Err("That model is not on the agent's list now.".to_owned());
-        }
-        if let (Some(row), Some(effort)) = (row, effort)
+        };
+        if let Some(effort) = effort
             && !row.efforts.iter().any(|level| level == effort)
         {
             return Err(format!("{} does not take that effort.", row.name));
         }
-        let id = named_in(&list, model);
-        let name = match models::find(&list, &id).or(row) {
-            Some(row) => Some(row.name.clone()),
-            None => {
-                let kept = self.store().settings().pick.filter(|pick| pick.model == id);
-                kept.and_then(|pick| pick.name)
-            }
-        };
+        let shown = models::find(&list, row.id()).unwrap_or(row);
         Ok(Pick {
-            model: id,
-            name,
+            model: row.id().to_owned(),
+            name: Some(shown.name.clone()),
             effort: effort.map(str::to_owned),
         })
     }
@@ -627,7 +605,6 @@ impl Manager {
     ) -> ModelChoice {
         let mut choice = self.models();
         if let Ok(folder) = self.at(folder) {
-            let session = session.filter(|id| !id.is_empty());
             choice.on = match self.on_running(&folder, session, live, None) {
                 Some((_, on)) => on,
                 None => session.and_then(|id| {
@@ -653,7 +630,6 @@ impl Manager {
     ) -> Result<ModelChoice, String> {
         let pick = self.checked_pick(model, effort)?;
         let folder = self.at(folder)?;
-        let session = session.filter(|id| !id.is_empty());
         if let Some((changed, _)) = self.on_running(&folder, session, live, Some(&pick)) {
             changed?;
         } else if let Some(id) = session {
@@ -741,16 +717,12 @@ impl Manager {
 
     fn close_earlier(&self) {
         let kept = lock(&self.desk.earlier).take();
-        if let Some(kept) = kept {
-            kept.conversation.close();
-        }
+        drop(kept);
     }
 
     fn close_conversation(&self, inner: &mut Inner) {
         self.make_current();
-        if let Some(conversation) = inner.conversation.take() {
-            conversation.close();
-        }
+        inner.conversation = None;
         self.close_earlier();
     }
 
@@ -851,7 +823,7 @@ impl Manager {
         title: Option<&str>,
     ) -> Result<(), String> {
         let folder = self.at(folder)?;
-        let chosen = session.filter(|id| resume && !id.is_empty());
+        let chosen = session.filter(|_| resume);
         let title = trimmed(title);
         self.prepare(&folder);
         let mut inner = self.inner();
@@ -931,7 +903,6 @@ impl Manager {
             title,
             model: model.clone(),
             effort: effort.clone(),
-            clean: resume.is_none(),
             ..Buffer::default()
         }));
         self.close_earlier();
@@ -954,9 +925,7 @@ impl Manager {
         let conversation = self.harness.start(options, sink).inspect_err(|_| {
             *lock(&self.desk.current) = before;
         })?;
-        if let Some(replaced) = inner.conversation.replace(conversation) {
-            replaced.close();
-        }
+        inner.conversation = Some(conversation);
         inner.buffer = buffer;
         Ok(())
     }
@@ -968,7 +937,7 @@ impl Manager {
         let (lesson, title) = {
             let buffer = lock(&inner.buffer);
             match &buffer.session {
-                Some(lesson) if !buffer.ended && (buffer.ready || !buffer.clean) => {
+                Some(lesson) if !buffer.ended && buffer.conversation.is_some() => {
                     (lesson.clone(), buffer.title.clone())
                 }
                 _ => return,
@@ -1026,20 +995,13 @@ impl Manager {
             sent: sent.to_owned(),
             signals,
         };
-        let (buffer, folder) = {
-            let mut inner = self.inner();
-            self.go_on_clean_after_a_break(&mut inner);
-            self.start_again_if_it_ended(&mut inner)?;
-            (Arc::clone(&inner.buffer), inner.folder.clone())
-        };
-        message.hand_to(&buffer);
-        if let Some(folder) = &folder {
-            self.watch(folder);
+        if let Some(folder) = self.folder() {
+            self.watch(&folder);
         }
-        let inner = self.inner();
-        if !Arc::ptr_eq(&buffer, &inner.buffer) {
-            message.hand_to(&inner.buffer);
-        }
+        let mut inner = self.inner();
+        self.go_on_clean_after_a_break(&mut inner);
+        self.start_again_if_it_ended(&mut inner)?;
+        message.hand_to(&inner.buffer);
         let generation = *lock(&self.desk.current);
         let waiting = match lock(&self.desk.earlier).as_mut() {
             Some(kept) if kept.after == generation => {
@@ -1081,22 +1043,15 @@ impl Manager {
 
     pub fn send(&self, text: &str, signals: Option<Signals>) -> Result<(), String> {
         let text = text.trim();
-        if text.is_empty() {
-            return Ok(());
-        }
         if signals.is_none() && text.starts_with('/') && !text.contains(WINDOW_SAYS) {
             return self.send_as(text, text, None);
         }
         let signals = signals.unwrap_or_default();
-        signals.check()?;
         self.send_as(text, &signals.after(text), Some(signals))
     }
 
     pub fn send_new_lesson(&self, goal: &str) -> Result<(), String> {
         let goal = goal.trim();
-        if goal.is_empty() {
-            return Ok(());
-        }
         self.send_as(goal, &format!("/magnesium:learn {goal}"), None)
     }
 

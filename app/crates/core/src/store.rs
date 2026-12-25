@@ -3,12 +3,12 @@ use std::env;
 use std::fs;
 use std::io::{ErrorKind, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, MutexGuard};
+use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::agent::{Payment, Permissions, Signals};
+use crate::agent::{Payment, Permissions, Signals, lock};
 use crate::clock::now_ms;
 use crate::models::{self, ModelOption, Pick};
 use crate::paths;
@@ -211,12 +211,8 @@ impl Store {
         }
     }
 
-    fn data(&self) -> MutexGuard<'_, Data> {
-        self.data.lock().unwrap_or_else(|p| p.into_inner())
-    }
-
     fn change<T>(&self, change: impl FnOnce(&mut Data) -> T) -> T {
-        let mut data = self.data();
+        let mut data = lock(&self.data);
         let changed = change(&mut data);
         if let Err(error) = self.save(&data) {
             eprintln!("the window's state was not saved: {error}");
@@ -232,7 +228,7 @@ impl Store {
     }
 
     pub fn recent(&self) -> Vec<String> {
-        let mut recent = self.data().recent.clone();
+        let mut recent = lock(&self.data).recent.clone();
         recent.retain(|folder| Path::new(folder).is_dir());
         recent
     }
@@ -268,7 +264,7 @@ impl Store {
     }
 
     pub fn folder(&self, folder: &Path) -> FolderState {
-        let data = self.data();
+        let data = lock(&self.data);
         data.folders.get(&key(folder)).cloned().unwrap_or_default()
     }
 
@@ -296,7 +292,7 @@ impl Store {
     }
 
     pub fn settings(&self) -> Settings {
-        self.data().settings.clone()
+        lock(&self.data).settings.clone()
     }
 
     pub fn set(&self, change: impl FnOnce(&mut Settings)) {
@@ -304,7 +300,7 @@ impl Store {
     }
 
     pub fn models(&self) -> ModelList {
-        self.data().models.clone()
+        lock(&self.data).models.clone()
     }
 
     pub fn received_models(&self, received: Option<Vec<ModelOption>>) {

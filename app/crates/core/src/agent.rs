@@ -103,32 +103,7 @@ pub struct Signals {
 
 pub const WINDOW_SAYS: &str = "(Study window)";
 
-fn is_one_line(text: Option<&String>, limit: usize) -> bool {
-    text.is_none_or(|text| {
-        !text.trim().is_empty() && text.len() <= limit && !text.contains(char::is_control)
-    })
-}
-
 impl Signals {
-    pub fn check(&self) -> Result<(), String> {
-        let refuse = |why: &str| Err(why.to_owned());
-        if !is_one_line(self.picture.as_ref(), 4000) {
-            return refuse(
-                "What the picture showed cannot go with the message: it is not one short line.",
-            );
-        }
-        let names_a_mark = |mark: &String| {
-            !mark.contains(char::is_control)
-                && mark.split_once(':').is_some_and(|(answer, item)| {
-                    !answer.trim().is_empty() && !item.trim().is_empty()
-                })
-        };
-        if !self.dispute.as_ref().is_none_or(names_a_mark) {
-            return refuse("That mark cannot be disputed: it has no id.");
-        }
-        Ok(())
-    }
-
     pub fn after(&self, words: &str) -> String {
         let source = self.source.map(|seen| match seen {
             SourceSeen::Closed => "closed",
@@ -235,7 +210,7 @@ pub struct Applied {
 
 pub type EventSink = Arc<dyn Fn(AgentEvent) + Send + Sync>;
 
-pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+pub fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
