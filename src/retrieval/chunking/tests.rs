@@ -226,6 +226,16 @@ fn names_are_found_in_the_languages_courses_use() {
             "type expr = Num of int\nlet rec eval e = match e with\n  | Num n -> n\nlet limit = 3\n",
             &["expr", "eval", "limit"][..],
         ),
+        (
+            "store.rb",
+            "class Store\n  def self.load(path)\n    path\n  end\nend\n",
+            &["Store", "load"][..],
+        ),
+        (
+            "list.php",
+            "<?php\nfunction total($rows) {\n    foreach ($rows as $row) {\n    }\n    if ($rows) {\n    }\n    elseif (count($rows)) {\n    }\n}\n",
+            &["total"][..],
+        ),
     ] {
         assert_eq!(defined(name, text), names, "{name}");
     }
@@ -382,6 +392,53 @@ fn latex_uses_sectioning_commands_and_frame_titles() {
             at(10, "Estimation > Bias and MSE"),
         ]
     );
+}
+
+#[test]
+fn a_section_title_keeps_the_symbols_its_author_wrote() {
+    for (name, heading, title) in [
+        (
+            "a.tex",
+            r"\section{The $\chi^2$ test}",
+            r"The $\chi^2$ test",
+        ),
+        (
+            "a.tex",
+            r"\section{Why \(\hat{p}\) works}",
+            r"Why \(\hat{p}\) works",
+        ),
+        ("a.tex", r"\section{Costs \$5, R\&D}", "Costs $5, R&D"),
+        (
+            "a.tex",
+            r#"\section{Cram\'er, G\"{o}del and Erd\H{o}s}"#,
+            "Cramer, Godel and Erdos",
+        ),
+        (
+            "a.tex",
+            r"\section{One\\two\quad \textbf{three}\label{s:x}}",
+            "One two three",
+        ),
+        (
+            "a.md",
+            "## The sample space {HH, HT, TH, TT}",
+            "The sample space {HH, HT, TH, TT}",
+        ),
+        ("a.md", "## Sets {1} and {2}", "Sets {1} and {2}"),
+        ("a.md", "## Title {.smaller #top width=50%}", "Title"),
+        (
+            "a.html",
+            "<h2>Reject when p < 0.05</h2>",
+            "Reject when p < 0.05",
+        ),
+        (
+            "a.html",
+            "<h2>Bayes&rsquo; rule &ndash; <b>examples</b></h2>",
+            "Bayes’ rule – examples",
+        ),
+    ] {
+        let text = format!("{heading}\n\nbody\n");
+        assert_eq!(starts(name, &text), [at(1, title)], "{heading}");
+    }
 }
 
 #[test]

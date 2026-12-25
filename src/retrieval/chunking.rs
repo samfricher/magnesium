@@ -352,7 +352,7 @@ fn bounded_text(value: &str, max_bytes: usize) -> String {
 }
 
 pub(crate) mod code;
-mod html;
+pub(super) mod html;
 mod latex;
 mod markdown;
 mod notebook;
