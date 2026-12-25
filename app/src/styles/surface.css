@@ -321,7 +321,7 @@ button.next:hover { color: color-mix(in srgb, var(--text) 82%, var(--ink)); }
   padding: 0.2rem 0 0.2rem calc(var(--hang) - 2px);
   border-left: 2px solid var(--ink);
 }
-.card-detail { margin: 0 0 0.5rem; font: 400 0.824rem/1.5 var(--mono); color: var(--quiet); overflow-wrap: anywhere; }
+.card-detail { margin: 0 0 0.5rem; max-height: 15.75em; overflow: auto; font: 400 0.824rem/1.5 var(--mono); color: var(--quiet); white-space: pre-wrap; overflow-wrap: anywhere; }
 .card-question, .card-what { margin: 0 0 0.5rem; }
 .card-acts { display: flex; flex-wrap: wrap; gap: 2px 0.9rem; margin: 0 0 0 -0.5rem; }
 .act {
