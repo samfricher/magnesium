@@ -52,3 +52,12 @@ fn the_study_day_begins_at_the_hour_the_folders_config_names() {
             .contains("`rollover_hour` is the hour")
     );
 }
+
+#[test]
+fn the_program_says_the_version_and_the_commit_it_was_built_from() {
+    let e = TestEnvironment::new();
+    let commit = option_env!("MAGNESIUM_BUILD_COMMIT").map_or("", str::trim);
+    let plus = if commit.is_empty() { "" } else { "+" };
+    let version = format!("magnesium {}{plus}{commit}\n", env!("CARGO_PKG_VERSION"));
+    assert_eq!(e.run(&["--version"]).stdout, version.as_bytes());
+}

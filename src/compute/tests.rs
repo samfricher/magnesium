@@ -7,13 +7,10 @@ fn ran(code: &str) -> Value {
 #[test]
 fn it_prints_exact_results_and_tells_each_right_typed_answer_from_a_wrong_one() {
     let result = ran(
-        "from fractions import Fraction\nprint(Fraction(1, 3) + Fraction(1, 6), equiv('0.5', 0.5), equiv(1, 2))",
+        "from fractions import Fraction\nprint(Fraction(1, 3) + Fraction(1, 6), equiv('1/2', '0.5'), equiv(1, 2))",
     );
     assert_eq!(result["stdout"], "1/2 True False\n", "{result}");
     assert_eq!(result["ok"], true, "{result}");
-    if !result["libraries"].to_string().contains("sympy") {
-        return;
-    }
     for (typed, key, wrong) in [
         ("1/(1 + 1/x)", "x/(x + 1)", "x/(x - 1)"),
         (

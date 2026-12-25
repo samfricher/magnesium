@@ -94,7 +94,8 @@ fn a_record_of_another_version_is_refused_and_left_alone() {
         let told = String::from_utf8(told.stderr).unwrap();
         assert!(told.contains(said), "{told}");
         l.moves_to("again");
-        l.refused(answer("a", "right"));
+        let refused = l.refused(answer("a", "right"));
+        assert!(refused.contains(said), "{refused}");
         assert_eq!(std::fs::read(&path).unwrap(), before);
     }
 }
