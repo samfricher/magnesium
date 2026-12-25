@@ -74,7 +74,7 @@ pub(crate) fn run_init(path: Option<&PathBuf>, as_json: bool) -> ExitCode {
             if as_json {
                 println!("{}", json!({"ok": false, "error": error}));
             }
-            eprintln!("magnesium init failed: {error}");
+            eprintln!("magnesium: {error}");
             if !as_json {
                 eprintln!("Fix the reported path and rerun `magnesium init` to resume.");
             }
