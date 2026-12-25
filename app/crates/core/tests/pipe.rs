@@ -17,6 +17,7 @@ case "$1" in
 --version) echo "magnesium $(cat "$0-version" 2>/dev/null || echo 1)" && exit ;;
 init) pwd >> "$0-prepared" && exit ;;
 adapter) echo '{"text":"Teach by asking."}' && exit ;;
+attempts) cat marks.json 2>/dev/null && exit ;;
 esac
 exit 2
 "#;
@@ -505,4 +506,40 @@ fn a_turn_that_could_not_be_saved_is_said() {
         "the notice",
         |e| matches!(e, AgentEvent::Notice { text, .. } if text.contains("could not be saved")),
     );
+}
+
+#[test]
+fn a_late_mark_is_still_said_when_the_next_message_could_not_start_the_tutor() {
+    let mut bench = Bench::new("", HOUR);
+    let marks = bench.folder.join("marks.json");
+    fs::write(&marks, r#"{"attempts":[]}"#).unwrap();
+    bench.open(false);
+    bench.say("first");
+    bench.say("QUITS during");
+    bench.until("exit", |e| matches!(e, AgentEvent::Exited { .. }));
+    fs::remove_file(bench.dir.path().join("claude")).unwrap();
+    assert!(bench.manager.send("next", None).is_err());
+    fs::write(
+        &marks,
+        r#"{"attempts":[{"attempt_id":"a:1","answered_at":"2026-12-01 10:00","label":"Bayes","mark":"correct","help":"none","cold":true,"corrected":false}]}"#,
+    )
+    .unwrap();
+    bench.until(
+        "the mark",
+        |e| matches!(e, AgentEvent::Marked { mark, .. } if mark.id == "a:1"),
+    );
+}
+
+#[test]
+fn a_model_can_be_picked_for_a_lesson_before_the_list_of_models_arrives() {
+    let bench = Bench::new("", HOUR);
+    let pick = |model: &str| {
+        let folder = Some(bench.folder.as_path());
+        let picked = bench
+            .manager
+            .set_model_at(folder, Some("lesson"), false, model, None);
+        picked.map(|choice| choice.on.map(|on| on.model))
+    };
+    assert_eq!(pick("claude-opus-5-5"), Ok(Some("claude-opus-5-5".into())));
+    assert!(pick("--dangerously-skip-permissions").is_err());
 }

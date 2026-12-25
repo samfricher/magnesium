@@ -236,6 +236,10 @@ pub struct Source {
 }
 
 pub fn shareable(root: &Path, path: &str) -> Result<PathBuf, String> {
+    let given = Path::new(path.trim());
+    if !given.is_absolute() && stays_closed(given) {
+        return Err(A_KEY.into());
+    }
     let file = unlocked(root, path)?;
     if !file.is_file() {
         return Err("That is not a file.".into());
@@ -302,7 +306,12 @@ pub fn source(root: &Path, path: &str) -> Result<Source, String> {
 
 pub fn source_pdf(root: &Path, path: &str) -> Result<Vec<u8>, String> {
     let file = shareable(root, path)?;
-    fs::read(&file).map_err(|_| "That file could not be read.".into())
+    let bytes = fs::read(&file).map_err(|_| "That file could not be read.")?;
+    let start = &bytes[..bytes.len().min(1024)];
+    if !start.windows(4).any(|four| four == b"%PDF") {
+        return Err("That file is not a PDF.".into());
+    }
+    Ok(bytes)
 }
 
 pub fn image(root: &Path, path: &str) -> Result<String, String> {
@@ -393,6 +402,7 @@ mod tests {
         for (target, link) in [
             (outside.path().join("secret.pdf"), "link.pdf"),
             (study.join("Midterm solutions.pdf"), "innocent.pdf"),
+            (study.join("slides.pdf"), "the-key.pdf"),
         ] {
             std::os::unix::fs::symlink(target, study.join(link)).unwrap();
         }
@@ -404,6 +414,7 @@ mod tests {
             "Study/keys/week4.pdf",
             "Study/link.pdf",
             "Study/innocent.pdf",
+            "Study/the-key.pdf",
             "Study/missing.pdf",
             "Study",
             &format!("{around}.pdf"),
@@ -415,7 +426,9 @@ mod tests {
             assert!(source(root.path(), closed).is_err(), "{closed} shown");
             assert!(source_pdf(root.path(), closed).is_err(), "{closed} read");
             assert!(image(root.path(), closed).is_err(), "{closed} drawn");
-            assert!(openable(root.path(), closed).is_err(), "{closed} opened");
+            if closed != "Study/the-key.pdf" {
+                assert!(openable(root.path(), closed).is_err(), "{closed} opened");
+            }
         }
         assert!(openable(root.path(), "Study/run.command").is_err());
         assert!(openable(root.path(), "Study/slides.pdf").is_ok());
@@ -452,6 +465,8 @@ mod tests {
         let root = course(&[]);
         fs::write(root.path().join("syllabus.pdf"), "\n\n\n%PDF-1.4").unwrap();
         assert!(source_pdf(root.path(), "syllabus.pdf").is_ok());
+        fs::write(root.path().join("saved-page.pdf"), "<html></html>").unwrap();
+        assert!(source_pdf(root.path(), "saved-page.pdf").is_err());
         for order in [u16::to_le_bytes, u16::to_be_bytes] {
             let note = "\u{feff}caf\u{e9}".encode_utf16().flat_map(order);
             fs::write(root.path().join("notes.txt"), note.collect::<Vec<_>>()).unwrap();

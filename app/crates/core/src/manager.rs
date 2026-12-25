@@ -581,6 +581,16 @@ impl Manager {
 
     fn checked_pick(&self, model: &str, effort: Option<&str>) -> Result<Pick, String> {
         let list = self.store().models().models;
+        if list.is_empty()
+            && models::usable_model(model)
+            && effort.is_none_or(models::usable_effort)
+        {
+            return Ok(Pick {
+                model: model.to_owned(),
+                name: None,
+                effort: effort.map(str::to_owned),
+            });
+        }
         let Some(row) = models::find(&list, model) else {
             return Err("That model is not on the agent's list now.".to_owned());
         };
@@ -995,12 +1005,11 @@ impl Manager {
             sent: sent.to_owned(),
             signals,
         };
-        if let Some(folder) = self.folder() {
-            self.watch(&folder);
-        }
+        let before = self.folder().and_then(|folder| self.look_before(&folder));
         let mut inner = self.inner();
         self.go_on_clean_after_a_break(&mut inner);
         self.start_again_if_it_ended(&mut inner)?;
+        self.watch(before);
         message.hand_to(&inner.buffer);
         let generation = *lock(&self.desk.current);
         let waiting = match lock(&self.desk.earlier).as_mut() {
@@ -1021,24 +1030,25 @@ impl Manager {
         sent
     }
 
-    fn watch(&self, folder: &Path) {
+    fn watch(&self, marks_before: Option<HashMap<String, Mark>>) {
+        let mut watch = lock(&self.desk.watch);
+        *watch = Watch {
+            seq: watch.seq + 1,
+            marks_before,
+            sent_ms: now_ms(),
+            sitting_ended: false,
+        };
+    }
+
+    fn look_before(&self, folder: &Path) -> Option<HashMap<String, Mark>> {
         let rows = runtime::marks(folder);
-        let before = rows.map(|rows| rows.into_iter().map(|row| (row.id.clone(), row)).collect());
-        {
-            let mut watch = lock(&self.desk.watch);
-            *watch = Watch {
-                seq: watch.seq + 1,
-                marks_before: before,
-                sent_ms: now_ms(),
-                sitting_ended: false,
-            };
-        }
         let mut seen = lock(&self.desk.seen);
         if seen.as_ref().is_none_or(|(seen, _)| seen != folder) {
             *seen = plan::read(folder)
                 .ok()
                 .map(|plan| (folder.to_path_buf(), plan));
         }
+        rows.map(|rows| rows.into_iter().map(|row| (row.id.clone(), row)).collect())
     }
 
     pub fn send(&self, text: &str, signals: Option<Signals>) -> Result<(), String> {
