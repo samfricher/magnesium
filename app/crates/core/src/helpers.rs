@@ -85,6 +85,12 @@ pub(crate) struct Going {
     give_way: Arc<AtomicBool>,
 }
 
+#[derive(Default)]
+pub(crate) struct Planning {
+    going: Mutex<Option<Going>>,
+    pub(crate) unheard: Mutex<Vec<String>>,
+}
+
 #[derive(Clone)]
 pub(crate) struct Helpers {
     pub claude: PathBuf,
@@ -93,7 +99,7 @@ pub(crate) struct Helpers {
     pub root: PathBuf,
     pub payment: Payment,
     pub pick: Arc<Mutex<Picked>>,
-    pub going: Arc<Mutex<Option<Going>>>,
+    pub course: Arc<Planning>,
 }
 
 fn planner_args(helpers: &Helpers, target: &str) -> Vec<String> {
@@ -399,11 +405,11 @@ fn planned(
 
 impl Helpers {
     pub(crate) fn planning(&self) -> bool {
-        lock(&self.going).is_some()
+        lock(&self.course.going).is_some()
     }
 
     fn begin(&self, asked: bool) -> Option<Arc<AtomicBool>> {
-        let mut going = lock(&self.going);
+        let mut going = lock(&self.course.going);
         if let Some(earlier) = going.as_ref() {
             if earlier.asked || !asked {
                 return None;
@@ -418,7 +424,11 @@ impl Helpers {
         Some(give_way)
     }
 
-    pub(crate) fn after_turn(&self, result: &Value, deliver: impl FnOnce(String) + Send + 'static) {
+    pub(crate) fn after_turn(
+        &self,
+        result: &Value,
+        deliver: impl FnOnce(String) -> Result<(), String> + Send + 'static,
+    ) {
         let planning = &result["planning"];
         if let (Some(target), Some(brief)) =
             (planning["target"].as_str(), planning["brief"].as_str())
@@ -434,14 +444,14 @@ impl Helpers {
         brief: &str,
         time: Time,
         asked: bool,
-        deliver: impl FnOnce(String) + Send + 'static,
+        deliver: impl FnOnce(String) -> Result<(), String> + Send + 'static,
     ) {
         if !is_slug(target) {
             return;
         }
         let Some(give_way) = self.begin(asked) else {
             if asked {
-                deliver(from_planner(&format!(
+                let _ = deliver(from_planner(&format!(
                     "A planning run for another request is still going, so this one for {target} was not started. Send the brief again once its report arrives."
                 )));
             }
@@ -452,13 +462,13 @@ impl Helpers {
         thread::spawn(move || {
             let report = planned(&helpers, &target, &brief, time, &give_way);
             {
-                let mut going = lock(&helpers.going);
+                let mut going = lock(&helpers.course.going);
                 if !give_way.load(Ordering::SeqCst) {
                     *going = None;
                 }
             }
-            if asked {
-                deliver(from_planner(&report));
+            if asked && let Err(report) = deliver(from_planner(&report)) {
+                lock(&helpers.course.unheard).push(report);
             }
         });
     }
@@ -489,7 +499,7 @@ exec sleep 60
             root: folder.into(),
             payment: Payment::Plan,
             pick: Arc::default(),
-            going: Arc::default(),
+            course: Arc::default(),
         }
     }
 
@@ -506,7 +516,7 @@ exec sleep 60
                 warned_before: Duration::from_secs(1),
             };
             helpers.plan("test-1", brief, time, asked, move |report| {
-                let _ = tell.send(report);
+                tell.send(report).map_err(|unsent| unsent.0)
             });
         };
         let report = || reports.recv_timeout(Duration::from_secs(10)).unwrap();

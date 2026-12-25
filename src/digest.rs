@@ -2,10 +2,11 @@ use std::fs;
 use std::path::Path;
 use std::process::ExitCode;
 
-use chrono::{Local, NaiveDate, TimeZone};
+use chrono::NaiveDate;
 use serde_json::{Value, json};
 
 use crate::course_map::{Map, Scoped};
+use crate::study_day::local_day;
 use crate::workspace::Workspace;
 
 mod sessions;
@@ -25,7 +26,7 @@ fn digest_here() -> Result<Value, String> {
         return Ok(json!({"active": false, "reason": "workspace_not_initialized"}));
     };
     let now_ms = crate::study_day::now_ms();
-    let today = local_date(now_ms).ok_or("the clock is out of range")?;
+    let today = local_day(now_ms);
     let map = crate::course_map::current(&workspace)?;
     let sessions = recent_sessions(&workspace, map.as_ref(), today)?;
     let mut plans = Vec::new();
@@ -109,11 +110,6 @@ fn checks(
     }))
 }
 
-fn local_date(ms: i64) -> Option<NaiveDate> {
-    let time = Local.timestamp_millis_opt(ms).single()?;
-    Some(time.date_naive())
-}
-
 fn clip(text: &str) -> String {
     let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
     match text.char_indices().nth(MAX_TEXT_CHARS) {
@@ -133,13 +129,13 @@ fn recent_sessions(
             .zip(found.target.as_deref())
             .and_then(|(map, slug)| map.target(slug));
         let goal = target.map(|target| target.label.as_str());
-        let last = local_date(found.last_ms);
+        let last = local_day(found.last_ms);
         json!({
             "goal": clip(goal.or(found.target.as_deref()).unwrap_or("Lesson")),
             "target": found.target,
             "status": "active",
-            "last_active": last.map(|day| day.to_string()),
-            "days_ago": last.map(|day| (today - day).num_days()),
+            "last_active": last.to_string(),
+            "days_ago": (today - last).num_days(),
             "has_pending_task": found.open_task,
         })
     });

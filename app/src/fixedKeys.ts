@@ -15,7 +15,7 @@ export const FIXED_KEYS: FixedKey[][] = [
     [["↑"], "from the start of the line, to your answer"],
   ],
   [
-    [["⌘1", "⌘9"], "a tab"],
+    [["⌘2", "⌘9"], "a tab"],
     [["⇧⌘[", "⇧⌘]"], "the tab before or after"],
   ],
 ];

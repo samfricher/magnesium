@@ -1,4 +1,4 @@
-import { busy, opening, type LessonTurn, type SessionState } from "./lesson";
+import { busy, type LessonTurn, type SessionState } from "./lesson";
 import { hasTask, poses } from "./render";
 
 export type OpenTask = { text: string; at: number; check: boolean; known: boolean };
@@ -11,7 +11,7 @@ function leftAt(turns: LessonTurn[], noneOnRecord: boolean): number {
   for (let at = turns.length - 1; at >= 0; at--) {
     const turn = turns[at];
     if (hasTask(turn.tutor)) return turn.interrupted || (noneOnRecord && turn.posed !== undefined) ? -1 : at;
-    if (closesTask(turn) || turn.said === "opening" || opening(turn.learner)) return -1;
+    if (closesTask(turn) || turn.said === "opening") return -1;
   }
   return -1;
 }

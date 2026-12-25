@@ -6,30 +6,28 @@ use serde_json::{Value, json};
 use crate::support::mcp::{McpClient, read_message, write_message};
 use crate::support::{TestEnvironment, lessons, repo_root, run_hook, v2};
 
-fn hooks_of_one_turn(turn: &str) -> [(&'static str, &'static str, Value); 4] {
+fn hooks_of_one_turn(turn: &str) -> [(&'static str, Value); 4] {
     let said = format!("reply to {turn}");
     [
-        ("session-start", "SessionStart", json!({"source": "resume"})),
+        ("SessionStart", json!({"source": "resume"})),
         (
-            "user-prompt-submit",
             "UserPromptSubmit",
             json!({"prompt_id": turn, "prompt": "my answer"}),
         ),
         (
-            "stop",
             "Stop",
             json!({"prompt_id": turn, "stop_hook_active": false, "last_assistant_message": said}),
         ),
-        ("session-end", "SessionEnd", json!({"reason": "clear"})),
+        ("SessionEnd", json!({"reason": "clear"})),
     ]
 }
 
 #[test]
 fn hooks_leave_no_trace_outside_a_study_folder_and_never_fail_in_one() {
-    let e = TestEnvironment::from_fixture("basic").unwrap();
-    for (command, _, mut input) in hooks_of_one_turn("p1") {
+    let e = TestEnvironment::new();
+    for (event, mut input) in hooks_of_one_turn("p1") {
         input["session_id"] = json!("lesson");
-        let output = run_hook(&e, command, input);
+        let output = run_hook(&e, event, input);
         assert!(
             output.status.success() && output.stdout.is_empty(),
             "{output:?}"
@@ -39,7 +37,7 @@ fn hooks_leave_no_trace_outside_a_study_folder_and_never_fail_in_one() {
     v2::init(&e);
     let broken = run_hook(
         &e,
-        "user-prompt-submit",
+        "UserPromptSubmit",
         json!({"malformed": "PRIVATE_PROMPT"}),
     );
     assert!(
@@ -54,17 +52,17 @@ fn hooks_leave_no_trace_outside_a_study_folder_and_never_fail_in_one() {
 #[test]
 fn every_hook_ends_within_its_limit_while_every_store_of_the_folder_is_locked() {
     let e = TestEnvironment::study();
-    v2::start(&e, "claude", "lesson");
-    lessons::map(&e, "m", "Midterm", &[("d1", "sign of b")]);
+    v2::start(&e, "lesson");
+    lessons::map(&e);
     let plugin: Value = serde_json::from_slice(
         &std::fs::read(repo_root().join("claude-plugin/hooks/hooks.json")).unwrap(),
     )
     .unwrap();
     let send = |turn: &str| {
-        for (command, event, mut input) in hooks_of_one_turn(turn) {
+        for (event, mut input) in hooks_of_one_turn(turn) {
             input["session_id"] = json!("lesson");
             let started = Instant::now();
-            assert!(run_hook(&e, command, input).status.success());
+            assert!(run_hook(&e, event, input).status.success());
             let limit = plugin["hooks"][event][0]["hooks"][0]["timeout"]
                 .as_u64()
                 .unwrap();
@@ -88,7 +86,7 @@ fn every_hook_ends_within_its_limit_while_every_store_of_the_folder_is_locked() 
 #[test]
 fn the_server_outlives_a_line_it_cannot_read_and_answers_every_request_sent_at_once() {
     let e = TestEnvironment::study();
-    let mut client = McpClient::spawn(&e, true);
+    let mut client = McpClient::spawn(&e, &[]);
     client.stdin.write_all(b"{not a message\n").unwrap();
     client.initialize();
     for id in 100..164 {

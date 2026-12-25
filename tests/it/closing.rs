@@ -1,4 +1,4 @@
-use crate::support::lesson::{Lesson, marked, task};
+use crate::support::lesson::{Lesson, marked, task, with};
 use serde_json::{Value, json};
 
 fn study(l: &Lesson, item: &str, mark: &str) -> String {
@@ -64,7 +64,7 @@ fn an_answer_sent_with_the_goodbye_is_in_the_closing_lines_and_an_end_talked_pas
 fn three_hours_of_silence_begin_a_new_sitting_with_what_is_due() {
     let l = Lesson::new();
     l.says("/magnesium:learn");
-    l.turn(json!({"message": "answer", "answers": [with_task("a", "wrong")]}));
+    l.answers(with(marked("a", "wrong"), json!({"posed": "as_source"})));
     l.replies("Not yet.");
     l.says("next");
     assert!(l.turn(json!({"message": "talk"})).get("state").is_none());
@@ -89,8 +89,4 @@ fn three_hours_of_silence_begin_a_new_sitting_with_what_is_due() {
     l.says("next");
     let state = l.turn(json!({"message": "talk", "reply": task(&["b"])}))["state"].to_string();
     assert!(state.contains("again: a"), "{state}");
-}
-
-fn with_task(item: &str, mark: &str) -> Value {
-    crate::support::lesson::with(marked(item, mark), json!({"posed": "as_source"}))
 }

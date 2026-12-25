@@ -6,7 +6,7 @@ import { readAbout, weigh, type About, type Drawing, type Piece, type Value } fr
 type Values = Record<string, Value>;
 export type Shown = About & { values: Values; step: number; said: string | null; drawing: Drawing | null; error: string | null };
 export type News = { line: string; told: () => void };
-type Kept = { values?: Values; step?: number; said?: string; height?: number; told?: boolean; starting?: boolean };
+type Kept = { values?: Values; step?: number; said?: string; height?: number; told?: string; starting?: boolean };
 
 const STORE = "mg.visuals";
 const KEPT_AT_MOST = 200;
@@ -160,7 +160,7 @@ export class Visual {
 
   news(): News | null {
     const { title, values, step, drawing, error, said } = this.shown;
-    if (error === LEFT || (error ? this.kept.told : !this.touched)) return null;
+    if (error === LEFT || (!error && !this.touched)) return null;
     const at = movedIn(this.shown).flatMap(({ key, kind }) => (kind === "button" ? [] : `${key} = ${values[key]}`));
     if (drawing && drawing.steps > 1 && step > 0) at.push(`step ${step + 1} of ${drawing.steps}`);
     const words = said ? [`predicted "${said}"`] : [];
@@ -170,10 +170,10 @@ export class Visual {
       .replace(/[\s\p{Cc}]+/gu, " ")
       .slice(0, LINE_AT_MOST)
       .replace(/\p{Cs}/gu, "");
-    if (words.length === 0 || line === this.told) return null;
+    if (words.length === 0 || line === this.told || (error && line === this.kept.told)) return null;
     const told = () => {
       this.told = line;
-      if (error) this.keep({ told: true });
+      if (error) this.keep({ told: line });
     };
     return { line, told };
   }

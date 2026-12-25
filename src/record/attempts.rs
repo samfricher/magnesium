@@ -67,7 +67,7 @@ pub(super) fn rows(book: &Book) -> Done<Vec<Value>> {
         row["error"] = json!(part.error);
         row["pass"] = json!(pass);
         row["corrected"] = json!(part.corrected);
-        let earlier = before.entry(&part.item).or_default();
+        let earlier = before.entry(&part.home).or_default();
         if pass.is_some() {
             passes.entry(&part.home).or_default().push(rows.len());
             let days = earlier
@@ -112,6 +112,5 @@ pub(super) fn rows(book: &Book) -> Done<Vec<Value>> {
         last["settled"] = json!(plan.settled);
         last["new_setting"] = json!(plan.new_setting_needed);
     }
-    rows.sort_by(|a, b| a["answered_at"].as_str().cmp(&b["answered_at"].as_str()));
     Ok(rows)
 }

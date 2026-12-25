@@ -3,43 +3,37 @@ use std::path::Path;
 
 use serde_json::{Value, json};
 
+use super::find::inside;
 use super::map::{Item, Map};
 use super::plan::Standing;
 use super::views::{noted, some};
 use super::without_nulls;
-use crate::retrieval::IndexedFile;
+use crate::retrieval::{
+    DOCUMENT_EXTENSIONS, IMAGE_EXTENSIONS, IndexedFile, PAGE_CODE_EXTENSIONS, SUPPORTED_EXTENSIONS,
+    has_extension, page_code_folder,
+};
 use crate::workspace::{Workspace, source_index_path};
 
 const LISTED_FOLDERS: usize = 120;
-const IMAGES: &[&str] = &[
-    "png", "jpg", "jpeg", "gif", "webp", "heic", "heif", "tif", "tiff", "bmp",
-];
-const DOCUMENTS: &[&str] = &[
-    "doc", "docx", "ppt", "pptx", "key", "pages", "xls", "xlsx", "numbers", "odt", "odp", "ods",
-    "rtf", "epub", "djvu",
-];
-const PAGE_CODE: &[&str] = &["css", "scss", "less", "js", "mjs", "cjs", "map"];
-const PAGE_CODE_FOLDERS: &[&str] = &["_assets", "site_libs", "libs", "assets", "static", "vendor"];
-
-fn extension(path: &str) -> String {
-    let extension = Path::new(path).extension().unwrap_or_default();
-    extension.to_string_lossy().to_lowercase()
-}
 
 pub(crate) fn page_code(path: &str) -> bool {
-    let mut folders = path.split('/').rev().skip(1);
-    PAGE_CODE.contains(&&*extension(path))
-        || folders.any(|part| PAGE_CODE_FOLDERS.contains(&part) || part.ends_with("_files"))
+    let file = Path::new(path);
+    let course_document =
+        has_extension(file, DOCUMENT_EXTENSIONS) || has_extension(file, &["pdf", "ipynb"]);
+    has_extension(file, PAGE_CODE_EXTENSIONS)
+        || (page_code_folder(path).is_some() && !course_document)
 }
 
 fn kind_of(file: &IndexedFile) -> &'static str {
-    let extension = extension(&file.path);
+    let is = |extensions| has_extension(Path::new(&file.path), extensions);
     match (file.source_kind.as_str(), file.exclusion_reason.as_deref()) {
         (_, Some("sensitive" | "sensitive_content" | "sensitive_extracted")) => "private",
         ("pdf", _) => "pdf",
         ("text", _) => "text",
-        _ if IMAGES.contains(&&*extension) => "image",
-        _ if DOCUMENTS.contains(&&*extension) => "document",
+        _ if is(IMAGE_EXTENSIONS) => "image",
+        _ if is(DOCUMENT_EXTENSIONS) => "document",
+        (_, Some("too_large")) if is(&["pdf"]) => "pdf",
+        (_, Some("too_large")) if is(SUPPORTED_EXTENSIONS) => "text",
         _ => "other",
     }
 }
@@ -155,7 +149,10 @@ pub(crate) fn inventory(workspace: &Workspace, prefix: Option<&str>) -> Result<V
     let mut listing = Vec::new();
     let mut page_files = 0;
     for file in &files {
-        if file.exclusion_reason.as_deref() == Some("magnesiumignore") {
+        if matches!(
+            file.exclusion_reason.as_deref(),
+            Some("magnesiumignore" | "built_in")
+        ) {
             continue;
         }
         if page_code(&file.path) {
@@ -169,7 +166,8 @@ pub(crate) fn inventory(workspace: &Workspace, prefix: Option<&str>) -> Result<V
         }
         let text = matches!(kind, "text" | "pdf");
         let readable = text && file.index_status == "indexed" && file.has_text;
-        let eye = !readable || (kind == "pdf" && file.titled == 0);
+        let waiting = text && file.index_status == "pending";
+        let eye = !waiting && (!readable || (kind == "pdf" && file.titled == 0));
         let mapped = on_map.get(&*file.path);
         let folder = Path::new(&file.path).parent().unwrap_or(Path::new(""));
         let folder = match folder.to_string_lossy() {
@@ -180,9 +178,7 @@ pub(crate) fn inventory(workspace: &Workspace, prefix: Option<&str>) -> Result<V
         for (count, counted) in folders.entry(folder).or_default().iter_mut().zip(counted) {
             *count += usize::from(counted);
         }
-        let asked_for = prefix.map(|prefix| prefix.trim_start_matches("./"));
-        if asked_for.is_some_and(|prefix| file.path.starts_with(prefix)) {
-            let waiting = text && file.index_status != "indexed";
+        if prefix.is_some_and(|folder| inside(&file.path, folder)) {
             listing.push(without_nulls(json!({
                 "path": file.path,
                 "kind": kind,

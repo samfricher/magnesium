@@ -5,7 +5,7 @@ const FEWEST = 8;
 const PIECE_ENDS = 1;
 const WORD_ENDS = 2;
 
-const squeezed = (text: string) => text.normalize("NFKC").toLowerCase().replace(/[\s\u00ad\p{P}]+/gu, "");
+const squeezed = (text: string) => text.normalize("NFKD").toLowerCase().replace(/[\s\u00ad\p{P}\p{M}]+/gu, "");
 
 type Laid = { text: string; spots: Spot[]; edges: number[] };
 
@@ -19,7 +19,7 @@ function laidOut(pieces: string[]): Laid {
     for (const char of words) {
       const kept = squeezed(char);
       const to = from + char.length;
-      if (kept === "") edges[text.length] = WORD_ENDS;
+      if (kept === "" && !/\p{M}/u.test(char)) edges[text.length] = WORD_ENDS;
       for (let n = 0; n < kept.length; n++) spots.push({ piece, from, to });
       text += kept;
       from = to;

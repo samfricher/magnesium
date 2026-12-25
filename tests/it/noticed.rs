@@ -63,13 +63,11 @@ fn a_step_done_right_inside_a_larger_answer_counts_only_when_that_answer_was_the
             credit,
             "{how}: {told}"
         );
-        let held = || {
-            l.plan("outline.pairs")["pass_days"]
-                .as_array()
-                .unwrap()
-                .len()
-        };
-        assert_eq!(held(), usize::from(credit == "pass"), "{how}");
+        assert_eq!(
+            l.passes("outline.pairs"),
+            usize::from(credit == "pass"),
+            "{how}"
+        );
     }
 }
 
@@ -107,4 +105,23 @@ fn a_remark_about_an_idea_off_the_map_is_kept_beside_it_and_never_holds_back_the
             .contains("a thing nobody named"),
         "{told}"
     );
+}
+
+#[test]
+fn a_gap_seen_on_a_second_look_is_never_dropped_without_a_word() {
+    let l = mapped();
+    l.says("/magnesium:learn limits");
+    let noticed =
+        |saw: &str| json!([{"item": "outline.pairs", "saw": saw, "words": "how it went"}]);
+    l.turn(json!({"message": "talk", "noticed": noticed("used")}));
+    let told = l.turn(json!({"noticed": noticed("gap")}));
+    let warned = told["warnings"].to_string();
+    assert!(
+        warned.contains("the gap noticed on outline.pairs was not kept"),
+        "{told}"
+    );
+    l.replies("Look again.");
+    l.says("oh");
+    l.turn(json!({"message": "talk", "noticed": noticed("gap")}));
+    assert_eq!(l.due_in("outline.pairs"), 1);
 }

@@ -24,6 +24,7 @@ export type ComposerHandle = {
   focus: () => void;
   pick: () => void;
   add: (saved: string[]) => void;
+  expect: (saving: Promise<string[]>, wanted: number) => void;
   toggleSymbols: () => void;
   write: (chars: string, passage?: string) => void;
   draft: () => Draft;
@@ -110,6 +111,8 @@ export const Composer = memo(
     const [menu, setMenu] = useState<"more" | null>(null);
     const [cramped, setCramped] = useState(false);
 
+    const [saving, setSaving] = useState(0);
+    const [goesOnceSaved, setGoesOnceSaved] = useState(false);
     const going = useRef(false);
     const [queued, setQueued] = useState(false);
     const wait = (on: boolean) => {
@@ -133,7 +136,7 @@ export const Composer = memo(
       line.focus();
       line.select(line.value().length);
     }, [props.active, props.paused, busy]);
-    const toWords = () => (field ? mathsField : box).current?.focus();
+    const toWords = useStable(() => (field ? mathsField : box).current?.focus());
 
     const set = useStable((part: Partial<Draft>) => {
       held.current = { ...held.current, ...part };
@@ -169,6 +172,10 @@ export const Composer = memo(
     const words = useMemo(() => (card && !finding ? wordsFor(taskMaths, field !== null) : []), [taskMaths, finding, field !== null]);
 
     const send = (queuedNow = false) => {
+      if (saving > 0) {
+        setGoesOnceSaved(true);
+        return toWords();
+      }
       if (!content) {
         if (rest) props.onSend({ text: "", role, draft: NO_DRAFT });
         return;
@@ -195,6 +202,12 @@ export const Composer = memo(
       caretAt.current = 0;
     };
 
+    useEffect(() => {
+      if (saving > 0 || !goesOnceSaved) return;
+      setGoesOnceSaved(false);
+      send();
+    }, [saving, goesOnceSaved]);
+
     const leave = useStable(() => {
       props.onQueue?.(false);
       if (holdsWords(held.current)) props.onGone?.(held.current);
@@ -214,15 +227,22 @@ export const Composer = memo(
       set({ files: [...had, ...saved.filter((path) => !had.includes(path))] });
       props.onWrite?.();
     });
+    const expect = useStable(async (coming: Promise<string[]>, wanted: number) => {
+      setSaving((n) => n + 1);
+      const saved = await coming.catch((error) => (props.onNote(String(error)), []));
+      add(saved);
+      if (saved.length < wanted) setGoesOnceSaved(false);
+      setSaving((n) => n - 1);
+    });
     const pick = async () => {
       props.onWrite?.();
       try {
         const picked = await props.onPick();
-        if (picked.length > 0) add(await props.onAttach(picked, card));
+        if (picked.length > 0) void expect(props.onAttach(picked, card), picked.length);
       } catch (error) {
         props.onNote(String(error));
       }
-      box.current?.focus();
+      toWords();
     };
     const onPaste = (event: ClipboardEvent) => {
       const given = event.clipboardData;
@@ -230,16 +250,18 @@ export const Composer = memo(
       if (!given || images.length === 0) return;
       if (given.getData("text/plain").trim() === "") event.preventDefault();
       const saveAll = async () => {
+        const saved: string[] = [];
         for (const file of images) {
           try {
             const bytes = new Uint8Array(await file.arrayBuffer());
-            add([await props.onPasteImage(pastedName(file), bytes, card)]);
+            saved.push(await props.onPasteImage(pastedName(file), bytes, card));
           } catch (error) {
             props.onNote(String(error));
           }
         }
+        return saved;
       };
-      void saveAll();
+      void expect(saveAll(), images.length);
     };
 
     useEffect(() => {
@@ -270,6 +292,7 @@ export const Composer = memo(
     const closeField = () => {
       const latex = mathsField.current?.latex() ?? held.current.field ?? "";
       const line = held.current.text;
+      setFinder(null);
       setField(null);
       set({ field: null });
       if (latex.trim() === "") {
@@ -287,9 +310,10 @@ export const Composer = memo(
     };
 
     useImperativeHandle(ref, () => ({
-      focus: () => box.current?.focus(),
+      focus: toWords,
       pick: () => void pick(),
       add,
+      expect: (coming, wanted) => void expect(coming, wanted),
       toggleSymbols: () => {
         props.onWrite?.();
         toggleMaths();
@@ -308,6 +332,7 @@ export const Composer = memo(
       put: (given, take) => {
         const was = held.current.field;
         wait(false);
+        setGoesOnceSaved(false);
         setFinder(null);
         set(given);
         if (given.field === was) setField((open) => open && { ...open, below: !bareLine(given.text) });
@@ -316,9 +341,17 @@ export const Composer = memo(
         if (given.field === null) caretAt.current = given.text.length;
         props.onWrite?.();
       },
-      unqueue: () => wait(false),
+      unqueue: () => {
+        wait(false);
+        setGoesOnceSaved(false);
+      },
       go: () => {
         if (!going.current) return false;
+        if (saving > 0) {
+          wait(false);
+          setGoesOnceSaved(true);
+          return false;
+        }
         if (content) send(true);
         else wait(false);
         return content;
@@ -354,7 +387,7 @@ export const Composer = memo(
     const onMathsKey = (event: KeyboardEvent, line: LineBox) => {
       const words = line.value();
       const found = mathsKey(event, words, { from: line.from(), to: line.to() }, pairs.current);
-      if (!found) return;
+      if (!found || (found === "find" && field)) return;
       event.preventDefault();
       if (found === "find") return openFinder(true);
       pairs.current = found.pairs;
@@ -410,7 +443,7 @@ export const Composer = memo(
     const closeMenu = (back: boolean) => {
       if (menu === "more" && props.modelOpen) props.onModel?.();
       setMenu(null);
-      if (back) box.current?.focus();
+      if (back) toWords();
     };
     const openMore = () => {
       const line = moreButton.current?.closest(".line")?.getBoundingClientRect();
@@ -533,6 +566,7 @@ export const Composer = memo(
                 </button>
               </span>
             ))}
+            {saving > 0 && <span className="file coming">Adding a file…</span>}
           </span>
           {!card && plus}
           <AnswerLine
@@ -557,9 +591,9 @@ export const Composer = memo(
         {veiled && createPortal(<div className="plus-veil" aria-hidden="true" onMouseDown={(event) => (keepKeys(event), closeMenu(true))} />, veiled)}
         {menu === "more" && <LineMenu label="More" rows={moreRows()} opener={moreButton} onClose={closeMenu} plus />}
         {props.modelList}
-        {queued && (
+        {(queued || goesOnceSaved) && (
           <p className="with">
-            <span className="queued">goes when the tutor finishes</span>
+            <span className="queued">{goesOnceSaved ? "goes when the file is added" : "goes when the tutor finishes"}</span>
           </p>
         )}
         {props.cardWaits && (

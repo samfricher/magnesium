@@ -81,6 +81,8 @@ if args[:2] == ["auth", "login"]:
     sys.exit(0)
 if "--agent" in args:
     sys.stdin.readline()
+    while os.environ.get("STAND_IN_PLANNER_WAITS") and not os.path.exists(os.path.join(STATE, "planner-goes")):
+        time.sleep(0.05)
     emit({"type": "result", "subtype": "success", "is_error": False, "result": "Plan built."})
     sys.exit(0)
 
@@ -231,6 +233,13 @@ def reply_to(text, count):
         if reply and reply["behavior"] == "allow":
             return "The command ran and it is remembered." if reply.get("updatedPermissions") else "The command ran."
         return reply and "The command was refused: " + reply["message"]
+    if "QUESTIONS" in text:
+        options = [{"label": label, "description": ""} for label in ("Shaky", "Solid", "Not sure")]
+        reply = ask("AskUserQuestion", {"questions": [
+            {"question": "How are slopes?", "header": "Slopes", "multiSelect": False, "options": options},
+            {"question": "Which days?", "header": "Days", "multiSelect": True,
+             "options": [{"label": label, "description": ""} for label in ("Monday", "Tuesday", "Friday")]}]})
+        return reply and "You chose: " + json.dumps(reply["updatedInput"]["answers"], sort_keys=True)
     if "QUESTION" in text:
         reply = ask("AskUserQuestion", {"questions": [{
             "question": "Which did you have in mind?", "header": "Your idea", "multiSelect": False,
@@ -266,13 +275,15 @@ def turn(text):
         time.sleep(0.3)
         os._exit(3)
     if "PLANNING" in text:
-        use_tool(OWN + "turn", {}, json.dumps({"planning": {"target": "midterm-2", "brief": "Plan it.", "by": "tutor"}}))
+        use_tool("Bash" if "PRINTED" in text else OWN + "turn", {}, json.dumps({"planning": {"target": "midterm-2", "brief": "Plan it.", "by": "tutor"}}))
     elif not opened_record and "UNOPENED" not in text:
         opened_record = True
         use_tool(OWN + "turn", {"message": text}, "{}")
     if "LIMIT" in text:
         emit({"type": "rate_limit_event", "rate_limit_info": {"status": "rejected", "resetsAt": 1794300000, "rateLimitType": "five_hour"}})
         return result("You've hit your limit \u00b7 resets 3pm", error="error_during_execution")
+    if "WEEKLY" in text:
+        return own_error("You've hit your weekly limit \u00b7 resets Dec 29 at 10am", "rate_limit", 429)
     if "WAIT" in text:
         interrupted.wait(5)
     if "HANGS" in text and once("hangs"):

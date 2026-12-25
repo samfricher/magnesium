@@ -13,7 +13,6 @@ export function TabPage({ tab, front, children }: { tab: string; front: boolean;
       leftOn.current = lastIn.current;
       if (page.contains(document.activeElement)) (document.activeElement as HTMLElement).blur();
     }
-    page.toggleAttribute("inert", !front);
   }, [front]);
 
   useEffect(() => {
@@ -21,7 +20,7 @@ export function TabPage({ tab, front, children }: { tab: string; front: boolean;
   }, [front]);
 
   return (
-    <div ref={box} className={`view${front ? " in-front" : ""}`} role="tabpanel" aria-labelledby={tabId(tab)} onFocus={(event) => (lastIn.current = event.target)}>
+    <div ref={box} className={`view${front ? " in-front" : ""}`} role="tabpanel" aria-labelledby={tabId(tab)} {...(!front && { inert: "" })} onFocus={(event) => (lastIn.current = event.target)}>
       {children}
     </div>
   );

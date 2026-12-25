@@ -15,6 +15,7 @@ pub(crate) const MAX_PDF_SOURCE_BYTES: usize = 64 * 1024 * 1024;
 
 const EXCLUDED_DIRECTORIES: &[&str] = &[
     ".git",
+    ".claude",
     CONTROL_DIR,
     ".learn",
     "node_modules",
@@ -67,7 +68,7 @@ const GENERATED_FILES: &[&str] = &[
     "go.sum",
 ];
 
-const SUPPORTED_EXTENSIONS: &[&str] = &[
+pub(crate) const SUPPORTED_EXTENSIONS: &[&str] = &[
     "adoc", "bash", "c", "cc", "cpp", "css", "csv", "fish", "go", "h", "hpp", "htm", "html",
     "ipynb", "java", "js", "json", "jsx", "kt", "kts", "less", "md", "mdx", "mjs", "mts", "php",
     "ps1", "py", "qmd", "rb", "rmd", "rs", "rst", "scss", "sh", "sql", "swift", "tex", "toml",
@@ -305,7 +306,7 @@ fn has_private_name(path: &Path) -> bool {
             .is_some_and(|name| name.to_ascii_lowercase().starts_with(".env."))
 }
 
-pub(super) fn has_extension(path: &Path, extensions: &[&str]) -> bool {
+pub(crate) fn has_extension(path: &Path, extensions: &[&str]) -> bool {
     path.extension()
         .is_some_and(|extension| is_one_of(extension, extensions))
 }
