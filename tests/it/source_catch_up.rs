@@ -64,7 +64,7 @@ fn init_indexes_the_folder_before_any_search() {
         .output()
         .unwrap();
     let report: Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(report["indexing"], "started", "{report}");
+    assert_eq!(report["indexing"], true, "{report}");
     wait_for_lessons(&environment);
 }
 

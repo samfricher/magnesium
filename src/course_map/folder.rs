@@ -7,7 +7,7 @@ use super::map::{Item, Map};
 use super::plan::Standing;
 use super::views::{noted, some};
 use super::without_nulls;
-use crate::retrieval::IndexedFile;
+use crate::retrieval::{IndexedFile, PAGE_CODE_EXTENSIONS};
 use crate::workspace::{Workspace, source_index_path};
 
 const LISTED_FOLDERS: usize = 120;
@@ -18,7 +18,6 @@ const DOCUMENTS: &[&str] = &[
     "doc", "docx", "ppt", "pptx", "pages", "xls", "xlsx", "numbers", "odt", "odp", "ods", "rtf",
     "epub", "djvu",
 ];
-const PAGE_CODE: &[&str] = &["css", "scss", "less", "js", "mjs", "cjs", "map"];
 const PAGE_CODE_FOLDERS: &[&str] = &["_assets", "site_libs", "libs", "assets", "static", "vendor"];
 
 fn extension(path: &str) -> String {
@@ -28,7 +27,7 @@ fn extension(path: &str) -> String {
 
 pub(crate) fn page_code(path: &str) -> bool {
     let mut folders = path.split('/').rev().skip(1);
-    PAGE_CODE.contains(&&*extension(path))
+    PAGE_CODE_EXTENSIONS.contains(&&*extension(path))
         || folders.any(|part| PAGE_CODE_FOLDERS.contains(&part) || part.ends_with("_files"))
 }
 

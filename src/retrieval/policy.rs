@@ -1,15 +1,12 @@
 use std::ffi::OsStr;
 use std::fs;
-use std::io::{self, Read};
+use std::io;
 use std::path::{Component, Path, PathBuf};
 
 use super::SourceError;
 use super::text::starts_as_text;
 use crate::workspace::CONTROL_DIR;
 
-const MAX_IGNORE_BYTES: u64 = 1024 * 1024;
-const MAX_IGNORE_RULES: usize = 4096;
-const MAX_PATTERN_BYTES: usize = 4096;
 pub(crate) const MAX_SOURCE_BYTES: usize = 16 * 1024 * 1024;
 pub(crate) const MAX_PDF_SOURCE_BYTES: usize = 64 * 1024 * 1024;
 
@@ -187,20 +184,7 @@ impl Policy {
     pub(crate) fn read(root: &Path) -> Result<Self, SourceError> {
         let root = fs::canonicalize(root)
             .map_err(|error| SourceError::io("resolve the study folder", root, error))?;
-        let control = root.join(CONTROL_DIR);
-        match fs::symlink_metadata(&control) {
-            Ok(metadata) if !metadata.is_dir() => {
-                return Err(SourceError::Invalid(format!(
-                    "{} is not a real folder",
-                    control.display()
-                )));
-            }
-            Err(error) if error.kind() != io::ErrorKind::NotFound => {
-                return Err(SourceError::io("inspect", &control, error));
-            }
-            _ => {}
-        }
-        let rules = read_ignore_rules(&control.join("magnesiumignore"))?;
+        let rules = read_ignore_rules(&root.join(CONTROL_DIR).join("magnesiumignore"))?;
         Ok(Self { root, rules })
     }
 
@@ -389,47 +373,22 @@ struct IgnoreRule {
 }
 
 fn read_ignore_rules(path: &Path) -> Result<Vec<IgnoreRule>, SourceError> {
-    let invalid = |line: Option<usize>, message: &str| {
-        let line = line.map_or_else(String::new, |line| format!(" at line {line}"));
-        SourceError::Invalid(format!(
-            "invalid magnesiumignore {}{line}: {message}",
-            path.display()
-        ))
-    };
-    match fs::symlink_metadata(path) {
-        Ok(metadata) if metadata.is_file() => {}
-        Ok(_) => {
-            return Err(invalid(
-                None,
-                "file must be a regular file, not a symbolic link",
-            ));
+    let contents = match fs::read_to_string(path) {
+        Ok(contents) => contents,
+        Err(error) if error.kind() == io::ErrorKind::NotFound && !path.is_symlink() => {
+            return Ok(Vec::new());
         }
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(error) => return Err(SourceError::io("inspect magnesiumignore", path, error)),
-    }
-    let mut contents = String::new();
-    fs::File::open(path)
-        .and_then(|file| {
-            file.take(MAX_IGNORE_BYTES + 1)
-                .read_to_string(&mut contents)
-        })
-        .map_err(|error| SourceError::io("read magnesiumignore", path, error))?;
-    if contents.len() as u64 > MAX_IGNORE_BYTES {
-        return Err(invalid(
-            None,
-            &format!("file exceeds the {MAX_IGNORE_BYTES}-byte limit"),
-        ));
-    }
+        Err(error) => return Err(SourceError::io("read magnesiumignore", path, error)),
+    };
     let mut rules = Vec::new();
     for (index, line) in contents.lines().enumerate() {
-        let rule = parse_ignore_rule(line).map_err(|error| invalid(Some(index + 1), error))?;
-        rules.extend(rule);
-        if rules.len() > MAX_IGNORE_RULES {
-            return Err(invalid(
-                Some(index + 1),
-                &format!("file exceeds the {MAX_IGNORE_RULES}-rule limit"),
-            ));
-        }
+        rules.extend(parse_ignore_rule(line).map_err(|message| {
+            SourceError::Invalid(format!(
+                "invalid magnesiumignore {} at line {}: {message}",
+                path.display(),
+                index + 1
+            ))
+        })?);
     }
     Ok(rules)
 }
@@ -438,9 +397,6 @@ fn parse_ignore_rule(line: &str) -> Result<Option<IgnoreRule>, &'static str> {
     let line = line.trim();
     if line.is_empty() || line.starts_with('#') {
         return Ok(None);
-    }
-    if line.len() > MAX_PATTERN_BYTES {
-        return Err("pattern exceeds the 4096-byte limit");
     }
     let (negated, pattern) = line
         .strip_prefix('!')
@@ -468,9 +424,6 @@ fn parse_ignore_rule(line: &str) -> Result<Option<IgnoreRule>, &'static str> {
 }
 
 fn rules_exclude(rules: &[IgnoreRule], relative: &Path, is_directory: bool) -> bool {
-    if rules.is_empty() {
-        return false;
-    }
     let Some(path) = relative
         .iter()
         .map(OsStr::to_str)

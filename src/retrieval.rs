@@ -1,6 +1,6 @@
 use std::path::Path;
 use std::process::{Command, ExitCode, Stdio};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 mod chunking;
 mod error;
@@ -21,9 +21,9 @@ pub(crate) mod worker;
 
 pub(crate) use error::SourceError;
 pub(crate) use facts::{
-    FileSections, FolderFiles, IndexedFile, Interval, ManifestRow, RangeFacts,
-    SOURCES_EXCERPT_CHAR_CAP, SectionFact, folder_files, indexed_files, manifest_row, read_range,
-    read_sections, sections_at,
+    FileSections, FolderFiles, IndexedFile, Interval, ManifestRow, PAGE_CODE_EXTENSIONS,
+    RangeFacts, SOURCES_EXCERPT_CHAR_CAP, SectionFact, folder_files, indexed_files, manifest_row,
+    read_range, read_sections, sections_at,
 };
 pub(crate) use index::Index;
 pub(crate) use pdf::run_pdf_extractor;
@@ -43,44 +43,23 @@ const BACKGROUND_INDEX_OFF: &str = "MAGNESIUM_NO_BACKGROUND_INDEX";
 const BACKGROUND_INDEX_LIMIT: Duration = Duration::from_secs(60 * 60);
 
 pub(crate) fn run_index() -> ExitCode {
-    let started = Instant::now();
-    let result = std::env::current_dir()
-        .map_err(|error| error.to_string())
-        .and_then(|cwd| {
-            crate::workspace::Workspace::discover(&cwd)
-                .map_err(|error| error.to_string())?
-                .ok_or_else(|| "this folder has no Magnesium workspace".to_owned())
-        })
-        .and_then(|workspace| {
-            worker::index_folder(workspace.root(), BACKGROUND_INDEX_LIMIT)
-                .map_err(|error| error.to_string())
-        });
-    match result {
-        Ok(outcome) => {
-            let seconds = started.elapsed().as_secs_f64();
-            println!(
-                "{}",
-                serde_json::json!({"outcome": outcome, "seconds": seconds})
-            );
-            ExitCode::SUCCESS
-        }
-        Err(error) => {
-            eprintln!("magnesium: {error}");
-            ExitCode::FAILURE
-        }
-    }
+    crate::record::by_hand(|workspace, _| {
+        worker::index_folder(workspace.root(), BACKGROUND_INDEX_LIMIT)
+            .map(|outcome| serde_json::json!({"outcome": outcome}))
+            .map_err(|error| error.to_string())
+    })
 }
 
 pub(crate) fn background_indexing_on() -> bool {
     std::env::var_os(BACKGROUND_INDEX_OFF).is_none_or(|value| value != "1")
 }
 
-pub(crate) fn start_background_index(root: &Path) -> &'static str {
+pub(crate) fn start_background_index(root: &Path) -> bool {
     if !background_indexing_on() {
-        return "off";
+        return false;
     }
     let Ok(executable) = std::env::current_exe() else {
-        return "not_started";
+        return false;
     };
     let mut command = Command::new(executable);
     command
@@ -91,8 +70,5 @@ pub(crate) fn start_background_index(root: &Path) -> &'static str {
         .stderr(Stdio::null());
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(&mut command, 0);
-    match command.spawn() {
-        Ok(_) => "started",
-        Err(_) => "not_started",
-    }
+    command.spawn().is_ok()
 }

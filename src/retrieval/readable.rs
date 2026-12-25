@@ -1,21 +1,21 @@
 use std::fs;
-use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 use std::process::ExitCode;
 
-use serde_json::{Value, json};
+use serde::Serialize;
+use serde_json::json;
 
 use super::chunking::{chunk_text, page_chunks};
 use super::pdf;
 use super::policy::{
-    ExclusionReason, SourceKind, has_extension, is_a_note, key_word_in_note_name, kind_to_read,
-    source_exclusion,
+    ExclusionReason, SourceKind, has_extension, is_a_note, kind_to_read, source_exclusion,
 };
-use super::secrets::{has_real_key, passages_have_secret, text_has_secret};
+use super::secrets::{passages_have_secret, text_has_secret};
 use super::text::decode_text;
 use crate::request::OperationCancellation;
 use crate::workspace::Workspace;
 
+#[derive(Serialize)]
 struct Verdict {
     path: String,
     searchable: bool,
@@ -46,18 +46,6 @@ impl Verdict {
             detail: detail.to_owned(),
             ..Self::yes(path)
         }
-    }
-
-    fn to_json(&self) -> Value {
-        json!({
-            "path": self.path,
-            "searchable": self.searchable,
-            "reason": self.reason,
-            "word": self.word,
-            "detail": self.detail,
-            "pages": self.pages,
-            "pages_without_text": self.pages_without_text,
-        })
     }
 }
 
@@ -159,12 +147,9 @@ fn left_out(shown: &str, relative: &Path, reason: ExclusionReason) -> Verdict {
 }
 
 fn check_text(shown: &str, full: &Path) -> Verdict {
-    let mut bytes = Vec::new();
-    let limit = SourceKind::Text.size_limit() as u64;
-    let read = fs::File::open(full).and_then(|file| file.take(limit).read_to_end(&mut bytes));
-    if read.is_err() {
+    let Ok(bytes) = fs::read(full) else {
         return Verdict::no(shown, "unreadable", "The file could not be read.");
-    }
+    };
     let Some(text) = decode_text(bytes) else {
         return Verdict::no(
             shown,
@@ -172,20 +157,6 @@ fn check_text(shown: &str, full: &Path) -> Verdict {
             "Its text could not be read, so it cannot be searched.",
         );
     };
-    if let Some(word) = key_word_in_note_name(full)
-        && has_real_key(full, &text)
-    {
-        return Verdict {
-            word: Some(word),
-            ..Verdict::no(
-                shown,
-                "secret_content",
-                &format!(
-                    "Search leaves it out, because its name has the word \"{word}\" and one of its lines looks like a real key."
-                ),
-            )
-        };
-    }
     if text_has_secret(full, &text, &chunk_text(full, &text)) {
         return Verdict::no(
             shown,
@@ -246,25 +217,14 @@ fn check_pdf(shown: &str, full: &Path) -> Verdict {
 }
 
 fn from_root(root: &Path, cwd: &Path, given: &Path) -> Option<PathBuf> {
-    let joined = if given.is_absolute() {
-        given.to_path_buf()
-    } else {
-        cwd.join(given)
-    };
-    let mut parts: Vec<Component> = Vec::new();
-    for part in joined.components() {
-        match part {
-            Component::CurDir => {}
-            Component::ParentDir => {
-                if !matches!(parts.last(), Some(Component::Normal(_))) {
-                    return None;
-                }
-                parts.pop();
-            }
-            other => parts.push(other),
+    let mut normal = PathBuf::new();
+    for part in cwd.join(given).components() {
+        if part == Component::ParentDir {
+            normal.pop();
+        } else {
+            normal.push(part);
         }
     }
-    let normal: PathBuf = parts.into_iter().collect();
     let shown_root = root.to_string_lossy();
     let shown_root = Path::new(shown_root.strip_prefix(r"\\?\").unwrap_or(&shown_root));
     [root, shown_root]
@@ -317,22 +277,7 @@ pub(crate) fn run(paths: &[PathBuf], as_json: bool) -> ExitCode {
         };
         Ok(verdicts(&root, &cwd, paths))
     })();
-    match result {
-        Ok(verdicts) => {
-            if as_json {
-                let files: Vec<Value> = verdicts.iter().map(Verdict::to_json).collect();
-                println!(
-                    "{}",
-                    serde_json::to_string_pretty(&json!({ "files": files })).unwrap_or_default()
-                );
-            } else {
-                print!("{}", render(&verdicts));
-            }
-            ExitCode::SUCCESS
-        }
-        Err(error) => {
-            eprintln!("magnesium: {error}");
-            ExitCode::FAILURE
-        }
-    }
+    let text = result.as_deref().map(render).unwrap_or_default();
+    let found = result.map(|files| json!({ "files": files }));
+    crate::cli::show(found, as_json, |_| text)
 }

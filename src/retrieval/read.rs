@@ -5,7 +5,6 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Component, Path, PathBuf};
 
 use rusqlite::{Transaction, params};
-use same_file::Handle;
 use sha2::{Digest, Sha256};
 
 use super::chunking::{ChunkDraft, ChunkKind, chunk_text, page_chunks};
@@ -59,11 +58,6 @@ fn open_source(root: &Path, relative: &Path) -> Result<OpenSource, SourceError> 
     let real = fs::canonicalize(&path).map_err(io)?;
     if !real.starts_with(&root) {
         return Err(refused("leads out of the study folder"));
-    }
-    let named = fs::symlink_metadata(&path).map_err(io)?;
-    let opened = Handle::from_file(file.try_clone().map_err(io)?).map_err(io)?;
-    if !named.is_file() || opened != Handle::from_path(&real).map_err(io)? {
-        return Err(refused("changed while it was opened"));
     }
     Ok(OpenSource { file, path: real })
 }

@@ -110,7 +110,7 @@ fn is_given_a_secret(name: &str, rest: &str) -> bool {
     }
 }
 
-pub(super) fn has_real_key(path: &Path, text: &str) -> bool {
+fn has_real_key(path: &Path, text: &str) -> bool {
     key_word_in_note_name(path).is_some() && text.lines().any(looks_like_a_key)
 }
 
