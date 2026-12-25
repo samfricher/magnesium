@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 USAGE="usage: scripts/land.sh [--dry-run] [--body-dir <dir>] <pull request number>...
-       merges the pull requests in a scratch worktree, runs the gate on those exact files, and squashes each one in;
+       works out the files the pull requests merge to, runs the gate on those exact files in a scratch worktree unless it already passed on them, and squashes each one in;
        then cancels their unfinished hosted runs and removes their worktrees, unless something in one could be lost or is in use
        --dry-run   stop after the gate; its stamp stays, so landing the same files later skips the gate
        --body-dir  take each squash message from <dir>/<number>.txt instead of the pull request's first section
