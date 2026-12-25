@@ -171,7 +171,23 @@ impl Schedule<'_> {
         words.extend(plan.recheck.then(|| RECHECK.to_owned()));
         words.extend((!plan.rests_on.is_empty()).then(|| self.rests_on(&plan.rests_on)));
         words.extend(self.last_words(plan));
+        words.extend(self.carried_words(entry));
         words.join(", ")
+    }
+
+    fn carried_words(&self, entry: &Entry) -> Vec<String> {
+        let words = entry.carries.iter().map(|item| {
+            let plan = &self.items[&**item];
+            let last = self.last_words(plan).map(|last| format!(", {last}"));
+            format!(
+                "and inside it, {}, {} ({}{})",
+                if plan.held() { "also due" } else { "again" },
+                self.title(item),
+                self.pass_words(plan),
+                last.unwrap_or_default()
+            )
+        });
+        words.collect()
     }
 
     fn new_words(&self, entry: &Entry) -> String {
@@ -202,17 +218,7 @@ impl Schedule<'_> {
         );
         words.extend(likely_words(entry));
         words.extend(entry.block.as_ref().map(|(n, _)| format!("block {n}")));
-        for item in &entry.carries {
-            let plan = &self.items[&**item];
-            let last = self.last_words(plan).map(|last| format!(", {last}"));
-            words.push(format!(
-                "and inside it, {}, {} ({}{})",
-                if plan.held() { "also due" } else { "again" },
-                self.title(item),
-                self.pass_words(plan),
-                last.unwrap_or_default()
-            ));
-        }
+        words.extend(self.carried_words(entry));
         words.join(", ")
     }
 
@@ -404,7 +410,7 @@ impl Schedule<'_> {
         let mut answered: BTreeMap<&str, i64> = BTreeMap::new();
         for (answer, part) in self.book.marks() {
             if answer.day == today && part.mark != Mark::Blank {
-                let first = answered.entry(&part.item).or_insert(answer.at);
+                let first = answered.entry(&part.home).or_insert(answer.at);
                 *first = answer.at.min(*first);
             }
         }
@@ -545,7 +551,7 @@ fn strings<'a>(list: &'a Value, keys: &[&str]) -> Vec<&'a str> {
 
 pub(crate) fn text(value: &Value) -> String {
     let sitting = &value["sitting"];
-    if value["items"][0].is_null() && sitting["later"][0].is_null() {
+    if value["items"][0].is_null() && sitting["queue"][0].is_null() {
         return "Nothing is due: no answer has joined this list yet. `magnesium attempts` shows every mark, older ones too.".into();
     }
     let mut out = format!(
@@ -590,7 +596,9 @@ pub(crate) fn text(value: &Value) -> String {
             cannot.join(", ")
         ));
     }
-    out.push_str("The list in the order it is asked; a star marks what is due now:\n");
+    if !value["ranked"][0].is_null() {
+        out.push_str("The list in the order it is asked; a star marks what is due now:\n");
+    }
     for row in value["ranked"].as_array().into_iter().flatten() {
         out.push_str(&format!(
             "  {} {}  {}  {}\n",

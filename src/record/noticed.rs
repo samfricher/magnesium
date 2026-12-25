@@ -157,14 +157,15 @@ pub(super) fn write(
     at_ms: i64,
     found: &[&Noticed],
     answers: &[Answered],
-) -> rusqlite::Result<()> {
+) -> rusqlite::Result<Vec<String>> {
+    let mut told = Vec::new();
     for saw in [Saw::Gap, Saw::Used] {
         for one in found.iter().filter(|one| one.saw == saw) {
             let named = one.named_answer();
             let answer = answers.iter().find(|answer| {
                 named.is_some() && (answers.len() == 1 || answer.named.as_deref() == named)
             });
-            tx.execute(
+            let kept = tx.execute(
                 "INSERT OR IGNORE INTO observations(turn_no, answer_no, item, kind, text, at_ms)
                  VALUES(?1, ?2, ?3, ?4, ?5, ?6)",
                 params![
@@ -176,9 +177,16 @@ pub(super) fn write(
                     at_ms
                 ],
             )?;
+            let item = one.item.trim();
+            let before = "SELECT EXISTS(SELECT 1 FROM observations WHERE turn_no = ?1 AND item = ?2 AND kind = 'used')";
+            if kept == 0 && saw == Saw::Gap && tx.value(before, params![turn_no, item])? {
+                told.push(format!(
+                    "the gap noticed on {item} was not kept: an earlier call for this message noted it as used, and that stays; send the gap again with the next turn"
+                ));
+            }
         }
     }
-    Ok(())
+    Ok(told)
 }
 
 pub(crate) fn forms(book: &Book) -> BTreeMap<String, Vec<Form>> {

@@ -33,7 +33,7 @@ use schedule::{Schedule, current_target};
 use store::{Done, fail};
 
 use crate::course_map::{RecordView, record_view};
-use crate::message::{HostContext, NewMessage, Origin};
+use crate::message::{HostContext, NewMessage};
 use crate::sql::Sql;
 use crate::study_day::now_ms;
 use crate::workspace::Workspace;
@@ -424,7 +424,7 @@ pub(crate) fn keep_prompt(
     now_ms: i64,
 ) -> Result<String, String> {
     let conn = store::open(workspace)?;
-    log::capture(&conn, host, message, Origin::HostObserved, now_ms)
+    log::capture_prompt(&conn, host, message, now_ms)
 }
 
 pub(crate) fn turn_facts(
@@ -490,18 +490,19 @@ pub(crate) fn standing_by_hand(
     end: Option<&str>,
     moved: Option<&str>,
     every_course: bool,
+    no_checks: bool,
     now_ms: i64,
 ) -> Result<Value, String> {
     if add.is_none() && end.is_none() && moved.is_none() {
         let conn = store::open_read(workspace)?;
-        return Ok(json!({"standing": standing::to_json(conn.as_deref())}));
+        return Ok(json!({"standing": standing::to_json(conn.as_deref())?}));
     }
     let mut conn = store::open(workspace)?;
     let tx = conn
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(fail)?;
     if let Some(words) = add {
-        standing::add(&tx, None, words, every_course, false, now_ms)?;
+        standing::add(&tx, None, words, every_course, no_checks, now_ms)?;
     }
     let ending = match (end, moved) {
         (Some(id), _) => standing::end(&tx, id, now_ms)?.1,
@@ -510,7 +511,7 @@ pub(crate) fn standing_by_hand(
     };
     tx.commit().map_err(fail)?;
     ending.finish(now_ms)?;
-    Ok(json!({"standing": standing::to_json(Some(&conn))}))
+    Ok(json!({"standing": standing::to_json(Some(&conn))?}))
 }
 
 pub(crate) fn attempts(workspace: &Workspace) -> Done<Vec<Value>> {
