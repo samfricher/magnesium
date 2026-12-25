@@ -55,7 +55,7 @@ elif [ -n "$OTHER" ]; then
   want $EVERY
 fi
 [ -z "$ALL" ] || want $EVERY
-if wanted headless && { [ ! -d app/node_modules ] || touched '^app/package'; }; then want npm-ci; fi
+if { wanted pages || wanted headless; } && { [ ! -d app/node_modules ] || touched '^app/package'; }; then want npm-ci; fi
 
 command_of() {
   case "$MODE $1" in

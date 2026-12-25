@@ -167,7 +167,9 @@ class Gates(unittest.TestCase):
             self.write({name: "x\n"})
             said = self.script("gate", "--list")[1]
             self.assertEqual({line.split(":")[0] for line in said.splitlines()} - {"gate"}, parts, name)
-        self.assertIn("LICENSE", self.script("gate", "--fast")[1])
+        said = self.script("gate", "--fast")[1]
+        self.assertIn("LICENSE", said)
+        self.assertIn("npm-ci passed", said)
         self.assertTrue(Path(self.env["GATED"]).exists())
 
     def test_an_install_needs_green_hosted_checks_and_the_real_window(self):
