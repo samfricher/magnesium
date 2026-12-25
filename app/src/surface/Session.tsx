@@ -175,7 +175,7 @@ export function Session({ tab }: { tab: SessionTab }) {
   const kept = useKeptTurns({ folder, session: tab.session, turns, view, reads: inLesson && active && !folded, panel, dispatch });
   const attaching = useAttaching({
     folder,
-    boxInFront: boxes.boxInFront,
+    boxInFront: boxes.front,
     toWorking: boxes.onCard,
     onNote: note,
   });
@@ -698,9 +698,9 @@ export function Session({ tab }: { tab: SessionTab }) {
     if (line && cardUp) boxes.setSide(line.classList.contains("for-answer") ? "answer" : "chat");
   };
 
-  const onLate = useStable((saved: string[]) => boxes.front()?.add(saved));
-  const anyLine = { placeKey: place, shown: active, onSend, onNote: note, ...attaching.tools };
-  const lessonLine = { ...anyLine, source: beside.source, onLate, onWrite, onEdit, onPutAway };
+  const onLate = useStable((saved: string[]) => boxes.line.current?.add(saved));
+  const anyLine = { placeKey: place, shown: active, onSend, onNote: note, onLate, ...attaching.tools };
+  const lessonLine = { ...anyLine, source: beside.source, onWrite, onEdit, onPutAway };
   const modelLine = { model: picker.name, modelOpen: picker.open, modelList: picker.list, onModel: togglePicker };
   const links = { linksOpen: beside.linksOpen, opensNow: beside.isPaper, onSource: beside.onSource, onNote: note };
 

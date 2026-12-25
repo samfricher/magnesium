@@ -266,19 +266,37 @@ await check("a paper attached as a file reaches the tutor whole", async () => {
   assert.equal(readFileSync(join(course, path), "utf8"), solutions);
 });
 
-await check("a picture pasted into the line reaches the tutor with the words", async () => {
+const paste = async () => {
   await press(by("composer"));
   await page.evaluate((bytes) => {
     const clipboardData = new DataTransfer();
     clipboardData.items.add(new File([new Uint8Array(bytes)], "page.png", { type: "image/png" }));
     document.activeElement.dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }));
   }, [...photo]);
+};
+
+await check("a picture pasted into the line reaches the tutor with the words", async () => {
+  await paste();
   await page.locator(".in-front .attached .file").waitFor();
   await page.keyboard.type("my page");
   await page.keyboard.press("Enter");
   await said("You said: my page");
   const [path] = /\S+\.(png|jpg)/.exec(heard().at(-1));
   assert.ok(statSync(join(course, path)).size > 0);
+});
+
+await check("a picture still being saved goes with the message sent meanwhile", async () => {
+  const slowly = async (route) => {
+    if (route.request().postDataJSON().cmd === "attach_bytes") await sleep(800);
+    await route.fallback();
+  };
+  await page.route("**/__headless/ask", slowly);
+  await paste();
+  await page.keyboard.type("my slow page");
+  await page.keyboard.press("Enter");
+  await said("You said: my slow page");
+  assert.match(heard().at(-1), /\S+\.(png|jpg)/);
+  await page.unroute("**/__headless/ask", slowly);
 });
 
 await check("messages sent from both boxes while a reply is written go after it, in order", async () => {
