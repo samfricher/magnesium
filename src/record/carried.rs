@@ -44,7 +44,7 @@ fn start_of(text: &str, room: usize) -> &str {
     over.map_or(text, |(at, _)| &text[..at])
 }
 
-fn end_within(text: &str, room: usize) -> String {
+pub(super) fn end_within(text: &str, room: usize) -> String {
     let text = text.trim();
     if size(text) <= room {
         return text.to_owned();
@@ -74,12 +74,7 @@ fn split(room: usize, wants: &[usize]) -> Vec<usize> {
     given
 }
 
-struct Key {
-    opening: Option<i64>,
-    line: String,
-}
-
-fn keys(conn: &Connection, task: &Task) -> rusqlite::Result<Vec<Key>> {
+fn keys(conn: &Connection, task: &Task) -> rusqlite::Result<Vec<(i64, String)>> {
     let written = conn.rows::<(i64, String, String)>(
         "SELECT o.opening_no, o.ref, o.key
            FROM task_openings l JOIN openings o ON o.opening_no = l.opening_no
@@ -91,19 +86,16 @@ fn keys(conn: &Connection, task: &Task) -> rusqlite::Result<Vec<Key>> {
     for (opening, reference, key) in written {
         let (reference, key) = (reference.trim(), key.trim());
         if taken.insert(reference.to_lowercase()) {
-            found.push(Key {
-                opening: Some(opening),
-                line: format!("- {}: {key}", start_of(reference, NAME)),
-            });
+            found.push((opening, format!("- {}: {key}", start_of(reference, NAME))));
         }
     }
     found.reverse();
     Ok(found)
 }
 
-fn key_lines(keys: &[Key], room: usize) -> Vec<String> {
-    let rest = |keys: &[Key]| {
-        let openings = keys.iter().filter_map(|key| Some(key.opening?.to_string()));
+fn key_lines(keys: &[(i64, String)], room: usize) -> Vec<String> {
+    let rest = |keys: &[(i64, String)]| {
+        let openings = keys.iter().map(|(opening, _)| opening.to_string());
         format!(
             "The rest of the key is cut here for room. Before you mark what it covers, read it with record (query): SELECT ref, key FROM openings WHERE opening_no IN ({})",
             openings.collect::<Vec<_>>().join(", ")
@@ -113,47 +105,24 @@ fn key_lines(keys: &[Key], room: usize) -> Vec<String> {
         return Vec::new();
     }
     let mut left = room.saturating_sub(cost(KEY_LEAD));
-    let whole: usize = keys.iter().map(|key| cost(&key.line)).sum();
+    let whole: usize = keys.iter().map(|(_, line)| cost(line)).sum();
     if whole > left {
         left = left.saturating_sub(cost(&rest(keys)));
     }
     let mut kept = vec![KEY_LEAD.to_owned()];
-    for (at, key) in keys.iter().enumerate() {
-        let cost = cost(&key.line);
+    for (at, (_, line)) in keys.iter().enumerate() {
+        let cost = cost(line);
         if cost > left {
             if left >= LEAST {
-                kept.push(format!("{}…", start_of(&key.line, left - JOIN - 1)));
+                kept.push(format!("{}…", start_of(line, left - JOIN - 1)));
             }
             kept.push(rest(&keys[at..]));
             break;
         }
         left -= cost;
-        kept.push(key.line.clone());
+        kept.push(line.clone());
     }
     kept
-}
-
-fn names_of(task: &Task) -> String {
-    let mut left = NAMES;
-    let fits = |item: &&String| {
-        let fits = cost(item) <= left;
-        left = left.saturating_sub(cost(item));
-        fits
-    };
-    let kept: Vec<&str> = task
-        .items
-        .iter()
-        .take_while(fits)
-        .map(String::as_str)
-        .collect();
-    let names = kept.join(", ");
-    match task.items.len() - kept.len() {
-        0 => names,
-        more => format!(
-            "{names} and {more} more, in record (query): SELECT item FROM task_items WHERE task_no = {}",
-            task.no
-        ),
-    }
 }
 
 struct Line<'a> {
@@ -253,8 +222,8 @@ fn left_out(lines: &[Line]) -> Option<String> {
 
 fn its_words(conn: &Connection, task: &Task, set_by: Option<&str>) -> Option<String> {
     let kept = || {
-        let words = conn.row("SELECT text FROM task_words WHERE task_no = ?1", [task.no]);
-        words.ok().flatten().map(|(text,)| text)
+        let words = "SELECT text FROM task_words WHERE task_no = ?1";
+        conn.value(words, [task.no]).ok()
     };
     set_by
         .and_then(|event| log::text(conn, event))
@@ -305,6 +274,8 @@ pub(super) fn text(book: &Book, thread: &str, room: usize) -> String {
     let new = after.iter().filter(|spoken| !spoken.tutor);
     let unmarked: Vec<String> = new.map(|spoken| spoken.event.clone()).collect();
     let task = book.left_open(thread);
+    let used = task.iter().flat_map(|task| &task.items);
+    let used: Vec<&str> = used.map(String::as_str).collect();
     let mut opening = vec![GOES_ON.to_owned()];
     let (mut question, mut key, mut ask_again) = (None, Vec::new(), None);
     let spoken = match task {
@@ -313,7 +284,7 @@ pub(super) fn text(book: &Book, thread: &str, room: usize) -> String {
             opening.push(format!(
                 "The open task is {} ({}), posed {}, set {}.",
                 start_of(task.reference.trim(), NAME),
-                names_of(task),
+                start_of(&used.join(", "), NAMES),
                 task.posed.words(),
                 moment(book, set.at)
             ));
@@ -349,16 +320,12 @@ pub(super) fn text(book: &Book, thread: &str, room: usize) -> String {
     let asked = question
         .as_ref()
         .map(|words| lead + size(words.trim()).min(ASKED));
-    let whole_key = key.iter().map(|key| cost(&key.line)).sum::<usize>();
+    let whole_key = key.iter().map(|(_, line)| cost(line)).sum::<usize>();
     let shares = split(
         left,
         &[
             asked.unwrap_or(0),
-            if key.is_empty() {
-                0
-            } else {
-                cost(KEY_LEAD) + whole_key
-            },
+            cost(KEY_LEAD) + whole_key,
             wants.iter().sum(),
         ],
     );

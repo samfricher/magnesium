@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 
 use super::book::{Book, Rows, Turn};
 use super::commit::Committed;
-use super::facts::named;
+use super::facts::{clip, named};
 use super::schedule::Schedule;
 use super::turn::{Mark, PLANNER_BRIEF_BYTES, TurnRequest};
 use crate::course_map::{Plan, PlanFacts};
@@ -85,13 +85,7 @@ fn lines_for(facts: &PlanFacts) -> Vec<String> {
 }
 
 fn cuts_line(reasons: &[String]) -> Option<String> {
-    let clipped = |reason: &str| {
-        let reason = reason.trim().trim_end_matches('.');
-        match reason.char_indices().nth(CUT_CHARS) {
-            Some((end, _)) => format!("{}…", reason[..end].trim_end()),
-            None => reason.to_owned(),
-        }
-    };
+    let clipped = |reason: &str| clip(reason.trim().trim_end_matches('.'), CUT_CHARS);
     let named = named(reasons, CUTS_NAMED, "; ", clipped);
     (!named.is_empty()).then(|| {
         format!(
@@ -229,9 +223,6 @@ fn overrun(book: &Book, slug: &str, facts: &PlanFacts) -> Option<(String, String
             brief.push(format!("{what}: {}.", tasks(facts, ids)));
         }
     }
-    brief.push(
-        "Read the target, then write the blocks again for what is left, in a new order where one serves better, timed to the hours left. Keep a task for every form not tried yet; where time is short, repeat less. A cut is a topic: name it by its content, as a question for the learner, and write it as not yet agreed.".to_owned(),
-    );
     let mut brief = brief.join("\n");
     brief.truncate(brief.floor_char_boundary(PLANNER_BRIEF_BYTES));
     Some((brief, why))

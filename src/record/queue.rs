@@ -118,7 +118,7 @@ impl<'a> Topics<'a> {
         self.target.map_or(&[], |target| &target.slots)
     }
 
-    fn share(&self, item: &str) -> f64 {
+    pub(super) fn share(&self, item: &str) -> f64 {
         let share = self.target.and_then(|target| target.shares.get(item));
         share.copied().unwrap_or(0.0)
     }
@@ -161,7 +161,7 @@ impl<'a> Topics<'a> {
         begun
     }
 
-    fn marks(&self, home: &Home) -> f64 {
+    pub(super) fn marks(&self, home: &Home) -> f64 {
         let shared = |target: &RecordTarget| target.shares.values().any(|share| *share > 0.0);
         match home {
             Home::Slot(n) => self.slots()[*n].share,
@@ -302,10 +302,7 @@ impl Waiting<'_> {
                 }
             }
             let (why, need) = if plan.held() {
-                (
-                    Why::Held,
-                    (1.0 - plan.forecast.then.unwrap_or(0.0_f64)).clamp(0.0, 1.0),
-                )
+                (Why::Held, 1.0 - plan.forecast.then.unwrap_or(0.0))
             } else {
                 (Why::Again, 1.0 / plan.missed_days.max(1) as f64)
             };
