@@ -6,13 +6,15 @@ use std::time::{Duration, Instant};
 const MAX_DEPTH: usize = 4;
 const MAX_FOLDERS: usize = 30_000;
 
-const SKIPPED: [&str; 14] = [
+const SKIPPED_AT_HOME: [&str; 6] = [
     "Library",
     "Applications",
     "Music",
     "Movies",
     "Pictures",
     "Public",
+];
+const SKIPPED: [&str; 8] = [
     "node_modules",
     "target",
     "build",
@@ -54,10 +56,12 @@ pub fn study_folders(start: &Path, limit: Duration) -> Vec<PathBuf> {
             .filter(|entry| {
                 let name = entry.file_name();
                 let name = name.to_string_lossy();
-                !name.starts_with('.')
-                    && !name.ends_with(".app")
-                    && !name.ends_with(".photoslibrary")
-                    && !SKIPPED.contains(&name.as_ref())
+                let skipped = name.starts_with('.')
+                    || name.ends_with(".app")
+                    || name.ends_with(".photoslibrary")
+                    || depth == 0 && SKIPPED_AT_HOME.contains(&name.as_ref())
+                    || SKIPPED.contains(&name.as_ref()) && !is_study_folder(&entry.path());
+                !skipped
             })
             .map(|entry| entry.path())
             .collect();
