@@ -116,6 +116,7 @@ run pages & pages=$!
 run smoke & wait "$words" "$pages" $!
 run rust
 run core
+if [ -e "$LOGS/pages.log" ]; then export MAGNESIUM_HEADLESS_DIST="$PWD/app/dist"; else unset MAGNESIUM_HEADLESS_DIST; fi
 [ "$MODE" = fast ] || run headless
 
 if [ -e "$LOGS/failed" ]; then
