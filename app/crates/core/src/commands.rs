@@ -62,7 +62,6 @@ macro_rules! commands {
     };
 }
 
-#[allow(non_snake_case)]
 pub static SHARED: &[(&str, Handler)] = commands![manager;
     forget_folder(path: PathBuf) => {
         manager.forget_folder(&path);
@@ -73,7 +72,7 @@ pub static SHARED: &[(&str, Handler)] = commands![manager;
         json(manager.store().add_folders(&found))
     };
     home(folder: Option<String>) =>
-        json(study::home(&at(manager, folder)?, manager.store()));
+        json(study::home(&at(manager, folder)?));
     visit_folder(path: PathBuf) => json(manager.visit_folder(&path)?);
     workspaces() => json(workspace::workspaces(manager.store()));
     lessons(folder: Option<String>) =>
@@ -86,10 +85,6 @@ pub static SHARED: &[(&str, Handler)] = commands![manager;
         manager.touch_session(&at(manager, folder)?, &session);
         json(())
     };
-    rename_session(folder: Option<String>, session: String, title: String) => {
-        manager.rename_session(&at(manager, folder)?, &session, &title);
-        json(())
-    };
     window_state() => json(manager.window_state());
     set_window_state(value: Value) => {
         manager.store().set(|all| all.window = Some(value));
@@ -99,7 +94,7 @@ pub static SHARED: &[(&str, Handler)] = commands![manager;
         let folder = at(manager, folder)?;
         runtime::init(&folder)
             .map_err(|e| format!("Magnesium could not set this space up: {e}."))?;
-        json(study::home(&folder, manager.store()))
+        json(study::home(&folder))
     };
     new_folder(path: PathBuf) => json(manager.new_folder(&path)?);
     setup() => json(manager.setup());
@@ -107,10 +102,7 @@ pub static SHARED: &[(&str, Handler)] = commands![manager;
     set_payment(payment: Payment) => json(manager.set_payment(payment));
     set_permissions(permissions: Permissions) => json(manager.set_permissions(permissions)?);
     sign_in() => json(manager.sign_in()?);
-    models() => json(manager.models());
     ask_models() => json(manager.ask_models());
-    set_pick(model: String, effort: Option<String>) =>
-        json(manager.set_pick(&model, effort.as_deref())?);
     session_models(folder: Option<String>, session: Option<String>, live: bool) =>
         json(manager.models_at(named(&folder), session.as_deref(), live));
     set_session_model(
@@ -142,7 +134,10 @@ pub static SHARED: &[(&str, Handler)] = commands![manager;
     interrupt() => json(manager.interrupt()?);
     decide(id: String, decision: Decision) => json(manager.decide(&id, decision)?);
     answer(id: String, answers: Vec<Answer>) => json(manager.answer(&id, &answers)?);
-    stop(stoppedAt: Option<String>) => json(manager.stop(stoppedAt.as_deref())?);
+    stop() => {
+        manager.shut_down();
+        json(())
+    };
     plan(folder: Option<String>) => json(plan::read(&at(manager, folder)?)?);
     attach(folder: Option<String>, path: PathBuf, group: String) =>
         json(files::hand_in(&at(manager, folder)?, &group, &path)?);

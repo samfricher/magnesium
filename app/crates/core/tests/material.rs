@@ -78,7 +78,7 @@ fn what_is_dropped_on_a_course_is_found_by_the_tutors_search_or_said_not_to_be()
     let added = material::add(&folder, &sources);
 
     assert_eq!(
-        added.lines,
+        added,
         [
             "Added 3 files to Study/materials.",
             "1 file looks like an answer key. It is added, and this window keeps it closed.",

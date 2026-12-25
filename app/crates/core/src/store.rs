@@ -21,8 +21,6 @@ pub const HOME_ENV: &str = "MAGNESIUM_APP_HOME";
 #[serde(default)]
 pub struct FolderState {
     pub session_id: Option<String>,
-    pub stopped_at: Option<String>,
-    pub stopped_ms: Option<i64>,
     pub prepared_by: Option<String>,
     pub opened_ms: Option<i64>,
     pub sessions: BTreeMap<String, SessionNote>,
@@ -103,7 +101,6 @@ pub struct NotedTask {
 
 #[derive(Clone, Debug, Serialize)]
 pub struct LessonPage {
-    pub total: usize,
     pub from: usize,
     pub turns: Vec<Turn>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -411,15 +408,13 @@ impl Store {
         limit: usize,
     ) -> LessonPage {
         let mut turns = self.turns(folder, session);
-        let total = turns.len();
         let end = before
             .and_then(|ms| turns.iter().position(|turn| turn.ms >= ms))
-            .unwrap_or(total);
+            .unwrap_or(turns.len());
         let from = end.saturating_sub(limit);
         let last_noted = turns.iter().rfind(|turn| turn.noted);
         let noted_before = turns[..from].iter().rfind(|turn| turn.noted);
         LessonPage {
-            total,
             from,
             before_ms: from.checked_sub(1).map(|at| turns[at].ms),
             open_task: noted_before.and_then(|turn| turn.task.clone()),

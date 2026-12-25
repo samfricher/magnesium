@@ -241,7 +241,6 @@ const MAX_IMAGE_BYTES: u64 = 20 * 1024 * 1024;
 
 #[derive(Clone, Debug, Default, Serialize)]
 pub struct Source {
-    pub name: String,
     pub kind: &'static str,
     pub text: Option<String>,
     pub truncated: bool,
@@ -293,10 +292,7 @@ fn decoded(bytes: &[u8]) -> String {
 pub fn source(root: &Path, path: &str) -> Result<Source, String> {
     let file = shareable(root, path)?;
     let ext = extension(&file);
-    let mut source = Source {
-        name: named(&file),
-        ..Source::default()
-    };
+    let mut source = Source::default();
     match ext.as_str() {
         "pdf" => {
             small_enough_pdf(&file)?;
@@ -539,7 +535,7 @@ mod tests {
                 "slides.md",
             ),
         ] {
-            assert_eq!(source(&root, cited).unwrap().name, found, "{cited}");
+            assert_eq!(named(&shareable(&root, cited).unwrap()), found, "{cited}");
         }
     }
 }

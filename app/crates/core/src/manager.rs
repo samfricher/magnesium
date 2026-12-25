@@ -460,12 +460,7 @@ impl Settling {
         if self.told.as_ref() != Some(&noted) {
             self.keep(task_line(&noted, posed));
             let NotedTask { task, check } = noted.clone();
-            self.say_if_latest(AgentEvent::OpenTask {
-                fallback: task.is_none(),
-                task,
-                posed,
-                check,
-            });
+            self.say_if_latest(AgentEvent::OpenTask { task, posed, check });
             self.told = Some(noted);
         }
     }
@@ -585,7 +580,7 @@ impl Manager {
         lock(&self.desk.inner)
     }
 
-    pub fn models(&self) -> ModelChoice {
+    fn models(&self) -> ModelChoice {
         let list = self.store().models();
         let pick = self.store().settings().pick;
         let offered = |pick: &Pick| models::find(&list.models, &pick.model).is_some();
@@ -610,12 +605,6 @@ impl Manager {
             self.store().received_models(listed);
         }
         self.models()
-    }
-
-    pub fn set_pick(&self, model: &str, effort: Option<&str>) -> AgentResult<ModelChoice> {
-        let pick = self.checked_pick(model, effort)?;
-        self.store().set(|all| all.pick = Some(pick));
-        Ok(self.models())
     }
 
     fn checked_pick(&self, model: &str, effort: Option<&str>) -> AgentResult<Pick> {
@@ -816,20 +805,13 @@ impl Manager {
     pub fn visit_folder(&self, path: &Path) -> AgentResult<Home> {
         let folder = self.at(Some(path))?;
         self.store().opened(&folder);
-        Ok(study::home(&folder, self.store()))
+        Ok(study::home(&folder))
     }
 
     pub fn touch_session(&self, folder: &Path, session: &str) {
         self.store().opened(folder);
         self.store()
             .note_session(folder, session, |note| note.opened_ms = Some(now_ms()));
-    }
-
-    pub fn rename_session(&self, folder: &Path, session: &str, title: &str) {
-        if let Some(title) = trimmed(Some(title)) {
-            self.store()
-                .note_session(folder, session, |note| note.title = Some(title));
-        }
     }
 
     pub fn forget_folder(&self, path: &Path) {
@@ -907,8 +889,6 @@ impl Manager {
             let other = chosen.is_some_and(|id| state.session_id.as_deref() != Some(id));
             if !resume || other {
                 state.session_id = chosen.map(str::to_owned);
-                state.stopped_at = None;
-                state.stopped_ms = None;
             }
         });
         let lesson = self.store().folder(&folder).session_id;
@@ -1160,17 +1140,6 @@ impl Manager {
 
     pub fn answer(&self, id: &str, answers: &[Answer]) -> AgentResult<()> {
         self.inner().going()?.answer(id, answers)
-    }
-
-    pub fn stop(&self, stopped_at: Option<&str>) -> AgentResult<()> {
-        let folder = self.at(None)?;
-        let line = stopped_at.map(str::trim).filter(|line| !line.is_empty());
-        self.store().update(&folder, |state| {
-            state.stopped_at = line.map(str::to_owned);
-            state.stopped_ms = Some(now_ms());
-        });
-        self.shut_down();
-        Ok(())
     }
 
     pub fn shut_down(&self) {

@@ -45,7 +45,7 @@ export function together(older: Draft, newer: Draft): Draft {
   };
 }
 
-type Marked = { id: string; at: string; record?: boolean };
+type Marked = { id: string; at: string };
 
 export function marksSoFar(marks: Marked[], ms: number): string[] {
   const since = minuteOf(ms);
@@ -54,7 +54,7 @@ export function marksSoFar(marks: Marked[], ms: number): string[] {
 
 export function markedSince(sent: Sent, marks: Marked[]): boolean {
   const since = minuteOf(sent.ms);
-  return marks.some((mark) => mark.record === true && mark.at >= since && !sent.marks.includes(mark.id));
+  return marks.some((mark) => mark.at >= since && !sent.marks.includes(mark.id));
 }
 
 export function keptAmong(sent: Sent, turns: { learner: string; ms: number }[]): boolean {

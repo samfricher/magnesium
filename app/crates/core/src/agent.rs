@@ -32,7 +32,6 @@ pub enum AgentEvent {
         detail: String,
         #[serde(skip_serializing_if = "Option::is_none")]
         exact: Option<String>,
-        can_always: bool,
         #[serde(skip_serializing_if = "Option::is_none")]
         always: Option<String>,
     },
@@ -68,7 +67,6 @@ pub enum AgentEvent {
     OpenTask {
         task: Option<String>,
         posed: bool,
-        fallback: bool,
         check: bool,
     },
     Closing {
@@ -212,13 +210,9 @@ pub enum Permissions {
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Account {
-    pub name: String,
     pub installed: bool,
     pub signed_in: bool,
-    pub paid_with: Option<Payment>,
-    pub detail: Option<String>,
     pub problem: Option<String>,
-    pub install_page: Option<String>,
 }
 
 #[derive(Clone, Debug)]

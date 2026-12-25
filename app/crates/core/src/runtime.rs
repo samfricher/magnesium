@@ -86,14 +86,7 @@ pub struct Mark {
     pub error: Option<String>,
     pub source: Option<String>,
     pub receipt: Option<String>,
-    #[serde(default = "on_record")]
-    pub record: bool,
-    #[serde(default)]
     pub corrected: bool,
-}
-
-fn on_record() -> bool {
-    true
 }
 
 impl Mark {
@@ -208,7 +201,6 @@ pub fn closing(folder: &Path, since_ms: i64) -> Option<Vec<String>> {
 pub struct OpenTask {
     pub text: String,
     pub posed_at_ms: i64,
-    #[serde(default)]
     pub check: bool,
 }
 
@@ -216,7 +208,6 @@ pub struct OpenTask {
 pub struct Lesson {
     pub goal: String,
     pub open_task: Option<OpenTask>,
-    pub last_day: Option<String>,
 }
 
 pub fn lesson(folder: &Path, conversation: Option<&str>) -> Option<Lesson> {

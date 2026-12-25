@@ -114,7 +114,7 @@ impl Events {
 
 fn row(id: &str) -> Value {
     json!({"attempt_id": id, "answered_at": "2026-11-13 13:15", "mark": "right", "help": "none",
-        "cold": false, "label": "sign of b", "paper": null})
+        "cold": false, "label": "sign of b", "paper": null, "corrected": false})
 }
 
 #[test]
@@ -122,7 +122,7 @@ fn every_turn_keeps_its_own_marks_and_task_through_a_torn_file_and_a_restart() {
     let course = Course::new();
     let (manager, events) = course.manager();
     let task = |text: &str| {
-        let open = json!({"text": text, "posed_at_ms": i64::MAX});
+        let open = json!({"text": text, "posed_at_ms": i64::MAX, "check": false});
         course.says(
             "lesson",
             json!({"lesson": {"goal": "Sums", "open_task": open}}),
@@ -157,7 +157,7 @@ fn every_turn_keeps_its_own_marks_and_task_through_a_torn_file_and_a_restart() {
 
     let page = course.store().page(&course.folder, "another", None, 40);
     let page = json!(page);
-    assert_eq!(page, json!({"total": 0, "from": 0, "turns": []}));
+    assert_eq!(page, json!({"from": 0, "turns": []}));
     let kept = course.store().turns(&course.folder, &session);
     let kept: Vec<_> = kept
         .iter()
@@ -240,15 +240,15 @@ fn the_page_hears_of_a_task_only_when_the_record_could_be_read() {
             .into_iter()
             .chain(after)
             .find_map(|event| match event {
-                AgentEvent::OpenTask { task, fallback, .. } => Some((task, fallback)),
+                AgentEvent::OpenTask { task, .. } => Some(task),
                 _ => None,
             })
     };
     assert_eq!(heard(None), None);
-    assert_eq!(heard(Some(Value::Null)), Some((None, true)));
-    let open = json!({"text": "What is 2 + 2?", "posed_at_ms": i64::MAX});
+    assert_eq!(heard(Some(Value::Null)), Some(None));
+    let open = json!({"text": "What is 2 + 2?", "posed_at_ms": i64::MAX, "check": false});
     let named = Some("What is 2 + 2?".to_owned());
-    assert_eq!(heard(Some(open)), Some((named, false)));
+    assert_eq!(heard(Some(open)), Some(named));
 }
 
 #[test]
@@ -272,7 +272,7 @@ fn a_course_opened_at_an_inner_folder_offers_its_papers_unsat_first_and_no_key()
     sat["paper"] = json!("mock-a");
     course.marks(&[sat]);
 
-    let home = mg_core::study::home(&inner, &course.store());
+    let home = mg_core::study::home(&inner);
     let shown: Vec<_> = home
         .papers
         .iter()
@@ -288,16 +288,11 @@ fn a_course_opened_at_an_inner_folder_offers_its_papers_unsat_first_and_no_key()
 }
 
 #[test]
-fn the_window_keeps_its_courses_when_a_setting_was_saved_empty_and_sets_an_unreadable_state_aside()
-{
+fn the_window_sets_an_unreadable_state_aside() {
     let course = Course::new();
     let root = course.dir.path().join("window");
     fs::create_dir_all(&root).unwrap();
     let file = root.join("state.json");
-    let saved = json!({"recent": [course.folder], "payment": null, "engine": "plugin", "days": {}});
-    fs::write(&file, saved.to_string()).unwrap();
-    assert_eq!(course.store().recent().len(), 1);
-
     fs::write(&file, "{\"recent\": [").unwrap();
     course.store().opened(&course.folder);
     let kept = fs::read_to_string(root.join("state.unreadable.json")).unwrap();

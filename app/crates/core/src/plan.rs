@@ -18,17 +18,13 @@ pub struct PlanItem {
 pub struct Plan {
     pub title: Option<String>,
     pub exam_date: Option<String>,
-    pub goal: Option<String>,
     pub items: Vec<PlanItem>,
     pub text: Option<String>,
 }
 
 pub fn read(folder: &Path) -> Result<Plan, String> {
     let digest = runtime::digest(folder)?;
-    let mut plan = Plan {
-        goal: runtime::text(&digest["record"]["sessions"][0]["goal"]),
-        ..Plan::default()
-    };
+    let mut plan = Plan::default();
     if let Some(chosen) = digest["plans"].as_array().and_then(|all| nearest(all)) {
         let target = runtime::text(&chosen["target"]);
         plan.text = target

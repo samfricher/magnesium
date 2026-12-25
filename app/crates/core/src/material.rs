@@ -18,13 +18,6 @@ const LINES_BEFORE_MORE: usize = 4;
 const NAMES_LISTED: usize = 500;
 const MAX_LOOKED_AT: usize = 5000;
 
-#[derive(Debug, Serialize)]
-pub struct Added {
-    pub saved: Vec<String>,
-    pub keys: usize,
-    pub lines: Vec<String>,
-}
-
 #[derive(Debug, Default, Serialize)]
 pub struct Listed {
     pub names: Vec<String>,
@@ -162,7 +155,7 @@ fn copy_folder(root: &Path, materials: &Path, source: &Path) -> Vec<Result<Strin
     copied
 }
 
-pub fn add(root: &Path, sources: &[PathBuf]) -> Added {
+pub fn add(root: &Path, sources: &[PathBuf]) -> Vec<String> {
     let materials = match make_dir(root, Path::new(MATERIALS)) {
         Ok(materials) => materials,
         Err(why) => return report(root, vec![Err(why)], false),
@@ -178,7 +171,7 @@ pub fn add(root: &Path, sources: &[PathBuf]) -> Added {
     report(root, copied, false)
 }
 
-pub fn add_text(root: &Path, text: &str) -> Result<Added, String> {
+pub fn add_text(root: &Path, text: &str) -> Result<Vec<String>, String> {
     if text.trim().is_empty() {
         return Err("There is no text to save.".into());
     }
@@ -196,7 +189,7 @@ fn name(saved: &str) -> String {
     named(Path::new(saved))
 }
 
-fn report(root: &Path, copied: Vec<Result<String, String>>, pasted: bool) -> Added {
+fn report(root: &Path, copied: Vec<Result<String, String>>, pasted: bool) -> Vec<String> {
     let mut lines = Vec::new();
     let (mut shown, mut problems, mut keys) = (Vec::new(), Vec::new(), 0);
     for one in copied {
@@ -225,11 +218,7 @@ fn report(root: &Path, copied: Vec<Result<String, String>>, pasted: bool) -> Add
         lines.extend(what_search_says(root, &shown));
     }
     lines.extend(problems);
-    Added {
-        saved: shown,
-        keys,
-        lines,
-    }
+    lines
 }
 
 fn what_search_says(root: &Path, shown: &[String]) -> Vec<String> {
@@ -340,20 +329,14 @@ mod tests {
         for copy in ["Stats 101", "Stats 101 2"] {
             let added = add(root.path(), std::slice::from_ref(&folder));
             let place = format!("{MATERIALS}/{copy}");
-            assert_eq!(
-                added.saved,
-                [format!("{place}/b.md"), format!("{place}/week1/a.pdf")]
-            );
-            assert_eq!(added.keys, 1);
-            assert!(!added.lines.concat().contains("answer key.pdf"));
-            let copied = fs::read_to_string(root.path().join(&added.saved[1])).unwrap();
+            assert!(!added.concat().contains("answer key.pdf"));
+            let copied = fs::read_to_string(root.path().join(place).join("week1/a.pdf")).unwrap();
             assert_eq!(copied, "week1/a.pdf");
         }
         let solutions = outside.path().join("Solutions");
         fs::create_dir(&solutions).unwrap();
         fs::write(solutions.join("ps1.pdf"), "x").unwrap();
-        let added = add(root.path(), &[solutions]);
-        assert_eq!((added.saved.len(), added.keys), (0, 1));
+        add(root.path(), &[solutions]);
         let listed = list(root.path());
         assert_eq!((listed.files, listed.keys), (4, 3));
         assert!(!listed.names.concat().contains("key"));
@@ -370,8 +353,7 @@ mod tests {
         let source = root.path().join("a.pdf");
         fs::write(&source, "x").unwrap();
         let added = add(root.path(), &[source]);
-        assert!(added.saved.is_empty());
-        assert!(added.lines[0].contains("is a link"), "{added:?}");
+        assert!(added[0].contains("is a link"), "{added:?}");
         assert!(add_text(root.path(), "words").is_err());
         assert_eq!(fs::read_dir(outside.path()).unwrap().count(), 0);
     }

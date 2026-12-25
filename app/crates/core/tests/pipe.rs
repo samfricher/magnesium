@@ -270,7 +270,7 @@ fn the_plan_pays_even_with_an_api_key_on_the_mac_and_another_payer_is_named() {
     let mut bench = Bench::new("", HOUR);
     for (payment, had_a_key) in [(Payment::Plan, false), (Payment::ApiKey, true)] {
         let account = bench.manager.set_payment(payment);
-        assert_eq!((account.paid_with, account.problem), (Some(payment), None));
+        assert_eq!(account.problem, None);
         bench.open(false);
         bench.say("hello");
         assert_eq!(bench.starts().last().unwrap()["api_key"], had_a_key);
@@ -279,7 +279,6 @@ fn the_plan_pays_even_with_an_api_key_on_the_mac_and_another_payer_is_named() {
 
     let mut bench = Bench::new("STAND_IN_KEY_SOURCE=apiKeyHelper", HOUR);
     let account = bench.manager.account();
-    assert_eq!(account.paid_with, Some(Payment::ApiKey));
     assert!(account.problem.unwrap().contains("not your Claude plan"));
     bench.open(false);
     bench.say("hello");
@@ -448,11 +447,11 @@ fn a_planning_report_whose_lesson_closed_reaches_the_next_one_there_and_no_secon
     let mut bench = Bench::new("STAND_IN_PLANNER_WAITS=1", HOUR);
     bench.open(false);
     bench.say("PLANNING");
-    bench.manager.stop(None).unwrap();
+    bench.manager.shut_down();
     bench.open(false);
     bench.say("PLANNING");
     assert!(bench.reply().contains("is still going"));
-    bench.manager.stop(None).unwrap();
+    bench.manager.shut_down();
     fs::write(bench.dir.path().join("planner-goes"), "").unwrap();
     std::thread::sleep(Duration::from_secs(1));
     bench.open(false);

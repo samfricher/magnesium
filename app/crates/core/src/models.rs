@@ -9,11 +9,9 @@ pub struct ModelOption {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resolved: Option<String>,
     pub name: String,
-    #[serde(default)]
     pub description: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub efforts: Vec<String>,
-    #[serde(default)]
     pub current: bool,
 }
 

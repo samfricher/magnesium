@@ -819,7 +819,6 @@ impl Shared {
             title: ask.title,
             detail: ask.detail,
             exact: ask.exact,
-            can_always: always.is_some(),
             always,
         });
     }
