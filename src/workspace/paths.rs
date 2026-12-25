@@ -65,6 +65,15 @@ pub(super) fn found(path: &Path) -> io::Result<Option<Metadata>> {
     }
 }
 
+pub(crate) fn shown_path(path: &Path) -> String {
+    let path = path.to_string_lossy();
+    if cfg!(windows) {
+        path.replace('\\', "/")
+    } else {
+        path.into_owned()
+    }
+}
+
 #[cfg(unix)]
 pub(crate) fn native_path_key(path: &Path) -> Vec<u8> {
     use std::os::unix::ffi::OsStrExt;
@@ -85,6 +94,10 @@ pub(crate) fn native_path_key(path: &Path) -> Vec<u8> {
 
     path.as_os_str()
         .encode_wide()
+        .map(|unit| match unit {
+            0x5c => 0x2f,
+            unit => unit,
+        })
         .flat_map(u16::to_le_bytes)
         .collect()
 }

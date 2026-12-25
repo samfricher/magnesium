@@ -273,8 +273,16 @@ fn set_up_plugin(root: &Path, plugin: &Path, warnings: &mut Vec<String>) -> Resu
     write_plugin_files(plugin)?;
     let user_settings = set_in_environment("CLAUDE_CONFIG_DIR")
         .map(PathBuf::from)
-        .or_else(|| set_in_environment("HOME").map(|home| Path::new(&home).join(".claude")))
-        .ok_or("no Claude Code settings directory (set HOME or CLAUDE_CONFIG_DIR)")?
+        .or_else(|| {
+            let home = set_in_environment("HOME")
+                .or_else(|| set_in_environment("USERPROFILE").filter(|_| cfg!(windows)))?;
+            Some(Path::new(&home).join(".claude"))
+        })
+        .ok_or(if cfg!(windows) {
+            "no Claude Code settings directory (set HOME, USERPROFILE or CLAUDE_CONFIG_DIR)"
+        } else {
+            "no Claude Code settings directory (set HOME or CLAUDE_CONFIG_DIR)"
+        })?
         .join("settings.json");
     let enabled_everywhere = declare_marketplace(&user_settings, plugin)?;
     let local = root.join(LOCAL_SETTINGS);

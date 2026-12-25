@@ -98,14 +98,19 @@ fn init_makes_an_empty_study_folder_once_and_leaves_the_learners_files_alone() {
 
     let nested = e.workspace.join("statistics");
     fs::create_dir(&nested).unwrap();
-    let output = e
-        .command_in(&e.root)
+    let mut command = e.command_in(&e.root);
+    if cfg!(windows) {
+        command.env_remove("HOME");
+    }
+    let output = command
         .env("PATH", &e.root)
         .args(["init", "--json"])
         .arg(&nested)
         .output()
         .unwrap();
     assert!(output.status.success(), "{output:?}");
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["claude"]["status"], "enabled", "{report}");
     let config = |folder: &Path| fs::read(folder.join(".magnesium/config.toml")).unwrap();
     assert_ne!(config(&nested), config(&e.workspace));
     assert!(!e.root.join(".magnesium").exists());
