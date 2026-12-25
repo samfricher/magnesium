@@ -1,5 +1,5 @@
 use std::collections::BTreeSet;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use serde_json::Value;
 
@@ -22,15 +22,35 @@ fn ask(title: &str, detail: impl Into<String>) -> Ask {
     }
 }
 
-fn resolve(path: &Path) -> Option<PathBuf> {
+fn follow(path: &Path) -> Option<PathBuf> {
     let mut rest = Vec::new();
     for base in path.ancestors() {
         if let Ok(real) = std::fs::canonicalize(base) {
             return Some(rest.iter().rev().fold(real, |at, part| at.join(part)));
         }
+        if base.is_symlink() {
+            return None;
+        }
         rest.push(base.file_name()?.to_os_string());
     }
     None
+}
+
+fn tidied(path: &Path) -> PathBuf {
+    let mut tidy = PathBuf::new();
+    for part in path.components() {
+        if part == Component::ParentDir {
+            tidy.pop();
+        } else {
+            tidy.push(part);
+        }
+    }
+    tidy
+}
+
+fn resolve(path: &Path) -> Option<PathBuf> {
+    let real = follow(path)?;
+    (follow(&tidied(path))? == real).then_some(real)
 }
 
 pub(crate) fn inside(path: &Path, folder: &Path) -> Option<PathBuf> {
@@ -324,6 +344,27 @@ mod tests {
                 Some(&away.join("secrets.txt"))
             )
         );
+    }
+
+    #[test]
+    fn a_path_that_could_land_outside_is_never_said_to_be_in_the_space() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("course");
+        std::fs::create_dir_all(folder.join("a/b")).unwrap();
+        std::os::unix::fs::symlink(folder.join("a/b"), folder.join("link")).unwrap();
+        let said = |path: &str| {
+            let path = folder.join(path);
+            let ask = describe("Write", &json!({"file_path": path}), &json!({}), &folder);
+            assert!(ask.exact.is_none_or(|exact| Path::new(&exact) == path));
+            ask.title
+        };
+        let outside = "The tutor asks to add a file outside this space";
+        assert_eq!(said("link/../../x.txt"), outside);
+        let missing = dir.path().join("not-made-yet.txt");
+        std::os::unix::fs::symlink(missing, folder.join("notes.txt")).unwrap();
+        assert_eq!(said("notes.txt"), outside);
+        let within = "The tutor asks to add a file to this space";
+        assert_eq!(said("a/b/../../x.txt"), within);
     }
 
     #[test]
