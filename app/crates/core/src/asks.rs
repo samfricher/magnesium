@@ -5,6 +5,7 @@ use serde_json::Value;
 
 use crate::agent::clip;
 use crate::claude::OWN_TOOL;
+use crate::paths::home;
 use crate::study::{enclosing_root, named};
 
 #[derive(Debug)]
@@ -41,7 +42,8 @@ fn follow(path: &Path) -> Option<PathBuf> {
 
 pub(crate) fn inside(path: &Path, folder: &Path) -> Option<PathBuf> {
     let root = std::fs::canonicalize(enclosing_root(folder)).ok()?;
-    follow(&folder.join(path))?
+    let from_home = path.strip_prefix("~").map(|rest| home().join(rest));
+    follow(&folder.join(from_home.as_deref().unwrap_or(path)))?
         .strip_prefix(root)
         .ok()
         .map(Path::to_path_buf)
@@ -51,8 +53,8 @@ fn rule_folder(glob: &str, folder: &Path) -> Option<PathBuf> {
     let dir = glob.strip_suffix("/**")?;
     Some(if let Some(absolute) = dir.strip_prefix("//") {
         PathBuf::from(format!("/{absolute}"))
-    } else if let Some(home) = dir.strip_prefix("~/") {
-        crate::paths::home().join(home)
+    } else if let Some(rest) = dir.strip_prefix("~/") {
+        home().join(rest)
     } else {
         folder.join(dir.trim_start_matches('/'))
     })
@@ -349,6 +351,14 @@ mod tests {
         let missing = dir.path().join("not-made-yet.txt");
         std::os::unix::fs::symlink(missing, folder.join("notes.txt")).unwrap();
         assert_eq!(said("notes.txt"), outside);
+        for tool in ["Grep", "Glob"] {
+            let looked = |path: &str| {
+                let input = json!({"pattern": "x", "path": path});
+                describe(tool, &input, &json!({}), &folder).title
+            };
+            assert!(looked("~/Documents").contains("outside this space"));
+            assert!(!looked("a").contains("outside this space"));
+        }
     }
 
     #[test]
