@@ -18,9 +18,11 @@ Handle any phrasing of: `mark my PAPER`, `teach me SECTION/ITEM`, `repair ITEM`,
 
 Read templates from `<base-dir>/templates/` with `Read` (never shell `ls`/`cat`/`cp`) and write copies via `Write`. Never edit originals.
 
+Lost marks have no file of their own. Send each marked part in `turn`, as its guidance says: the record keeps the mark and works out when the item is asked again, and `turn` returns what is due. If `Study/<target>/` holds a log of lost marks written by an earlier version of Magnesium, leave it as it is and add nothing to it.
+
 | Template | Destination |
 |---|---|
-| none: papers you download | `Study/<target>/past-papers/` |
+| `past-papers-README.md` | `Study/<target>/past-papers/README.md` |
 | `paper.md` | `Study/<target>/papers/<Name>.md` (key: `<Name>-KEY.md`, with the mark scheme and half-credit rules) |
 | `preamble.tex`, `build.sh` | `Study/<target>/papers/src/` (one `<Name>-body.tex` gives both `papers/<Name>.pdf` and `papers/<Name>-KEY.pdf`) |
 
