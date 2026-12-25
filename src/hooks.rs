@@ -76,12 +76,17 @@ pub(crate) fn run() -> ExitCode {
                 let _ = write!(stdout(), "{output}");
             }
             Ok(None) => {}
-            Err(_) => record_hook_error(&workspace, input.event.name(), "HookProcessing"),
+            Err(error) => record_hook_error(
+                &workspace,
+                input.event.name(),
+                &format!("HookProcessing: {error}"),
+            ),
         },
         Ok(None) => {}
-        Err(_) => {
+        Err(error) => {
             if let Ok(Some(workspace)) = Workspace::here() {
-                record_hook_error(&workspace, input.event.name(), "WorkspaceDiscovery");
+                let failure = format!("WorkspaceDiscovery: {error}");
+                record_hook_error(&workspace, input.event.name(), &failure);
             }
         }
     }

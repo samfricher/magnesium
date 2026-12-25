@@ -93,9 +93,9 @@ pub(crate) fn evidence(
     view: Option<&RecordView>,
     target: Option<&str>,
     now_ms: i64,
-) -> Option<RecordEvidence> {
+) -> Result<Option<RecordEvidence>, String> {
     let found = read_with(workspace, view, now_ms, |book| evidence::read(book, target));
-    found.ok()?
+    Ok(found?)
 }
 
 pub(crate) fn errors(workspace: &Workspace, view: Option<&RecordView>) -> Value {
@@ -103,9 +103,9 @@ pub(crate) fn errors(workspace: &Workspace, view: Option<&RecordView>) -> Value 
     found.ok().flatten().unwrap_or_default()
 }
 
-pub(crate) fn plan_evidence(workspace: &Workspace) -> Option<PlanEvidence> {
+pub(crate) fn plan_evidence(workspace: &Workspace) -> Result<Option<PlanEvidence>, String> {
     let found = read_with(workspace, None, now_ms(), |book| adapt::read(book, None));
-    found.ok()?
+    Ok(found?)
 }
 
 pub(crate) fn not_tried(
@@ -127,6 +127,13 @@ pub(crate) fn not_tried(
         let found = empty.and_then(|empty| read_in(&empty, Some(view), now_ms, list));
         found.unwrap_or_default()
     })
+}
+
+pub(crate) fn has_answers(conn: &Connection, id: &str) -> Result<bool, String> {
+    let moves = state::Moves::load(conn).map_err(fail)?;
+    let answered = conn.values::<String>("SELECT DISTINCT item FROM answer_items", []);
+    let answered = answered.map_err(fail)?;
+    Ok(answered.iter().any(|item| moves.home(item) == id))
 }
 
 pub(crate) struct Removal {
@@ -431,14 +438,15 @@ pub(crate) fn turn_facts(
     workspace: &Workspace,
     host: &HostContext,
     now_ms: i64,
+    room: usize,
 ) -> Vec<(&'static str, String)> {
     let found = read(workspace, now_ms, |book| {
         let thread = thread_key(host);
         let target = current_target(book, Some(&thread));
-        facts::turn_facts(&Schedule::of(book, target.as_deref()), &thread)
+        facts::turn_facts(&Schedule::of(book, target.as_deref()), &thread, room)
     });
     let kept = found.ok().flatten();
-    kept.unwrap_or_else(|| facts::requests_fact(None, &[]).into_iter().collect())
+    kept.unwrap_or_else(|| facts::requests_fact(None, &[], room).into_iter().collect())
 }
 
 pub(crate) fn lesson_open(workspace: &Workspace, host: &HostContext) -> Result<bool, String> {

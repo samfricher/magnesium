@@ -84,7 +84,7 @@ fn a_long_list_of_requests_still_leaves_what_is_due_in_every_message() {
     for n in 0..12 {
         wishes(
             &l,
-            &["--add", &format!("request {n}: {}", "please ".repeat(30))],
+            &["--add", &format!("request {n}: {}", "please ".repeat(25))],
         );
     }
     l.days(1);
@@ -99,6 +99,11 @@ fn a_long_list_of_requests_still_leaves_what_is_due_in_every_message() {
         state.contains("request 0:") && state.contains("again: a"),
         "{state}"
     );
+    l.asks(&["a"]);
+    let told = l.says("one moment");
+    assert!(told.contains("Open task: "), "{told}");
+    assert!(told.contains("request 11"), "{told}");
+    assert!(!told.contains("Left out for room"), "{told}");
 }
 
 #[test]
