@@ -24,6 +24,7 @@ while :; do
 done
 HERE=$(cd "$(dirname "$0")" && pwd)
 cd "$(git rev-parse --show-toplevel)"
+export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-4}" RUST_TEST_THREADS="${RUST_TEST_THREADS:-4}" NEXTEST_TEST_THREADS="${NEXTEST_TEST_THREADS:-4}"
 NAMED=${1:-origin/$(cat "$HERE/working-branch")}
 BASE=$(git rev-parse -q --verify "$NAMED^{commit}") || { echo "gate: no commit named $NAMED (try: git fetch origin)" >&2; exit 1; }
 CHANGED=$(git diff --name-only --no-renames "$(git merge-base HEAD "$BASE")"; git ls-files -o --exclude-standard)
@@ -59,7 +60,7 @@ command_of() {
     *" smoke") echo "node app/scripts/webkit-check.mjs --smoke" ;;
     *" rust") echo "sh app/scripts/check.sh --rust" ;;
     "fast core") echo "cargo fmt --all --check && PROPTEST_CASES=16 cargo test --locked --lib" ;;
-    *" core") echo "python3 ci/check.py core" ;;
+    *" core") echo "python3 ci/check.py core$(command -v cargo-nextest >/dev/null 2>&1 && echo ' --nextest')" ;;
     *" headless") echo "sh app/scripts/check.sh --headless" ;;
   esac
 }
@@ -112,8 +113,9 @@ run() {
 run npm-ci
 [ -z "$TREE" ] || CONDITIONS=$(conditions 2>&1 | git hash-object --stdin)
 run words & words=$!
-run pages & pages=$!
-run smoke & wait "$words" "$pages" $!
+run pages
+run smoke
+wait "$words"
 run rust
 run core
 if [ -e "$LOGS/pages.log" ]; then export MAGNESIUM_HEADLESS_DIST="$PWD/app/dist"; else unset MAGNESIUM_HEADLESS_DIST; fi
