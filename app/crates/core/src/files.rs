@@ -253,6 +253,13 @@ fn size(file: &Path) -> Result<u64, String> {
         .map_err(|e| e.to_string())
 }
 
+fn small_enough_pdf(file: &Path) -> Result<(), String> {
+    if size(file)? > MAX_PDF_BYTES {
+        return Err("That PDF is larger than 64 MB.".into());
+    }
+    Ok(())
+}
+
 fn decoded(bytes: &[u8]) -> String {
     let wide = |from: fn([u8; 2]) -> u16| {
         let units: Vec<u16> = bytes[2..]
@@ -276,9 +283,7 @@ pub fn source(root: &Path, path: &str) -> Result<Source, String> {
     let mut source = Source::default();
     match ext.as_str() {
         "pdf" => {
-            if size(&file)? > MAX_PDF_BYTES {
-                return Err("That PDF is larger than 64 MB.".into());
-            }
+            small_enough_pdf(&file)?;
             source.kind = "pdf";
         }
         "png" | "jpg" | "jpeg" | "gif" | "webp" => {
@@ -306,6 +311,10 @@ pub fn source(root: &Path, path: &str) -> Result<Source, String> {
 
 pub fn source_pdf(root: &Path, path: &str) -> Result<Vec<u8>, String> {
     let file = shareable(root, path)?;
+    if extension(&file) != "pdf" {
+        return Err("That is not a PDF.".into());
+    }
+    small_enough_pdf(&file)?;
     let bytes = fs::read(&file).map_err(|_| "That file could not be read.")?;
     let start = &bytes[..bytes.len().min(1024)];
     if !start.windows(4).any(|four| four == b"%PDF") {
@@ -462,11 +471,16 @@ mod tests {
 
     #[test]
     fn a_pdf_after_blank_lines_and_a_utf_16_note_open_as_what_they_are() {
-        let root = course(&[]);
+        let root = course(&["notes.md", "scan.pdf"]);
         fs::write(root.path().join("syllabus.pdf"), "\n\n\n%PDF-1.4").unwrap();
         assert!(source_pdf(root.path(), "syllabus.pdf").is_ok());
         fs::write(root.path().join("saved-page.pdf"), "<html></html>").unwrap();
         assert!(source_pdf(root.path(), "saved-page.pdf").is_err());
+        assert!(source_pdf(root.path(), "notes.md").is_err());
+        let scan = root.path().join("scan.pdf");
+        let scan = File::options().write(true).open(scan).unwrap();
+        scan.set_len(MAX_PDF_BYTES + 1).unwrap();
+        assert!(source_pdf(root.path(), "scan.pdf").is_err());
         for order in [u16::to_le_bytes, u16::to_be_bytes] {
             let note = "\u{feff}caf\u{e9}".encode_utf16().flat_map(order);
             fs::write(root.path().join("notes.txt"), note.collect::<Vec<_>>()).unwrap();
