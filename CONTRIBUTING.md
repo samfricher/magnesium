@@ -11,6 +11,8 @@ sh scripts/gate.sh               # everything your changes need before a merge
 
 Name `core`, `python` or `docs` after `ci/check.py` to run one part. For one test, use `cargo test --lib <module>` or `cargo test --test it <name>`. A new file in `tests/it/` needs a `mod` line in `tests/it/main.rs`. GitHub Actions runs the same checks on Linux for each pull request, on macOS as well once it is merged, and on every supported system after a push to `main`.
 
+Development builds leave out debug info; set `CARGO_PROFILE_DEV_DEBUG=line-tables-only` when a backtrace needs line numbers.
+
 ## Rules
 
 - Never commit anybody's learning history or personal settings. Never set `MAGNESIUM_UNSAFE_NO_SYNC=1` outside tests: it stops records from being flushed to disk.
