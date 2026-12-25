@@ -34,7 +34,7 @@ else:
     json.dump(pulls | {{number: pull | {{"state": "MERGED"}}}}, open(os.environ["PULLS"], "w"))
 '''
 CHECK = '''import os, pathlib, subprocess, sys
-open(os.environ["GATED"], "a").write(" ".join(sys.argv[1:]) + "\\n")
+open(os.environ["GATED"], "a").write(" ".join(part for part in sys.argv[1:] if part[0] != "-") + "\\n")
 subprocess.run(os.environ.get("MEANWHILE", "true"), shell=True, check=True)
 sys.exit(pathlib.Path("docs/broken.md").exists())
 '''
