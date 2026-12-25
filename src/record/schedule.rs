@@ -480,7 +480,7 @@ impl<'a> Schedule<'a> {
         let given_away = book.touches.iter().filter(|touch| {
             matches!(&*touch.how, "worked" | "read") && book.turn(touch.turn).at >= book.since
         });
-        let mut put_off: BTreeSet<String> = given_away.map(|touch| touch.item.clone()).collect();
+        let mut put_off: BTreeSet<String> = given_away.map(|touch| touch.home.clone()).collect();
         let aside = chosen
             .values()
             .filter(|chosen| chosen.choice == Choice::SetAside);
@@ -653,7 +653,7 @@ impl<'a> Schedule<'a> {
         let Some(last) = state.last.as_ref().filter(|last| last.day == today) else {
             return false;
         };
-        let touches = self.book.touches.iter().filter(|touch| touch.item == item);
+        let touches = self.book.touches.iter().filter(|touch| touch.home == item);
         let shown = touches
             .map(|touch| self.book.turn(touch.turn))
             .filter(|turn| turn.day == today && turn.at < last.at)

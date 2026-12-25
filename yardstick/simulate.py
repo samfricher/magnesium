@@ -37,11 +37,11 @@ class Study:
         self.course, self.scenario, self.seed = course, scenario, seed
         self.dice = random.Random(f"{course.name}:{scenario.name}:{seed}")
         test = (START + timedelta(days=int(scenario.days))).replace(hour=course.test_at.hour, minute=course.test_at.minute)
+        self.first = self.at_hour(0, scenario.diary[0][1] if scenario.diary else scenario.sittings[0][0])
         if scenario.days < 1:
             test = START.replace(hour=course.test_at.hour, minute=course.test_at.minute) + timedelta(days=1)
+        if scenario.days <= 0.1:
             self.first = test - timedelta(days=scenario.days)
-        else:
-            self.first = self.at_hour(0, scenario.diary[0][1] if scenario.diary else scenario.sittings[0][0])
         self.world = World(course, root, binary).begin(self.first, test)
         self.items = items_in(self.world.store / "map.sqlite")
         self.planned = [task for block in blocks_in(self.world.store / "map.sqlite") for task in block["tasks"]]
@@ -232,8 +232,8 @@ class Study:
                     entry["error"] = "slip" if mark == "partly" and dice.random() < scenario.slips else "gap"
                 marks.append(entry)
             sure = "guess" if guess else "sure" if dice.random() < scenario.sure else None
-            answers.append({"ref": ref, "items": marks, "help": helped, "confidence": sure, "source": "open" if peeked else "closed", "posed": posed, "guess": guess})
-            rows.append({"at": self.stamp(), "ref": ref, "why": why, "posed": posed, "clean": helped == "none" and not peeked and not guess, "minutes": round(took, 1),
+            answers.append({"ref": ref, "items": marks, "help": helped, "confidence": sure, "source": "open" if peeked else "closed", "posed": posed})
+            rows.append({"at": self.stamp(), "ref": ref, "why": why, "posed": posed, "clean": helped == "none" and not peeked, "minutes": round(took, 1),
                          "marks": {m["item"]: m["mark"] for m in marks}})
         broke = list(dict.fromkeys(item for row in rows for item, mark in row["marks"].items() if mark != "right"))
         world.says("my answers to the paper" if why == "paper" else f"my answer to {asked[0][0]}")

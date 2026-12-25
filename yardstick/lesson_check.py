@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import argparse
-import itertools
 import shutil
 import statistics
 import sys
@@ -18,7 +17,7 @@ import earlier
 import lesson_faults
 import model
 import reader
-from common import HERE, PRIVATE, RESULTS, load, now_local, save, table
+from common import HERE, PRIVATE, RESULTS, load, luck, now_local, save, table
 from course_world import Folder, begun
 
 BOOKS, PLANTED = HERE / "moments.json", HERE / "planted.json"
@@ -39,8 +38,8 @@ def pictures(root: Path, scene: dict) -> list[Path]:
     return [root / source for source in (scene.get("files") or {}).values() if Path(source).suffix.lower() in reader.PICTURES]
 
 
-def judged(root: Path, scene: dict, turns: list[dict], args) -> list[list[dict]]:
-    before, out = list(scene.get("before") or []), []
+def judged(root: Path, scene: dict, turns: list[dict], args, before: list[dict] | None = None) -> list[list[dict]]:
+    before, out = list((scene.get("before") if before is None else before) or []), []
     for turn in turns:
         out.append(lesson_faults.faults(root / scene["folder"], before, turn["learner"], turn["tutor"], pictures(root, scene), Path(args.kept) / "faults"))
         before.append(turn)
@@ -48,10 +47,10 @@ def judged(root: Path, scene: dict, turns: list[dict], args) -> list[list[dict]]
 
 
 def row_of(side: str, root: Path, scene: dict, n: int, turns: list[dict], args, **more) -> dict:
-    return {"side": side, "moment": scene["id"], "title": scene["title"], "run": n, "turns": turns, "faults": judged(root, scene, turns, args), **more}
+    return {"side": side, "moment": scene["id"], "title": scene["title"], "run": n, "turns": turns, "faults": judged(root, scene, turns, args, more.get("before")), **more}
 
 
-def replay(place: Folder, root: Path, scene: dict, args) -> tuple[list[dict], float]:
+def replay(place: Folder, root: Path, scene: dict, args) -> tuple[list[dict], list[dict], float]:
     files, before, messages = scene.get("files") or {}, scene.get("before") or [], scene["messages"]
     place.window = scene.get("surface") == "window"
     place.make(root / scene["folder"])
@@ -80,24 +79,24 @@ def replay(place: Folder, root: Path, scene: dict, args) -> tuple[list[dict], fl
         if talk:
             talk.close()
         place.sign_out()
-    return turns, talk.spent
+    return turns, before, talk.spent
 
 
 def live(job: tuple, args) -> dict:
     side, binary, (root, scene), n = job
     place = Folder(Path(tempfile.gettempdir()) / "magnesium-lesson-check" / f"{side}-{scene['id']}-{n}", binary)
     try:
-        turns, spent = replay(place, root, scene, args)
+        turns, before, spent = replay(place, root, scene, args)
     except Exception as failed:
         return {"side": side, "moment": scene["id"], "run": n, "error": f"{type(failed).__name__}: {failed}"[:300]}
     shutil.rmtree(place.root, ignore_errors=True)
-    return row_of(side, root, scene, n, turns, args, cost_usd=spent)
+    return row_of(side, root, scene, n, turns, args, before=before, cost_usd=spent)
 
 
 def again(args) -> list[dict]:
     known = {scene["id"]: (root, scene) for path in args.moments for root, scene in moments_in(path, args.only)}
     rows = [r for r in load(args.saved) if r["moment"] in known]
-    return model.ask_all(lambda r: r if r.get("error") else {**r, "faults": judged(*known[r["moment"]], r["turns"], args)}, rows)
+    return model.ask_all(lambda r: r if r.get("error") else {**r, "faults": judged(*known[r["moment"]], r["turns"], args, r.get("before"))}, rows)
 
 
 def prove(args) -> int:
@@ -149,10 +148,7 @@ def compare(rows: list[dict]) -> str:
             gaps.append(statistics.mean(new) - statistics.mean(old))
     if not gaps:
         return "No moment was answered by both."
-    moved = [g for g in gaps if g][:18]
-    seen = abs(sum(moved))
-    flips = [abs(sum(g * s for g, s in zip(moved, signs))) >= seen - 1e-9 for signs in itertools.product((1, -1), repeat=len(moved))]
-    odds, gap = sum(flips) / len(flips), sum(gaps) / len(gaps)
+    odds, gap = luck([g for g in gaps if g]), sum(gaps) / len(gaps)
     word = ("The new tutor makes fewer faults." if gap < 0 else "The new tutor makes more faults.") if odds <= CLEAR else "Not settled. Read the pairs, or add runs and moments."
     return f"Faults a moment: {gap:+.2f} for the new tutor over {len(gaps)} moments. Luck alone does this {100 * odds:.0f}% of the time. {word}"
 
@@ -212,8 +208,9 @@ def run(args) -> int:
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="yardstick/lesson_check.py", description="Replay moments on one tutor or two, and count the real faults in what it says.")
     p.add_argument("--binary", type=Path)
-    p.add_argument("--against", type=Path, help="the tutor to compare it with")
-    p.add_argument("--as-it-was", action="store_true", help="compare with the reply the learner really got, where the moment keeps it")
+    other = p.add_mutually_exclusive_group()
+    other.add_argument("--against", type=Path, help="the tutor to compare it with")
+    other.add_argument("--as-it-was", action="store_true", help="compare with the reply the learner really got, where the moment keeps it")
     p.add_argument("--saved", type=Path, help="judge the replies of an earlier lesson-check.json again and play nothing")
     p.add_argument("--prove", action="store_true", help="judge good replies beside the same replies with one fault put in each")
     p.add_argument("--moments", type=Path, nargs="+", default=[BOOKS], help="scenes.json files; the default is readers of two books")

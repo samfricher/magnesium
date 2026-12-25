@@ -101,6 +101,25 @@ pub(crate) fn capture(
     })
 }
 
+pub(crate) fn capture_prompt(
+    conn: &Connection,
+    host: &HostContext,
+    message: &NewMessage,
+    now_ms: i64,
+) -> Result<String, String> {
+    match capture(conn, host, message, Origin::HostObserved, now_ms) {
+        Err(error) if error.starts_with(ALREADY_KEPT) => {
+            let said = serde_json::to_vec(&(&message.text, &message.metadata)).map_err(fail)?;
+            let queued = NewMessage {
+                key: format!("{}:{}", message.key, crate::adapter::sha256_hex(&said)),
+                ..message.clone()
+            };
+            capture(conn, host, &queued, Origin::HostObserved, now_ms)
+        }
+        kept => kept,
+    }
+}
+
 pub(crate) fn capture_opening(
     conn: &Connection,
     host: &HostContext,
@@ -286,9 +305,24 @@ pub(crate) fn keep_reply(
         captured => captured?,
     };
     conn.execute(
-        "UPDATE turns SET reply_event = ?2
-          WHERE turn_no = (SELECT max(turn_no) FROM turns WHERE thread = ?1) AND reply_event IS NULL",
-        params![thread_key(host), event],
+        "WITH heard(turn_no, message_no, reported, key) AS (
+           SELECT t.turn_no, m.message_no, t.learner_reported, m.external_event_key
+             FROM turns t JOIN messages m ON m.event_id = t.learner_event
+            WHERE t.thread = ?1),
+         answered(message_no) AS (
+           SELECT coalesce(
+             (SELECT message_no FROM messages
+               WHERE thread = ?1 AND external_event_key = ?3 AND kind = 'message'),
+             (SELECT message_no FROM heard ORDER BY turn_no DESC LIMIT 1)))
+         UPDATE turns SET reply_event = ?2
+          WHERE reply_event IS NULL AND turn_no IN
+            (SELECT turn_no FROM heard JOIN answered ON heard.message_no >= answered.message_no
+              WHERE heard.reported OR heard.key = ?3 OR heard.key LIKE ?3 || ':%')",
+        params![
+            thread_key(host),
+            event,
+            crate::adapter::native_capture::event_key(key)
+        ],
     )
     .map_err(fail)?;
     Ok(())

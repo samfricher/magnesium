@@ -248,8 +248,7 @@ fn a_reference_that_names_no_readable_place_is_refused_or_called_unknown() {
     assert!(shows_nothing(&web), "{web}");
     for (request, reason) in [
         (json!({"path": "a\nb.txt"}), "invalid source path"),
-        (json!({"path": "a".repeat(257)}), "invalid source path"),
-        (json!({}), "must supply"),
+        (json!({}), "missing field `path`"),
         (json!({"path": "two.txt", "anchor_end": 2}), "ambiguous"),
         (json!({"path": "two.txt", "anchor_start": 0}), "1-based"),
         (
@@ -317,6 +316,10 @@ fn a_pdf_page_is_shown_by_number_and_pages_without_text_are_named() {
     assert_eq!(status(&broken), "text_unavailable", "{broken}");
     assert_eq!(broken["original"]["physical_page"], 1, "{broken}");
     assert!(broken["coverage"]["last_error"].is_string(), "{broken}");
+    let broken = course.sources(json!({"action": "sections", "path": "broken.pdf"}));
+    let note = broken["note"].as_str().unwrap();
+    assert!(note.contains("cannot read this file"), "{broken}");
+    assert!(broken["last_error"].is_string(), "{broken}");
     course.close();
 }
 

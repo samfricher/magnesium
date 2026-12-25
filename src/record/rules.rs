@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 
 use super::book::{Answer, Book, Rows};
+use super::state::Moves;
 use super::turn::{AnswerKind, ErrorKind, Help, Mark, Posed, SourceState, day_in, wire};
 use crate::attempts::local_time;
 use crate::study_day::{PassWait, Rollover, earliest_pass_ms, pass_wait};
@@ -84,11 +85,12 @@ struct Reply {
 #[derive(Default)]
 pub(super) struct Past {
     pub(super) own_ids: bool,
+    moves: Moves,
     met: BTreeMap<String, Vec<Meeting>>,
     replies: BTreeMap<i64, Reply>,
     tasks: BTreeMap<i64, i64>,
     answers: BTreeMap<i64, Answer>,
-    marks: BTreeMap<String, BTreeMap<(i64, i64), Marked>>,
+    marks: BTreeMap<String, BTreeMap<(i64, i64, String), Marked>>,
 }
 
 pub(super) const ASKED: &str = "SELECT i.item, i.task_no, coalesce(
@@ -129,13 +131,16 @@ impl Past {
     }
 
     pub(super) fn taught(rows: &Rows) -> Self {
-        let mut past = Self::default();
+        let mut past = Self {
+            moves: rows.moves.clone(),
+            ..Self::default()
+        };
         for touch in &rows.touches {
             let at_ms = rows.turn(touch.turn).at;
             past.meet(&touch.item, touch.turn, at_ms, Met::Taught);
             let reply = past.replies.entry(touch.turn).or_default();
             reply.at_ms = at_ms;
-            reply.taught.push((touch.item.clone(), touch.how.clone()));
+            reply.taught.push((touch.home.clone(), touch.how.clone()));
         }
         past.tasks = rows.tasks.iter().map(|task| (task.no, task.turn)).collect();
         past
@@ -143,14 +148,15 @@ impl Past {
 
     pub(super) fn meet(&mut self, item: &str, turn: i64, at_ms: i64, how: Met) {
         let meeting = Meeting { turn, at_ms, how };
-        self.met.entry(item.to_owned()).or_default().push(meeting);
+        let home = self.moves.home(item);
+        self.met.entry(home).or_default().push(meeting);
     }
 
-    fn keep(&mut self, item: &str, at: (i64, i64), marked: Marked) {
+    fn keep(&mut self, item: &str, (at, answer): (i64, i64), marked: Marked) {
         self.marks
-            .entry(item.to_owned())
+            .entry(self.moves.home(item))
             .or_default()
-            .insert(at, marked);
+            .insert((at, answer, item.to_owned()), marked);
     }
 
     pub(super) fn give(&mut self, answer: Answer) {
@@ -159,11 +165,13 @@ impl Past {
 
     fn marked(&self, answer: i64, item: &str) -> Option<&Marked> {
         let at = self.answers.get(&answer)?.at;
-        self.marks.get(item)?.get(&(at, answer))
+        let marks = self.marks.get(&self.moves.home(item))?;
+        marks.get(&(at, answer, item.to_owned()))
     }
 
     fn meetings(&self, item: &str) -> &[Meeting] {
-        self.met.get(item).map_or(&[], Vec::as_slice)
+        let met = self.met.get(&self.moves.home(item));
+        met.map_or(&[], Vec::as_slice)
     }
 
     pub(super) fn last_shown(&self, item: &str, before: i64, except: Option<i64>) -> Option<i64> {
@@ -185,7 +193,8 @@ impl Past {
         let meetings = self.meetings(item);
         let posed = *self.tasks.get(&task)?;
         let reply = self.replies.get(&posed)?;
-        let (other, how) = reply.taught.iter().find(|(other, _)| other != item)?;
+        let home = self.moves.home(item);
+        let (other, how) = reply.taught.iter().find(|(other, _)| *other != home)?;
         let known = meetings.iter().any(|met| {
             let answered = matches!(met.how, Met::Answered | Met::Tested);
             met.turn < posed || (met.turn == posed && answered)
@@ -205,10 +214,11 @@ impl Past {
         ))
     }
 
-    fn second_slip(&self, item: &str, before: (i64, i64)) -> bool {
-        let earlier = self.marks.get(item).into_iter();
+    fn second_slip(&self, item: &str, (at, answer): (i64, i64)) -> bool {
+        let before = (at, answer, String::new());
+        let earlier = self.marks.get(&self.moves.home(item)).into_iter();
         earlier
-            .flat_map(|marks| marks.range(..before))
+            .flat_map(|marks| marks.range(..before.clone()))
             .fold(false, |open, (_, one)| !one.pass && (open || one.slip))
     }
 
@@ -325,8 +335,8 @@ impl Past {
     }
 
     fn take_out(&mut self, answer: i64, item: &str) -> Verdict {
-        let at = (self.answers[&answer].at, answer);
-        if let Some(marks) = self.marks.get_mut(item) {
+        let at = (self.answers[&answer].at, answer, item.to_owned());
+        if let Some(marks) = self.marks.get_mut(&self.moves.home(item)) {
             marks.remove(&at);
         }
         Verdict {
@@ -354,13 +364,13 @@ impl Past {
         for (&answer, &(source, at_ms)) in &sources {
             let items: Vec<String> = self
                 .marks
-                .keys()
-                .filter(|item| {
-                    let right = self.marked(answer, item).map(|marked| marked.mark);
-                    let named = |fix: &Fix| fix.answer == answer && fix.item == **item;
-                    right == Some(Mark::Right) && !sent.iter().any(named)
+                .values()
+                .flatten()
+                .filter(|((_, on, item), marked)| {
+                    let named = |fix: &Fix| fix.answer == answer && fix.item == *item;
+                    *on == answer && marked.mark == Mark::Right && !sent.iter().any(named)
                 })
-                .cloned()
+                .map(|((_, _, item), _)| item.clone())
                 .collect();
             let whys = |past: &Self| -> Vec<String> {
                 let why = |item: &String| past.judge(answer, item, Mark::Right, None, at_ms).why;

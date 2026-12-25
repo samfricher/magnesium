@@ -21,6 +21,12 @@ const MAX_DRAIN_BYTES: usize = 256 * 1024;
 const TIMEOUT: Duration = Duration::from_secs(5);
 const PYTHON_ENV_OVERRIDE: &str = "MAGNESIUM_COMPUTE_PYTHON";
 const MATH_LIBS: usize = 4;
+const ONE_THREAD_EACH: [&str; 4] = [
+    "OPENBLAS_NUM_THREADS",
+    "OMP_NUM_THREADS",
+    "MKL_NUM_THREADS",
+    "VECLIB_MAXIMUM_THREADS",
+];
 
 const PROBE: &str = r#"import importlib.util, json, os, sys
 roots = (sys.prefix, sys.base_prefix, sys.exec_prefix, sys.base_exec_prefix, *sys.path)
@@ -33,7 +39,7 @@ print(json.dumps({
 
 const BOOTSTRAP: &str = r#"def _magnesium_boot():
     import resource, sys
-    resource.setrlimit(resource.RLIMIT_CPU, (5, 5))
+    resource.setrlimit(resource.RLIMIT_CPU, (60, 60))
     resource.setrlimit(resource.RLIMIT_FSIZE, (1048576, 1048576))
     code = sys.stdin.read()
     sys.stdin.close()
@@ -42,16 +48,51 @@ const BOOTSTRAP: &str = r#"def _magnesium_boot():
     def audit(event, args):
         if event.startswith(starts_a_process) or (event == "ctypes.dlsym" and args[1] in c_names):
             raise PermissionError(f"blocked in compute: {event}")
-    def equiv(a, b, tol=1e-9):
-        try:
-            import sympy
-            diff = sympy.simplify(sympy.sympify(a) - sympy.sympify(b))
+    def equiv(a, b, tol=None):
+        def near(gap, size):
+            return gap <= (max(1e-15, 1e-9 * min(1, size())) if tol is None else tol)
+        def turned(x):
+            return x.reversed if x.func in (sympy.Lt, sympy.Le) else x
+        def read(v):
+            if isinstance(v, (list, tuple)):
+                return [read(part) for part in v]
+            if isinstance(v, str) and ("==" in v or "!=" in v):
+                left, sign, right = re.split("(==|!=)", v)
+                return (sympy.Eq if sign == "==" else sympy.Ne)(*map(sympy.sympify, (left, right)), evaluate=False)
+            return sympy.sympify(v)
+        def same(x, y):
+            x, y = (v.tolist() if hasattr(v, "tolist") else v for v in (x, y))
+            lists = [isinstance(v, (list, tuple, sympy.Tuple)) for v in (x, y)]
+            if any(lists):
+                return all(lists) and len(x) == len(y) and all(map(same, x, y))
+            if x == y:
+                return not sympy.sympify(x).has(sympy.nan, sympy.zoo)
+            if isinstance(x, sympy.core.relational.Relational) and isinstance(y, sympy.core.relational.Relational):
+                x, y = turned(x), turned(y)
+                if x.func != y.func:
+                    return False
+                if same(x.lhs, y.lhs) and same(x.rhs, y.rhs):
+                    return True
+                if x.func in (sympy.Eq, sympy.Ne) and same(x.lhs, y.rhs) and same(x.rhs, y.lhs):
+                    return True
+                ratio = sympy.simplify((x.lhs - x.rhs) / (y.lhs - y.rhs))
+                if x.func in (sympy.Gt, sympy.Ge):
+                    return bool(ratio.is_positive)
+                return bool(ratio.is_number and ratio.is_nonzero)
+            diff = sympy.simplify(x - y)
             if diff == 0:
                 return True
-            return not diff.free_symbols and abs(complex(diff.evalf())) <= tol
+            if diff.free_symbols:
+                return False
+            size = lambda: 1 if x.free_symbols or y.free_symbols else max(abs(complex(v.evalf())) for v in (x, y))
+            return near(abs(complex(diff.evalf())), size)
+        try:
+            import re, sympy
+            return same(read(a), read(b))
         except Exception:
             try:
-                return abs(complex(a) - complex(b)) <= tol
+                a, b = complex(a), complex(b)
+                return near(abs(a - b), lambda: max(abs(a), abs(b)))
             except Exception:
                 return a == b
     sys.addaudithook(audit)
@@ -303,6 +344,7 @@ fn run(code: String, limit: Duration) -> Result<Value, String> {
         .envs(["HOME", "TMPDIR", "TEMP", "TMP"].map(|name| (name, &scratch.0)))
         .envs([("LC_ALL", "C.UTF-8"), ("LANG", "C.UTF-8")])
         .env("PYTHONHASHSEED", "0")
+        .envs(ONE_THREAD_EACH.map(|name| (name, "1")))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -332,6 +374,8 @@ fn run(code: String, limit: Duration) -> Result<Value, String> {
             stderr = format!("timed out after {} seconds", limit.as_secs());
         } else if flooded {
             stderr = format!("output exceeded {MAX_DRAIN_BYTES} bytes");
+        } else if let Some(status) = status.filter(|status| !status.success()) {
+            stderr = format!("the snippet ended early and gave no reason ({status})");
         }
     }
     Ok(json!({

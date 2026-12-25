@@ -19,7 +19,8 @@ LEAVES = {"form", "idea", "foundation", "bridge"}
 HOOKS = {"user-prompt-submit": "UserPromptSubmit", "session-start": "SessionStart", "stop": "Stop"}
 PLUGIN = "Library/Application Support/magnesium/claude-plugin"
 TURN_TOOL = "mcp__plugin_magnesium_magnesium__turn"
-LESSON_TOOLS = "Read,Write,Edit,Glob,Grep,AskUserQuestion,WebSearch,WebFetch,Bash,Agent"
+WINDOW_TOOLS = "Read,Write,Edit,Glob,Grep,AskUserQuestion,WebSearch,WebFetch,Bash"
+LESSON_TOOLS = f"{WINDOW_TOOLS},Agent"
 DRAWS = (
     "This lesson is shown in Magnesium's study window, which draws your replies as Markdown and draws "
     "mathematics with KaTeX. Write every formula in TeX, even a short one inside a sentence: inline as "
@@ -107,7 +108,7 @@ class Folder:
     def talk(self, name: str, effort: str, resume: bool = False) -> model.Conversation:
         outside_instructions(self.root)
         env = self.env() | {"ENABLE_CLAUDEAI_MCP_SERVERS": "false", "PWD": str(self.folder)}
-        args = ["--setting-sources", "project,local", "--tools", LESSON_TOOLS, "--permission-mode", "auto", "--model", name, "--effort", effort, "--plugin-dir", str(self.home / PLUGIN)]
+        args = ["--setting-sources", "project,local", "--tools", WINDOW_TOOLS if self.window else LESSON_TOOLS, "--permission-mode", "auto", "--model", name, "--effort", effort, "--plugin-dir", str(self.home / PLUGIN)]
         if self.window:
             told = json.loads(self.tool("context", {"action": "instructions", "host": "claude", "stage": "window"}).stdout)["text"].strip()
             env["MAGNESIUM_GUIDANCE"] = "system"
@@ -115,7 +116,7 @@ class Folder:
         if resume:
             args.append(f"--resume={self.conversation}")
         rules = {"deny": [f"{tool}(/{self.store}/**)" for tool in ("Write", "Edit")],
-                 "allow": [f"{tool}(/{self.folder}/Study/*/{name})" for name in ("drills.md", "drills-key.md", "papers/**") for tool in ("Edit", "Write")]}
+                 "allow": [f"{tool}(/{self.folder}/Study/*/{name})" for name in (("plan.md",) if self.window else ("drills.md", "drills-key.md", "papers/**")) for tool in ("Edit", "Write")]}
         sandbox = {"enabled": True, "autoAllowBashIfSandboxed": False, "allowUnsandboxedCommands": False}
         args += ["--settings", json.dumps({"sandbox": sandbox, "permissions": rules, "enableAllProjectMcpServers": False})]
         return model.Conversation(self.folder, env, args, self.root / "stream.jsonl")

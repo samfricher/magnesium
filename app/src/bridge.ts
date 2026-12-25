@@ -63,7 +63,7 @@ export const api = {
   addPastedText: (text: string, folder: string) => invoke<T.Added>("add_pasted_text", { text, folder }),
   materialList: (folder: string) => invoke<T.Materials>("material_list", { folder }),
   marks: (folder: string) => invoke<T.Mark[] | null>("marks", { folder }),
-  courseMap: (folder: string, target: string | null = null) => invoke<T.CourseMap | null>("course_map", { folder, target }),
+  courseMap: (folder: string, target: string | null = null) => invoke<T.CourseMap>("course_map", { folder, target }),
   standing: (folder: string, change?: T.StandingChange) => invoke<T.StandingWish[]>("standing", { folder, change }),
   loggedMessage: (folder: string, event: string) => invoke<T.LoggedMessage>("logged_message", { folder, event }),
   onDrop: (handler: (paths: string[]) => void, hover: (over: boolean) => void) =>

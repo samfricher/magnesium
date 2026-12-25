@@ -33,7 +33,7 @@ use schedule::{Schedule, current_target};
 use store::{Done, fail};
 
 use crate::course_map::{RecordView, record_view};
-use crate::message::{HostContext, NewMessage, Origin};
+use crate::message::{HostContext, NewMessage};
 use crate::sql::Sql;
 use crate::study_day::now_ms;
 use crate::workspace::Workspace;
@@ -93,9 +93,9 @@ pub(crate) fn evidence(
     view: Option<&RecordView>,
     target: Option<&str>,
     now_ms: i64,
-) -> Option<RecordEvidence> {
+) -> Result<Option<RecordEvidence>, String> {
     let found = read_with(workspace, view, now_ms, |book| evidence::read(book, target));
-    found.ok()?
+    Ok(found?)
 }
 
 pub(crate) fn errors(workspace: &Workspace, view: Option<&RecordView>) -> Value {
@@ -103,9 +103,9 @@ pub(crate) fn errors(workspace: &Workspace, view: Option<&RecordView>) -> Value 
     found.ok().flatten().unwrap_or_default()
 }
 
-pub(crate) fn plan_evidence(workspace: &Workspace) -> Option<PlanEvidence> {
+pub(crate) fn plan_evidence(workspace: &Workspace) -> Result<Option<PlanEvidence>, String> {
     let found = read_with(workspace, None, now_ms(), |book| adapt::read(book, None));
-    found.ok()?
+    Ok(found?)
 }
 
 pub(crate) fn not_tried(
@@ -127,6 +127,13 @@ pub(crate) fn not_tried(
         let found = empty.and_then(|empty| read_in(&empty, Some(view), now_ms, list));
         found.unwrap_or_default()
     })
+}
+
+pub(crate) fn has_answers(conn: &Connection, id: &str) -> Result<bool, String> {
+    let moves = state::Moves::load(conn).map_err(fail)?;
+    let answered = conn.values::<String>("SELECT DISTINCT item FROM answer_items", []);
+    let answered = answered.map_err(fail)?;
+    Ok(answered.iter().any(|item| moves.home(item) == id))
 }
 
 pub(crate) struct Removal {
@@ -424,21 +431,22 @@ pub(crate) fn keep_prompt(
     now_ms: i64,
 ) -> Result<String, String> {
     let conn = store::open(workspace)?;
-    log::capture(&conn, host, message, Origin::HostObserved, now_ms)
+    log::capture_prompt(&conn, host, message, now_ms)
 }
 
 pub(crate) fn turn_facts(
     workspace: &Workspace,
     host: &HostContext,
     now_ms: i64,
+    room: usize,
 ) -> Vec<(&'static str, String)> {
     let found = read(workspace, now_ms, |book| {
         let thread = thread_key(host);
         let target = current_target(book, Some(&thread));
-        facts::turn_facts(&Schedule::of(book, target.as_deref()), &thread)
+        facts::turn_facts(&Schedule::of(book, target.as_deref()), &thread, room)
     });
     let kept = found.ok().flatten();
-    kept.unwrap_or_else(|| facts::requests_fact(None, &[]).into_iter().collect())
+    kept.unwrap_or_else(|| facts::requests_fact(None, &[], room).into_iter().collect())
 }
 
 pub(crate) fn lesson_open(workspace: &Workspace, host: &HostContext) -> Result<bool, String> {
@@ -490,18 +498,19 @@ pub(crate) fn standing_by_hand(
     end: Option<&str>,
     moved: Option<&str>,
     every_course: bool,
+    no_checks: bool,
     now_ms: i64,
 ) -> Result<Value, String> {
     if add.is_none() && end.is_none() && moved.is_none() {
         let conn = store::open_read(workspace)?;
-        return Ok(json!({"standing": standing::to_json(conn.as_deref())}));
+        return Ok(json!({"standing": standing::to_json(conn.as_deref())?}));
     }
     let mut conn = store::open(workspace)?;
     let tx = conn
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(fail)?;
     if let Some(words) = add {
-        standing::add(&tx, None, words, every_course, false, now_ms)?;
+        standing::add(&tx, None, words, every_course, no_checks, now_ms)?;
     }
     let ending = match (end, moved) {
         (Some(id), _) => standing::end(&tx, id, now_ms)?.1,
@@ -510,7 +519,7 @@ pub(crate) fn standing_by_hand(
     };
     tx.commit().map_err(fail)?;
     ending.finish(now_ms)?;
-    Ok(json!({"standing": standing::to_json(Some(&conn))}))
+    Ok(json!({"standing": standing::to_json(Some(&conn))?}))
 }
 
 pub(crate) fn attempts(workspace: &Workspace) -> Done<Vec<Value>> {

@@ -143,7 +143,7 @@ pub static SHARED: &[(&str, Handler)] = commands![manager;
     decide(id: String, decision: Decision) => json(manager.decide(&id, decision)?);
     answer(id: String, answers: Vec<Answer>) => json(manager.answer(&id, &answers)?);
     stop(stoppedAt: Option<String>) => json(manager.stop(stoppedAt.as_deref())?);
-    plan(folder: Option<String>) => json(plan::read(&at(manager, folder)?));
+    plan(folder: Option<String>) => json(plan::read(&at(manager, folder)?)?);
     attach(folder: Option<String>, path: PathBuf, group: String) =>
         json(files::hand_in(&at(manager, folder)?, &group, &path)?);
     attach_bytes(folder: Option<String>, name: String, bytes: Vec<u8>, group: String) =>
@@ -154,7 +154,7 @@ pub static SHARED: &[(&str, Handler)] = commands![manager;
         json(material::add_text(&root(manager, folder)?, &text)?);
     marks(folder: Option<String>) => json(runtime::marks(&at(manager, folder)?));
     course_map(folder: Option<String>, target: Option<String>) =>
-        json(runtime::course_map(&at(manager, folder)?, target.as_deref()));
+        json(runtime::course_map(&at(manager, folder)?, target.as_deref())?);
     standing(folder: Option<String>, change: Option<StandingChange>) =>
         json(runtime::standing(&at(manager, folder)?, &change.unwrap_or_default())?);
     logged_message(folder: Option<String>, event: String) =>

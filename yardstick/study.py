@@ -25,7 +25,7 @@ SHOWN = {"reached": "plan reached", "again": "misses asked again", "checks": "ti
 MEANS = "Percent, but for the answers. These are counts of what was asked and when, not of what was learned. Compare a row with the same row of an earlier run, not with other rows: courses and learners differ."
 
 
-def chosen(args, found: dict) -> list[tuple[str, str, int]]:
+def chosen(args, found: dict, before: dict | None = None) -> list[tuple[str, str, int]]:
     names = args.scenario or list(BY_NAME)
     unknown = [n for n in names if n not in BY_NAME] + [n for n in args.course or [] if n not in found]
     if unknown:
@@ -37,9 +37,14 @@ def chosen(args, found: dict) -> list[tuple[str, str, int]]:
         else:
             fits = [c for c in pool if bool(found[c].data.get("long")) == (BY_NAME[name].days >= LONG)] or pool
             usual = next((c for c in pool if name in found[c].data.get("scenarios", [])), fits[list(BY_NAME).index(name) % len(fits)])
-            picked = fits if args.full or args.course else [usual]
+            kept = [c for c in ran_on((before or {}).get("scenarios", {}).get(name)) if c in pool]
+            picked = fits if args.full or args.course else kept or [usual]
         jobs += [(course, name, seed) for course in picked for seed in range(1, args.seeds + 1)]
     return sorted(jobs, key=lambda job: -length(BY_NAME[job[1]]))
+
+
+def ran_on(row: dict | None) -> list[str]:
+    return (row or {}).get("courses") or ([row["course"]] if row else [])
 
 
 def length(scenario) -> float:
@@ -70,15 +75,16 @@ def share(part: float, whole: float) -> int | None:
 def counted(run: dict) -> dict:
     marks: dict[str, list[str]] = {}
     spent = Counter()
-    for row in run["log"]:
+    log = [row for row in run["log"] if not row.get("refused")]
+    for row in log:
         if row.get("why"):
             spent[row["why"]] += row.get("minutes", 0)
         for item, mark in (row.get("marks") or {}).items():
             marks.setdefault(item, []).append(mark)
     misses = [n + 1 < len(had) for had in marks.values() for n, mark in enumerate(had) if mark != "right"]
-    tried = {row["ref"] for row in run["log"] if row.get("why")}
+    tried = {row["ref"] for row in log if row.get("why")}
     return {"course": run["course"], "reached": share(sum(task in tried for task in run["planned_tasks"]), len(run["planned_tasks"])), "again": share(sum(misses), len(misses)),
-            "checks": share(spent["check"] + spent["check again"], sum(spent.values())), "answers": sum(bool(row.get("marks")) for row in run["log"])}
+            "checks": share(spent["check"] + spent["check again"], sum(spent.values())), "answers": sum(bool(row.get("marks")) for row in log)}
 
 
 def averaged(rows: list[dict]) -> dict:
@@ -90,13 +96,17 @@ def on(rows: list[dict]) -> str:
     return names[0] if len(names) == 1 else f"{len(names)} courses"
 
 
+def stuck(run: dict) -> list[dict]:
+    return [odd for odd in run["odd"] if odd["minutes_left"] >= 20 and (odd["untried"] or odd["later"])]
+
+
 def troubles(runs: list[dict]) -> list[str]:
     found = []
     for run in runs:
         who = f"{run['scenario']} on {run['course']} (seed {run['seed']})"
         found += [f"{who}: refused at {refused['at'][:16]}: {refused['said'][:220].strip()}" for refused in run["refused"][:2]]
         found += [f"{who}: {odd['at'][:16]} nothing to set with {odd['minutes_left']} minutes left, {odd['untried']} untried, {odd['later']} checks held back"
-                  for odd in run["odd"] if odd["minutes_left"] >= 20 and (odd["untried"] or odd["later"])]
+                  for odd in stuck(run)]
     return found
 
 
@@ -105,9 +115,13 @@ def text(result: dict, before: dict | None) -> str:
         moved = {key: f" ({now[key] - was[key]:+.1f})" for key in SHOWN if was and None not in (now[key], was[key])}
         return ["-" if now[key] is None else f"{now[key]:g}{moved.get(key, '')}" for key in SHOWN]
 
-    rows = [[name, value["course"], *show(value, (before or {}).get("scenarios", {}).get(name))] for name, value in result["scenarios"].items()]
-    rows.append(["all", "", *show(result["all"], before and before["all"])])
-    return "\n".join([table(["scenario", "course", *SHOWN.values()], rows), "", MEANS, "", f"Refused or stuck: {len(result['troubles'])}", *[f"  {t}" for t in result["troubles"][:25]]])
+    was = (before or {}).get("scenarios", {})
+    same = {name for name, value in result["scenarios"].items() if name in was and before.get("seeds") == result["seeds"] and ran_on(was[name]) == ran_on(value)}
+    rows = [[name, value["course"], *show(value, was[name] if name in same else None)] for name, value in result["scenarios"].items()]
+    rows.append(["all", "", *show(result["all"], before["all"] if before and same == set(was) == set(result["scenarios"]) else None)])
+    other = [name for name in result["scenarios"] if name not in same] if before else []
+    unlike = ["", f"No change is shown for {', '.join(other)}: the earlier run did not have the same courses and seeds."] if other else []
+    return "\n".join([table(["scenario", "course", *SHOWN.values()], rows), "", MEANS, *unlike, "", f"Refused: {result['refused']}. Stuck: {result['stuck']}.", *[f"  {t}" for t in result["troubles"][:25]]])
 
 
 def main() -> int:
@@ -129,7 +143,10 @@ def main() -> int:
         return 0
     if not args.out:
         p.error("name an --out folder")
-    began, jobs, work = time.monotonic(), chosen(args, found), Path(tempfile.mkdtemp(prefix="magnesium-study-"))
+    if not found:
+        p.error(f"no courses in {args.courses}")
+    before = load(args.against) if args.against else None
+    began, jobs, work = time.monotonic(), chosen(args, found, before), Path(tempfile.mkdtemp(prefix="magnesium-study-"))
     try:
         params = load_params(args.courses / "learner.json")
         with ProcessPoolExecutor(args.parallel, initializer=end_with_the_study) as pool:
@@ -139,11 +156,12 @@ def main() -> int:
     lines: dict[str, list[dict]] = {}
     for run in sorted(runs, key=lambda run: list(BY_NAME).index(run["scenario"])):
         lines.setdefault(run["scenario"], []).append(counted(run))
-    result = {"binary": str(args.binary.resolve()), "seeds": args.seeds, "scenarios": {n: {"course": on(v), **averaged(v)} for n, v in lines.items()},
-              "all": averaged([r for v in lines.values() for r in v]), "troubles": troubles(runs)}
+    result = {"binary": str(args.binary.resolve()), "seeds": args.seeds, "scenarios": {n: {"course": on(v), "courses": sorted({r["course"] for r in v}), **averaged(v)} for n, v in lines.items()},
+              "all": averaged([r for v in lines.values() for r in v]), "refused": sum(len(run["refused"]) for run in runs),
+              "stuck": sum(len(stuck(run)) for run in runs), "troubles": troubles(runs)}
     save(args.out / "study.json", result)
     save(args.out / "study-runs.json", runs)
-    print(text(result, load(args.against) if args.against else None))
+    print(text(result, before))
     print(f"\n{len(runs)} runs in {time.monotonic() - began:.0f} seconds; written to {args.out}")
     return 0
 

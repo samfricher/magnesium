@@ -487,6 +487,10 @@ impl TurnRequest {
         self.leave
             .iter_mut()
             .for_each(|leave| visit(&mut leave.item));
+        let openings = self.opening.iter_mut();
+        openings
+            .flat_map(|opening| &mut opening.items)
+            .for_each(visit);
     }
 
     pub(super) fn noticed_beside(&self, part: &ItemMark, named: Option<&str>) -> Option<&str> {

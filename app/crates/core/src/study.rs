@@ -143,7 +143,7 @@ fn papers(folder: &Path, target: &str) -> Vec<Paper> {
         .filter(|path| {
             path.extension()
                 .is_some_and(|ext| ext.eq_ignore_ascii_case("pdf"))
-                && !keys::looks_like_a_key(path)
+                && !keys::looks_like_a_key(path.strip_prefix(&root).unwrap_or(path))
         })
         .collect();
     if pdfs.is_empty() {

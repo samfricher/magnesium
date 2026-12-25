@@ -18,8 +18,10 @@ import frozen_web
 import learner
 import planning
 import play
+import simulate
 from common import REPO, load, save
 from course_world import World
+from scenarios import BY_NAME
 from simulate import Study
 
 ZONE = timezone(timedelta(hours=-5))
@@ -115,6 +117,21 @@ class TheSimulatedLearner(unittest.TestCase):
         one.ask(*chosen, AT + timedelta(days=1))
         self.assertEqual(sent[0]["reply"]["explained"], [])
         self.assertEqual([answer["ref"] for answer in sent[1]["answers"]], ["q1", "idea.div"])
+
+    def test_the_night_before_has_its_evening_and_its_morning_however_late_the_test(self):
+        world = SimpleNamespace(store=Path(), refused=[], set=lambda moment: setattr(world, "at", moment))
+        world.begin = lambda first, test: setattr(world, "test_at", test) or world
+        with mock.patch.multiple(simulate, World=lambda *a: world, items_in=lambda path: {}, blocks_in=lambda path: [], practised=lambda path: {}):
+            one = Study(SimpleNamespace(name="c", data={}, test_at=AT.replace(hour=20)), BY_NAME["night-before"], 1, None, None, learner.DEFAULTS)
+        sat = []
+
+        def sitting(minutes):
+            sat.append((world.at.day - one.first.day, world.at.hour, minutes))
+            one.sitting_no += 1
+
+        one.sitting = sitting
+        one.run()
+        self.assertEqual((one.first.hour, sat), (18, [(0, 18, 300), (1, 8, 90)]))
 
 
 class PlannersOnAFrozenWeb(unittest.TestCase):
