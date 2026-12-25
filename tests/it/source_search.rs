@@ -182,6 +182,7 @@ fn a_file_that_holds_a_secret_is_never_stored_or_shown() {
         ("shell.txt", format!("export GITHUB_TOKEN={secret}\n")),
         ("log.txt", format!("Authorization: Bearer {secret}\n")),
         ("far.txt", format!("{far}\npassword={secret}\n")),
+        ("marked.txt", format!("\u{feff}password: {secret}\n")),
         ("page.html", format!("<p>password: <b>{secret}</b></p>\n")),
         ("lab.ipynb", notebook.to_string()),
         (
@@ -193,7 +194,13 @@ fn a_file_that_holds_a_secret_is_never_stored_or_shown() {
     let mut course = Course::new(&[
         ("plain.md", b"A password is a secret word; walrus.\n"),
         ("key terms.md", b"Keyword: primary key. walrus\n"),
+        ("parser.hs", b"token :: Parser a -> Parser a\n-- walrus\n"),
+        ("lab.py", b"token = IDX[\"<BOS>\"]\n# walrus\n"),
     ]);
+    course.write(
+        "boundary.py",
+        format!("{} let token = 'walrus9';\n", "x".repeat(64 * 1024 - 133)),
+    );
     for (path, text) in &files {
         course.write(path, text);
     }
@@ -201,7 +208,8 @@ fn a_file_that_holds_a_secret_is_never_stored_or_shown() {
     course.read_everything();
     let mut found = course.found("walrus");
     found.sort();
-    assert_eq!(found, ["key terms.md", "plain.md"]);
+    assert_eq!(found, ["key terms.md", "lab.py", "parser.hs", "plain.md"]);
+    assert_eq!(course.found("walrus9"), ["boundary.py"]);
     for path in files.iter().map(|(path, _)| *path).chain(["slides.pdf"]) {
         let view = course.inspect(path);
         assert_eq!(view["coverage"]["status"], "excluded", "{view}");
@@ -213,7 +221,9 @@ fn a_file_that_holds_a_secret_is_never_stored_or_shown() {
     assert!(!private_files_hold(&course, KEY));
 
     course.write("plain.md", format!("token = {secret}\n"));
-    assert_eq!(course.found("walrus"), ["key terms.md"]);
+    let mut found = course.found("walrus");
+    found.sort();
+    assert_eq!(found, ["key terms.md", "lab.py", "parser.hs"]);
     assert!(course.found(secret).is_empty());
     course.close();
 }

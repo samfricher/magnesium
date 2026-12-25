@@ -15,8 +15,8 @@ const IMAGES: &[&str] = &[
     "png", "jpg", "jpeg", "gif", "webp", "heic", "heif", "tif", "tiff", "bmp",
 ];
 const DOCUMENTS: &[&str] = &[
-    "doc", "docx", "ppt", "pptx", "key", "pages", "xls", "xlsx", "numbers", "odt", "odp", "ods",
-    "rtf", "epub", "djvu",
+    "doc", "docx", "ppt", "pptx", "pages", "xls", "xlsx", "numbers", "odt", "odp", "ods", "rtf",
+    "epub", "djvu",
 ];
 const PAGE_CODE: &[&str] = &["css", "scss", "less", "js", "mjs", "cjs", "map"];
 const PAGE_CODE_FOLDERS: &[&str] = &["_assets", "site_libs", "libs", "assets", "static", "vendor"];
@@ -35,7 +35,7 @@ pub(crate) fn page_code(path: &str) -> bool {
 fn kind_of(file: &IndexedFile) -> &'static str {
     let extension = extension(&file.path);
     match (file.source_kind.as_str(), file.exclusion_reason.as_deref()) {
-        (_, Some("sensitive" | "sensitive_content" | "sensitive_extracted")) => "private",
+        (_, Some("sensitive" | "sensitive_content")) => "private",
         ("pdf", _) => "pdf",
         ("text", _) => "text",
         _ if IMAGES.contains(&&*extension) => "image",
