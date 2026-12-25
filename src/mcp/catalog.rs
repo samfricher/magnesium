@@ -34,7 +34,7 @@ pub(crate) fn get_tool(name: &str) -> Option<Tool> {
             schema_of::<crate::adapter::SearchRequest>(),
         ),
         "sources" => (
-            "Read original source material: inspect (text at path + page/line anchor, 64 KB cap), status (coverage/limits), or sections (outline with anchors). Every action takes path, one file. Pass content_sha256 to verify unchanged; Read PDF pages directly when visuals or notation matter.".to_owned(),
+            "Read original source material: inspect (text at path + page/line anchor, 64 KB cap) or sections (outline with anchors). Both take path, one file. Pass content_sha256 to verify unchanged; Read PDF pages directly when visuals or notation matter.".to_owned(),
             schema_of::<crate::adapter::SourcesRequest>(),
         ),
         "course_map" => (

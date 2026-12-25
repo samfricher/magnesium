@@ -4,7 +4,6 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Debug, Deserialize, JsonSchema, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct SearchRequest {
-    pub(crate) schema_version: Option<u64>,
     pub(crate) query: String,
     pub(crate) limit: Option<usize>,
     #[schemars(
@@ -17,21 +16,13 @@ pub(crate) struct SearchRequest {
 #[serde(rename_all = "snake_case")]
 pub(crate) enum SourceAction {
     Inspect,
-    Status,
     Sections,
-}
-
-impl SourceAction {
-    pub(crate) fn includes_content(self) -> bool {
-        matches!(self, Self::Inspect)
-    }
 }
 
 #[derive(Clone, Debug, Deserialize, JsonSchema, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct SourcesRequest {
     pub(crate) action: SourceAction,
-    pub(crate) schema_version: Option<u64>,
     #[schemars(length(min = 1))]
     pub(crate) path: String,
     #[schemars(length(min = 64, max = 64))]

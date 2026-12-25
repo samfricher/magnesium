@@ -335,7 +335,7 @@ fn anchor_kind(row: &ManifestRow) -> Option<&'static str> {
     }
 }
 
-fn relative_path(path: &str) -> Option<PathBuf> {
+pub(crate) fn relative_path(path: &str) -> Option<PathBuf> {
     if path.is_empty() || path.chars().any(char::is_control) {
         return None;
     }

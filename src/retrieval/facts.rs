@@ -10,7 +10,7 @@ use crate::request::OperationCancellation;
 use crate::sql::Sql;
 use crate::workspace::native_path_key;
 
-pub(crate) const SOURCES_EXCERPT_CHAR_CAP: usize = 65_536;
+const SOURCES_EXCERPT_CHAR_CAP: usize = 65_536;
 const MAX_LISTED_SECTIONS: usize = 2_000;
 
 fn open(index_path: &Path) -> Result<Index, SourceError> {

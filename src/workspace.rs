@@ -113,29 +113,6 @@ impl Workspace {
     }
 }
 
-#[derive(Clone, Debug)]
-pub(crate) struct ResolvedWorkspace {
-    workspace: Workspace,
-    workspace_id: String,
-}
-
-impl ResolvedWorkspace {
-    pub(crate) fn new(workspace: Workspace) -> io::Result<Self> {
-        Ok(Self {
-            workspace_id: workspace.id()?,
-            workspace,
-        })
-    }
-
-    pub(crate) fn workspace(&self) -> &Workspace {
-        &self.workspace
-    }
-
-    pub(crate) fn workspace_id(&self) -> &str {
-        &self.workspace_id
-    }
-}
-
 pub(crate) fn create_private_dir_all(path: &Path) -> io::Result<()> {
     let mut builder = DirBuilder::new();
     builder.recursive(true);

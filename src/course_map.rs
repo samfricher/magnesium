@@ -22,6 +22,7 @@ use serde_json::{Value, json};
 
 use crate::workspace::{Workspace, source_index_path};
 use evidence::Evidence;
+pub(crate) use files::relative_path;
 pub(crate) use find::{found_on_the_map, nearest_items};
 pub(crate) use for_record::{
     Plan, PlanFacts, RecordTarget, RecordView, cut_from_lesson, record_view,

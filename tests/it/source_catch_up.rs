@@ -45,10 +45,7 @@ fn one_search_leads_to_a_fully_indexed_folder() {
     let then = course.search_when_read(json!({"query": "spaced retrieval"}));
     let readable = then["files"]["readable"].as_u64().unwrap();
     assert!(readable > LESSONS as u64, "{then}");
-    assert_eq!(
-        then["files"]["summary"],
-        format!("{readable} of {readable} readable files are indexed.")
-    );
+    assert_eq!(then["files"]["indexed"], readable, "{then}");
     course.close();
 }
 
