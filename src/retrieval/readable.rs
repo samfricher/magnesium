@@ -8,9 +8,10 @@ use serde_json::json;
 use super::chunking::{chunk_text, page_chunks};
 use super::pdf;
 use super::policy::{
-    ExclusionReason, SourceKind, has_extension, is_a_note, kind_to_read, source_exclusion,
+    ExclusionReason, SourceKind, has_extension, is_a_note, key_word_in_note_name, kind_to_read,
+    source_exclusion,
 };
-use super::secrets::{passages_have_secret, text_has_secret};
+use super::secrets::{has_real_key, passages_have_secret, text_has_secret};
 use super::text::decode_text;
 use crate::request::OperationCancellation;
 use crate::workspace::Workspace;
@@ -157,6 +158,20 @@ fn check_text(shown: &str, full: &Path) -> Verdict {
             "Its text could not be read, so it cannot be searched.",
         );
     };
+    if let Some(word) = key_word_in_note_name(full)
+        && has_real_key(full, &text)
+    {
+        return Verdict {
+            word: Some(word),
+            ..Verdict::no(
+                shown,
+                "secret_content",
+                &format!(
+                    "Search leaves it out, because its name has the word \"{word}\" and one of its lines looks like a real key."
+                ),
+            )
+        };
+    }
     if text_has_secret(full, &text, &chunk_text(full, &text)) {
         return Verdict::no(
             shown,

@@ -161,7 +161,7 @@ fn looks_random(word: &str) -> bool {
                 .all(|c| c.is_ascii_digit() || c.is_ascii_uppercase())
 }
 
-fn has_real_key(path: &Path, text: &str) -> bool {
+pub(super) fn has_real_key(path: &Path, text: &str) -> bool {
     key_word_in_note_name(path).is_some() && text.lines().any(looks_like_a_key)
 }
 

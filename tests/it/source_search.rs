@@ -1,6 +1,6 @@
 use std::fs;
 use std::sync::Barrier;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use pdf_extract::{Object, content::Operation};
 use serde_json::{Value, json};
@@ -237,9 +237,23 @@ fn an_edited_renamed_ignored_or_deleted_file_is_never_answered_from_its_old_text
         ("Case.md", b"a cased otter\n"),
         ("ignored.md", b"an ignored otter\n"),
         ("deleted.md", b"a deleted otter\n"),
+        ("dated.md", b"an old finch\n"),
     ]);
+    let set_age = |course: &Course, years: u64| {
+        let date = SystemTime::UNIX_EPOCH - Duration::from_secs(years * 31_536_000);
+        let file = fs::File::options()
+            .append(true)
+            .open(course.folder().join("dated.md"));
+        file.unwrap().set_modified(date).unwrap();
+    };
+    set_age(&course, 10);
     course.read_everything();
     assert_eq!(course.found("otter").len(), 5);
+    assert_eq!(course.found("finch"), ["dated.md"]);
+
+    course.write("dated.md", "an old robin\n");
+    set_age(&course, 5);
+    assert_eq!(course.found("robin"), ["dated.md"]);
 
     course.write("edited.md", "a later beaver\n");
     fs::rename(

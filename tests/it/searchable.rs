@@ -1,7 +1,10 @@
-use crate::support::sources::{PdfLine, pdf, pdf_with, write_source};
+use crate::support::sources::{PATIENCE, PdfLine, pdf, pdf_with, write_source};
 use crate::support::{TestEnvironment, v2};
 use serde_json::Value;
 use std::fs;
+#[cfg(unix)]
+use std::os::unix::fs::symlink;
+use std::time::{Duration, Instant};
 
 fn searchable(e: &TestEnvironment, paths: &[&str]) -> Vec<Value> {
     let output = e
@@ -105,6 +108,55 @@ fn a_word_in_the_name_leaves_a_text_file_out() {
     assert_eq!(files[0]["searchable"], true);
     assert_eq!(files[1]["searchable"], false);
     assert_eq!(files[1]["word"], "tokens");
+}
+
+#[test]
+fn a_note_named_for_a_key_that_holds_one_says_which_word_left_it_out() {
+    let e = TestEnvironment::from_fixture("basic").unwrap();
+    v2::init(&e);
+    add(&e, "answer key.md", b"# Key\nsk9Qm2xV7bLt4RwZ8nYp3KdHc6\n");
+    let files = searchable(&e, &["answer key.md"]);
+    assert_eq!(files[0]["reason"], "secret_content");
+    assert_eq!(files[0]["word"], "key");
+    let detail = files[0]["detail"].as_str().unwrap();
+    assert!(detail.contains("looks like a real key"), "{detail}");
+}
+
+#[cfg(unix)]
+#[test]
+fn an_ignore_file_that_cannot_be_read_stops_search_and_a_linked_one_counts() {
+    let e = TestEnvironment::from_fixture("basic").unwrap();
+    v2::init(&e);
+    add(&e, "diary.md", b"private\n");
+    let ignore = e.control("magnesiumignore");
+    let ask = || {
+        let mut asked = e.command();
+        asked.args(["searchable", "--json", "diary.md"]);
+        let mut asked = asked.stdout(std::process::Stdio::piped()).spawn().unwrap();
+        let deadline = Instant::now() + PATIENCE;
+        while asked.try_wait().unwrap().is_none() {
+            if Instant::now() > deadline {
+                asked.kill().unwrap();
+                panic!("the ignore file kept search waiting");
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let shown = asked.wait_with_output().unwrap().stdout;
+        serde_json::from_slice::<Value>(&shown).unwrap()["files"][0]["reason"].clone()
+    };
+    let rules = e.root.join("shared rules");
+    fs::write(&rules, "diary.md\n").unwrap();
+    let _ = fs::remove_file(&ignore);
+    symlink(&rules, &ignore).unwrap();
+    assert_eq!(ask(), "ignored");
+    fs::write(&rules, "#\n".repeat(600_000)).unwrap();
+    assert_eq!(ask(), "unreadable");
+    fs::remove_file(&rules).unwrap();
+    assert_eq!(ask(), "unreadable");
+    fs::remove_file(&ignore).unwrap();
+    let made = std::process::Command::new("mkfifo").arg(&ignore).status();
+    assert!(made.unwrap().success());
+    assert_eq!(ask(), "unreadable");
 }
 
 #[test]
