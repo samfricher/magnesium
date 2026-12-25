@@ -1,6 +1,7 @@
 {
  "name": "hume-enquiry",
  "label": "Hume, An Enquiry Concerning Human Understanding",
+ "holdout": true,
  "ideas": [
   {
    "id": "copy-principle",

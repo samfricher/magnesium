@@ -6,6 +6,7 @@ import json
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -34,7 +35,7 @@ td{padding:.65rem .9rem .65rem 0;border-top:1px solid var(--edge);vertical-align
 .said>:last-child,.asked>:last-child{margin-bottom:0}
 .who{font-size:.8rem;font-weight:600;margin:0 0 .2rem}
 .old .who{color:var(--old)}.new .who{color:var(--new)}
-.old{border-bottom-left-radius:4px}.new{border-bottom-left-radius:4px}
+.said.old,.said.new{border-bottom-left-radius:4px}
 .said.student{margin-left:auto;background:#eeede8;border-color:transparent;font:15.5px/1.5 var(--app);border-bottom-right-radius:4px}
 .student .who{color:var(--quiet)}
 .before{color:var(--quiet)}
@@ -102,7 +103,9 @@ def drawn_all(texts: list[str]) -> list[str]:
     try:
         out = subprocess.run(["node", str(HERE / "draw.mjs")], input=json.dumps(texts), capture_output=True, text=True, timeout=120, check=True)
         return json.loads(out.stdout)
-    except (OSError, subprocess.SubprocessError, json.JSONDecodeError):
+    except (OSError, subprocess.SubprocessError, json.JSONDecodeError) as error:
+        why = (getattr(error, "stderr", None) or "").strip() or str(error)
+        print(f"report.html shows raw Markdown and TeX, because draw.mjs failed. Run `npm ci` in app, then `compare.py review` on this folder.\n{why[:600]}", file=sys.stderr)
         return [f"<p style=\"white-space:pre-wrap\">{html.escape(text)}</p>" for text in texts]
 
 
@@ -159,7 +162,7 @@ def reading(tale: story.Tale, ink: Ink) -> str:
         paths = [run.folder / row["picture"] for run in runs for row in load(run.folder / "lesson.json") if row.get("picture") and (row.get("learner") or row.get("tutor")) and (run.folder / row["picture"]).is_file()]
         with ThreadPoolExecutor(6) as pool:
             pictures = dict(zip(paths, pool.map(picture, paths)))
-    choice = f"<select aria-label=\"Case\">{''.join(f'<option value={json.dumps(html.escape(case))}>{html.escape(story.upper(tale.called(case)))}</option>' for case in tale.runs)}</select>" if len(tale.runs) > 1 else ""
+    choice = f"<select aria-label=\"Case\">{''.join(f'<option value={json.dumps(html.escape(case), ensure_ascii=False)}>{html.escape(story.upper(tale.called(case)))}</option>' for case in tale.runs)}</select>" if len(tale.runs) > 1 else ""
     picks = "".join(f"<button class=\"{run.name.split('-')[0]}\" data-case=\"{html.escape(run.case)}\" data-pick=\"{html.escape(run.case)}/{run.name}\">{html.escape(tale.label(run.name))}</button>" for run in runs)
     bodies = "".join(f"<article data-run=\"{html.escape(run.case)}/{run.name}\" hidden>{lesson(tale, ink, run, pictures) if tale.kind == 'lessons' else plan(ink, run)}</article>" for run in runs)
     lead = "Pick one. The window is shown beside each moment, and opens larger when you click it." if tale.kind == "lessons" else "Pick one."
