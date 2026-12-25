@@ -1,64 +1,45 @@
-use std::io::{self, Read, Write};
+use std::fmt::Display;
+use std::io::Read;
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
 
+use super::SourceError;
 use crate::request::OperationCancellation;
 
 const TICK: Duration = Duration::from_millis(10);
-const EXIT_TICK: Duration = Duration::from_millis(1);
 
-pub(super) enum Ended {
-    Output(Vec<u8>),
-    Failed(String),
-    Timeout,
-    Cancelled,
+pub(super) fn failed(detail: impl Display) -> SourceError {
+    SourceError::Invalid(format!("private PDF extractor failed: {detail}"))
 }
 
 pub(super) fn run(
     mut command: Command,
-    input: Option<&[u8]>,
     output_limit: usize,
     deadline: Duration,
     cancellation: &OperationCancellation,
-) -> Ended {
-    let started = Instant::now();
+) -> Result<Vec<u8>, SourceError> {
+    let ends = Instant::now() + deadline;
     command.stdout(Stdio::piped()).stderr(Stdio::null());
-    if input.is_some() {
-        command.stdin(Stdio::piped());
-    }
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(&mut command, 0);
-    let mut child = match command.spawn() {
-        Ok(child) => child,
-        Err(error) => return Ended::Failed(format!("it did not start: {error}")),
-    };
-    let sent = match (child.stdin.take(), input) {
-        (Some(mut stdin), Some(input)) => stdin.write_all(input),
-        _ => Ok(()),
-    };
-    let ended = match sent {
-        Ok(()) => wait(&mut child, output_limit, started, deadline, cancellation),
-        Err(error) => Err(Ended::Failed(format!("it took no input: {error}"))),
-    };
-    match ended {
-        Ok(output) => Ended::Output(output),
-        Err(ended) => {
-            stop(&mut child);
-            ended
-        }
+    let mut child = command
+        .spawn()
+        .map_err(|error| failed(format!("it did not start: {error}")))?;
+    let output = wait(&mut child, output_limit, ends, cancellation);
+    if output.is_err() {
+        stop(&mut child);
     }
+    output
 }
 
 fn wait(
     child: &mut Child,
     output_limit: usize,
-    started: Instant,
-    deadline: Duration,
+    ends: Instant,
     cancellation: &OperationCancellation,
-) -> Result<Vec<u8>, Ended> {
-    let failed = |error: io::Error| Ended::Failed(error.to_string());
+) -> Result<Vec<u8>, SourceError> {
     let stdout = child.stdout.take().expect("the output is piped");
     let (sender, receiver) = mpsc::channel();
     thread::spawn(move || {
@@ -68,32 +49,23 @@ fn wait(
             .read_to_end(&mut output);
         let _ = sender.send(read.map(|_| output));
     });
-    let mut output = None;
-    loop {
-        if output.is_none() {
-            output = receiver.recv_timeout(TICK).ok();
-        } else {
-            thread::sleep(EXIT_TICK);
+    let output = loop {
+        cancellation.check()?;
+        if Instant::now() >= ends {
+            return Err(SourceError::PdfTimeout);
         }
-        if cancellation.is_cancelled() {
-            return Err(Ended::Cancelled);
+        if let Ok(output) = receiver.recv_timeout(TICK) {
+            break output.map_err(failed)?;
         }
-        if started.elapsed() >= deadline {
-            return Err(Ended::Timeout);
-        }
-        if output.is_some()
-            && let Some(status) = child.try_wait().map_err(failed)?
-        {
-            let output = output.take().unwrap_or(Ok(Vec::new())).map_err(failed)?;
-            return if !status.success() {
-                Err(Ended::Failed(format!("it ended with {status}")))
-            } else if output.len() > output_limit {
-                Err(Ended::Failed("its output is too long".to_owned()))
-            } else {
-                Ok(output)
-            };
-        }
+    };
+    if output.len() > output_limit {
+        return Err(failed("its output is too long"));
     }
+    let status = child.wait().map_err(failed)?;
+    if !status.success() {
+        return Err(failed(format!("it ended with {status}")));
+    }
+    Ok(output)
 }
 
 fn stop(child: &mut Child) {

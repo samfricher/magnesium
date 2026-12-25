@@ -522,8 +522,6 @@ fn extraction_view(row: Option<&ManifestRow>) -> Value {
         "limits": {
             "max_text_source_bytes": MAX_SOURCE_BYTES,
             "max_pdf_source_bytes": MAX_PDF_SOURCE_BYTES,
-            "max_pdf_pages": 2048,
-            "max_pdf_text_bytes": 8 * 1024 * 1024,
             "pdf_deadline_secs": 5,
             "response_excerpt_chars": SOURCES_EXCERPT_CHAR_CAP,
             "response_original_bytes": ORIGINAL_BYTE_CAP,

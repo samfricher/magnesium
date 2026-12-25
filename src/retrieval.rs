@@ -37,7 +37,7 @@ pub(crate) use refresh::read_now;
 pub(crate) use search::{
     MAX_RESULTS as MAX_SEARCH_RESULTS, SourceSearchRequest, query_words, search_sources,
 };
-pub(crate) use text::decode_text;
+pub(crate) use text::{decode_text, one_line};
 
 const BACKGROUND_INDEX_OFF: &str = "MAGNESIUM_NO_BACKGROUND_INDEX";
 const BACKGROUND_INDEX_LIMIT: Duration = Duration::from_secs(60 * 60);

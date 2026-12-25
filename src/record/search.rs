@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 
 use super::store::Done;
 use crate::attempts::local_time;
+use crate::retrieval::one_line;
 use crate::sql::{Sql, rows_of};
 use crate::workspace::Workspace;
 
@@ -75,10 +76,7 @@ pub(super) fn excerpt(text: &str, word: &str) -> String {
     let start = before.map_or(0, |(i, _)| i);
     let end = text[start..].char_indices().nth(400);
     let end = end.map_or(text.len(), |(i, _)| start + i);
-    let piece = text[start..end]
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ");
+    let piece = one_line(&text[start..end]);
     let cut = |cut: bool| if cut { "…" } else { "" };
     format!("{}{piece}{}", cut(start > 0), cut(end < text.len()))
 }

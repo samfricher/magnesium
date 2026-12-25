@@ -1,4 +1,5 @@
 use super::{Heading, LineRange};
+use crate::retrieval::text::one_line;
 
 pub(super) fn plain_text(html: &str) -> String {
     decode_entities(&without_tags(html))
@@ -96,11 +97,7 @@ pub(super) fn headings(text: &str, lines: &[LineRange]) -> Vec<Heading> {
 }
 
 fn title_text(fragment: &str) -> String {
-    plain_text(fragment)
-        .replace(['¶', '#'], " ")
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
+    one_line(&plain_text(fragment).replace(['¶', '#'], " "))
 }
 
 fn decode_entities(text: &str) -> String {

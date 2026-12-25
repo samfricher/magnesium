@@ -1,4 +1,5 @@
 use super::{LineRange, MAX_CHUNK_BYTES, Outline, kept_lines, line_at};
+use crate::retrieval::text::one_line;
 
 const SECTIONING: &[(&str, usize)] = &[
     ("chapter", 1),
@@ -361,7 +362,7 @@ fn latex_text(source: &str) -> String {
             _ => text.push(first),
         }
     }
-    text.split_whitespace().collect::<Vec<_>>().join(" ")
+    one_line(&text)
 }
 
 fn math_end(text: &str) -> Option<usize> {
