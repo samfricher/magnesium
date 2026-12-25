@@ -14,6 +14,7 @@ use crate::workspace::Workspace;
 mod notices;
 
 const MAX_INPUT_BYTES: u64 = 4 * 1024 * 1024;
+const NOT_KEPT: &str = "Magnesium. This message could not be kept. If a lesson is active or it is about studying, call turn before you reply, with learner_text set to the learner's exact words.";
 const FROM_CLAUDE_CODE: &str = "Magnesium: Claude Code sent this prompt, not the learner. It is not a learner message, and Magnesium recorded nothing for it.";
 
 #[derive(Deserialize)]
@@ -124,7 +125,11 @@ fn handle(input: &Input, workspace: &Workspace) -> Result<Option<Value>, String>
     let notice = match &input.event {
         Event::SessionStart => notices::session_start(workspace, &host)?,
         Event::UserPromptSubmit { prompt, prompt_id } => {
-            prompted(workspace, &host, transcript, prompt, prompt_id.as_deref())?
+            let told = prompted(workspace, &host, transcript, prompt, prompt_id.as_deref());
+            told.unwrap_or_else(|_| {
+                record_hook_error(workspace, input.event.name(), "PromptNotKept");
+                NOT_KEPT.to_owned()
+            })
         }
         Event::Stop {
             prompt_id,

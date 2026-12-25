@@ -101,6 +101,25 @@ pub(crate) fn capture(
     })
 }
 
+pub(crate) fn capture_prompt(
+    conn: &Connection,
+    host: &HostContext,
+    message: &NewMessage,
+    now_ms: i64,
+) -> Result<String, String> {
+    match capture(conn, host, message, Origin::HostObserved, now_ms) {
+        Err(error) if error.starts_with(ALREADY_KEPT) => {
+            let said = serde_json::to_vec(&(&message.text, &message.metadata)).map_err(fail)?;
+            let queued = NewMessage {
+                key: format!("{}:{}", message.key, crate::adapter::sha256_hex(&said)),
+                ..message.clone()
+            };
+            capture(conn, host, &queued, Origin::HostObserved, now_ms)
+        }
+        kept => kept,
+    }
+}
+
 pub(crate) fn capture_opening(
     conn: &Connection,
     host: &HostContext,

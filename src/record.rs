@@ -33,7 +33,7 @@ use schedule::{Schedule, current_target};
 use store::{Done, fail};
 
 use crate::course_map::{RecordView, record_view};
-use crate::message::{HostContext, NewMessage, Origin};
+use crate::message::{HostContext, NewMessage};
 use crate::sql::Sql;
 use crate::study_day::now_ms;
 use crate::workspace::Workspace;
@@ -424,7 +424,7 @@ pub(crate) fn keep_prompt(
     now_ms: i64,
 ) -> Result<String, String> {
     let conn = store::open(workspace)?;
-    log::capture(&conn, host, message, Origin::HostObserved, now_ms)
+    log::capture_prompt(&conn, host, message, now_ms)
 }
 
 pub(crate) fn turn_facts(

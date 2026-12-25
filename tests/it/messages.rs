@@ -216,3 +216,49 @@ fn a_background_agents_report_is_never_taken_as_the_learners_message() {
     assert_eq!(kept.last().unwrap(), &[json!("it is 2")]);
     assert_eq!(l.rows("SELECT count(*) FROM turns")[0][0], 2);
 }
+
+#[test]
+fn a_message_queued_while_the_tutor_works_is_kept_and_takes_its_own_marks() {
+    let l = Lesson::new();
+    l.says("/magnesium:learn limits");
+    l.asks(&["a"]);
+    l.replies("Solve it.");
+    l.says("which rule is it?");
+    let asked = l.turn(json!({"message": "question"}));
+    for _ in 0..2 {
+        let told = l.says_while_the_tutor_works("never mind, x = 2");
+        assert!(told.contains("call turn once"), "{told}");
+    }
+    let answered = l.answers(right());
+    assert_ne!(answered["turn"], asked["turn"], "{answered}");
+    assert_eq!(
+        words(&l),
+        ["limits", "which rule is it?", "never mind, x = 2"]
+    );
+    let under = l.rows(
+        "SELECT m.text FROM answers a JOIN turns t USING(turn_no) JOIN messages m ON m.event_id = t.learner_event",
+    );
+    assert_eq!(under, [[json!("never mind, x = 2")]]);
+}
+
+#[test]
+fn a_message_that_could_not_be_kept_is_never_dropped_in_silence() {
+    let l = Lesson::new();
+    l.says("/magnesium:learn limits");
+    let told = l.says(&"x".repeat(300 * 1024));
+    assert!(told.contains("could not be kept"), "{told}");
+}
+
+#[test]
+fn reading_back_with_no_place_named_never_leaves_out_the_newest() {
+    let l = Lesson::new();
+    l.says("/magnesium:learn limits");
+    for n in 0..20 {
+        l.says(&format!("{n} {}", "x".repeat(1990)));
+    }
+    let read = l.tool("record", json!({"action": "read", "count": 20}));
+    let messages = read["messages"].as_array().unwrap();
+    let last = messages.last().unwrap()["text"].as_str().unwrap();
+    assert!(last.starts_with("19 "), "{last}");
+    assert!(messages.len() < 20 && read["more"] == true, "{read}");
+}
