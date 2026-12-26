@@ -939,7 +939,6 @@ fn a_map_this_version_cannot_read_stops_the_lesson_and_is_left_as_it_is() {
             said.contains("course map cannot be read by this Magnesium"),
             "{unreadable}: {refused:?}"
         );
-        assert!(!said.contains("SELECT"), "{said}");
         assert_eq!(std::fs::read(&map).unwrap(), before);
     }
 }

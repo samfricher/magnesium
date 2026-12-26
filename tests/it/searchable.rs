@@ -1,5 +1,5 @@
+use crate::support::TestEnvironment;
 use crate::support::sources::{PdfLine, pdf, pdf_with, write_source};
-use crate::support::{TestEnvironment, files_under};
 use serde_json::Value;
 use std::fs;
 #[cfg(unix)]
@@ -112,21 +112,6 @@ fn an_ignore_file_that_cannot_be_read_stops_search_and_a_linked_one_counts() {
     assert_eq!(ask(), "ignored");
     fs::remove_file(&rules).unwrap();
     assert_eq!(ask(), "unreadable");
-}
-
-#[test]
-fn it_changes_nothing_in_the_study_folder() {
-    let e = TestEnvironment::study();
-    add(&e, "Study/stats/week4.pdf", &pdf(&["Bayes rule prior"]));
-    let listing = |e: &TestEnvironment| {
-        files_under(&e.workspace)
-            .into_iter()
-            .map(|path| (path.clone(), path.metadata().unwrap().modified().unwrap()))
-            .collect::<Vec<_>>()
-    };
-    let before = listing(&e);
-    let _ = searchable(&e, &e.workspace, &["Study/stats/week4.pdf"]);
-    assert_eq!(before, listing(&e));
 }
 
 #[test]

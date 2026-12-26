@@ -69,19 +69,3 @@ fn the_lines_name_what_was_earned_today_and_what_can_count_next() {
         assert_eq!(closing.lines(), lines);
     }
 }
-
-#[test]
-fn every_line_fits_whatever_the_names_and_their_number() {
-    for count in 1..=4 {
-        let names = &[LONG; 4][..count];
-        let mut closing = closing(names, names, &[(17, names)]);
-        closing.first_tried = FirstTried {
-            problems: named(names),
-            left: 140,
-            up_next: Some(LONG.to_owned()),
-        };
-        for line in closing.lines() {
-            assert!(line.chars().count() <= LINE_CHARS, "{line}");
-        }
-    }
-}

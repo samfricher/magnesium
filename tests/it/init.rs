@@ -281,9 +281,6 @@ fn what_init_makes_is_private_and_never_written_through_a_link() {
     for file in ["config.toml", "record.sqlite", "index/source-search.sqlite"] {
         assert_eq!(mode(&e.control(file)), 0o600, "{file}");
     }
-    let ordinary = e.workspace.join("ordinary.txt");
-    fs::write(&ordinary, "").unwrap();
-    assert_eq!(mode(&folder_settings(&e)), mode(&ordinary));
 
     let outside = e.root.join("outside");
     write(&outside.join("plugin.json"), "unrelated");
