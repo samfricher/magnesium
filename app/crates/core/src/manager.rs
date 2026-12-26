@@ -419,8 +419,14 @@ impl Settling {
     }
 
     fn is_latest(&self) -> bool {
-        let current = lock(&self.desk.current);
-        *current == self.generation && lock(&self.desk.watch).seq == self.seq
+        let latest = || {
+            let current = lock(&self.desk.current);
+            *current == self.generation && lock(&self.desk.watch).seq == self.seq
+        };
+        latest() || {
+            let _no_start_is_under_way = lock(&self.desk.inner);
+            latest()
+        }
     }
 
     fn keep(&self, found: serde_json::Value) {

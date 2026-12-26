@@ -3,6 +3,7 @@
 mod common;
 
 use std::fs;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, LazyLock, Mutex};
@@ -18,7 +19,7 @@ const RUNTIME: &str = r#"#!/bin/sh
 case "$1" in
 --version) echo "magnesium $(cat "$0-version" 2>/dev/null || echo 1)" && exit ;;
 init) pwd >> "$0-prepared" && exit ;;
-adapter) echo '{"text":"Teach by asking."}' && exit ;;
+adapter) [ ! -e slow ] || sleep 2; echo '{"text":"Teach by asking."}' && exit ;;
 attempts) cat marks.json 2>/dev/null && exit ;;
 esac
 exit 2
@@ -486,7 +487,9 @@ fn a_late_mark_is_still_said_when_the_next_message_could_not_start_the_tutor() {
     bench.say("first");
     bench.say("QUITS during");
     bench.until("exit", |e| matches!(e, AgentEvent::Exited { .. }));
-    fs::remove_file(bench.dir.path().join("claude")).unwrap();
+    let claude = bench.dir.path().join("claude");
+    fs::set_permissions(claude, fs::Permissions::from_mode(0o644)).unwrap();
+    fs::write(bench.folder.join("slow"), "").unwrap();
     assert!(bench.manager.send("next", None).is_err());
     fs::write(
         &marks,
