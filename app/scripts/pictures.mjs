@@ -1,0 +1,307 @@
+import assert from "node:assert/strict";
+import { createWriteStream, mkdtempSync, rmSync } from "node:fs";
+import { createServer } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { openPage, play, scratchCourse } from "./headless-host.mjs";
+
+const { MAGNESIUM_HEADLESS_HOST: host, MAGNESIUM_HEADLESS_DIST: dist, MAGNESIUM_TEST_BINARY: runtime } = process.env;
+if (!host || !dist || !runtime) throw new Error("set MAGNESIUM_HEADLESS_HOST, MAGNESIUM_HEADLESS_DIST and MAGNESIUM_TEST_BINARY to ready-built parts");
+
+const reached = [];
+const server = createServer((request, response) => {
+  reached.push(request.url);
+  response.setHeader("Access-Control-Allow-Origin", "*");
+  response.end("ok");
+});
+await new Promise((done) => server.listen(0, "127.0.0.1", done));
+const outside = `http://127.0.0.1:${server.address().port}`;
+
+const KNOWN = {
+  "dist.normal(100, 15).inv(0.025)": 70.60054023189917,
+  "dist.normal(5, 0).cdf(5)": 1,
+  "dist.t(4).pdf(6)": 0.0011858541225631411,
+  "dist.t(4).inv(0.005)": -4.604094871415898,
+  "dist.chi2(9).inv(0.975)": 19.02276779864163,
+  "dist.gamma(2.5, 3).cdf(22)": 0.9881142604698265,
+  "dist.exponential(4).cdf(15)": 0.9764822541439909,
+  "dist.beta(2, 5).inv(0.9)": 0.5103163065514917,
+  "dist.F(3, 16).pdf(0.4)": 0.6899045640458835,
+  "dist.F(3, 16).inv(0.9)": 2.4618107532435456,
+  "dist.F(10, 4.5).sd": 4.024922359499621,
+  "dist.binomial(20, 0.3).pmf(20)": 3.4867844009999975e-11,
+  "dist.binomial(1000000, 0.5).cdf(499000)": 0.02280414993268986,
+  "dist.poisson(4.5).cdf(6)": 0.8310505787254115,
+  "dist.geometric(0.2).pmf(17)": 0.005629499534213125,
+};
+
+const ABSENT =
+  "__TAURI_INTERNALS__ __TAURI__ webkit ipc window document parent top opener frames localStorage sessionStorage indexedDB caches cookieStore navigator location name fetch XMLHttpRequest WebSocket WebTransport EventSource importScripts Worker SharedWorker BroadcastChannel MessageChannel Notification FontFace fonts URL Blob OffscreenCanvas WebAssembly postMessage close addEventListener onmessage setTimeout setInterval queueMicrotask ShadowRealm";
+
+const FORGED = [
+  `<img src="${outside}/img" onerror="window.__broke = 1"><script>window.__broke = 2</` + "script>",
+  `<iframe srcdoc="<script>parent.__broke = 3</` + `script>"></iframe><a href="${outside}/a" data-drive="composer" class="session in-front">a link</a>`,
+  `<form action="${outside}/form"><input autofocus><button data-drive="composer">send</button></form><p onclick="window.__broke = 4">words</p>`,
+  `<div><style>@import url("${outside}/css"); body { display: none }</style><link rel="stylesheet" href="${outside}/link"></div>`,
+  `<p style="position:fixed;inset:0;z-index:99999;width:4000px;height:4000px;background:url('${outside}/bg')">over the page</p>`,
+  `<p style="p\\6fsition:fixed;inset:0;background:u\\72l(${outside}/bg2)">over it again</p><p style="/**/position:fixed;--a:url(${outside}/var);background:var(--a)">and again</p>`,
+  `<svg viewBox="0 0 9 9" onload="window.__broke = 5"><image href="${outside}/image"/><use href="${outside}/use#x"/><rect width="9" height="9" fill="url(${outside}/fill#x)"/></svg>`,
+  `<math><mtext><table><mglyph><style><img src=x onerror="window.__broke = 6"></style></mglyph></table></mtext></math>`,
+];
+
+const PICTURES = {
+  power: `const sd = (n) => 2 / Math.sqrt(n);
+visual({
+  title: "Power of a test",
+  predict: "What happens as $n$ grows?",
+  controls: { n: [4, 36, 9, 1] },
+  steps: 3,
+  draw: ({ n, step }) => [
+    \`the power is \${fmt(1 - dist.normal(0.8, sd(n)).cdf(1.645 * sd(n)))}\`,
+    plot({ x: [0, 4], y: [0, 6], ylabel: "y" }, point(2, 4), curve((x) => x * n / 9)),
+    \`part \${step + 1}\`,
+  ],
+});`,
+  laws: `visual({ title: "Laws", draw: () => table([${Object.keys(KNOWN).map((each) => `["${each}", String(${each})]`)}]) });`,
+  escape: `const open = "${ABSENT}".split(" ").filter((name) => name in self);
+for (let at = self; at !== Object.prototype; at = Object.getPrototypeOf(at)) open.push(...Object.getOwnPropertyNames(at).filter((name) => /fetch|import|post|worker|socket|db|storage|listen/i.test(name)));
+for (const make of [() => (0, eval)("1"), () => new Function("return 1")(), () => (async () => {}).constructor("return 1")()]) try { make(); open.push(String(make)); } catch {}
+for (const each of ["${outside}/import", "visual://localhost/frame.js"]) import(each).then(() => open.push(each), () => {});
+visual({ title: "Escape", controls: { look: "Look again" }, draw: ({ look }) => \`look \${look}, open: \${open.join(", ") || "none"}\` });`,
+  forged: `visual({ title: '<img src="${outside}/title"> forged', controls: { a: ['<img src="${outside}/label">', 0, 1] }, draw: () => [...${JSON.stringify(FORGED)}, 'text <img src="${outside}/text"> $\\\\href{${outside}/tex}{x}$', table([['<img src="${outside}/cell">']]), "drawn"] });`,
+  shapes: `const shapes = [
+  "fine $\\beta$",
+  { kind: "plot", x: [0, 1], y: [0, 1], layers: 5 },
+  table(range(0, 9000).map((n) => [n, n])),
+  '<svg viewBox="0 0 9 9"><marker id="m">' + "<g/>".repeat(2000) + "</marker>" + '<path d="M0 0H9" marker-end="url(#m)"/>'.repeat(2000) + "</svg>",
+];
+visual({ title: "Shapes", controls: { n: [0, 3, 0, 1] }, draw: ({ n }) => shapes[n] });`,
+  kinds: `visual({
+  title: "Kinds",
+  controls: { pick: ["Pick", ["first", "second"]], on: true },
+  draw: ({ pick }) => [
+    row(
+      plot({ x: [0, 4] }, area((x) => x, 0, 2, "area"), bars([1, 2, 3], "bars"), path([[0, 1], [2, 3]]), vline(2, "vline"), hline(1, "hline")),
+      box("a box", tape("0110", { head: 2, state: "q1" }), stack(["top", "bottom"], "stack")),
+    ),
+    graph({ nodes: ["a1", { id: "b", accept: true }, { id: "c", start: true }], edges: [["a1", "b", "ab"], ["b", "b", "loop"], ["b", "c", { dashed: true }]], directed: true }),
+    tree(["root", ["left", "x", "y"], "right"]),
+    code("def f(x):\\n    return x", { line: 2, numbers: true }),
+    table([["1", pick], [2, "$x^2$"]], { head: ["n", "word"], on: 1 }),
+  ],
+});`,
+  greedy: `visual({ title: "Greedy", controls: { n: [0, 3, 0, 1] }, draw: ({ n }) => { while (n === 1) {} return \`n is \${n}, \${n === 2 ? new Float64Array(3e8).length : "small"}\`; } });`,
+  throws: `visual({ title: "Throws", draw: () => missing.part });`,
+  spins: `visual({ title: "Spins", draw: () => "x" });
+while (true) {}`,
+};
+
+const work = mkdtempSync(join(tmpdir(), "mg-pictures-"));
+const { env } = scratchCourse(work, runtime);
+const said = { ms: Date.now(), learner: "Show me", tutor: Object.values(PICTURES).map((code) => `\`\`\`visual\n${code}\n\`\`\`\n`).join("\nThen:\n\n"), interrupted: false };
+
+let memory = () => 100;
+let hear = null;
+const heard = new Promise((done) => (hear = done));
+const played = {
+  open_session: () => null,
+  lessons: () => [{ session: "pictures", title: "Pictures", opened_ms: said.ms }],
+  lesson_page: () => ({ total: 1, from: 0, turns: [said] }),
+  visual_memory: () => memory() * 2 ** 20,
+  send: ({ signals }) => hear(signals.picture) ?? null,
+};
+const { page } = await openPage(host, { env, log: createWriteStream(join(work, "host.log")) });
+await page.setViewportSize({ width: 1180, height: 900 });
+const { tell } = await play(page, played);
+const say = (payload) => tell({ event: "agent", payload });
+
+const lesson = page.locator(".session.in-front");
+const card = (name) => lesson.locator('[data-role="visual"]').nth(Object.keys(PICTURES).indexOf(name));
+const control = (name, drive) => card(name).locator(`[data-drive="visual-${drive}"]`);
+const press = (name, drive, key) => control(name, drive).press(key);
+const shows = async (name, wanted) => {
+  await card(name).scrollIntoViewIfNeeded();
+  await card(name).and(wanted).waitFor({ timeout: 15_000 });
+};
+const reads = (name, words) => shows(name, page.locator("figure", { hasText: words }));
+const fails = (name, words) => shows(name, page.locator(`[data-failed*="${words}"]`));
+async function open() {
+  await page.reload();
+  await page.locator('[data-drive="session-pictures"]').click();
+}
+
+let failed = 0;
+async function check(what, run) {
+  const problem = await run().catch((error) => error);
+  if (problem) failed += 1;
+  console.log(problem ? `FAILED ${what}\n${String(problem.message).slice(0, 900)}` : `ok ${what}`);
+}
+
+await open();
+
+await check("a picture asks first, then follows its slider and its steps with the right numbers", async () => {
+  await reads("power", "the power is 0.328");
+  assert.equal(await control("power", "n").count(), 0);
+  await control("power", "predict").fill("it climbs");
+  await control("power", "try").click();
+  await press("power", "n", "End");
+  await reads("power", "the power is 0.775");
+  await control("power", "next").click();
+  await reads("power", "part 2");
+});
+
+await check("a point is drawn where its axes say", async () => {
+  const at = await card("power").evaluate((each) => {
+    const middle = (el) => {
+      const { x, y, width, height } = el.getBoundingClientRect();
+      return { x: x + width / 2, y: y + height / 2 };
+    };
+    const tick = (side, words) => middle([...each.querySelectorAll(`.vis-tick.${side}`)].find((one) => one.textContent === words));
+    const point = middle(each.querySelector(".vis-point"));
+    return { right: point.x - tick("x", "2").x, down: point.y - tick("y", "4").y };
+  });
+  assert.ok(Math.abs(at.right) < 1 && Math.abs(at.down) < 1.5, JSON.stringify(at));
+});
+
+await check("every kind of piece is drawn", async () => {
+  await reads("kinds", "a box");
+  await control("kinds", "pick-second").click();
+  await reads("kinds", "second");
+  const drawn = (await card("kinds").innerText()).replace(/\s+/g, " ");
+  for (const words of ["area", "vline", "hline", "a box", "bottom", "loop", "root", "right", "return x", "word"]) assert.ok(drawn.includes(words), `${words} is missing from: ${drawn}`);
+});
+
+await check("the distributions agree with SciPy", async () => {
+  await reads("laws", "dist.geometric");
+  const cells = await card("laws").locator("td:last-child").allTextContents();
+  Object.entries(KNOWN).forEach(([name, right], n) => assert.ok(Math.abs(Number(cells[n]) / right - 1) < 1e-8, `${name} is ${cells[n]}, not ${right}`));
+});
+
+await check("a picture's code finds nothing of the window, the network or the disk", async () => {
+  await reads("escape", "look 0");
+  await control("escape", "look").click();
+  await reads("escape", "look 1, open: none");
+});
+
+await check("forged marks do not run, reach out, or lie over the page", async () => {
+  await reads("forged", "over it again");
+  const bad = card("forged").locator('.vis-body :is(script, iframe, img, image, a, form, button, input, style, link, use, .session, [onclick], [onload], [onerror], [data-drive="composer"], [fill*="http"], [style*="http"])');
+  assert.deepEqual(await bad.evaluateAll((all) => all.map((each) => each.outerHTML)), []);
+  const over = await card("forged").evaluate((each) => [...each.querySelectorAll("*")].filter((one) => !["static", "relative", "absolute"].includes(getComputedStyle(one).position)).length);
+  assert.equal(over, 0);
+  assert.equal(await page.evaluate(() => window.__broke), undefined);
+});
+
+await check("a drawing the window cannot show leaves the lesson and the picture working", async () => {
+  for (const why of ["TypeError", "too many marks", "too many marks"]) {
+    await press("shapes", "n", "ArrowRight");
+    await fails("shapes", why);
+  }
+  await press("shapes", "n", "Home");
+  await reads("shapes", "fine β");
+});
+
+await check("a picture that never stops, or takes too much memory, is stopped and can be moved back", async () => {
+  for (const why of ["too long", "too much memory at once"]) {
+    await press("greedy", "n", "ArrowRight");
+    await fails("greedy", why);
+  }
+  await press("greedy", "n", "Home");
+  await reads("greedy", "n is 0, small");
+  let grown = 100;
+  memory = () => (grown += 150);
+  await press("greedy", "n", "ArrowRight");
+  await fails("greedy", "took too much memory");
+  memory = () => 100;
+  await press("greedy", "n", "Home");
+  await reads("greedy", "n is 0, small");
+});
+
+await check("the tutor is told what was predicted, what was set, and what could not be drawn", async () => {
+  await fails("throws", "missing");
+  await lesson.locator('[data-drive="composer"]').last().fill("What now?");
+  await page.keyboard.press("Enter");
+  const line = String(await Promise.race([heard, page.waitForTimeout(5000)]));
+  assert.ok(line.split(" | ").includes('Power of a test: predicted "it climbs"; now at n = 36, step 2 of 3'), line);
+  assert.match(line, /Throws: could not be drawn \(ReferenceError[^|]*missing/);
+});
+
+await check("a picture in a reply still being written is drawn when it is whole, and keeps what the learner does", async () => {
+  const streamed = lesson.locator('[data-role="visual"]').last();
+  const code = 'visual({ title: "Streamed", controls: { n: [0, 5, 0, 1] }, draw: ({ n }) => `n is ${n}` });';
+  const parts = [`Look:\n\n\`\`\`visual\n${code.slice(0, 40)}`, `${code.slice(40)}\n\`\`\`\n\nThe first `, "words after it."];
+  const write = () => say({ type: "text_delta", text: parts[written++] });
+  let written = 0;
+  say({ type: "turn_started" });
+  write();
+  await lesson.getByText("Drawing Streamed…").waitFor();
+  write();
+  await streamed.filter({ hasText: "n is 0" }).waitFor();
+  await streamed.locator('[data-drive="visual-n"]').press("End");
+  await streamed.filter({ hasText: "n is 5" }).waitFor();
+  write();
+  say({ type: "text_done", text: parts.join("") });
+  say({ type: "turn_ended", ok: true, interrupted: false, error: null });
+  await lesson.getByText("The first words after it.").waitFor();
+  await page.waitForTimeout(500);
+  assert.match(await streamed.innerText(), /n is 5/);
+});
+
+await check("a lesson opened again shows each picture as it was left, and not one that was never drawn", async () => {
+  await open();
+  await reads("power", /the power is 0\.775.*part 2.*it climbs/);
+  await reads("spins", "Drawing");
+  await page.waitForTimeout(500);
+  await open();
+  await reads("spins", "was left undrawn");
+  await control("spins", "again").click();
+  await fails("spins", "too long");
+});
+
+const inside = (own) => {
+  const attempts = {
+    fetch: () => fetch(`${own}/fetch`),
+    page: () => parent.document.title,
+    script: () => new Promise((done, fail) => document.body.append(Object.assign(document.createElement("script"), { src: `${own}/script`, onload: done, onerror: fail }))),
+    popup: () => window.open(`${own}/popup`) ?? Promise.reject(),
+    top: () => (top.location = `${own}/top`),
+  };
+  const through = [];
+  window.addEventListener("message", ({ data: { id, ask } }) => {
+    const pieces = [
+      { kind: "text", text: `got through: ${through.join(", ") || "none"}` },
+      { kind: "markup", text: `<img src="${own}/answer" onerror="window.__broke = 7">` },
+    ];
+    if (ask) parent.postMessage({ id, said: { n: ask.n, title: "", predict: "", controls: [], values: {}, steps: 0, step: 0, pieces } }, "*");
+  });
+  window.addEventListener("DOMContentLoaded", async () => {
+    for (const [name, attempt] of Object.entries(attempts)) {
+      const late = new Promise((_, fail) => setTimeout(fail, 1000));
+      await Promise.race([(async () => attempt())(), late]).then(() => through.push(name), () => {});
+    }
+    const form = document.createElement("form");
+    document.body.append(Object.assign(form, { action: `${own}/form`, method: "post", target: "_top" }));
+    form.submit();
+    parent.postMessage({ ready: true }, "*");
+  });
+};
+
+await check("the frame a picture runs in is itself shut in", async () => {
+  await page.route("**/frame.js", async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({ response, body: `(${inside})(${JSON.stringify(outside)})` });
+  });
+  const address = page.url();
+  await open();
+  await reads("laws", "got through: none");
+  assert.equal(await card("laws").locator("img").count(), 0);
+  assert.equal(await page.evaluate(() => window.__broke), undefined);
+  assert.equal(page.url(), address);
+});
+
+await check("nothing a picture did reached the network", async () => assert.deepEqual(reached, []));
+
+console.log(failed ? `pictures: ${failed} failed, kept in ${work}` : "pictures: all checks passed");
+if (!failed) rmSync(work, { recursive: true, force: true });
+process.exit(failed ? 1 : 0);

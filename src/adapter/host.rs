@@ -1,299 +1,181 @@
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
-use crate::workspace::Workspace;
+use crate::message::HostContext;
+use crate::workspace::{Workspace, write_private_atomic};
 
-pub(crate) const EXPLICIT_ROOT_ENV: &str = "MAGNESIUM_WORKSPACE_ROOT";
-pub(crate) const MAX_NATIVE_ID_BYTES: usize = 512;
+const MAX_NATIVE_ID_BYTES: usize = 512;
+const HOST_SESSION_ENV: &str = "CLAUDE_CODE_SESSION_ID";
+const LESSON_ENV: &str = "MAGNESIUM_LESSON";
+const SESSION_ON_ENV: &str = "MAGNESIUM_SESSION";
+const TURN_ON_COMMANDS: [&str; 2] = ["/magnesium:learn", "/magnesium:papers"];
+const TOLD_FOR_MS: i64 = 60 * 60 * 1000;
 
-pub(crate) const HOST_SESSION_ENV: &str = "CLAUDE_CODE_SESSION_ID";
-
-pub(crate) const STORED_HOST_ID_PREFIX: &str = "magnesium-h1:";
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum HostKind {
-    Claude,
-}
-
-impl HostKind {
-    pub(crate) const fn as_str(self) -> &'static str {
-        match self {
-            Self::Claude => "claude",
-        }
-    }
-
-    pub(crate) fn parse(value: &str) -> Result<Self, String> {
-        match value {
-            "claude" => Ok(Self::Claude),
-            _ => Err(
-                "unsupported host kind; Magnesium supports only Claude Code (claude)".to_owned(),
-            ),
-        }
-    }
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug)]
 pub(crate) struct HostIdentity {
-    kind: HostKind,
     native_session_id: String,
+    lesson: Option<String>,
 }
 
 impl HostIdentity {
-    pub(crate) fn new(kind: HostKind, native_session_id: &str) -> Result<Self, String> {
-        validate_native_id("native session ID", native_session_id)?;
+    pub(crate) fn new(native_session_id: &str) -> Result<Self, String> {
         Ok(Self {
-            kind,
-            native_session_id: native_session_id.to_owned(),
+            native_session_id: valid(native_session_id)?.to_owned(),
+            lesson: None,
         })
     }
 
-    pub(crate) fn claude(native_session_id: &str) -> Result<Self, String> {
-        Self::new(HostKind::Claude, native_session_id)
-    }
-
-    pub(crate) fn kind(&self) -> HostKind {
-        self.kind
+    pub(crate) fn in_this_process(mut self) -> Self {
+        self.lesson = std::env::var(LESSON_ENV)
+            .ok()
+            .filter(|_| crate::mcp::catalog::window_surface())
+            .filter(|lesson| valid(lesson).is_ok() && *lesson != self.native_session_id);
+        self
     }
 
     pub(crate) fn stored_session_id(&self) -> String {
-        framed_host_id(self.kind, &self.native_session_id)
+        stored(self.lesson.as_deref().unwrap_or(&self.native_session_id))
     }
 
     pub(crate) fn stored_turn_id(&self, native_turn_id: &str) -> Result<String, String> {
-        validate_native_id("native turn ID", native_turn_id)?;
-        Ok(framed_host_id(self.kind, native_turn_id))
+        valid(native_turn_id).map(stored)
     }
 
-    pub(crate) fn stored_ordinal_turn_id(&self, ordinal: u64) -> String {
-        let base = session_qualified_ordinal_turn_id(&self.stored_session_id(), ordinal);
-        framed_host_id(self.kind, &base)
-    }
-}
-
-fn framed_host_id(kind: HostKind, native: &str) -> String {
-    format!("{STORED_HOST_ID_PREFIX}{}:{native}", kind.as_str())
-}
-
-static LAUNCH_HOST: std::sync::OnceLock<HostKind> = std::sync::OnceLock::new();
-
-pub(crate) fn set_launch_host(kind: HostKind) {
-    let _ = LAUNCH_HOST.set(kind);
-}
-
-pub(crate) fn launch_host() -> Option<HostKind> {
-    LAUNCH_HOST.get().copied()
-}
-
-const ENDED_SESSIONS: &str = "cache/ended-sessions";
-
-fn session_marker(
-    workspace: &Workspace,
-    directory: &str,
-    stored_session_id: &str,
-) -> Result<PathBuf, String> {
-    let directory = workspace
-        .private_dir(Path::new(directory))
-        .map_err(|error| error.to_string())?;
-    let path = directory.join(format!("{}.marker", stored_session_hash(stored_session_id)));
-    crate::workspace::reject_symlink_components(&path, workspace.control())
-        .map_err(|error| error.to_string())?;
-    Ok(path)
-}
-
-fn ended_marker(workspace: &Workspace, stored_session_id: &str) -> Result<PathBuf, String> {
-    session_marker(workspace, ENDED_SESSIONS, stored_session_id)
-        .map(|path| path.with_extension("ended"))
-}
-
-fn remove_if_present(path: &Path) -> Result<bool, String> {
-    match std::fs::remove_file(path) {
-        Ok(()) => Ok(true),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
-        Err(error) => Err(error.to_string()),
+    pub(crate) fn context(&self) -> HostContext {
+        HostContext {
+            host_kind: "claude".into(),
+            host_thread_id: self.stored_session_id(),
+        }
     }
 }
 
-pub(crate) fn mark_session_ended(workspace: &Workspace, host: &HostIdentity) -> Result<(), String> {
-    crate::workspace::write_private_atomic(
-        &ended_marker(workspace, &host.stored_session_id())?,
-        b"",
-    )
-    .map_err(|error| error.to_string())
+fn valid(native_id: &str) -> Result<&str, String> {
+    if native_id.is_empty()
+        || native_id.len() > MAX_NATIVE_ID_BYTES
+        || native_id.contains(|c: char| c == ':' || c.is_control())
+    {
+        return Err(format!(
+            "a Claude Code id must contain 1-{MAX_NATIVE_ID_BYTES} bytes without control characters or ':'"
+        ));
+    }
+    Ok(native_id)
 }
 
-pub(crate) fn clear_session_ended(
-    workspace: &Workspace,
-    host: &HostIdentity,
-) -> Result<(), String> {
-    remove_if_present(&ended_marker(workspace, &host.stored_session_id())?).map(|_| ())
-}
-
-pub(crate) fn session_ended(
-    workspace: &Workspace,
-    stored_session_id: &str,
-) -> Result<bool, String> {
-    ended_marker(workspace, stored_session_id)?
-        .try_exists()
-        .map_err(|error| error.to_string())
+fn stored(native_id: &str) -> String {
+    format!("magnesium-h1:claude:{native_id}")
 }
 
 pub(crate) fn process_host_identity() -> Option<HostIdentity> {
-    std::env::var(HOST_SESSION_ENV)
+    let id = std::env::var(HOST_SESSION_ENV).ok()?;
+    HostIdentity::new(&id)
         .ok()
-        .and_then(|id| HostIdentity::claude(&id).ok())
+        .map(HostIdentity::in_this_process)
 }
 
-pub(crate) fn explicit_root() -> Option<PathBuf> {
-    std::env::var_os(EXPLICIT_ROOT_ENV)
-        .map(PathBuf::from)
-        .filter(|path| !path.as_os_str().is_empty())
-}
+pub(crate) const ENDED: &str = "ended";
+pub(crate) const ON: &str = "on";
+pub(crate) const TICKET: &str = "ticket";
+pub(crate) const HANDED: &str = "handed";
+pub(crate) const TAUGHT: &str = "taught";
+const TOLD: &str = "told";
 
-pub(crate) fn check_workspace_binding(workspace: &Workspace) -> Result<(), String> {
-    let bound = explicit_root();
-    check_workspace_binding_against(workspace, bound.as_deref())
-}
-
-pub(crate) fn check_workspace_binding_against(
-    workspace: &Workspace,
-    bound: Option<&Path>,
-) -> Result<(), String> {
-    let Some(bound) = bound else {
-        return Ok(());
-    };
-    if !binding_matches(bound, workspace.root()) {
-        return Err(
-            "workspace binding mismatch: hook/MCP cwd resolved to a different workspace than the bound root"
-                .to_owned(),
-        );
-    }
-    Ok(())
-}
-
-pub(crate) fn binding_matches(bound_root: &Path, workspace_root: &Path) -> bool {
-    let (Ok(bound), Ok(root)) = (
-        std::fs::canonicalize(bound_root),
-        std::fs::canonicalize(workspace_root),
-    ) else {
-        return false;
-    };
-    bound == root
-}
-
-pub(crate) fn session_qualified_ordinal_turn_id(stored_session_id: &str, ordinal: u64) -> String {
-    let hash = stored_session_hash(stored_session_id);
-    format!("ordinal-{hash}-{ordinal:020}")
-}
-
-fn stored_session_hash(stored_session_id: &str) -> String {
-    use sha2::{Digest, Sha256};
-    let mut hex = String::with_capacity(64);
-    for byte in Sha256::digest(stored_session_id.as_bytes()) {
-        hex.push_str(&format!("{byte:02x}"));
-    }
-    hex
-}
-
-pub(crate) fn allocate_native_ordinal(
+pub(crate) fn session_file(
     workspace: &Workspace,
     stored_session_id: &str,
-) -> Result<u64, String> {
-    if stored_session_id.is_empty() {
-        return Err("unavailable_capture: session identity is missing".to_owned());
+    kind: &str,
+) -> Result<PathBuf, String> {
+    let session = super::sha256_hex(stored_session_id.as_bytes());
+    workspace
+        .private_file(&format!("sessions/{session}.{kind}"))
+        .map_err(|error| error.to_string())
+}
+
+pub(crate) fn marked(
+    workspace: &Workspace,
+    stored_session_id: &str,
+    kind: &str,
+) -> Result<bool, String> {
+    session_file(workspace, stored_session_id, kind).map(|path| path.exists())
+}
+
+pub(crate) fn mark(
+    workspace: &Workspace,
+    stored_session_id: &str,
+    kind: &str,
+    text: &str,
+) -> Result<(), String> {
+    let path = session_file(workspace, stored_session_id, kind)?;
+    write_private_atomic(&path, text.as_bytes()).map_err(|error| error.to_string())
+}
+
+pub(crate) fn unmark(
+    workspace: &Workspace,
+    stored_session_id: &str,
+    kind: &str,
+) -> Result<(), String> {
+    match std::fs::remove_file(session_file(workspace, stored_session_id, kind)?) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error.to_string()),
+        _ => Ok(()),
     }
-    let hash = stored_session_hash(stored_session_id);
-    let directory = workspace
-        .private_dir(Path::new("cache/host-ordinals"))
-        .map_err(|error| error.to_string())?;
-    let counter_path = directory.join(format!("{hash}.counter"));
-    let lock_path = directory.join(format!("{hash}.lock"));
-    for path in [&counter_path, &lock_path] {
-        crate::workspace::reject_symlink_components(path, workspace.control())
-            .map_err(|error| error.to_string())?;
-    }
-    let lock =
-        crate::workspace::open_private_lock(&lock_path).map_err(|error| error.to_string())?;
-    acquire_native_ordinal_lock(&lock)?;
-    let current = match std::fs::read_to_string(&counter_path) {
-        Ok(text) => text
-            .trim()
-            .parse::<u64>()
-            .map_err(|_| "unavailable_capture: host ordinal counter is corrupt".to_owned())?,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => 0,
-        Err(error) => {
-            return Err(format!(
-                "unavailable_capture: host ordinal counter is unavailable: {error}"
-            ));
-        }
+}
+
+pub(crate) fn started_on() -> bool {
+    crate::mcp::catalog::window_surface()
+        || std::env::var(SESSION_ON_ENV).is_ok_and(|value| value == "on")
+}
+
+pub(crate) fn session_on(workspace: &Workspace, stored_session_id: &str) -> Result<bool, String> {
+    Ok(started_on() || marked(workspace, stored_session_id, ON)?)
+}
+
+pub(crate) fn turns_on(prompt: &str) -> bool {
+    TURN_ON_COMMANDS.iter().any(|command| {
+        prompt
+            .trim_start()
+            .strip_prefix(command)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with(char::is_whitespace))
+    })
+}
+
+pub(crate) fn still_to_be(
+    workspace: &Workspace,
+    host: &HostIdentity,
+    step: &str,
+) -> Result<bool, String> {
+    Ok(host.lesson.is_some() && !marked(workspace, &stored(&host.native_session_id), step)?)
+}
+
+pub(crate) fn mark_carried(
+    workspace: &Workspace,
+    host: &HostIdentity,
+    step: &str,
+) -> Result<(), String> {
+    mark(workspace, &stored(&host.native_session_id), step, "")
+}
+
+pub(crate) fn mark_told(
+    workspace: &Workspace,
+    host: &HostIdentity,
+    target: Option<&str>,
+    now_ms: i64,
+) -> Result<(), String> {
+    let told = format!("{now_ms} {}", target.unwrap_or_default());
+    mark(workspace, &stored(&host.native_session_id), TOLD, &told)
+}
+
+pub(crate) fn still_told(
+    workspace: &Workspace,
+    host: &HostIdentity,
+    target: Option<&str>,
+    now_ms: i64,
+) -> bool {
+    let told = session_file(workspace, &stored(&host.native_session_id), TOLD)
+        .ok()
+        .and_then(|path| std::fs::read_to_string(path).ok());
+    let told = told.as_deref().and_then(|text| text.split_once(' '));
+    let Some((Ok(at), about)) = told.map(|(at, about)| (at.parse::<i64>(), about)) else {
+        return false;
     };
-    let next = current
-        .checked_add(1)
-        .ok_or_else(|| "unavailable_capture: host ordinal counter overflow".to_owned())?;
-    crate::workspace::write_private_atomic(&counter_path, next.to_string().as_bytes())
-        .map_err(|error| error.to_string())?;
-    Ok(next)
-}
-
-fn acquire_native_ordinal_lock(lock: &std::fs::File) -> Result<(), String> {
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
-    loop {
-        match lock.try_lock() {
-            Ok(()) => return Ok(()),
-            Err(error) => {
-                let source: std::io::Error = error.into();
-                if source.kind() != std::io::ErrorKind::WouldBlock {
-                    return Err(source.to_string());
-                }
-                if std::time::Instant::now() >= deadline {
-                    return Err("unavailable_capture: host ordinal counter lock is busy".to_owned());
-                }
-                std::thread::sleep(std::time::Duration::from_millis(5));
-            }
-        }
-    }
-}
-
-fn validate_native_id(field: &str, value: &str) -> Result<(), String> {
-    if !is_valid_native_id(value) {
-        return Err(format!(
-            "{field} must contain 1-{MAX_NATIVE_ID_BYTES} bytes without control characters or ':'"
-        ));
-    }
-    Ok(())
-}
-
-fn is_valid_native_id(value: &str) -> bool {
-    !value.is_empty()
-        && value.len() <= MAX_NATIVE_ID_BYTES
-        && !value.contains(':')
-        && !value.chars().any(char::is_control)
-}
-
-#[cfg(all(test, unix))]
-mod boundary_tests {
-    use super::*;
-    #[test]
-    fn ordinal_files_cannot_follow_foreign_symlinks() {
-        use std::os::unix::fs::symlink;
-        let root =
-            std::env::temp_dir().join(crate::learner::store::new_id("ordinal-boundary").unwrap());
-        std::fs::create_dir_all(
-            root.join(crate::workspace::CONTROL_DIR)
-                .join("cache/host-ordinals"),
-        )
-        .unwrap();
-        let workspace = Workspace::discover(&root).unwrap().unwrap();
-        let foreign = root.join("foreign");
-        std::fs::write(&foreign, b"PRIVATE").unwrap();
-        let hash = stored_session_hash("thread");
-        for extension in ["lock", "counter"] {
-            let path = root
-                .join(crate::workspace::CONTROL_DIR)
-                .join(format!("cache/host-ordinals/{hash}.{extension}"));
-            symlink(&foreign, &path).unwrap();
-            assert!(allocate_native_ordinal(&workspace, "thread").is_err());
-            assert_eq!(std::fs::read(&foreign).unwrap(), b"PRIVATE");
-            std::fs::remove_file(path).unwrap();
-        }
-        std::fs::remove_dir_all(root).unwrap();
-    }
+    about == target.unwrap_or_default()
+        && (0..TOLD_FOR_MS).contains(&(now_ms - at))
+        && crate::study_day::local_day(at) == crate::study_day::local_day(now_ms)
 }

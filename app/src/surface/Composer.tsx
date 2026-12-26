@@ -1,448 +1,624 @@
-import { forwardRef, memo, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from "react";
-import type { ReactNode } from "react";
+import { forwardRef, memo, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 
-import { HELP, attachedWords, withQuote } from "../lesson";
-import { keepPlace, type KeyAction } from "../prefs";
+import { holdsWords, NO_DRAFT, onTheLine, type Draft } from "../draft";
+import { bareLine, sentWords, type Role, type SourceState } from "../lesson";
+import { takeWords } from "../lineWords";
+import { drawsMaths, fieldFromLine, lineFromTex, mathsAmongWords, putFor, sentMaths, typeOnto, wordsFor } from "../maths";
+import { mathsKey, type Caret, type Edit } from "../mathsKeys";
+import { flushPlaces, keepPlace, keyFor } from "../prefs";
 import { renderPlain } from "../render";
 import { selecting } from "../selection";
-import { whenShown } from "../shown";
+import { useStable } from "../stable";
+import type { Signals } from "../types";
+import { AnswerLine, type LineBox } from "./AnswerLine";
+import { AnswerRow, keepKeys, type MemoryControl } from "./AnswerRow";
 import { LineMenu, type LineRow } from "./LineMenu";
+import { MathsField, type MathsFieldHandle } from "./MathsField";
+import { MathsFinder, MathsWords } from "./MathsHelp";
 
-export type Place = "rest" | "lesson";
-
-export type Sending = { text: string; place: Place; talk: boolean };
-
-const CONFIDENCE = ["sure", "unsure", "guess"] as const;
-type Confidence = (typeof CONFIDENCE)[number];
-
-const SYMBOLS: { show: string; name: string; insert: string; tex?: boolean }[] = [
-  { show: "x̄", name: "x bar", insert: "x̄" },
-  { show: "σ", name: "sigma", insert: "σ" },
-  { show: "μ", name: "mu", insert: "μ" },
-  { show: "√", name: "square root", insert: "√" },
-  { show: "x₂", name: "subscript", insert: "_{|}", tex: true },
-  { show: "x²", name: "superscript", insert: "^{|}", tex: true },
-  { show: "≤", name: "less than or equal to", insert: "≤" },
-  { show: "≥", name: "greater than or equal to", insert: "≥" },
-  { show: "±", name: "plus or minus", insert: "±" },
-  { show: "×", name: "times", insert: "×" },
-  { show: "÷", name: "divided by", insert: "÷" },
-  { show: "∑", name: "sum", insert: "∑" },
-  { show: "≠", name: "not equal to", insert: "≠" },
-  { show: "≈", name: "approximately", insert: "≈" },
-  { show: "∞", name: "infinity", insert: "∞" },
-  { show: "a⁄b", name: "fraction", insert: "\\frac{|}{}", tex: true },
-];
-
-function inMath(before: string): boolean {
-  let display = false;
-  let inline = false;
-  for (let i = 0; i < before.length; i++) {
-    const c = before[i];
-    if (c === "\\") i += 1;
-    else if (c === "$" && before[i + 1] === "$" && !inline) {
-      display = !display;
-      i += 1;
-    } else if (c === "$" && !display) inline = !inline;
-  }
-  return display || inline;
-}
-
-const composing = (event: React.KeyboardEvent) => event.nativeEvent.isComposing || event.keyCode === 229;
-
-const bare = (text: string) => /^[\s$]*$/.test(text);
-
-export type Passage = { text: string; fromTask: boolean };
-
-export const fileName = (path: string) => path.split("/").pop() ?? path;
+export type Sending = { text: string; role: Role; signals?: Signals; draft: Draft };
 
 export type ComposerHandle = {
   focus: () => void;
   pick: () => void;
   add: (saved: string[]) => void;
+  expect: (saving: Promise<string[]>, wanted: number) => void;
   toggleSymbols: () => void;
-  write: (chars: string, passage?: Passage) => void;
+  write: (chars: string, passage?: string) => void;
+  draft: () => Draft;
+  put: (draft: Draft, take: boolean) => void;
+  unqueue: () => void;
+  go: () => boolean;
   holds: () => boolean;
 };
 
 type Props = {
-  place: Place;
-  placeKey: string | null;
-  initial: string;
+  role: Role;
+  placeKey: string;
+  initial: Draft;
   active: boolean;
   busy: boolean;
   paused: boolean;
-  taskOpen: boolean;
-  taskUnseen?: boolean;
+  besideTask?: boolean;
+  memory?: MemoryControl | null;
+  source?: SourceState | null;
+  taskMaths?: string[];
   placeholder?: string;
-  end?: { keys: string; what: string } | null;
-  toolBeside?: ReactNode;
-  more?: LineRow[];
-  moreHeld?: boolean;
-  keyFor?: (action: KeyAction) => string;
-  stopKey?: string;
+  begins?: boolean;
+  model?: string | null;
+  modelOpen?: boolean;
+  modelList?: ReactNode;
+  shown: boolean;
+  cardWaits?: boolean;
+  onModel?: () => void;
   onSend: (sending: Sending) => void;
+  onQueue?: (waiting: boolean) => void;
   onNote: (text: string) => void;
   onAttach: (paths: string[], working: boolean) => Promise<string[]>;
-  onPasteImage?: (name: string, bytes: Uint8Array, working: boolean) => Promise<string>;
+  onPasteImage: (name: string, bytes: Uint8Array, working: boolean) => Promise<string>;
   onPick: () => Promise<string[]>;
-  onHelp?: (words: string) => void;
   onStop?: () => void;
-  stopWords?: string;
-  cardWaits?: boolean;
-  onEmptyReturn?: () => void;
-  onWrite?: (answering: boolean) => void;
+  onWrite?: () => void;
   onEdit?: () => void;
   onPutAway?: () => void;
-  onLeftEmpty?: () => void;
+  onAcross?: () => void;
+  onGone?: (draft: Draft) => void;
+  onLate?: (saved: string[]) => void;
 };
+
+type Field = { start: string; below: boolean; takes: boolean; made: number };
+
+const NO_MATHS: string[] = [];
+const KEEPS_KEYS =
+  ".card, .line-tools, .line-menu, .model-list, .attached, .panel.side, .maths-field, .maths-words, .answer-row, .vis";
+const MARGIN = { plus: 49, menus: 35, edge: 12 };
+
+const isPlain = (event: KeyboardEvent) => !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey;
+const fileName = (path: string) => path.split("/").pop() ?? path;
+
+function pastedName(file: File): string {
+  if (file.name && file.name !== "image.png") return file.name;
+  return `Pasted ${new Date().toTimeString().slice(0, 5).replace(":", ".")}.${file.type.split("/")[1] ?? "png"}`;
+}
 
 export const Composer = memo(
   forwardRef<ComposerHandle, Props>(function Composer(props, ref) {
-    const [text, setText] = useState(props.initial);
-    const [quote, setQuote] = useState<Passage | null>(null);
-    const [confidence, setConfidence] = useState<Confidence | null>(null);
-    const [files, setFiles] = useState<string[]>([]);
-    const [queued, setQueued] = useState<null | { talk: boolean }>(null);
-    const [symbols, setSymbols] = useState(false);
-    const [menu, setMenu] = useState<"stuck" | "more" | null>(null);
-    const stuckRef = useRef<HTMLButtonElement>(null);
-    const moreRef = useRef<HTMLButtonElement>(null);
-    const box = useRef<HTMLTextAreaElement>(null);
-    const length = useRef(props.initial.length);
-    const shrunk = useRef(false);
+    const { role, busy, besideTask, source = null, taskMaths = NO_MATHS } = props;
+    const rest = role === "rest";
+    const card = role === "answer";
+
+    const [draft, drawDraft] = useState<Draft>(props.initial);
+    const held = useRef(draft);
+    held.current = draft;
+    const { text, quote, files, asTyped } = draft;
+
+    const box = useRef<LineBox>(null);
+    const row = useRef<HTMLDivElement>(null);
+    const moreButton = useRef<HTMLButtonElement>(null);
     const caretAt = useRef<number | null>(null);
-    const latest = useRef(props);
-    latest.current = props;
-    const held = useRef({ text, quote, files });
-    held.current = { text, quote, files };
-    const answering = () => held.current.quote === null || held.current.quote.fromTask;
+    const pairs = useRef(0);
+    const gone = useRef(false);
+
+    const mathsField = useRef<MathsFieldHandle>(null);
+    const made = useRef(0);
+    const newField = (start: string, line: string, takes: boolean): Field => ({ start, below: !bareLine(line), takes, made: made.current++ });
+    const [field, setField] = useState<Field | null>(() => (draft.field === null ? null : newField(draft.field, draft.text, props.active && !props.paused)));
+    const [finder, setFinder] = useState<(Caret & { slashed: boolean }) | null>(null);
+    const [menu, setMenu] = useState<"more" | null>(null);
+    const [cramped, setCramped] = useState(false);
+
+    const [saving, setSaving] = useState(0);
+    const [goesOnceSaved, setGoesOnceSaved] = useState(false);
+    const going = useRef(false);
+    const [queued, setQueued] = useState(false);
+    const wait = (on: boolean) => {
+      going.current = on;
+      setQueued(on);
+      props.onQueue?.(on);
+    };
 
     useLayoutEffect(() => {
-      const el = box.current;
-      if (!el) return;
-      if (text.length < length.current || text === "") shrunk.current = true;
-      length.current = text.length;
-      return whenShown(el, () => {
-        if (shrunk.current) {
-          const row = el.parentElement;
-          if (row) row.style.minHeight = `${row.offsetHeight}px`;
-          el.style.height = "auto";
-          el.style.height = `${el.scrollHeight}px`;
-          if (row) row.style.minHeight = "";
-        } else if (el.scrollHeight > el.clientHeight) {
-          el.style.height = `${el.scrollHeight}px`;
-        }
-        shrunk.current = false;
-      });
-    }, [text]);
-
-    useEffect(() => {
       if (caretAt.current === null || !box.current) return;
-      box.current.focus({ preventScroll: true });
-      box.current.setSelectionRange(caretAt.current, caretAt.current);
+      box.current.focus();
+      box.current.select(caretAt.current);
       caretAt.current = null;
     });
-
     useEffect(() => {
-      if (!props.active || props.paused) return;
-      const el = box.current;
-      if (!el) return;
-      const active = document.activeElement;
-      if (active === el) return;
-      if (active && active !== document.body && active.closest(".card, .line-tools, .line-menu, .model-list, .symbols, .attached, .panel.side")) return;
-      if (selecting()) return;
-      el.focus({ preventScroll: true });
-      el.setSelectionRange(el.value.length, el.value.length);
-    }, [props.active, props.paused, props.busy]);
+      const line = box.current;
+      const at = document.activeElement;
+      if (!props.active || props.paused || !line || line.focused() || selecting()) return;
+      if (at && at !== document.body && at.closest(KEEPS_KEYS)) return;
+      if (field) return mathsField.current?.focus();
+      line.focus();
+      line.select(line.value().length);
+    }, [props.active, props.paused, busy]);
+    const toWords = useStable(() => (field ? mathsField : box).current?.focus());
 
-    const keep = (value: string) => {
-      const { placeKey, place } = latest.current;
-      if (!placeKey) return;
-      keepPlace(placeKey, place === "rest" ? { draft: value } : { draft: value, answerDraft: "" });
-    };
-
-    const change = (value: string) => {
-      setText(value);
-      keep(value);
-      if (bare(value)) setConfidence(null);
-      if (latest.current.place === "lesson" && bare(value) !== bare(held.current.text)) latest.current.onEdit?.();
-      if (latest.current.place === "lesson" && value !== "") latest.current.onWrite?.(answering());
-    };
-
-    const typed = !bare(text);
-    const content = typed || files.length > 0;
-
-    const send = (talk: boolean, force = false) => {
-      const { place, busy, taskOpen } = latest.current;
-      if (!content) {
-        if (latest.current.onEmptyReturn) latest.current.onEmptyReturn();
-        else if (place === "rest") latest.current.onSend({ text: "", place, talk: false });
-        return;
-      }
-      if (busy && !force) {
-        setQueued({ talk });
-        return;
-      }
-      const asTalk = talk || quote !== null;
-      const parts = [quote !== null ? withQuote(quote.text, text.trim()) : text.trim()];
-      if (confidence && typed && !asTalk) parts.push(`Confidence: ${confidence}`);
-      if (files.length > 0) parts.push(attachedWords(files, place === "lesson" && taskOpen && !asTalk));
-      latest.current.onSend({ text: parts.filter((part) => part !== "").join("\n\n"), place, talk: asTalk });
-      setText("");
-      setQuote(null);
-      setConfidence(null);
-      setFiles([]);
-      setQueued(null);
-      setSymbols(false);
-      setMenu(null);
-      length.current = 0;
-      keep("");
-    };
-
-    useEffect(() => {
-      if (queued && !props.busy) send(queued.talk, true);
+    const set = useStable((part: Partial<Draft>) => {
+      held.current = { ...held.current, ...part };
+      drawDraft(held.current);
+      keepPlace(props.placeKey, card ? { answer: held.current } : { line: held.current });
     });
-
-    const add = (saved: string[]) => {
-      if (saved.length === 0) return;
-      setFiles((old) => [...old, ...saved.filter((path) => !old.includes(path))]);
-      latest.current.onWrite?.(answering());
+    const change = useStable((next: string) => {
+      const was = held.current;
+      const empty = bareLine(next);
+      set({ text: next, ...(next === "" ? { asTyped: false } : {}) });
+      if (empty !== bareLine(was.text)) props.onEdit?.();
+      if (next !== "") props.onWrite?.();
+    });
+    const lay = ({ head, tail }: Edit) => {
+      caretAt.current = head.length;
+      change(head + tail);
+    };
+    const onto = (before: string, put: string) => (reads && !command ? typeOnto(before, put) : before + put);
+    const putAt = ({ from, to }: Caret, { put, tight }: { put: string; tight: boolean }) => {
+      const line = held.current.text;
+      const before = line.slice(0, from);
+      lay({ head: tight ? before + put : onto(before, put), tail: line.slice(to) });
     };
 
-    const working = () => latest.current.place === "lesson" && latest.current.taskOpen && held.current.quote === null;
+    const inField = field !== null && draft.field !== null;
+    const typed = inField || !bareLine(text);
+    const content = typed || files.length > 0;
+    const command = text.trimStart().startsWith("/");
+    const reads = !rest && !asTyped;
+    const draws = useMemo(() => reads && !command && drawsMaths(text), [reads, text, command]);
+    const amongWords = useMemo(() => draws && mathsAmongWords(text), [draws, text]);
+    const finding = finder !== null && field === null;
+    const words = useMemo(() => (card && !finding ? wordsFor(taskMaths, field !== null) : []), [taskMaths, finding, field !== null]);
 
-    const pick = async () => {
-      latest.current.onWrite?.(answering());
-      try {
-        const picked = await latest.current.onPick();
-        if (picked.length > 0) add(await latest.current.onAttach(picked, working()));
-      } catch (error) {
-        latest.current.onNote(String(error));
+    const send = (queuedNow = false) => {
+      if (saving > 0) {
+        setGoesOnceSaved(true);
+        return toWords();
       }
-      box.current?.focus({ preventScroll: true });
+      if (!content) {
+        if (rest) props.onSend({ text: "", role, draft: NO_DRAFT });
+        return;
+      }
+      if (busy && !queuedNow) {
+        wait(true);
+        return toWords();
+      }
+      wait(false);
+      const given = inField ? { ...draft, field: mathsField.current?.latex() ?? draft.field } : draft;
+      const whole = onTheLine(given).text;
+      const said = reads && !command ? sentMaths(whole) : whole;
+      props.onSend({ ...sentWords({ role, text: said, files, quote, source, besideTask }), role, draft: given });
+      set(NO_DRAFT);
+      flushPlaces();
+      setFinder(null);
+      setMenu(null);
+      pairs.current = 0;
+      if (!field) return;
+      setField(null);
+      caretAt.current = 0;
     };
 
-    useImperativeHandle(ref, () => ({
-      focus: () => box.current?.focus({ preventScroll: true }),
-      pick: () => void pick(),
-      add,
-      toggleSymbols: () => {
-        latest.current.onWrite?.(answering());
-        setSymbols((open) => !open);
-      },
-      write: (chars, passage) => {
-        if (passage && passage.text !== "") {
-          setQuote(passage);
-          held.current = { ...held.current, quote: passage };
-        }
-        const next = held.current.text + chars;
-        caretAt.current = next.length;
-        if (chars !== "") change(next);
-        else box.current?.focus({ preventScroll: true });
-        latest.current.onWrite?.(answering());
-      },
-      holds: () => !bare(held.current.text) || held.current.files.length > 0 || held.current.quote !== null,
-    }));
+    useEffect(() => {
+      if (saving > 0 || !goesOnceSaved) return;
+      setGoesOnceSaved(false);
+      send();
+    }, [saving, goesOnceSaved]);
 
-    const onPaste = (event: React.ClipboardEvent<HTMLTextAreaElement>) => {
-      const images = Array.from(event.clipboardData.files).filter((file) => file.type.startsWith("image/") || file.type === "application/pdf");
-      if (images.length === 0 || !latest.current.onPasteImage) return;
-      if (event.clipboardData.getData("text/plain").trim() === "") event.preventDefault();
-      void (async () => {
+    const leave = useStable(() => {
+      props.onQueue?.(false);
+      if (holdsWords(held.current)) props.onGone?.(held.current);
+    });
+    useLayoutEffect(() => {
+      gone.current = false;
+      return () => {
+        gone.current = true;
+        leave();
+      };
+    }, []);
+
+    const add = useStable((saved: string[]) => {
+      if (saved.length === 0) return;
+      if (gone.current) return props.onLate?.(saved);
+      const { files: had } = held.current;
+      set({ files: [...had, ...saved.filter((path) => !had.includes(path))] });
+      props.onWrite?.();
+    });
+    const expect = useStable(async (coming: Promise<string[]>, wanted: number) => {
+      setSaving((n) => n + 1);
+      const saved = await coming.catch((error) => (props.onNote(String(error)), []));
+      add(saved);
+      if (saved.length < wanted) setGoesOnceSaved(false);
+      setSaving((n) => n - 1);
+    });
+    const pick = async () => {
+      props.onWrite?.();
+      try {
+        const picked = await props.onPick();
+        if (picked.length > 0) void expect(props.onAttach(picked, card), picked.length);
+      } catch (error) {
+        props.onNote(String(error));
+      }
+      toWords();
+    };
+    const onPaste = (event: ClipboardEvent) => {
+      const given = event.clipboardData;
+      const images = Array.from(given?.files ?? []).filter((file) => file.type.startsWith("image/") || file.type === "application/pdf");
+      if (!given || images.length === 0) return;
+      if (given.getData("text/plain").trim() === "") event.preventDefault();
+      const saveAll = async () => {
+        const saved: string[] = [];
         for (const file of images) {
           try {
             const bytes = new Uint8Array(await file.arrayBuffer());
-            const name = file.name && file.name !== "image.png" ? file.name : `Pasted ${new Date().toTimeString().slice(0, 5).replace(":", ".")}.${file.type.split("/")[1] ?? "png"}`;
-            add([await latest.current.onPasteImage!(name, bytes, working())]);
+            saved.push(await props.onPasteImage(pastedName(file), bytes, card));
           } catch (error) {
-            latest.current.onNote(String(error));
+            props.onNote(String(error));
           }
         }
-      })();
+        return saved;
+      };
+      void expect(saveAll(), images.length);
     };
 
-    const insert = (symbol: (typeof SYMBOLS)[number]) => {
-      const el = box.current;
-      if (!el) return;
-      const from = el.selectionStart;
-      const to = el.selectionEnd;
-      if (!symbol.tex) {
-        caretAt.current = from + symbol.insert.length;
-        change(`${text.slice(0, from)}${symbol.insert}${text.slice(to)}`);
+    useEffect(() => {
+      if (card) return;
+      return takeWords(props.placeKey, { text: () => held.current.text, write: (next) => lay({ head: next, tail: "" }) });
+    }, [props.placeKey]);
+
+    const openFinder = (slashed: boolean) => {
+      const end = held.current.text.length;
+      setFinder({ from: box.current?.from() ?? end, to: box.current?.to() ?? end, slashed });
+    };
+    const closeFinder = (typed?: string) => {
+      if (!finder) return;
+      const line = held.current.text;
+      setFinder(null);
+      if (typed === undefined) caretAt.current = finder.to;
+      else lay({ head: `${line.slice(0, finder.from)}\\${typed}`, tail: line.slice(finder.to) });
+    };
+    const openField = () => {
+      const line = held.current.text;
+      const moved = reads && !command ? fieldFromLine(line) : null;
+      const left = moved ? moved.before : line;
+      setFinder(null);
+      set({ asTyped: false, field: moved ? moved.tex : null });
+      if (moved) change(left);
+      setField(newField(moved?.tex ?? "", left, true));
+    };
+    const closeField = () => {
+      const latex = mathsField.current?.latex() ?? held.current.field ?? "";
+      const line = held.current.text;
+      setFinder(null);
+      setField(null);
+      set({ field: null });
+      if (latex.trim() === "") {
+        caretAt.current = line.length;
         return;
       }
-      const mark = symbol.insert.indexOf("|");
-      const picked = text.slice(from, to);
-      const snippet = `${symbol.insert.slice(0, mark)}${picked}${symbol.insert.slice(mark + 1)}`;
-      const wrap = inMath(text.slice(0, from)) ? "" : "$";
-      caretAt.current = from + wrap.length + (picked === "" ? mark : snippet.length - 1);
-      change(`${text.slice(0, from)}${wrap}${snippet}${wrap}${text.slice(to)}`);
+      const back = `${lineFromTex(latex)} `;
+      const before = line === "" || /\s$/.test(line) ? line : `${line} `;
+      lay({ head: back.startsWith("$") ? before + back : onto(before, back), tail: "" });
+    };
+    const toggleMaths = () => {
+      if (field) closeField();
+      else if (!finder) openFinder(false);
+      else closeFinder();
     };
 
-    const onKeyDown = (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
-      if (composing(event)) return;
-      const el = event.currentTarget;
-      const { place, taskOpen, taskUnseen } = latest.current;
-      const plain = !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey;
-      if (event.key === "Enter" && !event.shiftKey && !event.metaKey && !event.ctrlKey) {
-        event.preventDefault();
-        send(place === "lesson" && event.altKey && (taskOpen || taskUnseen === true));
-        return;
+    useImperativeHandle(ref, () => ({
+      focus: toWords,
+      pick: () => void pick(),
+      add,
+      expect: (coming, wanted) => void expect(coming, wanted),
+      toggleSymbols: () => {
+        props.onWrite?.();
+        toggleMaths();
+      },
+      write: (chars, passage) => {
+        if (passage) set({ quote: passage });
+        if (chars === "") toWords();
+        else if (chars.length !== 1 || !field || !mathsField.current?.type(chars)) {
+          const next = held.current.text + chars;
+          setField((open) => open && { ...open, below: !bareLine(next) });
+          lay({ head: next, tail: "" });
+        }
+        props.onWrite?.();
+      },
+      draft: () => held.current,
+      put: (given, take) => {
+        const was = held.current.field;
+        wait(false);
+        setGoesOnceSaved(false);
+        setFinder(null);
+        set(given);
+        if (given.field === was) setField((open) => open && { ...open, below: !bareLine(given.text) });
+        else setField(given.field === null ? null : newField(given.field, given.text, take));
+        if (!take) return;
+        if (given.field === null) caretAt.current = given.text.length;
+        props.onWrite?.();
+      },
+      unqueue: () => {
+        wait(false);
+        setGoesOnceSaved(false);
+      },
+      go: () => {
+        if (!going.current) return false;
+        if (saving > 0) {
+          wait(false);
+          setGoesOnceSaved(true);
+          return false;
+        }
+        if (content) send(true);
+        else wait(false);
+        return content;
+      },
+      holds: () => holdsWords(held.current),
+    }));
+
+    const toRow = (): boolean => {
+      const stop = row.current?.querySelector<HTMLElement>("[data-stop]");
+      stop?.focus();
+      return stop != null;
+    };
+    const typeOnWords = (char: string) => {
+      const line = box.current;
+      if (!line || (field && mathsField.current?.type(char))) return;
+      const before = line.value().slice(0, line.to());
+      lay({ head: onto(before, char), tail: line.value().slice(line.to()) });
+    };
+
+    const onFieldKey = (event: KeyboardEvent, empty: boolean) => {
+      const { key, shiftKey } = event;
+      if (event.isComposing || event.metaKey || event.ctrlKey || event.altKey) return;
+      if (key === "Tab") {
+        if (!mathsField.current?.toPlaceholder(shiftKey) && !shiftKey && !toRow()) return;
+      } else if (shiftKey) return;
+      else if (key === "Enter") send();
+      else if (key === "Escape" || (key === "Backspace" && empty)) closeField();
+      else return;
+      event.preventDefault();
+      event.stopPropagation();
+    };
+
+    const onMathsKey = (event: KeyboardEvent, line: LineBox) => {
+      const words = line.value();
+      const found = mathsKey(event, words, { from: line.from(), to: line.to() }, pairs.current);
+      if (!found || (found === "find" && field)) return;
+      event.preventDefault();
+      if (found === "find") return openFinder(true);
+      pairs.current = found.pairs;
+      if (found.head + found.tail === words) line.select(found.head.length);
+      else lay(found);
+    };
+
+    const onKeyDown = (event: KeyboardEvent, line: LineBox) => {
+      const { key } = event;
+      const plain = isPlain(event);
+      const commanded = event.metaKey || event.ctrlKey || event.altKey;
+      const taken = () => event.preventDefault();
+      if (key === "Enter" && plain) {
+        taken();
+        return send();
       }
-      if (event.key === "Tab" && event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey && el.closest(".foot.asking")) {
-        const choice = el.closest(".session")?.querySelector<HTMLElement>(".card .act");
+      if (key === "Tab" && plain && toRow()) return taken();
+      const atEdge = card ? key === "ArrowDown" && line.from() === line.value().length : key === "ArrowUp" && line.to() === 0;
+      if (props.onAcross && plain && atEdge) {
+        taken();
+        return props.onAcross();
+      }
+      if (key === "Tab" && event.shiftKey && !commanded && line.el.closest(".foot.asking")) {
+        const choice = line.el.closest(".session")?.querySelector<HTMLElement>(".card .act");
         if (choice) {
-          event.preventDefault();
-          choice.focus();
-          return;
+          taken();
+          return choice.focus();
         }
       }
-      if (event.key === "Escape" && plain && !latest.current.busy && (symbols || menu || place === "lesson")) {
-        event.preventDefault();
+      if (key === "Escape" && plain && !busy && (finder || menu || !rest)) {
+        taken();
         event.stopPropagation();
-        if (symbols || menu) {
-          setSymbols(false);
-          setMenu(null);
-          return;
-        }
-        el.blur();
-        latest.current.onPutAway?.();
-        return;
+        setFinder(null);
+        setMenu(null);
+        if (finder || menu) return;
+        line.blur();
+        return props.onPutAway?.();
       }
-      if (event.key === "Backspace" && plain && el.value === "" && quote !== null) {
-        event.preventDefault();
-        setQuote(null);
-        return;
+      if (key === "Backspace" && plain && line.value() === "" && quote !== null) {
+        taken();
+        return set({ quote: null });
       }
-      const digit = /^Digit([123])$/.exec(event.code);
-      if (digit && place === "lesson" && taskOpen && quote === null && event.altKey && !event.metaKey && !event.ctrlKey && !bare(text)) {
-        event.preventDefault();
-        const picked = CONFIDENCE[Number(digit[1]) - 1];
-        setConfidence((old) => (old === picked ? null : picked));
-      }
+      if (key.startsWith("Arrow") || key === "Home" || key === "End") pairs.current = 0;
+      if (reads && !commanded && !line.value().trimStart().startsWith("/")) onMathsKey(event, line);
     };
 
-    const onBlur = (event: React.FocusEvent<HTMLTextAreaElement>) => {
-      const to = event.relatedTarget as HTMLElement | null;
-      if (!to || to.closest(".line")) return;
-      if (!(!bare(held.current.text) || held.current.files.length > 0 || held.current.quote !== null)) latest.current.onLeftEmpty?.();
+    const onBlur = (to: HTMLElement | null) => {
+      pairs.current = 0;
+      if (to && !to.closest(".line") && !holdsWords(held.current)) props.onPutAway?.();
     };
 
-    const { place } = props;
-    const help = (words: string) => {
-      setMenu(null);
-      latest.current.onHelp?.(words);
-    };
-    const keep_ = (event: React.MouseEvent) => event.preventDefault();
-
-    const key = (action: KeyAction) => props.keyFor?.(action) || undefined;
     const closeMenu = (back: boolean) => {
+      if (menu === "more" && props.modelOpen) props.onModel?.();
       setMenu(null);
-      if (back) box.current?.focus({ preventScroll: true });
+      if (back) toWords();
     };
-    const rest = place === "rest";
-    const noHelp = props.busy;
-    const stuckRows: LineRow[] = [
-      { id: "hint", label: "Hint", keys: key("hint"), group: "help", disabled: noHelp, run: () => help(HELP.hint) },
-      { id: "lost", label: "I’m lost", keys: key("lost"), group: "help", disabled: noHelp, run: () => help(HELP.lost) },
-      { id: "dont-know", label: "I don’t know", keys: key("unknown"), group: "help", disabled: noHelp, run: () => help(HELP.unknown) },
-    ];
-    const moreRows: LineRow[] = [
-      ...((props.taskOpen || props.taskUnseen) && typed && quote === null
-        ? [{ id: "send-talk", label: "Send without a mark", keys: "⌥↩", group: "send", run: () => send(true) }]
-        : []),
-      { id: "attach", label: "Attach a photo or PDF", keys: key("attach"), group: "line", run: () => (setMenu(null), void pick()) },
-      { id: "symbols", label: symbols ? "Hide symbols" : "Symbols", keys: key("symbols"), group: "line", run: () => (closeMenu(true), setSymbols((open) => !open)) },
-      ...(props.more ?? []).map((row) => ({ ...row, run: () => (setMenu(null), row.run()) })),
-    ];
-    const word = (which: "stuck" | "more", label: string, ref: React.RefObject<HTMLButtonElement>, held = false) => (
+    const openMore = () => {
+      const line = moreButton.current?.closest(".line")?.getBoundingClientRect();
+      const page = moreButton.current?.closest(".surface")?.getBoundingClientRect();
+      const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 17;
+      setCramped(line !== undefined && page !== undefined && line.left - MARGIN.plus + MARGIN.menus * rem > page.right - MARGIN.edge);
+      setMenu("more");
+    };
+    const moreRows = (): LineRow[] => {
+      const closing = (run: () => void, back = false) => () => {
+        closeMenu(back);
+        run();
+      };
+      const symbols = field ? "Back to words" : finder ? "Hide the symbol finder" : "Find a symbol";
+      const rows: (LineRow | false | undefined)[] = [
+        { id: "attach", label: "Photo or file", icon: "photo", keys: keyFor("attach"), group: "attach", run: closing(() => void pick()) },
+        props.onModel && { id: "model", label: "Model", icon: "model", detail: props.model ?? undefined, leads: true, group: "session", run: props.onModel },
+        { id: "symbols", label: symbols, icon: "symbols", keys: keyFor("symbols"), group: "line", run: closing(toggleMaths) },
+        !field && { id: "maths-field", label: "Maths field", icon: "maths", group: "line", run: closing(openField) },
+        !field && (draws || asTyped) && { id: "as-typed", label: asTyped ? "Read the line as maths" : "Send as typed", group: "line", run: closing(flipTyped, true) },
+      ];
+      return rows.filter((each): each is LineRow => Boolean(each));
+    };
+    const flipTyped = () => set({ asTyped: !asTyped });
+
+    const act = { type: "button", onMouseDown: keepKeys, "data-stop": card ? "" : undefined } as const;
+    const stopKey = keyFor("stop-reply");
+    const tools = (
+      <span className="line-tools" role="group" aria-label={card ? undefined : "The line's tools"}>
+        {!field && (asTyped || amongWords) && (
+          <button
+            {...act}
+            className="quiet-act"
+            data-drive={asTyped ? "as-maths" : "as-typed"}
+            title={asTyped ? "Draw the maths on the line again" : "Send the line as you typed it, with no maths drawn"}
+            onClick={flipTyped}
+          >
+            {asTyped ? "Read as maths" : "As typed"}
+          </button>
+        )}
+        {content || props.begins ? (
+          <button
+            {...act}
+            className={`quiet-act send${content ? " ready" : ""}`}
+            data-drive={card ? "send-answer" : "send"}
+            title={busy ? "Goes when the tutor finishes" : undefined}
+            onClick={() => send()}
+          >
+            {rest ? "Start" : "Send"} <span className="keys">↩</span>
+          </button>
+        ) : busy && props.onStop ? (
+          <button {...act} className="quiet-act" data-drive="stop" title={`${props.cardWaits ? "Stop the tutor" : "Stop the reply"}   ${stopKey}`} onClick={props.onStop}>
+            Stop
+          </button>
+        ) : null}
+      </span>
+    );
+
+    const plusOpen = menu === "more" || props.modelOpen === true;
+    const plus = (
       <button
-        key={which}
-        ref={ref}
+        ref={moreButton}
         type="button"
-        className={`quiet-act${menu === which || held ? " open" : ""}`}
-        data-drive={which}
+        className={`plus${plusOpen ? " open" : ""}`}
+        data-drive="more"
+        aria-label={plusOpen ? "Close" : card ? "Add a photo or file to your answer, or maths" : "Add a photo or file, change the model, and more"}
         aria-haspopup="menu"
-        aria-expanded={menu === which}
-        onMouseDown={keep_}
-        onClick={() => setMenu((open) => (open === which ? null : which))}
+        aria-expanded={menu === "more"}
+        title={plusOpen ? undefined : card ? "Photos, files, symbols" : "Photos, files, the model, symbols"}
+        onMouseDown={keepKeys}
+        onClick={() => (menu === "more" ? closeMenu(true) : openMore())}
       >
-        {label}
+        <svg viewBox="0 0 12 12" width="12" height="12" aria-hidden="true">
+          {plusOpen ? <path d="M2.5 2.5l7 7M9.5 2.5l-7 7" /> : <path d="M6 1.5v9M1.5 6h9" />}
+        </svg>
       </button>
     );
-    const tools: React.ReactNode[] = [];
-    if (props.busy && props.onStop)
-      tools.push(
-        <button key="stop" type="button" className="quiet-act" data-drive="stop" onMouseDown={keep_} onClick={() => latest.current.onStop?.()}>
-          <span className="keys">{props.stopKey ?? "esc"}</span> {props.stopWords ?? "stop the reply"}
-        </button>,
-      );
-    if (rest && text.trim() !== "" && props.end)
-      tools.push(
-        <span key="end" className="line-end" aria-hidden="true">
-          <span className="keys">{props.end.keys}</span> {props.end.what}
-        </span>,
-      );
-    if (props.onHelp && !rest) tools.push(word("stuck", "Stuck", stuckRef));
-    tools.push(word("more", "More", moreRef, props.moreHeld));
+    const veiled = menu === "more" ? moreButton.current?.closest(".surface") : null;
+
+    const maths = field && (
+      <MathsField
+        key={field.made}
+        ref={mathsField}
+        initial={field.start}
+        takes={field.takes}
+        onChange={(latex) => set({ field: latex.trim() === "" ? null : latex })}
+        onKey={onFieldKey}
+      />
+    );
+    const fieldOnLine = field !== null && !field.below;
+    const lineLabel = rest
+      ? "Start, or say what to work on"
+      : card
+        ? "Your answer"
+        : quote !== null
+          ? "Say something about the passage"
+          : "Say something to the tutor";
 
     return (
-      <div className={`line lesson${rest ? " first" : ""}${props.active ? " on" : ""}${typed ? " typed" : ""}`} data-line={place}>
-        {menu === "stuck" && <LineMenu label="Stuck" rows={stuckRows} opener={stuckRef} onClose={closeMenu} inline />}
-        {quote !== null && (
-          <p className="quote" title="⌫ on an empty line takes it off" dangerouslySetInnerHTML={{ __html: `“${renderPlain(quote.text)}”` }} />
-        )}
+      <div className={`line lesson for-${role}${rest ? " first" : ""}${cramped && menu === "more" ? " cramped" : ""}`}>
+        {quote !== null && <p className="quote" title="⌫ on an empty line takes it off" dangerouslySetInnerHTML={{ __html: `“${renderPlain(quote)}”` }} />}
         <div className="field-row">
           <span className="attached" role="group" aria-label="Files that go with the next message" aria-live="polite">
             {files.map((file) => (
               <span key={file} className="file">
                 {fileName(file)}
-                <button type="button" className="take-off" aria-label={`Take ${fileName(file)} off`} title="Take it off" onClick={() => setFiles((old) => old.filter((each) => each !== file))}>
+                <button
+                  type="button"
+                  className="take-off"
+                  aria-label={`Take ${fileName(file)} off`}
+                  title="Take it off"
+                  onClick={() => set({ files: files.filter((each) => each !== file) })}
+                >
                   ×
                 </button>
               </span>
             ))}
+            {saving > 0 && <span className="file coming">Adding a file…</span>}
           </span>
-          <textarea
+          {!card && plus}
+          <AnswerLine
             ref={box}
-            className="field"
-            data-drive="composer"
-            aria-label={rest ? "Start, or say what to work on" : quote !== null ? "Say something about the passage" : props.taskOpen ? "Your answer, or anything else to say" : "Say something to the tutor"}
-            rows={1}
+            reads={reads}
+            hidden={fieldOnLine}
+            drive={card ? "answer" : "composer"}
+            label={lineLabel}
             value={text}
-            spellCheck
             placeholder={props.placeholder ?? ""}
-            onChange={(event) => change(event.target.value)}
-            onKeyDown={onKeyDown}
+            shown={props.shown}
+            onChange={change}
+            onKey={onKeyDown}
             onPaste={onPaste}
             onBlur={onBlur}
+            onPress={() => (pairs.current = 0)}
           />
-          <span className="line-tools" role="group" aria-label="The line's tools">
-            {tools}
-          </span>
+          {fieldOnLine && maths}
+          {!card && tools}
         </div>
-        {menu === "more" && <LineMenu label="More" rows={moreRows} opener={moreRef} onClose={closeMenu} />}
-        {props.toolBeside}
-        {(confidence || queued) && (
+        {field?.below && <div className="maths-row">{maths}</div>}
+        {veiled && createPortal(<div className="plus-veil" aria-hidden="true" onMouseDown={(event) => (keepKeys(event), closeMenu(true))} />, veiled)}
+        {menu === "more" && <LineMenu rows={moreRows()} opener={moreButton} onClose={closeMenu} />}
+        {props.modelList}
+        {(queued || goesOnceSaved) && (
           <p className="with">
-            {confidence && <span className="said-sure">{confidence}</span>}
-            {queued && <span className="queued">goes when the tutor finishes</span>}
+            <span className="queued">{goesOnceSaved ? "goes when the file is added" : "goes when the tutor finishes"}</span>
           </p>
         )}
-        {!rest && props.cardWaits && (
+        {props.cardWaits && (
           <p className="with to-card" aria-hidden="true">
             <span className="keys">⇧⇥</span> answer the tutor
           </p>
         )}
-        {symbols && (
-          <p className="symbols" role="group" aria-label="Symbols">
-            {SYMBOLS.map((symbol) => (
-              <button key={symbol.name} className="symbol" title={symbol.name} aria-label={symbol.name} onMouseDown={keep_} onClick={() => insert(symbol)}>
-                {symbol.show === "x̄" ? <span className="overline">x</span> : symbol.show}
-              </button>
-            ))}
-          </p>
+        {finding && (
+          <MathsFinder
+            taskMaths={taskMaths}
+            slashed={finder.slashed}
+            onPut={(found) => {
+              setFinder(null);
+              putAt(finder, found);
+            }}
+            onClose={closeFinder}
+            onField={openField}
+          />
+        )}
+        {words.length > 0 && (
+          <MathsWords
+            words={words}
+            inField={field !== null}
+            onPut={(type) => box.current && putAt({ from: box.current.from(), to: box.current.to() }, putFor(type))}
+            onFind={toggleMaths}
+          />
+        )}
+        {card && (
+          <AnswerRow
+            row={row}
+            memory={props.memory}
+            before={plus}
+            after={tools}
+            onType={typeOnWords}
+            onWords={toWords}
+            onPast={props.onAcross ?? toWords}
+          />
         )}
       </div>
     );

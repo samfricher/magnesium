@@ -25,8 +25,8 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; script-src 'self'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost",
-      "devCsp": "default-src 'self' 'unsafe-inline' 'unsafe-eval' data: blob: ipc: http://ipc.localhost http://127.0.0.1:1430 ws://127.0.0.1:1430"
+      "csp": "default-src 'self'; script-src 'self' firstframe:; worker-src 'self' blob:; frame-src visual:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost",
+      "devCsp": "default-src 'self' 'unsafe-inline' 'unsafe-eval' data: blob: ipc: http://ipc.localhost http://127.0.0.1:1430 ws://127.0.0.1:1430; frame-src visual:"
     }
   },
   "bundle": {
@@ -34,8 +34,6 @@
     "targets": ["app"],
     "icon": [
       "icons/32x32.png",
-      "icons/128x128.png",
-      "icons/128x128@2x.png",
       "icons/icon.icns",
       "icons/icon.ico",
       "icons/Assets.car"

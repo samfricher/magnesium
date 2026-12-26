@@ -1,40 +1,58 @@
 #!/bin/sh
 set -eu
-cd "$(dirname "$0")/.."
-
+USAGE="usage: app/scripts/check.sh [--pages | --rust | --headless | --window]
+       checks the study window: with no part named, everything but the real window
+       --window opens the real window and takes the screen for about a minute"
 PART=${1:-}
 case "$PART" in
-  ""|--window|--pages|--rust) ;;
-  *) echo "check.sh: unknown argument $PART" >&2; exit 64 ;;
+  ""|--pages|--rust|--headless|--window) ;;
+  -h|--help) echo "$USAGE"; exit 0 ;;
+  *) echo "$USAGE" >&2; exit 64 ;;
 esac
-
-if [ "$PART" != "--rust" ]; then
-  [ -d node_modules ] || npm ci
-  npm run build
-  node scripts/test-task-line.mjs
-  node scripts/test-setup.mjs
-  node scripts/test-next.mjs
-  node scripts/test-record-sign.mjs
-  node scripts/test-paper-time.mjs
-  node scripts/test-prefs.mjs
-  node scripts/test-step-head.mjs
-  node scripts/test-words-batch.mjs
-  node scripts/test-reveal.mjs
-  node scripts/test-quote.mjs
-  node scripts/test-prove.mjs
+wants() { [ -z "$PART" ] || [ "$PART" = "$1" ]; }
+cd "$(dirname "$0")/.."
+APP=$PWD
+PROGRAM=""
+program_built() { if [ -n "$PROGRAM" ]; then wait "$PROGRAM"; PROGRAM=""; fi; }
+if [ "$PART" != --pages ] && [ -z "${MAGNESIUM_TEST_BINARY:-}" ]; then
+  (cd .. && cargo build --locked --bin magnesium) & PROGRAM=$!
+  export MAGNESIUM_TEST_BINARY="$APP/../target/debug/magnesium"
 fi
-if [ "$PART" != "--pages" ]; then
-  [ -d dist ] || npm run build
+[ -d node_modules ] || { [ "$PART" = --rust ] && [ -d dist ]; } || npm ci
+
+if wants --pages; then
+  npx tsc --noEmit & TYPES=$!
+  npx vite build --logLevel warn & BUILD=$!
+  node --test --test-reporter=spec scripts/test-*.mjs
+  wait "$TYPES"
+  wait "$BUILD"
+  MAGNESIUM_HEADLESS_DIST="$APP/dist"
+fi
+if wants --rust; then
+  [ -d dist ] || npx vite build --logLevel warn
   cargo fmt --all --check
   cargo clippy --locked --workspace --all-targets -- -D warnings
-  cargo test --locked -p mg-core
+  program_built
+  if command -v cargo-nextest >/dev/null 2>&1; then
+    cargo nextest run --locked --workspace --status-level=fail
+  else
+    cargo test --locked --workspace
+  fi
 fi
-
-if [ "$PART" = "--window" ]; then
-  scripts/selftest.sh
+if wants --headless; then
+  [ -n "${MAGNESIUM_HEADLESS_DIST:-}" ] || npx vite build --logLevel warn
+  cargo build --locked --workspace --bin mg-headless
+  program_built
+  export MAGNESIUM_HEADLESS_HOST="$APP/target/debug/mg-headless" MAGNESIUM_HEADLESS_DIST="${MAGNESIUM_HEADLESS_DIST:-$APP/dist}"
+  node scripts/pictures.mjs & PICTURES=$!
+  FAILED=0
+  node scripts/headless.mjs || FAILED=1
+  wait "$PICTURES" || FAILED=1
+  [ "$FAILED" = 0 ] || exit 1
 fi
-case "$PART" in
-  --pages) echo "the pages' checks passed" ;;
-  --rust) echo "the window's Rust checks passed" ;;
-  *) echo "the window's checks passed" ;;
-esac
+if [ "$PART" = --window ]; then
+  npx tauri build --debug --no-bundle
+  program_built
+  MAGNESIUM_WINDOW="$APP/target/debug/magnesium-window" node scripts/window-check.mjs
+fi
+echo "check: ${PART:-everything but the real window} passed"

@@ -1,10 +1,14 @@
-name: Optional hosted validation
+name: CI
 
 on:
+  push:
+    branches: [main, rebuild]
+  pull_request:
+    branches-ignore: [main]
   workflow_dispatch:
     inputs:
       run_cross_os:
-        description: "Run full cross-OS matrix"
+        description: "Also test the core on Windows"
         type: boolean
         default: false
 
@@ -12,74 +16,143 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+env:
+  CARGO_TERM_COLOR: always
 
 jobs:
-  local-checks:
-    name: "Core, Python, and docs (Linux x64)"
+  python-and-docs:
+    name: "Python and docs"
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.13"
-      - name: Activate pinned Rust toolchain
-        run: |
-          rustup show active-toolchain
-          rustc -vV
-      - name: Restore Cargo artifacts
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-            target
-          key: cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
-          restore-keys: |
-            cargo-${{ runner.os }}-${{ runner.arch }}-
-      - name: Run canonical core, Python, and docs checks
-        run: python ci/check.py core python docs
+      - name: Run Python and documentation checks
+        run: python ci/check.py scripts yardstick docs
 
-  cross-os-core:
-    name: "Core: ${{ matrix.architecture }}"
-    runs-on: ${{ matrix.os }}
-    needs: [local-checks]
-    if: inputs.run_cross_os
+  core:
+    name: "Core (${{ matrix.label }})"
+    runs-on: ${{ matrix.label == 'macOS ARM64' && 'macos-26' || 'ubuntu-24.04' }}
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: ubuntu-24.04-arm
-            architecture: Linux ARM64
-          - os: macos-15-intel
-            architecture: macOS x64
-          - os: macos-15
-            architecture: macOS ARM64
-          - os: windows-2025
-            architecture: Windows x64
-          - os: windows-11-arm
-            architecture: Windows ARM64
+        label: ${{ fromJSON((github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch') && '["Linux x64", "macOS ARM64"]' || '["Linux x64"]') }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.13"
-      - name: Activate pinned Rust toolchain
+      - name: Install Python math libraries for compute tests
         run: |
-          rustup show active-toolchain
-          rustc -vV
-      - name: Restore Cargo artifacts
-        uses: actions/cache@v4
+          python -m pip install --disable-pip-version-check --no-cache-dir --no-compile sympy
+          echo "MAGNESIUM_COMPUTE_PYTHON=$(python -c 'import sys; print(sys.executable)')" >> "$GITHUB_ENV"
+      - name: Name the runner image
+        if: runner.os == 'Linux'
+        id: image
+        run: echo "version=$ImageVersion" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v5
+        if: runner.os == 'Linux'
         with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-            target
-          key: cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
-          restore-keys: |
-            cargo-${{ runner.os }}-${{ runner.arch }}-
+          path: ~/debs
+          key: debs-bubblewrap-${{ steps.image.outputs.version }}
+      - name: Enable Bubblewrap OS sandbox on Ubuntu
+        if: runner.os == 'Linux'
+        run: |
+          sh ci/install-debs.sh ~/debs bubblewrap
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: core
+          save-if: ${{ github.event_name == 'push' || github.base_ref != 'rebuild' }}
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest@0.9.152
+          fallback: none
+      - name: Run canonical core checks
+        run: python ci/check.py core --nextest
+
+  window-pages:
+    name: "Window pages (TypeScript, build, JS tests)"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - name: Run window page checks
+        run: sh app/scripts/check.sh --pages
+
+  window-rust:
+    name: "Window Rust (${{ matrix.label }})"
+    runs-on: ${{ matrix.label == 'macOS ARM64' && 'macos-26' || 'ubuntu-24.04' }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        label: ${{ fromJSON((github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch') && '["Linux x64", "macOS ARM64"]' || '["Linux x64"]') }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Name the runner image
+        if: runner.os == 'Linux'
+        id: image
+        run: echo "version=$ImageVersion" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v5
+        if: runner.os == 'Linux'
+        with:
+          path: ~/debs
+          key: debs-webkit-${{ steps.image.outputs.version }}
+      - name: Install Tauri v2 Linux system libraries
+        if: runner.os == 'Linux'
+        run: sh ci/install-debs.sh ~/debs libwebkit2gtk-4.1-dev pkg-config
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            . -> target
+            app -> target
+          shared-key: window
+          save-if: ${{ github.event_name == 'push' || github.base_ref != 'rebuild' }}
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest@0.9.152
+          fallback: none
+      - name: Run window Rust checks
+        run: |
+          mkdir -p app/dist && touch app/dist/index.html
+          sh app/scripts/check.sh --rust
+
+  cross-os-core:
+    name: "Core: Windows x64"
+    runs-on: windows-2025
+    needs: [python-and-docs, core]
+    if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || inputs.run_cross_os
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: cross-os-core
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Run canonical core checks
         run: python ci/check.py core

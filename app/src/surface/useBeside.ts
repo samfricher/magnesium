@@ -1,0 +1,188 @@
+import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
+
+import { api } from "../bridge";
+import { docsOf, isPaper, isVisual, keepDocs, moveDocs, onLooked, sessionDocsKey, tellLooked, withClosed, withOpened, type Docs } from "../docs";
+import { fromMemory, linksOpenBeside, lookedAt, sourceOf, turnMemory, type SessionState } from "../lesson";
+import type { OpenTask } from "../openTask";
+import { flushPlaces, keepPlace, placeOf, type Memory } from "../prefs";
+import type { SourceRef } from "../sources";
+import { onShowPanel } from "../shell";
+import { useLatest, useMoved, useStable } from "../stable";
+import { pictureAt } from "../visual/store";
+import type { MemoryControl } from "./AnswerRow";
+import type { Cited, DocHandle } from "./DocView";
+
+type Given = {
+  folder: string;
+  session: string | null;
+  tab: string;
+  place: string;
+  active: boolean;
+  panel: boolean;
+  state: SessionState;
+  task: OpenTask | null;
+  reply: string;
+  inLesson: boolean;
+  settled: boolean;
+  box: RefObject<HTMLElement>;
+  toWords: () => void;
+  onNote: (text: string) => void;
+};
+
+export function useBeside(given: Given) {
+  const { folder, active, panel, place, state, task, inLesson, toWords } = given;
+
+  const key = sessionDocsKey(folder, given.session, given.tab);
+  const [docs, drawDocs] = useState<Docs>(() => docsOf(key));
+  const docsNow = useLatest(docs);
+  useMoved(key, moveDocs);
+  const setDocs = useStable((next: Docs) => {
+    docsNow.current = next;
+    drawDocs(next);
+    keepDocs(key, next);
+  });
+
+  const [cited, setCited] = useState<{ find: Cited | null; goTo: number }>({ find: null, goTo: 0 });
+  const [picking, setPicking] = useState(false);
+  useEffect(() => {
+    if (!active) setPicking(false);
+  }, [active]);
+  const view = useRef<DocHandle | null>(null);
+
+  const [kept, drawKept] = useState<Memory | null>(() => placeOf(place).memory);
+  const keptNow = useLatest(kept);
+  const keepMemory = (next: Memory | null) => {
+    keptNow.current = next;
+    drawKept(next);
+    keepPlace(place, { memory: next });
+    flushPlaces();
+  };
+  const text = task?.text ?? null;
+  useEffect(() => {
+    if (given.settled && text !== null && kept !== null && kept.task !== text) keepMemory(null);
+  }, [given.settled, kept, text]);
+  const looked = useStable(() => {
+    const next = task ? lookedAt(task, keptNow.current) : null;
+    if (next !== null && next !== keptNow.current) keepMemory(next);
+  });
+  useEffect(() => onLooked((at) => at === folder && looked()), [folder]);
+
+  const on = fromMemory(task, kept);
+  const practice = task?.check === true && !on;
+  const turn = useStable((next: boolean) => task && keepMemory(turnMemory(task, keptNow.current, next)));
+  const memory = useMemo<MemoryControl | null>(() => (text === null ? null : { on, practice, turn }), [text === null, on, practice]);
+
+  const { shown } = docs;
+  const drawnInReply = shown !== null && isVisual(shown) && given.reply.includes(pictureAt(shown)?.source ?? shown);
+  const material = inLesson && shown !== null && !isPaper(shown) && !drawnInReply;
+  const closed = on && material;
+  const covered = closed && panel;
+  const looking = material && !on && panel && active && task?.known === true;
+  useEffect(() => {
+    if (looking) tellLooked(folder);
+  }, [looking, text, folder]);
+
+  const fills = docs.expanded && (docs.lessonFront || !covered);
+
+  const onSource = useStable((source: SourceRef) => {
+    if (isVisual(source.path)) {
+      const others = docsNow.current.open.filter((doc) => !isVisual(doc.path));
+      setDocs(withOpened({ ...docsNow.current, open: others }, source.path, null));
+      return onShowPanel();
+    }
+    void api.source(source.path, folder).then(
+      () => {
+        setDocs(withOpened(docsNow.current, source.path, source.page));
+        setCited(({ goTo }) => ({ find: source.find ? { path: source.path, text: source.find } : null, goTo: goTo + 1 }));
+        onShowPanel();
+      },
+      (problem) => given.onNote(String(problem)),
+    );
+  });
+
+  const later = (run: () => void, ms: number) => window.setTimeout(run, ms);
+  const toDoc = useStable(() => {
+    if (!covered) view.current?.focus();
+  });
+  const toDocOr = (doc: boolean) => (doc ? toDoc() : toWords());
+  const expand = (expanded: boolean) => {
+    setDocs({ ...docsNow.current, expanded, lessonFront: false });
+    later(() => toDocOr(expanded), 80);
+  };
+  const inPanel = () => given.box.current?.querySelector(".panel.side")?.contains(document.activeElement) === true;
+
+  const flip = () => {
+    if (!panel) {
+      onShowPanel();
+      setDocs({ ...docs, lessonFront: false });
+      later(toDoc, 80);
+    } else if (docs.expanded && (!covered || docs.lessonFront)) {
+      setDocs({ ...docs, lessonFront: !docs.lessonFront });
+      later(() => toDocOr(docs.lessonFront), 60);
+    } else toDocOr(!inPanel());
+  };
+  const close = (path: string) => {
+    const hadKeys = document.activeElement?.closest(".panel.side") != null;
+    const left = withClosed(docs, path);
+    setDocs(left);
+    if (hadKeys) later(() => toDocOr(left.shown !== null), 120);
+  };
+  const command = (name: string): void => {
+    switch (name) {
+      case "expand-panel":
+        if (!panel) onShowPanel();
+        if (!closed) expand(!docs.expanded || docs.lessonFront);
+        return;
+      case "flip-panel":
+        return flip();
+      case "close-document":
+        return shown ? close(shown) : undefined;
+      case "share-document":
+        return given.box.current?.querySelector<HTMLElement>('[data-drive="share-document"]')?.click();
+      case "open-document":
+        if (!panel) onShowPanel();
+        if (docs.expanded && docs.lessonFront) setDocs({ ...docs, lessonFront: false });
+        return setPicking(true);
+      case "zoom-in-document":
+      case "zoom-out-document":
+      case "zoom-fit-document":
+        if (!covered) view.current?.zoom(name === "zoom-in-document" ? 1 : name === "zoom-out-document" ? -1 : 0);
+    }
+  };
+  const lessonToFront = (): boolean => {
+    if (!panel || !docs.expanded || docs.lessonFront || covered) return false;
+    setDocs({ ...docs, lessonFront: true });
+    return true;
+  };
+
+  const showPlan = () => {
+    setDocs({ ...docsNow.current, shown: null, lessonFront: false });
+    onShowPanel();
+  };
+
+  return {
+    docs,
+    fills,
+    covered,
+    inPanel,
+    lessonToFront,
+    showPlan,
+    command,
+    onSource,
+    linksOpen: linksOpenBeside(state, on),
+    source: sourceOf(task, kept),
+    memory,
+    panel: {
+      docs,
+      goTo: cited.goTo,
+      find: cited.find,
+      expanded: fills,
+      onDocs: setDocs,
+      onExpand: expand,
+      handle: (found: DocHandle | null) => void (view.current = found),
+      picking: picking && active,
+      onPicking: setPicking,
+      memory: covered ? memory : null,
+    },
+  };
+}

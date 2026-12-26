@@ -1,12 +1,11 @@
-use std::io::{BufRead, BufReader, Read, Write};
-use std::path::Path;
-use std::process::{Child, ChildStdin, ChildStdout, Stdio};
+use std::io::{BufRead, BufReader, Write};
+use std::process::{Child, ChildStdin, ChildStdout};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
-use super::{TestEnvironment, test_binary};
+use super::TestEnvironment;
 
 pub struct McpClient {
     pub child: Child,
@@ -15,94 +14,12 @@ pub struct McpClient {
 }
 
 impl McpClient {
-    pub fn spawn(environment: &TestEnvironment, initialized: bool) -> Self {
-        Self::spawn_with_env(environment, initialized, &[])
-    }
-
-    pub fn spawn_with_env(
-        environment: &TestEnvironment,
-        initialized: bool,
-        variables: &[(&str, &str)],
-    ) -> Self {
-        Self::spawn_bound_with_env(
-            environment,
-            &environment.workspace.clone(),
-            None,
-            initialized,
-            variables,
-        )
-    }
-
-    pub fn spawn_bound(
-        environment: &TestEnvironment,
-        current_dir: &Path,
-        workspace_root: Option<&Path>,
-        initialized: bool,
-    ) -> Self {
-        Self::spawn_bound_with_env(environment, current_dir, workspace_root, initialized, &[])
-    }
-
-    pub fn spawn_claude(environment: &TestEnvironment, variables: &[(&str, &str)]) -> Self {
-        Self::spawn_with_args(
-            environment,
-            &environment.workspace.clone(),
-            None,
-            true,
-            variables,
-            &["--host-kind", "claude"],
-        )
-    }
-
-    fn spawn_bound_with_env(
-        environment: &TestEnvironment,
-        current_dir: &Path,
-        workspace_root: Option<&Path>,
-        initialized: bool,
-        variables: &[(&str, &str)],
-    ) -> Self {
-        Self::spawn_with_args(
-            environment,
-            current_dir,
-            workspace_root,
-            initialized,
-            variables,
-            &[],
-        )
-    }
-
-    fn spawn_with_args(
-        environment: &TestEnvironment,
-        current_dir: &Path,
-        workspace_root: Option<&Path>,
-        initialized: bool,
-        variables: &[(&str, &str)],
-        extra_args: &[&str],
-    ) -> Self {
-        if initialized {
-            assert!(current_dir.join(super::CONTROL_DIR).is_dir());
-        }
-        let mut command = environment.command_with(test_binary(), current_dir);
-        if let Some(root) = workspace_root {
-            command.env("MAGNESIUM_WORKSPACE_ROOT", root);
-        }
-        for (name, value) in variables {
-            command.env(name, value);
-        }
-        let mut child = command
-            .args([
-                "_internal",
-                "mcp-server",
-                "--plugin-version",
-                super::magnesium_version(),
-                "--adapter-protocol-version",
-                "2",
-            ])
-            .args(extra_args)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .expect("spawn MCP process");
+    pub fn spawn(environment: &TestEnvironment, variables: &[(&str, &str)]) -> Self {
+        let mut command = environment.command();
+        command
+            .envs(variables.iter().copied())
+            .args(super::plugin_command(".mcp.json", "/mcpServers/magnesium"));
+        let mut child = super::piped(&mut command);
         let stdin = child.stdin.take().expect("MCP stdin");
         let stdout = BufReader::new(child.stdout.take().expect("MCP stdout"));
         Self {
@@ -130,21 +47,18 @@ impl McpClient {
     }
 
     pub fn call_value(&mut self, id: u64, name: &str, arguments: Value) -> Value {
-        let response = self.request(
-            id,
-            "tools/call",
-            json!({ "name": name, "arguments": arguments }),
-        );
-        assert_ne!(
-            response["result"]["isError"], true,
-            "tool error: {response}"
-        );
-        serde_json::from_str(
-            response["result"]["content"][0]["text"]
-                .as_str()
-                .expect("tool text"),
-        )
-        .expect("tool result JSON")
+        self.try_call(id, name, arguments)
+            .unwrap_or_else(|error| panic!("tool error: {error}"))
+    }
+
+    pub fn try_call(&mut self, id: u64, name: &str, arguments: Value) -> Result<Value, String> {
+        let params = json!({"name": name, "arguments": arguments});
+        let result = self.request(id, "tools/call", params)["result"].take();
+        let text = result["content"][0]["text"].as_str().unwrap();
+        if result["isError"] == true {
+            return Err(text.to_owned());
+        }
+        Ok(serde_json::from_str(text).unwrap())
     }
 
     pub fn request(&mut self, id: u64, method: &str, params: Value) -> Value {
@@ -162,28 +76,17 @@ impl McpClient {
         drop(self.stdin);
         drop(self.stdout);
         let deadline = Instant::now() + Duration::from_secs(3);
-        loop {
-            if let Some(status) = self.child.try_wait().expect("poll MCP process") {
-                let mut stderr = String::new();
-                self.child
-                    .stderr
-                    .take()
-                    .expect("MCP stderr")
-                    .read_to_string(&mut stderr)
-                    .expect("read MCP stderr");
-                assert!(
-                    status.success(),
-                    "MCP process exited with {status}; stderr: {stderr}"
-                );
-                assert!(stderr.is_empty(), "unexpected MCP stderr: {stderr}");
-                return;
-            }
+        while self.child.try_wait().expect("poll MCP process").is_none() {
             if Instant::now() >= deadline {
                 self.child.kill().expect("kill stalled MCP process");
                 panic!("MCP process did not stop after stdin closed");
             }
             thread::sleep(Duration::from_millis(10));
         }
+        let output = self.child.wait_with_output().expect("MCP process output");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{}: {stderr}", output.status);
+        assert!(stderr.is_empty(), "unexpected MCP stderr: {stderr}");
     }
 }
 

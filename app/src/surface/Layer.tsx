@@ -1,246 +1,91 @@
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useId, useLayoutEffect, useRef, useState } from "react";
 
-export type Choice = { label: string; chosen: boolean; pick: () => void; face?: string };
+export type Row = { id: string; label: string; text: string; hint?: string; thing?: boolean; drive?: string; run: () => void };
 
-export type Row = {
-  id: string;
-  label: ReactNode;
-  text: string;
-  kind?: "thing" | "do" | "file" | "note" | "head";
-  mark?: string;
-  hint?: ReactNode;
-  changed?: boolean;
-  run?: () => void;
-  alt?: () => void;
-  remove?: () => void;
-  choices?: Choice[];
-  drive?: string;
-  onlyFound?: boolean;
-};
+type Props = { name: string; placeholder: string; rows: Row[]; onClose: () => void };
 
-type Props = {
-  name: string;
-  mode: "filter" | "say" | "none";
-  placeholder?: string;
-  rows: Row[];
-  fallback?: (text: string) => Row | null;
-  onSay?: (text: string) => void;
-  numbered?: boolean;
-  keys: string;
-  wide?: boolean;
-  onClose: () => void;
-  children?: ReactNode;
-};
-
-const runnable = (row: Row) => Boolean(row.run || row.choices);
-
-function matches(row: Row, words: string[]): boolean {
-  if (row.kind === "head") return false;
-  const text = row.text.toLowerCase();
-  return words.every((word) => text.includes(word));
-}
-
-const composing = (event: React.KeyboardEvent) => event.nativeEvent.isComposing || event.keyCode === 229;
-
-export function Layer(props: Props) {
+export function Layer({ name, placeholder, rows, onClose }: Props) {
   const [text, setText] = useState("");
   const [at, setAt] = useState(0);
-  const field = useRef<HTMLInputElement>(null);
-  const list = useRef<HTMLDivElement>(null);
   const box = useRef<HTMLDialogElement>(null);
   const id = useId();
-  const listId = `${id}-rows`;
-  const rowId = (index: number) => `${id}-row-${index}`;
+  const words = text.toLowerCase().split(/\s+/);
+  const found = rows.filter((row) => words.every((word) => row.text.toLowerCase().includes(word)));
+  const selected = at < found.length ? at : 0;
 
   useLayoutEffect(() => {
-    const dialog = box.current;
-    if (dialog && !dialog.open) {
-      try {
-        dialog.showModal();
-      } catch {
-        dialog.setAttribute("open", "");
-      }
-    }
-    return () => {
-      if (dialog?.open) dialog.close();
-    };
+    const dialog = box.current!;
+    dialog.showModal();
+    return () => dialog.close();
   }, []);
-
-  const rows = useMemo(() => {
-    if (props.mode !== "filter" || text.trim() === "") return props.rows.filter((row) => !row.onlyFound);
-    const words = text.toLowerCase().split(/\s+/).filter(Boolean);
-    const found = props.rows.filter((row) => matches(row, words));
-    const extra = props.fallback?.(text.trim());
-    return extra ? [...found, extra] : found;
-  }, [props.rows, props.mode, props.fallback, text]);
-
-  const choosable = rows.map((row, index) => (runnable(row) ? index : -1)).filter((index) => index >= 0);
-  const selected = choosable.includes(at) ? at : (choosable[0] ?? -1);
-
-  useEffect(() => {
-    (field.current ?? list.current)?.focus({ preventScroll: true });
-  }, []);
-
   useLayoutEffect(() => {
-    list.current?.querySelector<HTMLElement>(`[data-at="${selected}"]`)?.scrollIntoView({ block: "nearest" });
+    box.current?.querySelector(`[data-at="${selected}"]`)?.scrollIntoView({ block: "nearest" });
   }, [selected]);
 
-  const move = (step: number) => {
-    if (choosable.length === 0) return;
-    const from = choosable.indexOf(selected);
-    setAt(choosable[(from + step + choosable.length) % choosable.length]);
-  };
-
   const onKeyDown = (event: React.KeyboardEvent) => {
-    if (composing(event)) return;
-    const row = selected >= 0 ? rows[selected] : null;
-    if (event.key === "Escape") {
-      event.preventDefault();
-      event.stopPropagation();
-      props.onClose();
-    } else if (event.key === "ArrowDown" || (event.key === "Tab" && !event.shiftKey)) {
-      event.preventDefault();
-      move(1);
-    } else if (event.key === "ArrowUp" || (event.key === "Tab" && event.shiftKey)) {
-      event.preventDefault();
-      move(-1);
-    } else if ((event.key === "ArrowLeft" || event.key === "ArrowRight") && row?.choices && text === "") {
-      event.preventDefault();
-      const choices = row.choices;
-      const now = Math.max(0, choices.findIndex((choice) => choice.chosen));
-      choices[(now + (event.key === "ArrowRight" ? 1 : -1) + choices.length) % choices.length].pick();
-    } else if (event.key === "Enter") {
-      event.preventDefault();
-      if (props.mode === "say" && text.trim() !== "" && !event.metaKey) {
-        props.onSay?.(text.trim());
-        setText("");
-        return;
-      }
-      if (!row) return;
-      if (event.metaKey && row.alt) row.alt();
-      else if (row.choices) {
-        const now = Math.max(0, row.choices.findIndex((choice) => choice.chosen));
-        row.choices[(now + 1) % row.choices.length].pick();
-      } else row.run?.();
-    } else if (event.key === "Backspace" && event.metaKey && row?.remove) {
-      event.preventDefault();
-      row.remove();
-    } else if (props.numbered && /^[1-9]$/.test(event.key) && text === "" && !event.metaKey && !event.altKey) {
-      const target = choosable[Number(event.key) - 1];
-      if (target !== undefined) {
-        event.preventDefault();
-        rows[target].run?.();
-      }
-    }
+    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+    const by = event.key === "ArrowDown" || (event.key === "Tab" && !event.shiftKey) ? 1 : event.key === "ArrowUp" || event.key === "Tab" ? -1 : 0;
+    if (by !== 0) setAt((selected + by + found.length) % Math.max(1, found.length));
+    else if (event.key === "Enter") found[selected]?.run();
+    else if (event.key === "Escape") onClose();
+    else return;
+    event.preventDefault();
+    if (event.key === "Escape") event.stopPropagation();
   };
 
-  const onBackdrop = (event: React.MouseEvent<HTMLDialogElement>) => {
-    if (event.target !== event.currentTarget) return;
-    const r = event.currentTarget.getBoundingClientRect();
-    if (event.clientX < r.left || event.clientX > r.right || event.clientY < r.top || event.clientY > r.bottom) props.onClose();
-  };
-
-  const active = selected >= 0 ? rowId(selected) : undefined;
-  let number = 0;
   return (
-    <>
-      <div className="scrim" />
-      <dialog
-        ref={box}
-        className={`layer${props.wide ? " wide" : ""}`}
-        aria-label={props.name}
-        data-layer={props.name}
-        onKeyDown={onKeyDown}
-        onMouseDown={onBackdrop}
-        onCancel={(event) => {
-          event.preventDefault();
-          props.onClose();
-        }}
-      >
-        {props.mode !== "none" && (
-          <div className="layer-line">
-            <input
-              ref={field}
-              data-drive="layer"
-              role="combobox"
-              aria-expanded="true"
-              aria-controls={listId}
-              aria-autocomplete="list"
-              aria-activedescendant={active}
-              aria-label={props.placeholder ?? props.name}
-              placeholder={props.placeholder}
-              value={text}
-              spellCheck={props.mode === "say"}
-              autoCorrect="off"
-              autoCapitalize="none"
-              onChange={(event) => {
-                setText(event.target.value);
-                setAt(0);
-              }}
-            />
+    <dialog
+      ref={box}
+      className="layer"
+      aria-label={name}
+      onKeyDown={onKeyDown}
+      onMouseDown={(event) => event.target === event.currentTarget && onClose()}
+      onCancel={(event) => {
+        event.preventDefault();
+        onClose();
+      }}
+    >
+      <div className="layer-line">
+        <input
+          autoFocus
+          data-drive="layer"
+          role="combobox"
+          aria-expanded="true"
+          aria-controls={`${id}-rows`}
+          aria-autocomplete="list"
+          aria-activedescendant={found.length > 0 ? `${id}-row-${selected}` : undefined}
+          aria-label={placeholder}
+          placeholder={placeholder}
+          value={text}
+          spellCheck={false}
+          autoCorrect="off"
+          autoCapitalize="none"
+          onChange={(event) => {
+            setText(event.target.value);
+            setAt(0);
+          }}
+        />
+      </div>
+      <div className="rows" id={`${id}-rows`} tabIndex={-1} role="listbox" aria-label={name}>
+        {found.map((row, index) => (
+          <div
+            key={row.id}
+            id={`${id}-row-${index}`}
+            data-at={index}
+            data-drive={row.drive}
+            role="option"
+            aria-selected={index === selected}
+            className={`row ${row.thing ? "thing" : "do"}${index === selected ? " on" : ""}`}
+            onMouseMove={() => setAt(index)}
+            onClick={row.run}
+          >
+            <span className="row-mark" aria-hidden="true" />
+            <span className="row-label">{row.label}</span>
+            {row.hint !== undefined && <span className="row-hint">{row.hint}</span>}
           </div>
-        )}
-        {props.children}
-        <div
-          className="rows"
-          id={listId}
-          ref={list}
-          tabIndex={props.mode === "none" ? 0 : -1}
-          role="listbox"
-          aria-label={props.name}
-          aria-activedescendant={props.mode === "none" ? active : undefined}
-        >
-          {rows.map((row, index) => {
-            if (runnable(row)) number += 1;
-            const shownNumber = props.numbered && runnable(row) ? number : null;
-            return (
-              <div
-                key={row.id}
-                id={rowId(index)}
-                data-at={index}
-                data-drive={row.drive}
-                role={runnable(row) ? "option" : "presentation"}
-                aria-selected={index === selected}
-                className={`row ${row.kind ?? "do"}${index === selected ? " on" : ""}${row.changed ? " changed" : ""}`}
-                onMouseMove={() => runnable(row) && index !== selected && setAt(index)}
-                onClick={() => (row.choices ? undefined : row.run?.())}
-              >
-                <span className="row-mark" aria-hidden="true">
-                  {shownNumber ?? row.mark ?? ""}
-                </span>
-                <span className="row-label">{row.label}</span>
-                {row.choices ? (
-                  <span className="choices">
-                    {row.choices.map((choice) => (
-                      <button
-                        key={choice.label}
-                        className={choice.chosen ? "choice chosen" : "choice"}
-                        style={choice.face ? { fontFamily: choice.face } : undefined}
-                        tabIndex={-1}
-                        onClick={(event) => {
-                          event.stopPropagation();
-                          setAt(index);
-                          choice.pick();
-                        }}
-                      >
-                        {choice.label}
-                      </button>
-                    ))}
-                  </span>
-                ) : (
-                  row.hint !== undefined && <span className="row-hint">{row.hint}</span>
-                )}
-              </div>
-            );
-          })}
-          {rows.length === 0 && <p className="row note empty">Nothing matches.</p>}
-        </div>
-        {props.keys !== "" && (
-          <p className="layer-keys" aria-hidden="true">
-            {props.keys}
-          </p>
-        )}
-      </dialog>
-    </>
+        ))}
+        {found.length === 0 && <p className="row note empty">Nothing matches.</p>}
+      </div>
+    </dialog>
   );
 }

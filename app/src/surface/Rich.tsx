@@ -1,345 +1,323 @@
-import { memo, useEffect, useLayoutEffect, useMemo, useRef } from "react";
+import { lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { createPortal } from "react-dom";
 import "temml/dist/Temml-Local.css";
 
-import { core } from "../bridge";
-import { holdBack, renderInline, renderMarkdown, setSourcesApart } from "../render";
+import { drawBlocks } from "../blocks";
+import { api } from "../bridge";
+import { holdBack, renderMarkdown, setSourcesApart } from "../render";
 import { drawTaskRule } from "../taskRule";
 import { docTitle } from "../docs";
-import { whenShown } from "../shown";
-import { sourceRef, type SourceRef } from "../sources";
+import { decode, isLocalHref, sourceRef, type SourceRef } from "../sources";
+import { titleIn } from "../visual/store";
 
-let diagrams = 0;
+const Visual = lazy(() => import("../visual/Visual"));
 
-const pictures = new Map<string, Promise<string>>();
+const OWN = ":not(.visual *)";
 
-const drawn = new Map<string, string>();
-const failed = new Set<string>();
-const inflight = new Map<string, Promise<void>>();
-export const darkNow = () => {
+const dark = () => {
   const set = document.documentElement.dataset.scheme;
   return set ? set === "dark" : window.matchMedia("(prefers-color-scheme: dark)").matches;
 };
-const keyOf = (source: string) => `${darkNow() ? "dark" : "light"}:${source}`;
 
-function keepWordsReadable(holder: HTMLElement): () => void {
+function onScheme(changed: () => void): () => void {
+  const system = window.matchMedia("(prefers-color-scheme: dark)");
+  const chosen = new MutationObserver(changed);
+  chosen.observe(document.documentElement, { attributeFilter: ["data-scheme"] });
+  system.addEventListener("change", changed);
+  return () => {
+    chosen.disconnect();
+    system.removeEventListener("change", changed);
+  };
+}
+
+const diagrams = new Map<string, string | Promise<void> | null>();
+const keyOf = (source: string) => `${dark() ? "dark" : "light"}:${source}`;
+let drawings = 0;
+
+function inkOf(name: string): string {
+  const probe = document.body.appendChild(document.createElement("span"));
+  probe.style.color = `var(${name})`;
+  const colour = getComputedStyle(probe).color;
+  probe.remove();
+  const scale = colour.startsWith("color(") ? 255 : 1;
+  const parts = (colour.match(/[\d.]+/g) ?? []).slice(0, 3).map((part) => Math.round(Math.min(255, Number(part) * scale)));
+  return `#${parts.map((part) => part.toString(16).padStart(2, "0")).join("")}`;
+}
+
+async function drawDiagram(source: string, room: number): Promise<string> {
+  const mermaid = (await import("mermaid")).default;
+  const draw = async (text: string) => {
+    const id = `mg-diagram-${++drawings}`;
+    try {
+      const { svg } = await mermaid.render(id, text);
+      return { svg, wide: Number(/viewBox="[\d.-]+ [\d.-]+ ([\d.]+)/.exec(svg)?.[1] ?? 0) };
+    } finally {
+      document.getElementById(`d${id}`)?.remove();
+    }
+  };
+  const text = inkOf("--text");
+  const ground = inkOf("--ground");
+  mermaid.initialize({
+    startOnLoad: false,
+    securityLevel: "strict",
+    theme: "base",
+    fontFamily: '-apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif',
+    flowchart: { useMaxWidth: false },
+    sequence: { useMaxWidth: false },
+    themeVariables: {
+      darkMode: dark(),
+      background: "transparent",
+      fontSize: "15px",
+      primaryColor: inkOf("--raised"),
+      primaryTextColor: text,
+      primaryBorderColor: inkOf("--faint"),
+      lineColor: inkOf("--quiet"),
+      secondaryColor: inkOf("--tint"),
+      tertiaryColor: ground,
+      textColor: text,
+      edgeLabelBackground: ground,
+    },
+  });
+  const across = await draw(source);
+  const flow = /^(\s*(?:graph|flowchart)\s+)LR\b/i;
+  const down = across.wide > room * 1.4 && flow.test(source) ? await draw(source.replace(flow, "$1TB")).catch(() => null) : null;
+  return down && down.wide < across.wide ? down.svg : across.svg;
+}
+
+function fillDiagram(holder: HTMLElement, drawn: string) {
+  holder.innerHTML = drawn;
   const svg = holder.querySelector("svg");
-  if (!svg) return () => {};
-  const width = parseFloat(svg.getAttribute("width") ?? "") || Number(/^[\d.-]+ [\d.-]+ ([\d.]+)/.exec(svg.getAttribute("viewBox") ?? "")?.[1] ?? 0);
-  if (width > 0) svg.style.minWidth = `${Math.round(width * 0.8)}px`;
-  return whenShown(holder, () => holder.classList.toggle("wide", holder.scrollWidth > holder.clientWidth + 1));
+  if (svg) svg.style.minWidth = `${Math.round(parseFloat(svg.getAttribute("width") ?? "0") * 0.8)}px`;
 }
 
-const awaited = new WeakMap<HTMLElement, Map<HTMLElement, () => void>>();
-
-function stopAwaiting(root: HTMLElement, all: boolean) {
-  const stops = awaited.get(root);
-  if (!stops) return;
-  for (const [holder, stop] of stops) {
-    if (!all && root.contains(holder)) continue;
-    stop();
-    stops.delete(holder);
-  }
-}
-
-function roundNodes(svg: string): string {
-  try {
-    const doc = new DOMParser().parseFromString(svg, "image/svg+xml");
-    if (doc.querySelector("parsererror")) return svg;
-    doc.querySelectorAll(".node rect, .cluster rect, rect.actor, rect.note").forEach((rect) => {
-      rect.setAttribute("rx", "4");
-      rect.setAttribute("ry", "4");
-    });
-    return new XMLSerializer().serializeToString(doc.documentElement);
-  } catch {
-    return svg;
-  }
-}
-
-function reuseDiagrams(root: HTMLElement): HTMLElement[] {
-  const waiting: HTMLElement[] = [];
-  stopAwaiting(root, false);
-  const stops = awaited.get(root) ?? new Map<HTMLElement, () => void>();
-  awaited.set(root, stops);
-  for (const block of Array.from(root.querySelectorAll<HTMLElement>("pre > code.language-mermaid"))) {
-    const pre = block.parentElement;
-    const source = block.textContent ?? "";
-    const svg = drawn.get(keyOf(source));
-    if (!pre) continue;
-    if (svg !== undefined) {
+function putDiagrams(root: HTMLElement): HTMLElement[] {
+  return Array.from(root.querySelectorAll<HTMLElement>(`pre > code.language-mermaid${OWN}`)).filter((code) => {
+    const source = code.textContent ?? "";
+    const drawn = diagrams.get(keyOf(source));
+    if (typeof drawn === "string") {
       const holder = document.createElement("div");
       holder.className = "diagram";
-      holder.innerHTML = svg;
-      pre.replaceWith(holder);
-      stops.set(holder, keepWordsReadable(holder));
-    } else if (failed.has(keyOf(source))) {
-      pre.classList.add("undrawn");
-    } else {
-      waiting.push(block);
-    }
-  }
-  return waiting;
-}
-
-async function drawOne(source: string, room: number) {
-  try {
-    const mermaid = (await import("mermaid")).default;
-    const dark = darkNow();
-    const token = (name: string) => {
-      const probe = document.createElement("span");
-      probe.style.color = `var(${name})`;
-      document.body.appendChild(probe);
-      const computed = getComputedStyle(probe).color;
-      probe.remove();
-      const numbers = (computed.match(/[\d.]+/g) ?? []).map(Number);
-      if (numbers.length < 3) return "gray";
-      const scale = computed.startsWith("color(") ? 255 : 1;
-      return `#${numbers
-        .slice(0, 3)
-        .map((n) => Math.round(Math.min(255, Math.max(0, n * scale))).toString(16).padStart(2, "0"))
-        .join("")}`;
-    };
-    const ink = {
-      box: token("--raised"),
-      text: token("--text"),
-      edge: token("--faint"),
-      line: token("--quiet"),
-      second: token("--tint"),
-      third: token("--ground"),
-    };
-    mermaid.initialize({
-      startOnLoad: false,
-      securityLevel: "strict",
-      theme: "base",
-      fontFamily: '-apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif',
-      flowchart: { useMaxWidth: false },
-      sequence: { useMaxWidth: false },
-      themeVariables: {
-        darkMode: dark,
-        background: "transparent",
-        fontSize: "15px",
-        primaryColor: ink.box,
-        primaryTextColor: ink.text,
-        primaryBorderColor: ink.edge,
-        lineColor: ink.line,
-        secondaryColor: ink.second,
-        tertiaryColor: ink.third,
-        textColor: ink.text,
-        edgeLabelBackground: ink.third,
-      },
-    });
-    let { svg } = await mermaid.render(`mg-diagram-${++diagrams}`, source);
-    const wide = Number(/viewBox="[\d.-]+ [\d.-]+ ([\d.]+)/.exec(svg)?.[1] ?? 0);
-    if (wide > room * 1.4 && /^\s*(graph|flowchart)\s+LR\b/i.test(source)) {
-      try {
-        const tall = (await mermaid.render(`mg-diagram-${++diagrams}`, source.replace(/^(\s*(?:graph|flowchart)\s+)LR\b/i, "$1TB"))).svg;
-        const tallWide = Number(/viewBox="[\d.-]+ [\d.-]+ ([\d.]+)/.exec(tall)?.[1] ?? 0);
-        if (tallWide < wide) svg = tall;
-      } catch {
-      }
-    }
-    drawn.set(keyOf(source), roundNodes(svg));
-  } catch {
-    failed.add(keyOf(source));
-    document.querySelectorAll(`#dmg-diagram-${diagrams}`).forEach((leftover) => leftover.remove());
-  }
+      holder.dataset.source = source;
+      fillDiagram(holder, drawn);
+      code.parentElement!.replaceWith(holder);
+    } else if (drawn === null) code.parentElement!.classList.add("undrawn");
+    return drawn === undefined || drawn instanceof Promise;
+  });
 }
 
 let roomSeen = 0;
 
-function roomIn(root: HTMLElement): number {
-  if (roomSeen === 0 || root.checkVisibility?.() !== false) roomSeen = root.clientWidth - 32;
-  return roomSeen;
+async function readyDiagram(root: HTMLElement, source: string) {
+  const key = keyOf(source);
+  if (roomSeen === 0 || root.checkVisibility()) roomSeen = root.clientWidth - 32;
+  if (!diagrams.has(key)) {
+    const drawing = drawDiagram(source, roomSeen).catch(() => null);
+    diagrams.set(key, drawing.then((svg) => void diagrams.set(key, svg)));
+  }
+  await diagrams.get(key);
 }
 
-async function drawDiagrams(root: HTMLElement, blocks: HTMLElement[]) {
-  for (const block of blocks) {
-    const source = block.textContent ?? "";
-    let job = inflight.get(keyOf(source));
-    if (!job) {
-      job = drawOne(source, roomIn(root)).finally(() => inflight.delete(keyOf(source)));
-      inflight.set(keyOf(source), job);
-    }
-    await job;
-    if (root.isConnected) reuseDiagrams(root);
+async function redrawDiagrams(root: HTMLElement) {
+  for (const holder of root.querySelectorAll<HTMLElement>(`.diagram[data-source]${OWN}`)) {
+    const source = holder.dataset.source ?? "";
+    await readyDiagram(root, source);
+    const drawn = diagrams.get(keyOf(source));
+    if (typeof drawn === "string") fillDiagram(holder, drawn);
   }
 }
 
-async function loadImages(root: HTMLElement, final: boolean) {
-  const images = Array.from(root.querySelectorAll<HTMLImageElement>("img[data-src]"));
-  if (images.length === 0) return;
-  const api = await core();
-  for (const image of images) {
-    const src = image.getAttribute("data-src") ?? "";
-    image.removeAttribute("data-src");
-    const missing = (why: string) => {
+export function useDiagramsInScheme(root: { current: HTMLElement | null }) {
+  const isDark = useSyncExternalStore(onScheme, dark);
+  const drawnDark = useRef(isDark);
+  useEffect(() => {
+    if (drawnDark.current !== isDark) void redrawDiagrams(root.current!);
+    drawnDark.current = isDark;
+  }, [isDark]);
+}
+
+export async function drawDiagrams(root: HTMLElement, writing: boolean) {
+  const last = root.lastElementChild;
+  for (const code of putDiagrams(root).filter((each) => !writing || each.parentElement !== last)) {
+    await readyDiagram(root, code.textContent ?? "");
+    if (root.isConnected) putDiagrams(root);
+  }
+}
+
+const pictures = new Map<string, Promise<string>>();
+
+export type From = { folder: string; within?: string };
+
+const localPath = (href: string) => decode(href.replace(/^file:\/\//, ""));
+
+async function pictureAt(src: string, final: boolean, { folder, within = "" }: From): Promise<string> {
+  if (src.startsWith("data:image/")) return src;
+  if (/^(?!file:)[a-z][a-z0-9+.-]*:/i.test(src)) throw "images from the web are not loaded";
+  const local = localPath(src);
+  const path = within === "" || local.startsWith("/") ? local : `${within}/${local}`;
+  const key = `${folder}\u0000${path}`;
+  const picture = (final ? undefined : pictures.get(key)) ?? api.image(path, folder);
+  if (final) pictures.delete(key);
+  else pictures.set(key, picture);
+  picture.catch(() => pictures.delete(key));
+  return picture;
+}
+
+export function loadImages(root: HTMLElement, final: boolean, from: From) {
+  root.querySelectorAll<HTMLImageElement>(`img[data-src]${OWN}`).forEach((image) => {
+    const src = image.dataset.src ?? "";
+    delete image.dataset.src;
+    const missing = (why: unknown) => {
       const note = document.createElement("span");
       note.className = "missing";
       note.textContent = `[${image.alt || "image"}: ${why}]`;
       image.replaceWith(note);
     };
-    if (src.startsWith("data:image/")) {
-      image.src = src;
-    } else if (/^[a-z][a-z0-9+.-]*:/i.test(src) && !src.startsWith("file:")) {
-      missing("images from the web are not loaded");
-    } else {
-      try {
-        const path = decodeURI(src.replace(/^file:\/\//, ""));
-        let picture = final ? undefined : pictures.get(path);
-        if (final) {
-          pictures.delete(path);
-        }
-        if (!picture) {
-          picture = api.image(path);
-          if (!final) {
-            pictures.set(path, picture);
-            picture.catch(() => pictures.delete(path));
-          }
-        }
-        image.src = await picture;
-      } catch (error) {
-        missing(String(error));
-      }
-    }
-  }
+    void pictureAt(src, final, from).then((picture) => (image.src = picture), missing);
+  });
 }
 
 const FILE = /^(?:\.{0,2}\/)?[\w .()+#,'-]+(?:\/[\w .()+#,'-]+)*\.(?:pdf|png|jpe?g|gif|webp|md|tex|txt|csv|html)$/i;
 
-function markPaths(root: HTMLElement, titled: boolean, linksOpen: boolean, opensNow?: (path: string) => boolean) {
-  root.querySelectorAll<HTMLElement>("code").forEach((code) => {
-    if (code.parentElement?.tagName === "PRE") return;
-    if (code.dataset.path) {
-      if (code.classList.contains("titled")) {
-        const open = linksOpen || Boolean(opensNow?.(code.dataset.path));
-        code.classList.toggle("path", open);
-        code.classList.toggle("shut", !open);
-      }
-      return;
-    }
-    const text = (code.textContent ?? "").trim();
-    if (text.length >= 200 || !FILE.test(text)) return;
-    const open = linksOpen || Boolean(opensNow?.(text));
-    code.dataset.path = text;
-    if (open || !titled) code.classList.add("path");
-    if (titled) {
-      code.classList.add("titled");
-      if (!open) code.classList.add("shut");
-      code.textContent = docTitle(text);
-      code.title = docTitle(text);
-    }
+function markPaths(root: HTMLElement, linksOpen: boolean, opensNow?: (path: string) => boolean) {
+  root.querySelectorAll<HTMLElement>(`:not(pre) > code${OWN}`).forEach((code) => {
+    const path = code.dataset.path ?? (code.textContent ?? "").trim();
+    if (path.length >= 200 || !FILE.test(path)) return;
+    const open = linksOpen || Boolean(opensNow?.(path));
+    code.classList.toggle("path", open);
+    if (code.dataset.path) return;
+    code.dataset.path = path;
+    code.classList.add("titled");
+    code.textContent = code.title = docTitle(path);
   });
-  root.querySelectorAll<HTMLElement>("a.source, .source-shut").forEach((link) => {
+  root.querySelectorAll<HTMLElement>(`:is(a.source, .source-shut)${OWN}`).forEach((link) => {
     const href = link.getAttribute("href") ?? link.dataset.href ?? "";
     const path = sourceRef(href)?.path;
     const words = (link.textContent ?? "").trim();
-    if (!path || words === "") return;
-    if (words === href || words === path || words === href.split("#")[0] || (FILE.test(words) && words.includes("/"))) link.textContent = docTitle(path);
+    if (path && ([href, path, href.split("#")[0]].includes(words) || (FILE.test(words) && words.includes("/")))) link.textContent = docTitle(path);
   });
 }
 
 type Props = {
+  folder: string;
   text: string;
   final: boolean;
-  onNote?: (note: string) => void;
+  onNote: (note: string) => void;
   linksOpen?: boolean;
   opensNow?: (path: string) => boolean;
-  onSource?: (source: SourceRef, from?: HTMLElement) => void;
+  onSource: (source: SourceRef, from?: HTMLElement) => void;
   stopped?: boolean;
   task?: string;
   caret?: boolean;
+  place: string | undefined;
 };
 
 function withCaret(html: string): string {
   const caret = '<span class="cursor" aria-hidden="true"></span>';
   const holder = document.createElement("template");
   holder.innerHTML = html;
-  let last: Element | null = holder.content.lastElementChild;
-  while (last && last.lastElementChild && /^(DIV|UL|OL|BLOCKQUOTE)$/.test(last.tagName) && !last.classList.contains("formula-display")) last = last.lastElementChild;
-  if (!last || /^(PRE|TABLE|HR|DIV)$/.test(last.tagName) || last.classList.contains("formula-display")) return `${html}<p>${caret}</p>`;
+  let last = holder.content.lastElementChild;
+  while (last?.lastElementChild && last.matches("div, ul, ol, blockquote")) last = last.lastElementChild;
+  if (!last || last.matches("pre, table, hr, div, .formula-display")) return `${html}<p>${caret}</p>`;
   last.insertAdjacentHTML("beforeend", caret);
   return holder.innerHTML;
 }
 
-export const Rich = memo(function Rich({ text, final, onNote, linksOpen = true, opensNow, onSource, stopped = false, task, caret = false }: Props) {
-  const held = useMemo(() => (final && !stopped ? { text, wait: false } : holdBack(text)), [text, final, stopped]);
-  const whole = useMemo(() => renderMarkdown(held.text), [held.text]);
+type Spot = { holder: HTMLElement; source: string; nth: number };
+
+function visualSpots(root: HTMLElement): Spot[] {
+  const seen = new Map<string, number>();
+  return Array.from(root.querySelectorAll<HTMLElement>(`.visual[data-source]${OWN}`), (holder) => {
+    const source = holder.dataset.source ?? "";
+    const nth = seen.get(source) ?? 0;
+    seen.set(source, nth + 1);
+    return { holder, source, nth };
+  });
+}
+
+function sayPartial(root: HTMLElement, cut: boolean) {
+  root.querySelectorAll<HTMLElement>(`.visual[data-partial]${OWN}`).forEach((holder) => {
+    const title = titleIn(holder.dataset.partial ?? "");
+    holder.classList.toggle("cut", cut);
+    holder.textContent = cut ? "The picture here was cut off." : `Drawing${title ? ` ${title}` : ""}…`;
+  });
+}
+
+export const Rich = memo(function Rich({ folder, text, final, onNote, linksOpen = true, opensNow, onSource, stopped = false, task, caret = false, place = "" }: Props) {
+  const whole = final && !stopped;
+  const held = useMemo(() => (whole ? { text, wait: false } : holdBack(text)), [text, whole]);
   const html = useMemo(() => {
-    const linked = onSource ? setSourcesApart(whole, linksOpen, opensNow) : whole;
+    const linked = setSourcesApart(renderMarkdown(held.text, whole), linksOpen, opensNow);
     return caret ? withCaret(linked) : linked;
-  }, [whole, linksOpen, onSource, opensNow, caret]);
+  }, [held.text, whole, linksOpen, opensNow, caret]);
   const ref = useRef<HTMLDivElement>(null);
+  const ended = useRef(final);
+  const [spots, setSpots] = useState<Spot[]>([]);
 
   useLayoutEffect(() => {
-    const root = ref.current;
-    return () => {
-      if (root) stopAwaiting(root, true);
-    };
-  }, []);
-
-  useLayoutEffect(() => {
-    const root = ref.current;
-    if (!root) return;
-    const waiting = reuseDiagrams(root);
-    const open = !final && (held.text.match(/^ {0,3}(?:```|~~~)/gm)?.length ?? 0) % 2 === 1;
-    void drawDiagrams(root, waiting.filter((block) => !(open && block.parentElement === root.lastElementChild)));
+    const root = ref.current!;
+    drawBlocks(root, html, final && !ended.current);
+    ended.current = final;
+    const next = visualSpots(root);
+    setSpots((was) => (was.length === next.length && was.every((spot, n) => spot.holder === next[n].holder && spot.nth === next[n].nth) ? was : next));
+    sayPartial(root, final);
+    const fences = held.text.match(/^ {0,3}(?:```|~~~)/gm) ?? [];
+    void drawDiagrams(root, !final && fences.length % 2 === 1);
   }, [html, final]);
 
   useLayoutEffect(() => {
-    const root = ref.current;
-    if (!root || !task || !final || root.querySelector("div.task")) return;
-    return drawTaskRule(root, task);
+    const root = ref.current!;
+    if (task && final && !root.querySelector("div.task")) return drawTaskRule(root, task);
   }, [html, task, final]);
 
   useEffect(() => {
-    const root = ref.current;
-    if (!root) return;
-    void loadImages(root, final);
-    markPaths(root, Boolean(onSource), linksOpen, opensNow);
-  }, [html, final, onSource, linksOpen, opensNow]);
+    const root = ref.current!;
+    loadImages(root, final, { folder });
+    markPaths(root, linksOpen, opensNow);
+  }, [html, final, linksOpen, opensNow]);
+
+  useDiagramsInScheme(ref);
+
+  const onBeside = useCallback((path: string) => onSource({ path, page: null, find: null }), [onSource]);
 
   const onClick = async (event: React.MouseEvent<HTMLDivElement>) => {
-    const path = (event.target as HTMLElement).closest("code.path");
-    const link = (event.target as HTMLElement).closest("a");
-    if (path || link) event.preventDefault();
-    if (path) {
-      const named = (path as HTMLElement).dataset.path ?? (path.textContent ?? "").trim();
-      const shown = onSource ? sourceRef(named) : null;
-      if (shown) return onSource?.(shown, path as HTMLElement);
-      try {
-        await (await core()).openFile(named);
-      } catch (error) {
-        onNote?.(String(error));
-      }
+    const on = event.target as HTMLElement;
+    if (on.closest(".visual")) return;
+    const link = on.closest<HTMLElement>("code.path, a");
+    if (!link) {
+      const blank = on.closest(".fmt-blank");
+      if (blank && window.getSelection()?.isCollapsed !== false) blank.closest(".session")?.querySelector<HTMLElement>('.answer-card:not([hidden]) [data-drive="answer"], .foot > .line [data-drive="composer"]')?.focus();
       return;
     }
-    if (!link) return;
-    const href = link.getAttribute("href") ?? "";
-    if (href === "" || href.startsWith("#")) return;
-    const source = onSource ? sourceRef(href) : null;
+    event.preventDefault();
+    const href = link.dataset.path ?? link.getAttribute("href") ?? "";
+    const source = sourceRef(href);
     if (source) {
-      if (linksOpen || opensNow?.(source.path)) onSource?.(source, link as HTMLElement);
+      if (linksOpen || opensNow?.(source.path)) onSource(source, link);
       return;
     }
-    const api = await core();
     try {
       if (/^https?:\/\//i.test(href)) await api.openUrl(href);
-      else if (!/^[a-z][a-z0-9+.-]*:/i.test(href) || href.startsWith("file:")) {
-        await api.openFile(decodeURI(href.replace(/^file:\/\//, "")));
-      }
+      else if (isLocalHref(href)) await api.openFile(localPath(href), folder);
     } catch (error) {
-      onNote?.(String(error));
+      onNote(String(error));
     }
   };
 
   return (
     <>
-      <div className="prose" ref={ref} onClick={onClick} dangerouslySetInnerHTML={{ __html: html }} />
+      <div className="prose" ref={ref} onClick={onClick} />
       {held.wait && !final && <div className="math-wait" aria-hidden="true" />}
+      {spots.map((spot, n) =>
+        createPortal(
+          <Suspense fallback={null}>
+            <Visual source={spot.source} place={`${place}#${spot.nth}`} onBeside={onBeside} />
+          </Suspense>,
+          spot.holder,
+          `${n}`,
+        ),
+      )}
     </>
   );
 });
 
-export const Line = memo(function Line({ text, className }: { text: string; className?: string }) {
-  const html = useMemo(() => renderInline(text), [text]);
-  return <span className={className ? `line ${className}` : "line"} dangerouslySetInnerHTML={{ __html: html }} />;
-});
+export { Line } from "./Line";

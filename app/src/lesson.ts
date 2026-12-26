@@ -1,44 +1,37 @@
-import type { Answer, AgentEvent, Intent, Mark, NoticeKind, Question, StepBegun, Turn } from "./types";
+import type { Memory } from "./prefs";
+import type { AgentEvent, Answer, Mark, NoticeKind, Signals } from "./types";
 import type { PlanDiff } from "./words";
 
-export type Card =
-  | { kind: "permission"; id: string; title: string; detail: string; exact: string | null; canAlways: boolean; always: string | null }
-  | { kind: "question"; id: string; questions: Question[] };
+export type Card = Extract<AgentEvent, { type: "permission" | "question" }>;
 
-export type Status = "idle" | "waiting" | "writing" | "working";
+export type Said = "answer" | "opening";
 
-export type Said = Intent | "help" | "opening";
-
-export type LessonTurn = Omit<Turn, "posed"> & {
-  pick?: boolean;
+export type LessonTurn = {
+  ms: number;
+  learner: string;
+  tutor: string;
+  interrupted: boolean;
+  signals?: Signals | null;
   said?: Said;
+  pick?: boolean;
+  question?: string;
+  posed?: string;
   marks?: Mark[];
   change?: PlanDiff;
-  posed?: string;
-  question?: string;
   closing?: string[];
+  lost?: boolean;
 };
 
-export type Live = {
-  learner: string;
+export type Live = LessonTurn & {
+  status: "idle" | "waiting" | "writing" | "working";
+  doing: string | null;
   done: string[];
   streaming: string;
-  status: Status;
-  doing: string | null;
-  since: number;
-  error: string | null;
-  interrupted: boolean;
-  pick?: boolean;
-  said?: Said;
-  marks?: Mark[];
-  change?: PlanDiff;
-  posed?: string;
-  question?: string;
-  closing?: string[];
-  step?: StepBegun;
 };
 
 export type Notice = { kind: NoticeKind; text: string };
+
+type TaskTold = { task: string | null; check?: boolean; fallback?: boolean };
 
 export type SessionState = {
   open: boolean;
@@ -46,266 +39,192 @@ export type SessionState = {
   live: Live | null;
   cards: Card[];
   notices: Notice[];
-  startedMs: number | null;
-  task?: { text: string | null; fallback?: boolean };
+  task?: TaskTold;
+  taskUntold?: boolean;
 };
 
-export const emptySession: SessionState = {
-  open: false,
-  earlier: [],
-  live: null,
-  cards: [],
-  notices: [],
-  startedMs: null,
-};
+export const emptySession: SessionState = { open: false, earlier: [], live: null, cards: [], notices: [] };
 
 export type Action =
-  | { type: "opened"; turns: Turn[] }
-  | { type: "shown"; turns: LessonTurn[]; task?: { text: string | null } }
+  | { type: "shown"; turns: LessonTurn[]; task?: TaskTold }
+  | { type: "older"; turns: LessonTurn[] }
+  | { type: "marks"; turns: LessonTurn[] }
+  | { type: "opened" }
   | { type: "reopened" }
   | { type: "released" }
-  | { type: "sent"; shown: string; now: number; said?: Said; question?: string }
+  | { type: "sent"; turn: Pick<LessonTurn, "ms" | "learner" | "said" | "question" | "signals"> }
+  | { type: "picked"; learner: string; ms: number }
   | { type: "planned"; change: PlanDiff }
-  | { type: "picked"; shown: string; now: number }
   | { type: "event"; event: AgentEvent }
   | { type: "note"; notice: Notice }
   | { type: "dismiss"; text: string }
   | { type: "failed"; error: string }
-  | { type: "unsent" }
-  | { type: "stopped" }
+  | { type: "unsent"; ms: number }
   | { type: "reset" };
 
-export function plainTurn(turn: Turn): LessonTurn {
-  return { session: turn.session, ms: turn.ms, learner: turn.learner, tutor: turn.tutor, interrupted: turn.interrupted };
+export function unanswered(ended: { ok: boolean; interrupted: boolean }, heard: boolean): boolean {
+  return !ended.ok && !ended.interrupted && !heard;
 }
 
-export function tutorText(live: Live): string {
-  return [...live.done, live.streaming].filter((part) => part.trim() !== "").join("\n");
+const liveFrom = (turn: LessonTurn, status: Live["status"]): Live => ({ ...turn, status, doing: null, done: turn.tutor === "" ? [] : [turn.tutor], streaming: "" });
+
+function wrote(live: Live, done: string[], streaming: string): Live {
+  return { ...live, done, streaming, tutor: [...done, streaming].filter((part) => part.trim() !== "").join("\n"), status: "writing", doing: null };
 }
 
-export function unanswered(live: Live | null, ended: { ok: boolean; interrupted: boolean }): live is Live {
-  return live !== null && !ended.ok && !ended.interrupted && tutorText(live) === "" && live.learner.trim() !== "";
+function begun(state: SessionState, turn: Omit<LessonTurn, "tutor" | "interrupted">): SessionState {
+  const { live, earlier } = state;
+  const said = live !== null && (live.tutor !== "" || live.learner.trim() !== "");
+  return { ...state, earlier: said ? [...earlier, live] : earlier, live: liveFrom({ ...turn, tutor: "", interrupted: false }, "waiting") };
 }
 
-function blankLive(learner: string, now: number, status: Status): Live {
-  return { learner, done: [], streaming: "", status, doing: null, since: now, error: null, interrupted: false };
-}
-
-function asTurn(live: Live): LessonTurn | null {
-  const tutor = tutorText(live);
-  if (tutor === "" && live.learner.trim() === "") return null;
-  return {
-    session: "",
-    ms: live.since,
-    learner: live.learner,
-    tutor,
-    interrupted: live.interrupted,
-    ...(live.pick ? { pick: true } : {}),
-    ...(live.said ? { said: live.said } : {}),
-    ...(live.marks ? { marks: live.marks } : {}),
-    ...(live.change ? { change: live.change } : {}),
-    ...(live.posed ? { posed: live.posed } : {}),
-    ...(live.question ? { question: live.question } : {}),
-    ...(live.closing ? { closing: live.closing } : {}),
-    ...(live.step ? { step: live.step } : {}),
-  };
-}
-
-const waitingOut = (text: string) => /waiting to try again/i.test(text);
+const waitingOut = (notice: Notice) => /waiting to try again/i.test(notice.text);
 
 function limitNotice(old: Notice, next: Notice): Notice {
-  if (waitingOut(old.text)) return next;
-  if (waitingOut(next.text)) return old;
+  if (waitingOut(old)) return next;
+  if (waitingOut(next)) return old;
   const resets = (text: string) => /\bresets?\b/i.test(text);
   const base = resets(old.text) ? old : next;
   if (/send your message again/i.test(base.text)) return base;
-  return { ...base, text: `${base.text.trim()} ${resets(base.text) ? "Send your message again once it resets." : "Send your message again later."}` };
+  return { ...base, text: `${base.text.trim()} Send your message again ${resets(base.text) ? "once it resets" : "later"}.` };
 }
 
-const aboutTheTurn = (notice: Notice) => notice.kind === "turn" || notice.kind === "retry" || notice.kind === "usage_limit" || notice.kind === "model_unavailable";
+const aboutTheTurn = (notice: Notice) => ["turn", "retry", "usage_limit", "model_unavailable"].includes(notice.kind);
 
 function addNotice(notices: Notice[], notice: Notice): Notice[] {
-  if (notice.kind === "usage_limit") {
-    const at = notices.findIndex((n) => n.kind === "usage_limit");
-    if (at !== -1) return notices.map((n, i) => (i === at ? limitNotice(n, notice) : n));
+  if (notice.kind === "usage_limit" && notices.some((each) => each.kind === "usage_limit")) {
+    return notices.map((each) => (each.kind === "usage_limit" ? limitNotice(each, notice) : each));
   }
-  const kept = notices.filter((n) => n.text !== notice.text && !(n.kind === "retry" && notice.kind === "retry"));
+  const kept = notices.filter((each) => each.text !== notice.text && !(each.kind === "retry" && notice.kind === "retry"));
   return [...kept, notice].slice(-3);
 }
 
+export function withMark(marks: Mark[], mark: Mark): Mark[] {
+  return marks.map((held) => (held.id === mark.id ? mark : held));
+}
+
+export function joinDiffs(old: PlanDiff | null | undefined, more: PlanDiff): PlanDiff {
+  if (!old) return more;
+  return { changes: [...old.changes, ...more.changes], moved: { ...old.moved, ...more.moved }, examFrom: old.examFrom ?? more.examFrom };
+}
+
+const onLive = (state: SessionState, part: Partial<Live>): SessionState => (state.live ? { ...state, live: { ...state.live, ...part } } : state);
+
+function marked(state: SessionState, mark: Mark, quiet: boolean): SessionState {
+  const holds = (turn: LessonTurn | null) => turn?.marks?.some((held) => held.id === mark.id) === true;
+  if (state.earlier.some(holds)) return { ...state, earlier: state.earlier.map((turn) => (holds(turn) ? { ...turn, marks: withMark(turn.marks!, mark) } : turn)) };
+  if (quiet && !holds(state.live)) return state;
+  return onLive(state, { marks: [...(state.live?.marks ?? []).filter((held) => held.id !== mark.id), mark] });
+}
+
+function unmarked(state: SessionState, id: string): SessionState {
+  const without = <T extends LessonTurn>(turn: T): T => (turn.marks ? { ...turn, marks: turn.marks.filter((held) => held.id !== id) } : turn);
+  return { ...state, earlier: state.earlier.map(without), live: state.live && without(state.live) };
+}
+
 function onEvent(state: SessionState, event: AgentEvent): SessionState {
-  const live = state.live ?? blankLive("", Date.now(), "idle");
+  const live = state.live ?? liveFrom({ ms: Date.now(), learner: "", tutor: "", interrupted: false }, "idle");
+  const withoutCard = (id: string) => state.cards.filter((card) => card.id !== id);
   switch (event.type) {
     case "ready":
-      return {
-        ...state,
-        notices: event.problems.reduce((all, text) => addNotice(all, { kind: "other", text }), state.notices),
-      };
+      return { ...state, notices: event.problems.reduce((all, text) => addNotice(all, { kind: "other", text }), state.notices) };
     case "turn_started":
-      return { ...state, live: { ...live, status: "writing" }, notices: state.notices.filter((n) => n.kind !== "retry") };
+      return { ...state, taskUntold: true, live: { ...live, status: "writing" }, notices: state.notices.filter((notice) => notice.kind !== "retry") };
     case "text_delta":
-      return { ...state, live: { ...live, streaming: live.streaming + event.text, status: "writing", doing: null } };
+      return { ...state, live: wrote(live, live.done, live.streaming + event.text) };
     case "text_done":
-      if (live.done.includes(event.text)) return { ...state, live: { ...live, streaming: "", status: "writing", doing: null } };
-      return { ...state, live: { ...live, done: [...live.done, event.text], streaming: "", status: "writing", doing: null } };
+      return { ...state, live: wrote(live, live.done.includes(event.text) ? live.done : [...live.done, event.text], "") };
     case "working":
       return { ...state, live: { ...live, status: "working", doing: event.doing ?? live.doing } };
     case "permission":
-      return {
-        ...state,
-        cards: [
-          ...state.cards.filter((card) => card.id !== event.id),
-          {
-            kind: "permission",
-            id: event.id,
-            title: event.title,
-            detail: event.detail,
-            exact: event.exact ?? null,
-            canAlways: event.can_always,
-            always: event.always ?? null,
-          },
-        ],
-      };
     case "question":
-      return {
-        ...state,
-        cards: [...state.cards.filter((card) => card.id !== event.id), { kind: "question", id: event.id, questions: event.questions }],
-      };
+      return { ...state, cards: [...withoutCard(event.id), event] };
     case "withdrawn":
-      return { ...state, cards: state.cards.filter((card) => card.id !== event.id) };
+      return { ...state, cards: withoutCard(event.id) };
     case "turn_ended": {
-      const done = live.streaming.trim() !== "" ? [...live.done, live.streaming] : live.done;
+      const lost = live.lost || (unanswered(event, live.tutor !== "") && live.learner.trim() !== "");
+      const notices = state.notices.filter((notice) => !waitingOut(notice));
       return {
         ...state,
         cards: [],
-        live: { ...live, done, streaming: "", status: "idle", error: event.error, interrupted: event.interrupted },
-        notices: event.error ? addNotice(state.notices.filter((n) => !waitingOut(n.text)), { kind: "turn", text: event.error }) : state.notices.filter((n) => !waitingOut(n.text)),
+        live: { ...wrote(live, live.streaming.trim() === "" ? live.done : [...live.done, live.streaming], ""), status: "idle", interrupted: event.interrupted, lost },
+        notices: event.error ? addNotice(notices, { kind: "turn", text: event.error }) : notices,
       };
     }
     case "notice":
       return { ...state, notices: addNotice(state.notices, { kind: event.kind, text: event.text }) };
     case "exited": {
-      const ended = { ...state, open: false, cards: [], live: state.live ? { ...live, status: "idle" as Status } : null };
+      const ended = { ...onLive(state, { status: "idle" }), taskUntold: false, open: false, cards: [] };
       if (event.expected) return ended;
       const text = `The tutor’s program stopped. ${event.detail ?? ""} Send your message again to restart it.`.replace(/\s+/g, " ");
       return { ...ended, notices: addNotice(state.notices, { kind: "turn", text }) };
     }
-    case "marked": {
-      if (!state.live) return state;
-      const marks = [...(state.live.marks ?? []).filter((mark) => mark.id !== event.mark.id), event.mark];
-      return { ...state, live: { ...state.live, marks } };
-    }
+    case "marked":
+      return marked(state, event.mark, event.quiet === true);
+    case "unmarked":
+      return unmarked(state, event.id);
     case "closing":
-      return state.live ? { ...state, live: { ...state.live, closing: event.lines } } : state;
-    case "step_begun":
-      return state.live ? { ...state, live: { ...state.live, step: { n: event.n, of: event.of, name: event.name } } } : state;
-    case "plan_changed":
+      return onLive(state, { closing: event.lines });
     case "settled":
-      return state;
+      return { ...state, taskUntold: false };
     case "open_task": {
-      const task = event.fallback ? { text: event.task, fallback: true } : { text: event.task };
-      if (!event.posed || !event.task || !state.live) return { ...state, task };
-      return { ...state, task, live: { ...state.live, posed: event.task } };
+      const known = { ...state, taskUntold: false, task: { task: event.task, check: event.check, fallback: event.task === null } };
+      return event.posed && event.task ? onLive(known, { posed: event.task }) : known;
     }
+    case "plan_changed":
+      return state;
   }
 }
 
 export function reduce(state: SessionState, action: Action): SessionState {
   switch (action.type) {
-    case "opened": {
-      const turns = action.turns.map(plainTurn);
-      const last = turns.length > 0 ? turns[turns.length - 1] : null;
-      return {
-        ...state,
-        open: true,
-        earlier: turns.slice(0, -1),
-        cards: [],
-        live: last
-          ? { ...blankLive(last.learner, last.ms, "idle"), done: last.tutor ? [last.tutor] : [], interrupted: last.interrupted }
-          : null,
-      };
-    }
     case "shown": {
-      const turns = action.turns;
-      const last = turns.length > 0 ? turns[turns.length - 1] : null;
-      return {
-        ...state,
-        open: false,
-        earlier: turns.slice(0, -1),
-        cards: [],
-        ...(action.task ? { task: action.task } : {}),
-        live: last
-          ? {
-              ...blankLive(last.learner, last.ms, "idle"),
-              done: last.tutor ? [last.tutor] : [],
-              interrupted: last.interrupted,
-              ...(last.said ? { said: last.said } : {}),
-              ...(last.marks ? { marks: last.marks } : {}),
-              ...(last.change ? { change: last.change } : {}),
-              ...(last.posed ? { posed: last.posed } : {}),
-              ...(last.question ? { question: last.question } : {}),
-              ...(last.closing ? { closing: last.closing } : {}),
-              ...(last.step ? { step: last.step } : {}),
-            }
-          : null,
-      };
+      const last = action.turns.at(-1);
+      return { ...state, open: false, earlier: action.turns.slice(0, -1), cards: [], task: action.task, live: last ? liveFrom(last, "idle") : null };
     }
+    case "older": {
+      const first = state.earlier[0]?.ms ?? state.live?.ms ?? Infinity;
+      const turns = action.turns.filter((turn) => turn.ms < first);
+      return turns.length === 0 ? state : { ...state, earlier: [...turns, ...state.earlier] };
+    }
+    case "marks": {
+      if (state.open) return state;
+      const found = new Map(action.turns.map((turn) => [turn.ms, turn.marks]));
+      const withMarks = <T extends LessonTurn>(turn: T): T => (!turn.marks && found.get(turn.ms) ? { ...turn, marks: found.get(turn.ms) } : turn);
+      return { ...state, earlier: state.earlier.map(withMarks), live: state.live?.status === "idle" ? withMarks(state.live) : state.live };
+    }
+    case "opened":
+      return { ...state, open: true, earlier: [], live: null, cards: [] };
     case "reopened":
       return { ...state, open: true };
     case "released":
-      return { ...state, open: false, cards: [], live: state.live && state.live.status !== "idle" ? { ...state.live, status: "idle" } : state.live };
-    case "sent": {
-      const previous = state.live ? asTurn(state.live) : null;
-      return {
-        ...state,
-        earlier: previous ? [...state.earlier, previous] : state.earlier,
-        live: {
-          ...blankLive(action.shown, action.now, "waiting"),
-          ...(action.said ? { said: action.said } : {}),
-          ...(action.question ? { question: action.question } : {}),
-        },
-        cards: [],
-        notices: state.notices.filter((n) => !aboutTheTurn(n)),
-        startedMs: state.startedMs ?? action.now,
-      };
-    }
-    case "planned": {
-      if (!state.live) return state;
-      const changes = [...(state.live.change?.changes ?? []), ...action.change.changes];
-      const merged: PlanDiff = {
-        changes,
-        moved: { ...(state.live.change?.moved ?? {}), ...action.change.moved },
-        examFrom: state.live.change?.examFrom ?? action.change.examFrom,
-      };
-      return { ...state, live: { ...state.live, change: merged } };
-    }
-    case "picked": {
-      const previous = state.live ? asTurn(state.live) : null;
-      return {
-        ...state,
-        earlier: previous ? [...state.earlier, previous] : state.earlier,
-        live: { ...blankLive(action.shown, action.now, "waiting"), pick: true },
-        startedMs: state.startedMs ?? action.now,
-      };
-    }
+      return { ...onLive(state, { status: "idle" }), open: false, cards: [] };
+    case "sent":
+      return { ...begun(state, action.turn), cards: [], notices: state.notices.filter((notice) => !aboutTheTurn(notice)) };
+    case "picked":
+      return begun(state, { ms: action.ms, learner: action.learner, pick: true });
+    case "planned":
+      return onLive(state, { change: joinDiffs(state.live?.change, action.change) });
     case "event":
       return onEvent(state, action.event);
     case "note":
       return { ...state, notices: addNotice(state.notices, action.notice) };
     case "dismiss":
-      return { ...state, notices: state.notices.filter((n) => n.text !== action.text) };
-    case "failed":
-      return {
-        ...state,
-        live: state.live ? { ...state.live, status: "idle", error: action.error } : blankLive("", Date.now(), "idle"),
-        notices: addNotice(state.notices, { kind: "turn", text: action.error }),
-      };
-    case "unsent":
-      return { ...state, live: null };
-    case "stopped":
-      return { ...emptySession };
+      return { ...state, notices: state.notices.filter((notice) => notice.text !== action.text) };
+    case "failed": {
+      const { live } = state;
+      const lost = live !== null && (live.lost || (live.tutor === "" && !live.interrupted));
+      return { ...onLive(state, { status: "idle", lost }), notices: addNotice(state.notices, { kind: "turn", text: action.error }) };
+    }
+    case "unsent": {
+      if (state.live?.ms === action.ms) return { ...state, live: null };
+      const at = state.earlier.findIndex((turn) => turn.ms === action.ms);
+      if (at === -1) return state;
+      if (state.live?.pick) return { ...state, earlier: state.earlier.slice(0, at), live: null };
+      return { ...state, earlier: state.earlier.filter((_, n) => n !== at) };
+    }
     case "reset":
-      return { ...emptySession };
+      return emptySession;
   }
 }
 
@@ -313,29 +232,9 @@ export function busy(state: SessionState): boolean {
   return state.live !== null && state.live.status !== "idle";
 }
 
-export function openingWords(last: { stoppedAt: string | null; studiedBefore: boolean; title: string }, skipChecks: boolean): string {
-  if (skipChecks) return "No checks right now. Let's continue where I stopped.";
-  if (last.stoppedAt) return `I'm back. Let's continue. I stopped at: ${last.stoppedAt}`;
-  if (last.studiedBefore) return "I'm back. Let's continue.";
-  return `Let's work on ${last.title}.`;
-}
+const OPENING = /^(?:I'm back\. Let's continue\.(?: I stopped at: [\s\S]+)?|No checks right now\. Let's continue where I stopped\.|Let's work on [\s\S]+\.)$/;
 
-export const CHECKS_WORDS = "Just the quick checks.";
-
-const OPENING = /^(?:I'm back\. Let's continue\.(?: I stopped at: ([\s\S]+))?|No checks right now\. Let's continue where I stopped\.|Just the quick checks\.|Let's work on ([\s\S]+)\.)$/;
-
-export function opening(text: string): { stoppedAt: string | null; topic: string | null } | null {
-  const found = OPENING.exec(text.trim());
-  return found ? { stoppedAt: found[1]?.trim() || null, topic: found[2]?.trim() || null } : null;
-}
-
-const HANDED_IN = /^Mark my /;
-
-export function saidByTheWindow(text: string): boolean {
-  return opening(text) !== null || HANDED_IN.test(text.trim());
-}
-
-export const HELP = { hint: "Can I have a hint?", unknown: "I don't know", lost: "I'm lost" } as const;
+export const opening = (text: string): boolean => OPENING.test(text.trim());
 
 export function withQuote(quote: string, words: string): string {
   return `> ${quote}\n\n${words}`;
@@ -346,20 +245,8 @@ export function splitQuote(text: string): { quote: string | null; text: string }
   return found ? { quote: found[1], text: text.slice(found[0].length) } : { quote: null, text };
 }
 
-export function splitConfidence(text: string): { text: string; confidence: "Sure" | "Unsure" | "Guess" | null } {
-  const found = /(?:^|\n\n)Confidence: (sure|unsure|guess)(?=\n\n|$)/i.exec(text);
-  if (!found) return { text, confidence: null };
-  const word = found[1].toLowerCase();
-  const rest = `${text.slice(0, found.index)}${text.slice(found.index + found[0].length)}`.trim();
-  return { text: rest, confidence: word === "sure" ? "Sure" : word === "unsure" ? "Unsure" : "Guess" };
-}
-
-export function isHint(text: string): boolean {
-  return text.trim() === HELP.hint;
-}
-
-export function isHelp(text: string): boolean {
-  return (Object.values(HELP) as string[]).includes(splitConfidence(text).text.trim());
+export function disputeWords(mark: { label: string }): string {
+  return `I think this mark is wrong: ${mark.label.trim()}.`;
 }
 
 export function pickedWords(answers: Answer[]): string {
@@ -369,7 +256,69 @@ export function pickedWords(answers: Answer[]): string {
     .join("\n");
 }
 
-export function attachedWords(paths: string[], working: boolean): string {
+export type SourceState = "closed" | "peeked" | "open";
+
+export type Role = "rest" | "answer" | "chat";
+
+export type Line = {
+  role: Role;
+  text: string;
+  files: string[];
+  quote: string | null;
+  source: SourceState | null;
+  besideTask?: boolean;
+};
+
+export const bareLine = (text: string) => /^[\s$]*$/.test(text);
+
+type OpenNow = { text: string; check?: boolean; known?: boolean };
+
+const keptFor = (task: OpenNow, kept: Memory | null): Memory | null => (kept?.task === task.text ? kept : null);
+
+export function fromMemory(task: OpenNow | null, kept: Memory | null): boolean {
+  if (task === null) return false;
+  return keptFor(task, kept)?.on ?? task.check === true;
+}
+
+export function turnMemory(task: OpenNow, kept: Memory | null, on: boolean): Memory {
+  const was = keptFor(task, kept);
+  return { task: task.text, on, seen: was?.seen === true || !on, ...(was?.opened ? { opened: true } : {}) };
+}
+
+export function lookedAt(task: OpenNow, kept: Memory | null): Memory | null {
+  if (task.known === false) return kept;
+  const was = keptFor(task, kept);
+  if (was?.opened) return was;
+  return { task: task.text, on: fromMemory(task, kept), seen: was?.seen === true, opened: true };
+}
+
+export function sourceOf(task: OpenNow | null, kept: Memory | null): SourceState | null {
+  if (task === null) return null;
+  const own = keptFor(task, kept);
+  if (own?.opened) return "peeked";
+  if (own === null) return task.check === true ? "closed" : null;
+  return own.on ? (own.seen ? "peeked" : "closed") : "open";
+}
+
+export function linksOpenBeside(state: Pick<SessionState, "task" | "taskUntold">, memory: boolean): boolean {
+  return state.task === undefined ? state.taskUntold !== true : !memory;
+}
+
+const COMMAND = /^\/[a-z][\w:-]*(?:\s|$)/i;
+
+export function sentWords(line: Line): { text: string; signals?: Signals } {
+  const words = line.text.trim();
+  const parts = [line.quote !== null ? withQuote(line.quote, words) : words, line.files.length > 0 ? attachedWords(line.files, line.role === "answer" && line.quote === null) : ""];
+  const text = parts.filter((part) => part !== "").join("\n\n");
+  if (line.role === "rest" || (line.role !== "answer" && line.quote === null && COMMAND.test(words))) return { text };
+  const signals: Signals = {};
+  if (line.source) signals.source = line.source;
+  if (line.besideTask && line.role !== "answer") signals.line = true;
+  if (line.role === "answer") signals.answer = true;
+  return { text, signals };
+}
+
+function attachedWords(paths: string[], working: boolean): string {
   const list = paths.join(", ");
   const photos = paths.every((path) => !/\.pdf$/i.test(path));
   if (working) return `${paths.length === 1 ? (photos ? "Photo" : "File") : photos ? "Photos" : "Files"} of my working: ${list}`;
@@ -378,7 +327,7 @@ export function attachedWords(paths: string[], working: boolean): string {
     : `Files for you to read: ${list}. They may be my working or material I’m learning from.`;
 }
 
-const ATTACHED = /(?:^|\n\n)(?:(?:Photos?|Files?) of my working: (.+)|(?:A file|Files) for you to read: (.+?)\. (?:It|They) may be my working or (?:course material|material I’m learning from)\.)\s*$/;
+const ATTACHED = /(?:^|\n\n)(?:(?:Photos?|Files?) of my working: (.+)|(?:A file|Files) for you to read: (.+?)\. (?:It|They) may be my working or material I’m learning from\.)\s*$/;
 
 export function splitAttached(text: string): { text: string; files: string[]; working: boolean } {
   const found = ATTACHED.exec(text);

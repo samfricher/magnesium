@@ -1,0 +1,45 @@
+{
+  "deck": "Materials/Slides/unit-4-slides.md",
+  "sections": [
+    {
+      "id": "A",
+      "label": "moles and molar mass",
+      "slide_pages": [
+        1,
+        3
+      ],
+      "terms": [
+        "mole",
+        "molar mass",
+        "Avogadro"
+      ]
+    },
+    {
+      "id": "B",
+      "label": "equations and mole ratios",
+      "slide_pages": [
+        4,
+        6
+      ],
+      "terms": [
+        "balancing",
+        "mole ratio",
+        "mass to mass"
+      ]
+    },
+    {
+      "id": "C",
+      "label": "limiting reagent and yield",
+      "slide_pages": [
+        7,
+        10
+      ],
+      "terms": [
+        "limiting reagent",
+        "excess",
+        "theoretical yield",
+        "percent yield"
+      ]
+    }
+  ]
+}

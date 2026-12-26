@@ -2,13 +2,18 @@ type Anchor = { el: HTMLElement; ms: string | null; at: number; y: number };
 
 export type Spot = {
   follow: () => void;
+  wrote: () => void;
   restore: (fromFoot: number) => void;
   settle: () => void;
   scrolled: () => boolean;
 };
 
-const END = 6;
+export const AT_FOOT = 6;
 const MOVED = 0.5;
+
+export const fromFootOf = (view: HTMLElement) => view.scrollHeight - view.clientHeight - view.scrollTop;
+
+const sizeOf = (view: HTMLElement) => `${view.clientWidth} ${view.clientHeight}`;
 
 const proseOf = (turn: Element) => turn.querySelector<HTMLElement>(":scope > .tutor > .prose");
 
@@ -17,7 +22,7 @@ function anchorAt(view: HTMLElement, section: HTMLElement): Anchor | null {
   const folded = section.classList.contains("folded");
   for (const part of Array.from(section.children) as HTMLElement[]) {
     const turn = part.matches("article.turn");
-    if ((folded && turn) || part.matches(".foot.raised") || part.getClientRects().length === 0 || part.getBoundingClientRect().bottom <= line) continue;
+    if ((folded && turn) || part.matches(".foot.raised, .head, .earlier-note") || part.getClientRects().length === 0 || part.getBoundingClientRect().bottom <= line) continue;
     const ms = turn ? (part.dataset.ms ?? null) : null;
     const held = (el: Element, at: number): Anchor => ({ el: el as HTMLElement, ms, at, y: el.getBoundingClientRect().top });
     if (ms === null) return held(part, -1);
@@ -45,21 +50,34 @@ function anchorNow(section: HTMLElement, anchor: Anchor): HTMLElement | null {
 
 export function readingSpot(view: () => HTMLElement | null, section: () => HTMLElement | null): Spot {
   let following = true;
+  let resting = false;
+  let writing = false;
+  let strokes = 0;
   let seenTop = 0;
+  let seenMost = 0;
+  let seenSize = "";
   let anchor: Anchor | null = null;
 
   const look = (shown: HTMLElement, page: HTMLElement) => {
     seenTop = shown.scrollTop;
+    seenMost = shown.scrollHeight - shown.clientHeight;
+    seenSize = sizeOf(shown);
     anchor = anchorAt(shown, page);
   };
   const apply = (shown: HTMLElement, page: HTMLElement) => {
     const scrolledBy = shown.scrollTop - seenTop;
-    if (Math.abs(scrolledBy) > MOVED) {
-      const fromFoot = shown.scrollHeight - shown.clientHeight - shown.scrollTop;
-      following = scrolledBy < 0 ? fromFoot <= MOVED : following || fromFoot < END;
+    const moved = Math.abs(scrolledBy) > MOVED;
+    const resized = sizeOf(shown) !== seenSize;
+    if (resized || Math.abs(shown.scrollHeight - shown.clientHeight - seenMost) > MOVED || (writing && moved)) resting = false;
+    if (moved && !writing) {
+      const fromFoot = fromFootOf(shown);
+      const near = fromFoot < AT_FOOT;
+      if (scrolledBy < 0) following = fromFoot <= MOVED || (following && (resized || (resting && near)));
+      else if (!following && near) following = resting = true;
     }
-    if (following) shown.scrollTop = shown.scrollHeight;
-    else if (anchor) {
+    if (following) {
+      if (!resting) shown.scrollTop = shown.scrollHeight;
+    } else if (anchor) {
       const el = anchorNow(page, anchor);
       if (el && el.getClientRects().length > 0) {
         const by = Math.round(el.getBoundingClientRect().top - (anchor.y - scrolledBy));
@@ -77,13 +95,25 @@ export function readingSpot(view: () => HTMLElement | null, section: () => HTMLE
   return {
     follow: () => {
       following = true;
+      resting = false;
+    },
+    wrote: () => {
+      writing = following;
+      const stroke = ++strokes;
+      requestAnimationFrame(() =>
+        requestAnimationFrame(() => {
+          if (stroke === strokes) writing = false;
+        }),
+      );
     },
     restore: (fromFoot) => {
       const shown = view();
       const page = section();
       if (!shown || !page) return;
-      shown.scrollTop = shown.scrollHeight - shown.clientHeight - fromFoot;
-      following = fromFoot < END;
+      following = fromFoot < AT_FOOT;
+      resting = false;
+      shown.scrollTop = shown.scrollHeight;
+      if (!following) shown.scrollTop -= fromFoot;
       look(shown, page);
     },
     settle: () => {

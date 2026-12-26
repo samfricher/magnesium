@@ -2,60 +2,56 @@ import { Component, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 
 import { App } from "./App";
-import { core } from "./bridge";
-import { mark } from "./harness";
-import { applyPrefs, loadPrefs } from "./prefs";
+import { api } from "./bridge";
+import { start } from "./shell";
 import "./styles/surface.css";
 import "./styles/prose.css";
 import "./styles/window.css";
 import "./styles/side.css";
 
-declare global {
-  interface Window {
-    __mgErrors: string[];
-  }
-}
-window.__mgErrors = [];
-mark("script");
-window.addEventListener("error", (event) => window.__mgErrors.push(`error: ${event.message}`));
-window.addEventListener("unhandledrejection", (event) => window.__mgErrors.push(`rejection: ${String(event.reason)}`));
-document.addEventListener("securitypolicyviolation", (event) =>
-  window.__mgErrors.push(`blocked by the content policy: ${event.violatedDirective} ${event.blockedURI}`),
+const root = document.documentElement;
+const inLine = (event: Event) => event.target instanceof Element && event.target.closest(".line.lesson") !== null;
+const stopTyping = () => delete root.dataset.typing;
+
+root.dataset.input = "pointer";
+const first = { capture: true, passive: true };
+window.addEventListener("pointerdown", () => (root.dataset.input = "pointer"), first);
+window.addEventListener("pointermove", (event) => Math.abs(event.movementX) + Math.abs(event.movementY) > 2 && stopTyping(), first);
+window.addEventListener("focusout", (event) => inLine(event) && stopTyping(), first);
+window.addEventListener(
+  "keydown",
+  (event) => {
+    root.dataset.input = "key";
+    if (event.key.length === 1 && !event.metaKey && !event.ctrlKey && inLine(event)) root.dataset.typing = "";
+  },
+  first,
 );
 
-applyPrefs(loadPrefs());
-
-document.documentElement.dataset.input = "pointer";
-window.addEventListener("keydown", () => (document.documentElement.dataset.input = "key"), true);
-window.addEventListener("pointerdown", () => (document.documentElement.dataset.input = "pointer"), true);
-
 const REACHABLE = 'button, a[href], [role="button"], summary';
-function reachable(element: Element) {
-  if (element.hasAttribute("tabindex")) return;
-  if (element instanceof HTMLButtonElement && element.disabled) return;
-  element.setAttribute("tabindex", "0");
-}
-function reachAll(root: Element) {
-  if (root.matches(REACHABLE)) reachable(root);
-  root.querySelectorAll(REACHABLE).forEach(reachable);
-}
-reachAll(document.documentElement);
+
+const reach = (element: Element) => {
+  if (element.matches(REACHABLE) && !element.matches("[tabindex], button:disabled")) element.setAttribute("tabindex", "0");
+};
+const reachAll = (node: Node) => {
+  if (node instanceof Element) [node, ...node.querySelectorAll(REACHABLE)].forEach(reach);
+};
+
+reachAll(root);
 new MutationObserver((changes) => {
-  for (const change of changes) {
-    if (change.type === "attributes" && change.target instanceof Element) {
-      if (change.target.matches(REACHABLE)) reachable(change.target);
-    } else change.addedNodes.forEach((node) => node instanceof Element && reachAll(node));
+  for (const { type, target, addedNodes } of changes) {
+    if (type === "attributes") reach(target as Element);
+    else addedNodes.forEach(reachAll);
   }
-}).observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ["disabled", "href", "role"] });
+}).observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ["disabled", "href", "role"] });
 
 class Kept extends Component<{ children: ReactNode }, { failed: string | null }> {
-  state = { failed: null as string | null };
+  state: { failed: string | null } = { failed: null };
   static getDerivedStateFromError(error: unknown) {
     return { failed: String(error) };
   }
   componentDidCatch(error: unknown, info: { componentStack?: string | null }) {
-    window.__mgErrors.push(`render: ${String(error)} ${(info.componentStack ?? "").split("\n").slice(0, 4).join(" ")}`);
-    void core().then((api) => api.showWindow()).catch(() => {});
+    console.error(`render: ${String(error)} ${(info.componentStack ?? "").split("\n").slice(0, 4).join(" ")}`);
+    void api.showWindow().catch(() => {});
   }
   render() {
     if (this.state.failed) return <p className="record note page-failed">The window met a problem it cannot draw past: {this.state.failed}. Quit and open it again.</p>;
@@ -63,8 +59,10 @@ class Kept extends Component<{ children: ReactNode }, { failed: string | null }>
   }
 }
 
-createRoot(document.getElementById("root")!).render(
-  <Kept>
-    <App />
-  </Kept>,
+void start().then(() =>
+  createRoot(document.getElementById("root")!).render(
+    <Kept>
+      <App />
+    </Kept>,
+  ),
 );

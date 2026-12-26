@@ -1,55 +1,27 @@
-import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
 
-const Claim = createContext<() => void>(() => {});
-export const useClaimKeyboard = () => useContext(Claim);
+import { tabId } from "./Tabs";
 
-type Props = {
-  front: boolean;
-  labelledBy: string;
-  children: ReactNode;
-};
-
-export function TabPage({ front, labelledBy, children }: Props) {
+export function TabPage({ tab, front, children }: { tab: string; front: boolean; children: ReactNode }) {
   const box = useRef<HTMLDivElement>(null);
-  const kept = useRef<HTMLElement | null>(null);
+  const lastIn = useRef<HTMLElement | null>(null);
   const leftOn = useRef<HTMLElement | null>(null);
-  const claimed = useRef(false);
-  const claim = useCallback(() => {
-    claimed.current = true;
-  }, []);
 
   useLayoutEffect(() => {
-    const page = box.current;
-    if (!page) return;
+    const page = box.current!;
     if (!front) {
-      leftOn.current = kept.current;
-      claimed.current = false;
-      const at = document.activeElement;
-      if (at instanceof HTMLElement && page.contains(at)) at.blur();
+      leftOn.current = lastIn.current;
+      if (page.contains(document.activeElement)) (document.activeElement as HTMLElement).blur();
     }
-    page.toggleAttribute("inert", !front);
   }, [front]);
 
   useEffect(() => {
-    if (!front) return;
-    const at = leftOn.current;
-    leftOn.current = null;
-    const own = claimed.current;
-    claimed.current = false;
-    if (!own && at && at.isConnected && box.current?.contains(at) && document.activeElement !== at) at.focus({ preventScroll: true });
+    if (front && leftOn.current?.isConnected) leftOn.current.focus({ preventScroll: true });
   }, [front]);
 
   return (
-    <div
-      ref={box}
-      className={`view${front ? " in-front" : ""}`}
-      role="tabpanel"
-      aria-labelledby={labelledBy}
-      onFocus={(event) => {
-        if (event.target instanceof HTMLElement) kept.current = event.target;
-      }}
-    >
-      <Claim.Provider value={claim}>{children}</Claim.Provider>
+    <div ref={box} className={`view${front ? " in-front" : ""}`} role="tabpanel" aria-labelledby={tabId(tab)} {...(!front && { inert: "" })} onFocus={(event) => (lastIn.current = event.target)}>
+      {children}
     </div>
   );
 }

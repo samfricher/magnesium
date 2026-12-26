@@ -1,112 +1,55 @@
-use crate::support::{TestEnvironment, v2};
-use rusqlite::Connection;
-use serde_json::Value;
 use std::fs;
-fn info(e: &TestEnvironment) -> Value {
-    let o = e.command().args(["info", "--json"]).output().unwrap();
-    assert!(o.status.success(), "{o:?}");
-    serde_json::from_slice(&o.stdout).unwrap()
-}
+
+use serde_json::{Value, json};
+
+use crate::support::{TestEnvironment, lesson::Lesson, v2};
+
 #[test]
-fn inactive_info_does_not_initialize() {
-    let e = TestEnvironment::from_fixture("basic").unwrap();
-    let report = info(&e);
-    assert_eq!(report["active"], false);
-    assert_eq!(report["reason"], "workspace_not_initialized");
-    assert!(!e.workspace.join(crate::support::CONTROL_DIR).exists());
-}
-#[test]
-fn info_reports_fresh_family_counts_and_instruction_identity_without_writes() {
-    let e = TestEnvironment::from_fixture("basic").unwrap();
+fn info_counts_what_is_kept_shows_none_of_it_and_makes_nothing() {
+    let e = TestEnvironment::new();
+    let outside = e.json(&["info", "--json"]);
+    assert_eq!(outside["active"], false);
+    assert_eq!(outside["reason"], "workspace_not_initialized");
+    assert!(!e.control("").exists());
     v2::init(&e);
-    let path = e
-        .workspace
-        .join(crate::support::CONTROL_DIR)
-        .join("state.sqlite");
-    let before = fs::read(&path).unwrap();
-    let report = info(&e);
-    assert_eq!(report["schema"], "learner-model/v2");
-    assert_eq!(report["schema_version"], 5);
-    assert_eq!(report["runtime_version"], env!("CARGO_PKG_VERSION"));
-    assert_eq!(report["current_memory_count"], 0);
-    assert_eq!(report["pending_event_count"], 0);
-    assert_eq!(report["index_current"], true);
-    assert!(report.get("group_id").is_none());
-    assert_eq!(fs::read(path).unwrap(), before);
-}
-#[test]
-fn pending_native_work_is_visible_and_observation_index_failure_is_distinct() {
-    let e = TestEnvironment::from_fixture("basic").unwrap();
-    v2::init(&e);
-    v2::start(&e, "claude", "monday");
-    let o = v2::prompt(&e, "claude", "monday", Some("1"), "What does b mean?");
-    assert!(o.status.success());
-    let report = info(&e);
-    assert_eq!(report["pending_event_count"], 1);
-    let c = Connection::open(
-        e.workspace
-            .join(crate::support::CONTROL_DIR)
-            .join("state.sqlite"),
-    )
-    .unwrap();
-    c.execute(
-        "UPDATE workspace_meta SET observation_fts_generation=-1",
-        [],
-    )
-    .unwrap();
-    let report = info(&e);
-    assert_eq!(report["index_current"], false);
-    assert_eq!(report["memory_index_current"], true);
-    assert_eq!(report["observation_index_current"], false);
-}
-#[test]
-fn incompatible_store_is_rejected_without_migration_or_wipe() {
-    let e = TestEnvironment::from_fixture("basic").unwrap();
-    v2::init(&e);
-    let path = e
-        .workspace
-        .join(crate::support::CONTROL_DIR)
-        .join("state.sqlite");
-    Connection::open(&path)
-        .unwrap()
-        .execute_batch("DROP TABLE workspace_meta;")
-        .unwrap();
-    let before = fs::read(&path).unwrap();
-    let o = e.command().args(["info", "--json"]).output().unwrap();
-    assert!(!o.status.success());
-    assert!(String::from_utf8_lossy(&o.stderr).contains("incompatible_store"));
-    assert_eq!(fs::read(path).unwrap(), before);
-}
-#[test]
-fn info_observes_live_wal_commits() {
-    let e = TestEnvironment::from_fixture("basic").unwrap();
-    v2::init(&e);
-    let c = Connection::open(
-        e.workspace
-            .join(crate::support::CONTROL_DIR)
-            .join("state.sqlite"),
-    )
-    .unwrap();
-    c.execute_batch("PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0; UPDATE workspace_meta SET memory_generation=9,memory_fts_generation=-1;").unwrap();
-    let report = info(&e);
-    assert_eq!(report["generations"]["memory"], 9);
-    assert_eq!(report["index_current"], false);
-}
-#[test]
-fn source_and_failure_text_cannot_impersonate_diagnostics() {
-    let e = TestEnvironment::from_fixture("basic").unwrap();
-    v2::init(&e);
-    let p = e
-        .workspace
-        .join(crate::support::CONTROL_DIR)
-        .join("diagnostics/latest-hook-error.json");
-    fs::create_dir_all(p.parent().unwrap()).unwrap();
-    fs::write(
-        p,
-        r#"{"event":"hook","failure":"secret transcript body","at_ms":1}"#,
-    )
-    .unwrap();
-    let report = info(&e);
+    v2::start(&e, "monday");
+    v2::prompt(&e, "monday", Some("1"), "What does b mean?");
+    let report = e.json(&["info", "--json"]);
+    assert_eq!(report["active"], true);
     assert_eq!(report["last_hook_error"], Value::Null);
-    assert!(!report.to_string().contains("secret transcript"));
+    assert_eq!(report["runtime_version"], env!("CARGO_PKG_VERSION"));
+    assert_eq!(
+        report["record"],
+        json!({"version": 10, "messages": 2, "turns": 0, "answers": 0})
+    );
+    assert!(!report.to_string().contains("What does b mean?"));
+}
+
+#[test]
+fn a_record_of_another_kind_is_refused_and_left_as_it_is() {
+    let e = TestEnvironment::study();
+    let settled = "DROP TABLE meta; PRAGMA journal_mode=DELETE;";
+    v2::record(&e).execute_batch(settled).unwrap();
+    let before = fs::read(e.control("record.sqlite")).unwrap();
+    let said = e.refused(&["info", "--json"]);
+    assert!(said.contains("not a Magnesium record"), "{said}");
+    assert_eq!(fs::read(e.control("record.sqlite")).unwrap(), before);
+}
+
+#[test]
+fn the_study_day_begins_at_the_hour_the_folders_config_names() {
+    let l = Lesson::new();
+    l.wait(-4 * 60);
+    let config = fs::read_to_string(l.e.control("config.toml")).unwrap();
+    let set =
+        |line: &str| fs::write(l.e.control("config.toml"), format!("{config}{line}")).unwrap();
+    let digest = || serde_json::from_str::<Value>(&l.prints(&["digest"])).unwrap();
+    assert_eq!(digest()["today"], "2027-01-11");
+    set("rollover_hour = 12\n");
+    assert_eq!(digest()["today"], "2027-01-10");
+    set("rollover_hour = 13\n");
+    for refused in ["info", "closing", "map"] {
+        let said = l.e.refused(&[refused]);
+        assert!(said.contains("`rollover_hour` is the hour"), "{said}");
+    }
 }

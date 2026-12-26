@@ -1,0 +1,1501 @@
+[
+ {
+  "licence": "MIT OpenCourseWare 14.01, Fall 2023, CC BY-NC-SA 4.0",
+  "fixture": {
+   "name": "economics",
+   "as_of": "2026-12-01T09:00:00-05:00",
+   "test": {
+    "label": "the final exam in Principles of Microeconomics",
+    "at": "2026-12-06T09:00:00-05:00"
+   },
+   "hours": 10,
+   "web": [
+    "public"
+   ],
+   "tests": [
+    "economics-final.json",
+    "economics-final-2.json"
+   ],
+   "plan_request": "Make me a study plan for my final exam in Principles of Microeconomics. It covers the whole course, 3 hours, and it is in five days. I have about 10 hours in total for it. Everything the course gave us is in Materials."
+  },
+  "files": [
+   {
+    "url": "https://ocw.mit.edu/courses/14-01-principles-of-microeconomics-fall-2023/mit14_01_f23_full.pdf",
+    "as": "Materials/Lecture notes, all lectures.pdf",
+    "sha256": "8b00ff33587db3d2e79fbedb9b1b75cf92e391605aae3bc6c2f6fab410891b3b"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/14-01-principles-of-microeconomics-fall-2023/mit14_01_f23_handout1.pdf",
+    "as": "Materials/Handout 1.pdf",
+    "sha256": "e57757d08fe7ae9a64eb8ffb60aa02392c75f3bb9f1f147a358c0b8f3c2dfed3"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/14-01-principles-of-microeconomics-fall-2023/mit14_01_f23_handout2.pdf",
+    "as": "Materials/Handout 2.pdf",
+    "sha256": "a7bf37aee0559336e0ac92752d519f055f7a53e276457ff611d328ed3f60b453"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/14-01-principles-of-microeconomics-fall-2023/mit14_01_f23_handout3.pdf",
+    "as": "Materials/Handout 3.pdf",
+    "sha256": "f6373817c0346a6879e8d2d20cff4dfcbf4440098c5801a8e65a649bca78a5ad"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/14-01-principles-of-microeconomics-fall-2023/mit14_01_f23_handout4.pdf",
+    "as": "Materials/Handout 4.pdf",
+    "sha256": "1c826a88beb60437e312b4bc6b026f0cfeafb05d0d86fc8bf6c948805a4eed6a"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/14-01-principles-of-microeconomics-fall-2023/mit14_01_f23_handout5.pdf",
+    "as": "Materials/Handout 5.pdf",
+    "sha256": "7fb7f32b2a32fb76264efdb927be9478618d200396e796923799fde475307cc6"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/14-01-principles-of-microeconomics-fall-2023/mit14_01_f23_midterm.pdf",
+    "as": "Materials/Midterm with solutions.pdf",
+    "sha256": "ecf354c07d761dfeeeed636ab0b45249279d28032853ba92a5e4adab93863f03"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/14-01-principles-of-microeconomics-fall-2023/mit14_01_f23_pset1.pdf",
+    "as": "Materials/Problem set 1.pdf",
+    "sha256": "937c5894748174e4e7d0bc06da88532149295bd763efaa9edb521e99efa76c44"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/14-01-principles-of-microeconomics-fall-2023/mit14_01_f23_pset1sol.pdf",
+    "as": "Materials/Problem set 1 with solutions.pdf",
+    "sha256": "2f5ca33b463ca3150cd636ccd5555d3c45933157d53518ffd58564b4e1e3bbe1"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/14-01-principles-of-microeconomics-fall-2023/mit14_01_f23_pset2.pdf",
+    "as": "Materials/Problem set 2.pdf",
+    "sha256": "54f5fb29195456c366e1e6284dbf545ef1639bb729b9aecb2385d1736ea67d07"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/14-01-principles-of-microeconomics-fall-2023/mit14_01_f23_pset3.pdf",
+    "as": "Materials/Problem set 3.pdf",
+    "sha256": "9ce11588b722fe8bf98b2c650be38820f7228bbce6fbaeb7595c34e602332a8e"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/14-01-principles-of-microeconomics-fall-2023/mit14_01_f23_pset4.pdf",
+    "as": "Materials/Problem set 4.pdf",
+    "sha256": "27acb301f4720eb2b3d48f9053ab6a23b08c9ef818024d7f1c2c16758506915d"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/14-01-principles-of-microeconomics-fall-2023/mit14_01_f23_pset5.pdf",
+    "as": "Materials/Problem set 5.pdf",
+    "sha256": "565684ab2634dbdbd1663beb653ddcf1b84e8d2d43038968f63380b31360d88a"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/14-01-principles-of-microeconomics-fall-2023/mit14_01_f23_pset6sol.pdf",
+    "as": "Materials/Problem set 6 with solutions.pdf",
+    "sha256": "c23c33bd71085e1fe545a79ebc5cf056f64682e3c5af4bce9fffcefaaf5d5071"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/14-01-principles-of-microeconomics-fall-2023/mit14_01_f23_pset7sol.pdf",
+    "as": "Materials/Problem set 7 with solutions.pdf",
+    "sha256": "a0fde2e143fcfb66afd8dc8df059a827a577b6f7d86f840d41564026ae5072a2"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/14-01-principles-of-microeconomics-fall-2023/mit14_01_f23_pset8sol.pdf",
+    "as": "Materials/Problem set 8 with solutions.pdf",
+    "sha256": "5d082c570b771be7f6c3613b3d3f08ea27824fc9f4e1827c71b8edcd592b487a"
+   }
+  ]
+ },
+ {
+  "licence": "Martin Kleppmann, Concurrent and Distributed Systems lecture notes, CC BY-SA 4.0",
+  "fixture": {
+   "name": "systems-book",
+   "hours": 8,
+   "ideas": [
+    "systems-book.json"
+   ],
+   "goal": "understand how distributed data systems work",
+   "plan_request": "I'm reading a book on how distributed data systems work. It is in Materials. There is no test. I want to really understand it, so that I can reason about systems it never mentions, and not just remember what it said. I have about 8 hours in total for it over the next two weeks. Make me a plan."
+  },
+  "files": [
+   {
+    "url": "https://www.cl.cam.ac.uk/teaching/2526/ConcDisSys/dist-sys-notes.pdf",
+    "as": "Materials/Distributed systems.pdf",
+    "sha256": "9747bdb9c1d51c51c742c283a482b07f944e94eb0fc427fdbd1a439357f58883"
+   }
+  ]
+ },
+ {
+  "licence": "Project Gutenberg 5682, public domain in the USA",
+  "fixture": {
+   "name": "dense-philosophy",
+   "hours": 8,
+   "ideas": [
+    "dense-philosophy.json"
+   ],
+   "goal": "understand Kant's Groundwork",
+   "plan_request": "I'm reading Kant's Groundwork of the Metaphysics of Morals. It is in Materials. It is dense and I keep losing the thread. There is no test. I want to understand the argument well enough to explain it to somebody and to argue with it. I have about 8 hours in total for it over the next two weeks. Make me a plan."
+  },
+  "files": [
+   {
+    "url": "https://www.gutenberg.org/cache/epub/5682/pg5682.txt",
+    "as": "Materials/Groundwork of the Metaphysics of Morals.txt",
+    "sha256": "a4dfea90e9dc394871bcae6069025d16b3990f83ed5f17b5a00eef0651e84758"
+   }
+  ]
+ },
+ {
+  "licence": "MIT OpenCourseWare 7.016, Fall 2018, CC BY-NC-SA 4.0",
+  "fixture": {
+   "name": "biology",
+   "as_of": "2026-12-01T09:00:00-05:00",
+   "test": {
+    "label": "the third exam in Introductory Biology (7.016)",
+    "at": "2026-12-06T09:00:00-05:00"
+   },
+   "hours": 8,
+   "web": [
+    "public"
+   ],
+   "tests": [
+    "biology-exam.json"
+   ],
+   "plan_request": "Make me a study plan for the third exam in Introductory Biology (7.016), with Professors Imperiali and Martin. It is 50 minutes long and it is in five days. I have about 8 hours in total for it. Everything the course gave us is in Materials."
+  },
+  "files": [
+   {
+    "url": "https://ocw.mit.edu/courses/7-016-introductory-biology-fall-2018/e88b0fad70ee99941887d8fcdf101f14_MIT7_016F18PS1.pdf",
+    "as": "Materials/Problem set 1.pdf",
+    "sha256": "4341d9cae657261e10507bd7011141a4f868facc7f8b85c103855eb8c307378c"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/7-016-introductory-biology-fall-2018/280be80ef2011b9e0558a9a3ff2fe1bf_MIT7_016F18PS1_soln.pdf",
+    "as": "Materials/Problem set 1, with solutions.pdf",
+    "sha256": "1565a6e9a0dda4f8f215f3043981a12dd883ffa70365bff83180c5dc849da0da"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/7-016-introductory-biology-fall-2018/bb292f96d9aa81ba971df92aea07be01_MIT7_016F18PS2.pdf",
+    "as": "Materials/Problem set 2.pdf",
+    "sha256": "cd7690df1f613e5cf7fee597e5c23a8dd23c7a75548584a36173e2957a98072f"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/7-016-introductory-biology-fall-2018/e7e1c35f70fad2c9ff809cd0dd29e4d7_MIT7_016F18PS2_soln.pdf",
+    "as": "Materials/Problem set 2, with solutions.pdf",
+    "sha256": "ad3e9f11ef736adaf41d85bdcb5624fc0d13da3bf81df7e021a82258712c1985"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/7-016-introductory-biology-fall-2018/5935e57c6234b265cbcc372431ee71a2_MIT7_016F18PS3.pdf",
+    "as": "Materials/Problem set 3.pdf",
+    "sha256": "4347e3f6a26d0724e21add0e089929115e566e3e0f23481d430daf2df33cc0f6"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/7-016-introductory-biology-fall-2018/0c6b7da1532f8c2e74f6c8c5e9fe529c_MIT7_016F18PS3_soln.pdf",
+    "as": "Materials/Problem set 3, with solutions.pdf",
+    "sha256": "be00ae9249c633795a79c49034df833be6ac3eb7b70a64678a23e0da1cf8d378"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/7-016-introductory-biology-fall-2018/83fc6e93516460a2d921156d7f65c117_MIT7_016F18PS4.pdf",
+    "as": "Materials/Problem set 4.pdf",
+    "sha256": "36f31d3a91c7fe8b2434e31df669533ab973718c5890def4d9653105a77a26f2"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/7-016-introductory-biology-fall-2018/34be446618965c869a2330e0a6b76fc0_MIT7_016F18PS4_soln.pdf",
+    "as": "Materials/Problem set 4, with solutions.pdf",
+    "sha256": "32be4afd008ba7e2ae9fc8d4ac0ae4afad404a0f9e5d6013be6705582ba8c805"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/7-016-introductory-biology-fall-2018/aad6494ce4c532c50221988b7f468bc8_MIT7_016F18PS5.pdf",
+    "as": "Materials/Problem set 5.pdf",
+    "sha256": "fe5502a9970355111fb02f2cb2f25ae15b6fff3363128e6e59c9b6839f806547"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/7-016-introductory-biology-fall-2018/e078dffe83ad81c86b5fd759e95b5026_MIT7_016F18PS5_soln.pdf",
+    "as": "Materials/Problem set 5, with solutions.pdf",
+    "sha256": "1866c3d5a3239656eddd31d104613b1b4864fabd7608e52c3b5fc27535e97fb5"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/7-016-introductory-biology-fall-2018/c396728a371ac2d607204c791588c538_MIT7_016F18PS6.pdf",
+    "as": "Materials/Problem set 6.pdf",
+    "sha256": "0c2fab169dfe2f6ed5f6ea54c2140308fc0bdd89fd87a271eedd0e0e91cfd24b"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/7-016-introductory-biology-fall-2018/49b44b14398f8403ce20ae4195ae35c9_MIT7_016F18PS6_soln.pdf",
+    "as": "Materials/Problem set 6, with solutions.pdf",
+    "sha256": "8b268ab0d502178090e301ff737e75b63be2f4648d188873ad590ef808b6e705"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/7-016-introductory-biology-fall-2018/14cc555c496095bbcf946d50db54d3a2_MIT7_016F18exam1.pdf",
+    "as": "Materials/Exam 1.pdf",
+    "sha256": "699171ed74e613e2d5dd231ff63484f719df610f8894e1c55feb06dbb547c724"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/7-016-introductory-biology-fall-2018/63096f87b1b2818b20ed460646e1579c_MIT7_016F18exam1_soln.pdf",
+    "as": "Materials/Exam 1, with solutions.pdf",
+    "sha256": "69767a41dc33740454fbe89440a04cba309d222b5fe90454f603b0de897dd459"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/7-016-introductory-biology-fall-2018/66547a56a116e8291a0234ce7439e6d5_MIT7_016F18exam2.pdf",
+    "as": "Materials/Exam 2.pdf",
+    "sha256": "b56dd5ba577f283548f725df49982018514d2f7062a1fc88ae9f599c767c4232"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/7-016-introductory-biology-fall-2018/815b5a92e466114af28dcb0ac4741356_MIT7_016F18exam2_soln.pdf",
+    "as": "Materials/Exam 2, with solutions.pdf",
+    "sha256": "0fa58a29a4add672e561ce50dff85a99055713f5d789f9d37046d209ff4fae29"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/7-016-introductory-biology-fall-2018/288a82ea94941a66e8aee4e497ba04ab_MIT7_016F18rec1.pdf",
+    "as": "Materials/Recitation 1.pdf",
+    "sha256": "2a6a725bd1d44a295802f704582dd3ea9b0feef9545e3f4f031ffce262e1ec08"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/7-016-introductory-biology-fall-2018/ecb62cbf6eae6bf492323b44290ee5a7_MIT7_016F18rec10.pdf",
+    "as": "Materials/Recitation 10.pdf",
+    "sha256": "35cd85a5c2c28808d5c89af554cc2059a2b164b1cbc33a4e9f620c3e52ef9d49"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/7-016-introductory-biology-fall-2018/81737dbae8b03b3c9385efbe4ffd6efd_MIT7_016F18rec11.pdf",
+    "as": "Materials/Recitation 11.pdf",
+    "sha256": "89884e116044c3604365fc49b407a67a4265900be0bad99c4f46c1bd5c1c12fb"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/7-016-introductory-biology-fall-2018/015ea83624a023aa61f273c02cefe88b_MIT7_016F18rec12.pdf",
+    "as": "Materials/Recitation 12.pdf",
+    "sha256": "1253d53f3f04110b78dee222c571dc92da7af1a6497d3a6483faaa6bb586004b"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/7-016-introductory-biology-fall-2018/6be27fa54f0772d4cb544d8c8fb3e32e_MIT7_016F18rec13.pdf",
+    "as": "Materials/Recitation 13.pdf",
+    "sha256": "a27b84f3f0ae08cd8af7674d4c67699fa5f6718f4f8a8883ac5e1a4945a086fa"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/7-016-introductory-biology-fall-2018/8738b61a543129b1aefd0158f03cc455_MIT7_016F18rec14.pdf",
+    "as": "Materials/Recitation 14.pdf",
+    "sha256": "785d46f5a83cc93d8661e9e8b84cdb099e55a4056cf6caa52b740a6ed61cd1ed"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/7-016-introductory-biology-fall-2018/5b16c6fe8bef3dfb71e17158756b4d9c_MIT7_016F18rec15.pdf",
+    "as": "Materials/Recitation 15.pdf",
+    "sha256": "6f246816beed883f0a19285e47c4c49ff49429ca9c76e8648e68b5a46422aed9"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/7-016-introductory-biology-fall-2018/9cebdf94b4a21032026340fc8ab275a4_MIT7_016F18rec16.pdf",
+    "as": "Materials/Recitation 16.pdf",
+    "sha256": "dc17bc0ef0729dcce66efa2a505eaae56983a7a800414e4d574bd556425df4d2"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/7-016-introductory-biology-fall-2018/fe835e565fd05aacfe6f7f8e32dfb3bd_MIT7_016F18rec17.pdf",
+    "as": "Materials/Recitation 17.pdf",
+    "sha256": "b9ec956e2eabdc5cac273ed4d4c558a7f8c825ce6d2ddd7837dcfeaf5c2d3e1c"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/7-016-introductory-biology-fall-2018/19709ad0db0442df1d28f3a745b5ec00_MIT7_016F18rec18.pdf",
+    "as": "Materials/Recitation 18.pdf",
+    "sha256": "f26f2e42326510471c9bd9cb4188c4199bae3b4eca02db7c37ad85228a8c8b41"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/7-016-introductory-biology-fall-2018/0343f399a6e1d70efe23b0ef39df8db1_MIT7_016F18rec19.pdf",
+    "as": "Materials/Recitation 19.pdf",
+    "sha256": "0539a69023914871ca08fc5c6a3c97746aed74bcc67100521f1cd0213a810431"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/7-016-introductory-biology-fall-2018/c2951632a108fa7f031d714c4001fb52_MIT7_016F18rec2.pdf",
+    "as": "Materials/Recitation 2.pdf",
+    "sha256": "fd6f2fa02c8dfda7cb47b43e0f79ebe880069d7723d07706a8387d63e1eff613"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/7-016-introductory-biology-fall-2018/e9eb5bc7aa0e9dc449239cac1263179b_MIT7_016F18rec20.pdf",
+    "as": "Materials/Recitation 20.pdf",
+    "sha256": "cc1fd933784853a4251f1bb885ac0381695d7e8a23b94fdf303ff8c00aef02ca"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/7-016-introductory-biology-fall-2018/a97c95764f5572494d8bd84eedc02248_MIT7_016F18rec21.pdf",
+    "as": "Materials/Recitation 21.pdf",
+    "sha256": "c41c79c99b2a15c43e9661a4f2a9445be18dd5d8aef4e7ac0d301f22742e025e"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/7-016-introductory-biology-fall-2018/009c4095c8e2084cdaa9a2ebbc1c732c_MIT7_016F18rec22.pdf",
+    "as": "Materials/Recitation 22.pdf",
+    "sha256": "30377cdb562c07b26e1b3ff0aaf6c19af92a51f6fbe871db5134a48bbfd12c05"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/7-016-introductory-biology-fall-2018/f458ce9257e331de81c902069595cc8f_MIT7_016F18rec3.pdf",
+    "as": "Materials/Recitation 3.pdf",
+    "sha256": "28e65caa6ccf85202746cc122d4beca9bbd56b9203cc465a032cab8d61c41a51"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/7-016-introductory-biology-fall-2018/072996b17bf8441120bcb71bf300535c_MIT7_016F18rec4.pdf",
+    "as": "Materials/Recitation 4.pdf",
+    "sha256": "7d2ee6c319277d2ef33008eb9d31fe3ad5b91cc103489d2c7c2d64af5104981c"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/7-016-introductory-biology-fall-2018/2e855f8ee54fbd33e0d9474234767978_MIT7_016F18rec5.pdf",
+    "as": "Materials/Recitation 5.pdf",
+    "sha256": "dabf473538912f247b4c9ca88459057943ae241b0f6704d7230593d424c36fcc"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/7-016-introductory-biology-fall-2018/1b4657e96df545e0edac86b7dd433cab_MIT7_016F18rec6.pdf",
+    "as": "Materials/Recitation 6.pdf",
+    "sha256": "02c113f1be3bae2e4d5699d4fdc75fb5cece17709b36007996d0df45588a4fde"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/7-016-introductory-biology-fall-2018/2f5ea9669f0c273b35e015a804b70ca2_MIT7_016F18rec7.pdf",
+    "as": "Materials/Recitation 7.pdf",
+    "sha256": "e57d7d09f16799732c80f7b8794f96379c3dfdfd78c55319e9b83cca8f98a86b"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/7-016-introductory-biology-fall-2018/3565a44836fe869923e4fb608491e143_MIT7_016F18rec8.pdf",
+    "as": "Materials/Recitation 8.pdf",
+    "sha256": "c8f9e5aa28cdfcd46b48e03723f2ac01cbb7c4ba1d3b514882f2a5f02fa16592"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/7-016-introductory-biology-fall-2018/78e084548847d2d4ce00754db242a81a_MIT7_016F18rec9.pdf",
+    "as": "Materials/Recitation 9.pdf",
+    "sha256": "348930cf5141b47fb9277b54818ba13ff8b6013f7605b7649207c3b218dd91a5"
+   }
+  ]
+ },
+ {
+  "licence": "MIT OpenCourseWare 6.042J, Fall 2010, CC BY-NC-SA 4.0",
+  "fixture": {
+   "name": "discrete-maths",
+   "as_of": "2026-12-01T09:00:00-05:00",
+   "test": {
+    "label": "the final exam in Mathematics for Computer Science (6.042J)",
+    "at": "2026-12-07T09:00:00-05:00"
+   },
+   "hours": 12,
+   "web": [
+    "public"
+   ],
+   "tests": [
+    "discrete-maths-exam.json",
+    "discrete-maths-exam-2.json"
+   ],
+   "plan_request": "Make me a study plan for my final exam in Mathematics for Computer Science (6.042J), with Professor Leighton. It covers the whole course, 3 hours, and it is in six days. I have about 12 hours in total for it. Everything the course gave us is in Materials."
+  },
+  "files": [
+   {
+    "url": "https://ocw.mit.edu/courses/6-042j-mathematics-for-computer-science-fall-2010/52e4d5a499a39c41c129e1eb4e831e20_MIT6_042JF10_assn01.pdf",
+    "as": "Materials/Problem set 1.pdf",
+    "sha256": "94d7a186e82cca4f0c3c768630e3a26873fe605de6c0323861a2d1ee8bc511f0"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-042j-mathematics-for-computer-science-fall-2010/97ea9acefba52424851e51ff82d5a146_MIT6_042JF10_assn02.pdf",
+    "as": "Materials/Problem set 2.pdf",
+    "sha256": "a1ffe8b4900e1e41b27a67296f7dacafbd167ac875e0190a55c773a594531719"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-042j-mathematics-for-computer-science-fall-2010/043253c5913ecd1d5753cc879ea4d4d5_MIT6_042JF10_assn03.pdf",
+    "as": "Materials/Problem set 3.pdf",
+    "sha256": "3b01daa57a6c9ff4b80538d15126f72ce88b502f699aa7459e3874c210462a65"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-042j-mathematics-for-computer-science-fall-2010/b133dea8b5dfab40bc290a49b54ff034_MIT6_042JF10_assn04.pdf",
+    "as": "Materials/Problem set 4.pdf",
+    "sha256": "027b8e5ddeafca266604f156c701582607ec4d731c81d1230a0d8e2e3c803c7c"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-042j-mathematics-for-computer-science-fall-2010/44fd2e90818a53b953534eac92690060_MIT6_042JF10_assn05.pdf",
+    "as": "Materials/Problem set 5.pdf",
+    "sha256": "168696aa60a4a596e9c6f647c603164b00d36a1a4cb43bbc1f2ce7b5d64ab241"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-042j-mathematics-for-computer-science-fall-2010/1d18940fa4fce94e50adb0b2c9757ecd_MIT6_042JF10_assn06.pdf",
+    "as": "Materials/Problem set 6.pdf",
+    "sha256": "9271ec7ff98ce12601c65a72918469d0349fe8d9f9840f2e6e75bdc975375ac2"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-042j-mathematics-for-computer-science-fall-2010/41ee8661082630bb68c9d3babffeefbd_MIT6_042JF10_assn07.pdf",
+    "as": "Materials/Problem set 7.pdf",
+    "sha256": "21613b75b1cb1a8bb07901d8b7671b8f5102098c7e04d8622ff3b33c51a1d5a1"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-042j-mathematics-for-computer-science-fall-2010/f1c8291c19f0b0636e4f11522014c44f_MIT6_042JF10_assn08.pdf",
+    "as": "Materials/Problem set 8.pdf",
+    "sha256": "8c8a8075349f31d17799fe7b60b5d298633645a92a247f05fbe711c4c41ab7c4"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-042j-mathematics-for-computer-science-fall-2010/634ff37bc1a5139ccdd58dc7494193f9_MIT6_042JF10_assn09.pdf",
+    "as": "Materials/Problem set 9.pdf",
+    "sha256": "c36c28aa31317c62c29de678e3e4e939ad14b7aa7263bf16b3a434ae64889117"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-042j-mathematics-for-computer-science-fall-2010/2c8325cfcd72647ed39997c314411367_MIT6_042JF10_assn10.pdf",
+    "as": "Materials/Problem set 10.pdf",
+    "sha256": "13c29007cce03521226fb329496506d1ead46dbc700643e051c7e4cba3457cdd"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-042j-mathematics-for-computer-science-fall-2010/e05c700d299623c9ddb17effb642b417_MIT6_042JF10_assn11.pdf",
+    "as": "Materials/Problem set 11.pdf",
+    "sha256": "82697356438085b48ee954f58f76da1760a50fa6cb890b271c9dc84a600b4847"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-042j-mathematics-for-computer-science-fall-2010/e11b67f3ffa404d6f5d68cd5212788bb_MIT6_042JF10_assn12.pdf",
+    "as": "Materials/Problem set 12.pdf",
+    "sha256": "32c2384df496bae654a3c768b2bee440582ea3950f41eb0a53928e0094e38533"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-042j-mathematics-for-computer-science-fall-2010/b7bffa977868220bb3c262f4cb8875eb_MIT6_042JF10_mid_pctce_sol.pdf",
+    "as": "Materials/Midterm practice, with solutions.pdf",
+    "sha256": "158e62e3ff29986e569df488f32cf9b1adb462daeb26ba12acea4c049b361b19"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-042j-mathematics-for-computer-science-fall-2010/3179fb7a80dcb5a10c5c85cf2b9ab585_MIT6_042JF10_mid_practice.pdf",
+    "as": "Materials/Midterm practice.pdf",
+    "sha256": "1ae542f4683e5a7fbbfbf96d0108c95befabd20e96465f1238b7eb7b31271f63"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-042j-mathematics-for-computer-science-fall-2010/4ee24d59458be01224204a330cff7eca_MIT6_042JF10_midterm.pdf",
+    "as": "Materials/Midterm.pdf",
+    "sha256": "74de6a83d98cb016555420ea921998939830f397d4e36879852a4c4c1a9ee50c"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-042j-mathematics-for-computer-science-fall-2010/6ed3117782fbe0bdacb11d65476a21f6_MIT6_042JF10_midterm_sol.pdf",
+    "as": "Materials/Midterm, with solutions.pdf",
+    "sha256": "2d43480efa1cc06908cea3cc47df43f54009db6f19f8e7977403f2ee3bf310c5"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-042j-mathematics-for-computer-science-fall-2010/93cad640cf3ed0b23ef70688f452d4d5_MIT6_042JF10_notes.pdf",
+    "as": "Materials/Course notes.pdf",
+    "sha256": "b64f9b77e193002a2b47eca1a19d8cc992ca8a0f69a5ad9e11286f66cba995f7"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-042j-mathematics-for-computer-science-fall-2010/afcde74688c486d46d3b250326834b04_MIT6_042JF10_rec01.pdf",
+    "as": "Materials/Recitation 1.pdf",
+    "sha256": "3f5e39df4fd01155de36081654d8756ac5f1bbd9104318a591412793ceabd16b"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-042j-mathematics-for-computer-science-fall-2010/a48e6fe503bf94a1ac3d78cb659026fc_MIT6_042JF10_rec01_sol.pdf",
+    "as": "Materials/Recitation 1, with solutions.pdf",
+    "sha256": "e191d48ce7ed82620ad9d76dd6ec8e4c44f34233b928893a76eb030b7ff25113"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-042j-mathematics-for-computer-science-fall-2010/16227ea7697c16790dd398f480d7ddfa_MIT6_042JF10_rec02.pdf",
+    "as": "Materials/Recitation 2.pdf",
+    "sha256": "6fd1c8c9c364417b769c8ce8ad4a4b7cdcd2ae777b4d56637f6c8e0b6a9e5904"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-042j-mathematics-for-computer-science-fall-2010/d428ae6b0f85ba4c6520e0830e5f3964_MIT6_042JF10_rec02_sol.pdf",
+    "as": "Materials/Recitation 2, with solutions.pdf",
+    "sha256": "95b920da9c0e2f5238ac6f4337ef34821516c19b87583a08acc81b1fcccc8a2c"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-042j-mathematics-for-computer-science-fall-2010/0522b4b5dc98c2600828df5355400a53_MIT6_042JF10_rec03.pdf",
+    "as": "Materials/Recitation 3.pdf",
+    "sha256": "f31e80142900a8f6bcdb71ee350c6830c205d0b8ef5d37628f2b4aa4743bb2e6"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-042j-mathematics-for-computer-science-fall-2010/53de72598d04039f51069ac2e1ac812e_MIT6_042JF10_rec03_sol.pdf",
+    "as": "Materials/Recitation 3, with solutions.pdf",
+    "sha256": "b8b16bc3fee4e66309ccaf65c28ab0f3e55bf0a88b0be3dcfbdb265c017e8fc7"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-042j-mathematics-for-computer-science-fall-2010/adce31ceb505b0afdf2b060d2e1efbe0_MIT6_042JF10_rec04.pdf",
+    "as": "Materials/Recitation 4.pdf",
+    "sha256": "93dea8c11072cde90dbcf2adf6266329aed2014cac3d99df50d5e6e316d65686"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-042j-mathematics-for-computer-science-fall-2010/4f6767747decf6209215cfe789cef5f6_MIT6_042JF10_rec04_sol.pdf",
+    "as": "Materials/Recitation 4, with solutions.pdf",
+    "sha256": "2185c8a6d59e5db6e12fa1332cff3c2185bf2d9278cb51d0efb2a2cf3e07bf11"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-042j-mathematics-for-computer-science-fall-2010/ca15f92a479323941c6c80d1fcad8140_MIT6_042JF10_rec05.pdf",
+    "as": "Materials/Recitation 5.pdf",
+    "sha256": "2c041993d050d66d134b89c1c7fc24956ad451c77fe8bc53b27868b58c3570c5"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-042j-mathematics-for-computer-science-fall-2010/a03580fed17b49e312157151e4a8602d_MIT6_042JF10_rec05_sol.pdf",
+    "as": "Materials/Recitation 5, with solutions.pdf",
+    "sha256": "c8d5c564b0a8544b34714205a8ac8b25e59c3e2a1add615bda66b1a02cc79ff3"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-042j-mathematics-for-computer-science-fall-2010/3b0e4757ba26c65ddb32b98b66662d41_MIT6_042JF10_rec06.pdf",
+    "as": "Materials/Recitation 6.pdf",
+    "sha256": "eda4500369ac8dc8ecce30b8faf999141205767541a47b15d1e32e4544030370"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-042j-mathematics-for-computer-science-fall-2010/414803a4aff408a721f227c8508099d8_MIT6_042JF10_rec06_sol.pdf",
+    "as": "Materials/Recitation 6, with solutions.pdf",
+    "sha256": "512985497aa65463240bb7ed72e4d9d5f047f286338805652b1918abae19448c"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-042j-mathematics-for-computer-science-fall-2010/fd7badc9ef64bba0a0d06a14109dea8f_MIT6_042JF10_rec07.pdf",
+    "as": "Materials/Recitation 7.pdf",
+    "sha256": "6a8d1d335ea9704e25c3cb81470ebaf5d6771249465f4e82a933ec8f5c8b6f25"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-042j-mathematics-for-computer-science-fall-2010/264c08ac4d6737d1d190c319076c0339_MIT6_042JF10_rec07_sol.pdf",
+    "as": "Materials/Recitation 7, with solutions.pdf",
+    "sha256": "a107b99eee0eae5cc432d1128e29b47cf0ec4efd3e1a702707e0de625fa26cb6"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-042j-mathematics-for-computer-science-fall-2010/84904e4bf78bc038ed86d21c1b9797f7_MIT6_042JF10_rec08.pdf",
+    "as": "Materials/Recitation 8.pdf",
+    "sha256": "b8b5d121bbf3dc5bf3bc2b132308c5055e67deb433e300232cb8a04a1dcd7142"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-042j-mathematics-for-computer-science-fall-2010/09a7ad2282e4c198e03c74e342be8b2f_MIT6_042JF10_rec08_sol.pdf",
+    "as": "Materials/Recitation 8, with solutions.pdf",
+    "sha256": "90ae0bcb978d4630b40f5c2ce06040a39ea834f1edce3414efa8af6dbb9ced6e"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-042j-mathematics-for-computer-science-fall-2010/2711fd376cfdd2e7fdb75c051bff2fe3_MIT6_042JF10_rec09.pdf",
+    "as": "Materials/Recitation 9.pdf",
+    "sha256": "edaa008dc3a4e2555fe1f258b00565697960779245f3c1759608b8f9a3b9169e"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-042j-mathematics-for-computer-science-fall-2010/000384de70214ce860b45a5c3fc4ba6b_MIT6_042JF10_rec09_sol.pdf",
+    "as": "Materials/Recitation 9, with solutions.pdf",
+    "sha256": "9abb5a9b089e14cb57386dcd2de22dcdb95df932d91d673b5b39237ab0a35ef6"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-042j-mathematics-for-computer-science-fall-2010/a077d107440d56fc20038bb47be93cf3_MIT6_042JF10_rec10.pdf",
+    "as": "Materials/Recitation 10.pdf",
+    "sha256": "04060fb861b758b0d6203996c001c84ce1354f2f4293fa5473798f5d1e8d111e"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-042j-mathematics-for-computer-science-fall-2010/7aa1644ae3122eea956ab61ca1f6e9d5_MIT6_042JF10_rec10_sol.pdf",
+    "as": "Materials/Recitation 10, with solutions.pdf",
+    "sha256": "2bc7151d052d3a0d2cccd84f5c0f0ef93cf888150ac15ed8818eac327d818598"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-042j-mathematics-for-computer-science-fall-2010/fcc8472ce1c1ec54acfa6f4a476ac00d_MIT6_042JF10_rec11.pdf",
+    "as": "Materials/Recitation 11.pdf",
+    "sha256": "237b7974e2e0f36d3b945faf31d90729a7e9dec9e5f53ab8ef0e704dad0f21f0"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-042j-mathematics-for-computer-science-fall-2010/db1689be7127808e448c0a9600a028b6_MIT6_042JF10_rec11_sol.pdf",
+    "as": "Materials/Recitation 11, with solutions.pdf",
+    "sha256": "da13945a3f0f3251bce2ab32c745ebee01c983b9a609852999e01e76a0147023"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-042j-mathematics-for-computer-science-fall-2010/8aabc1050ffc9f74ceeea7b361a58b9c_MIT6_042JF10_rec12.pdf",
+    "as": "Materials/Recitation 12.pdf",
+    "sha256": "fe24cde8093d3ea8a00df0e4398d5492bcb64d06dc64d4509f0a6a6deec1f1cb"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-042j-mathematics-for-computer-science-fall-2010/0500ce233605828a0c556c282353e0af_MIT6_042JF10_rec12_sol.pdf",
+    "as": "Materials/Recitation 12, with solutions.pdf",
+    "sha256": "292b341a918e50c8c5397eccfe2fd0cadc159a1bcf71bded93575957aa4eae79"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-042j-mathematics-for-computer-science-fall-2010/7d9b509183ff7e5945e2b009ba8b2a53_MIT6_042JF10_rec13.pdf",
+    "as": "Materials/Recitation 13.pdf",
+    "sha256": "6a36b5be261b84f314484248a0fcb1d824d52910081c4be33b1e70ed086d15bb"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-042j-mathematics-for-computer-science-fall-2010/d3a401bca011ac96cfc8d0f689b5522f_MIT6_042JF10_rec13_sol.pdf",
+    "as": "Materials/Recitation 13, with solutions.pdf",
+    "sha256": "109da56d8522deb415b8dffe283ebbd64699a83c8dd88bb5eb71d3ddc9f3cbea"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-042j-mathematics-for-computer-science-fall-2010/9e6b4446a65c81a796f8bdeb7b8c9efa_MIT6_042JF10_rec14.pdf",
+    "as": "Materials/Recitation 14.pdf",
+    "sha256": "b6ce3bbf4d1df179de525e91e9b0ebf80b85fae405403c4e7211ffd6ceff1233"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-042j-mathematics-for-computer-science-fall-2010/b6c5cecb1804b69a6ad12245303f2af3_MIT6_042JF10_rec14_sol.pdf",
+    "as": "Materials/Recitation 14, with solutions.pdf",
+    "sha256": "dad043a3c7f2c90a685422951bd078ddf921855979c8da63f48115d88f5d2d79"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-042j-mathematics-for-computer-science-fall-2010/07bf26057bac1ee419e19006909bb9a2_MIT6_042JF10_rec15.pdf",
+    "as": "Materials/Recitation 15.pdf",
+    "sha256": "24b7f04381e14d7826709b9b5314aca7c450aac03e0289bc95ac032c671a2e1a"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-042j-mathematics-for-computer-science-fall-2010/a784497ca2bfa98ecb310214329c9b7e_MIT6_042JF10_rec15_sol.pdf",
+    "as": "Materials/Recitation 15, with solutions.pdf",
+    "sha256": "99292bc904a100c8dd5da68dab3acb7ed1163bc460f4c2d0d1a3082efa7a7b4e"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-042j-mathematics-for-computer-science-fall-2010/4dd22b09832595a86fd4fcb9388661f1_MIT6_042JF10_rec16.pdf",
+    "as": "Materials/Recitation 16.pdf",
+    "sha256": "0c196209f4734c587ca6bc6dffa5f1d7b15ad5cc74f0ff19c7512904de27090a"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-042j-mathematics-for-computer-science-fall-2010/92126efe49394a8564aa0bf70aea3f37_MIT6_042JF10_rec16_sol.pdf",
+    "as": "Materials/Recitation 16, with solutions.pdf",
+    "sha256": "6742aa465373206f52275129ea42ae59b877749e37410c5a7acf148b5995bc13"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-042j-mathematics-for-computer-science-fall-2010/fa9685899c6b9d079d36ac3f9a1ccce6_MIT6_042JF10_rec17.pdf",
+    "as": "Materials/Recitation 17.pdf",
+    "sha256": "756774b2edc6622b86b6460ab73dbbc7dc65c1d93590da537a4769ac07833ef4"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-042j-mathematics-for-computer-science-fall-2010/aceafb7e60eac3c2c9a55e40a5a376bf_MIT6_042JF10_rec17_sol.pdf",
+    "as": "Materials/Recitation 17, with solutions.pdf",
+    "sha256": "5cda30d0a227b838b7f60b2f081ec237233e692d93640fe93aa52bcd1d697283"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-042j-mathematics-for-computer-science-fall-2010/2fddb986b7fbf14b259c68595ee720aa_MIT6_042JF10_rec18.pdf",
+    "as": "Materials/Recitation 18.pdf",
+    "sha256": "c7108472ac3e2e3fdd67e86752a8e27aea2196f6b0412d9bcab148004f0b738b"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-042j-mathematics-for-computer-science-fall-2010/7567cfececbed06faf7e11cc32f6f4ad_MIT6_042JF10_rec18_sol.pdf",
+    "as": "Materials/Recitation 18, with solutions.pdf",
+    "sha256": "411a336728a9ce19a684d4c892459492d095d979c99fa07cd4d5b2d11ea42517"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-042j-mathematics-for-computer-science-fall-2010/89001d62fb04a35aab9d2fe1090dc3c8_MIT6_042JF10_rec19.pdf",
+    "as": "Materials/Recitation 19.pdf",
+    "sha256": "eed282ea4aef6d8c4dba26d3a30dbf4ae569f0f12d1e545f21c5f44058e5e4e7"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-042j-mathematics-for-computer-science-fall-2010/7eaa74096b597221f259cf5ddbb3c13b_MIT6_042JF10_rec19_sol.pdf",
+    "as": "Materials/Recitation 19, with solutions.pdf",
+    "sha256": "b07e2db3d1ef6fcfa75277cd4ca568d90f78fe95f9d9d0e73010a5faeeb11745"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-042j-mathematics-for-computer-science-fall-2010/7f125e75409e3a6749a3c5ab78d4ae19_MIT6_042JF10_rec20.pdf",
+    "as": "Materials/Recitation 20.pdf",
+    "sha256": "3123418c7a0f2d83827f7b9d936f3445144a8e5fa4367c5ed295cf1ff8546ccd"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-042j-mathematics-for-computer-science-fall-2010/9224f62575a0721793815249656f967e_MIT6_042JF10_rec20_sol.pdf",
+    "as": "Materials/Recitation 20, with solutions.pdf",
+    "sha256": "6d9547a06429ff6029879c389f7c844235ba2e0e672220c90d0f23643ae06ba7"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-042j-mathematics-for-computer-science-fall-2010/58f89ed23d4e3a609194ec50608cd713_MIT6_042JF10_rec21.pdf",
+    "as": "Materials/Recitation 21.pdf",
+    "sha256": "a4fc2d36d6746d0f9ef42c4c67d011b68a3b3e3d82ea43af6a820f319e28bf62"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-042j-mathematics-for-computer-science-fall-2010/fcb9e90be9f4847d91034e8ab873099d_MIT6_042JF10_rec21_sol.pdf",
+    "as": "Materials/Recitation 21, with solutions.pdf",
+    "sha256": "9d03dac0fc6d897f63a5620a5630f3c7d64305808954bb42373b55fdb3183086"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-042j-mathematics-for-computer-science-fall-2010/a18b7afae5a246a85217b2bc9deff2ab_MIT6_042JF10_rec22.pdf",
+    "as": "Materials/Recitation 22.pdf",
+    "sha256": "54b242034ffff6da0e2e6a815634ec17ee82c915db5b4f92c87dce0853be1906"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-042j-mathematics-for-computer-science-fall-2010/359b3bf62f6f3734b2b87643d4456e1b_MIT6_042JF10_rec22_sol.pdf",
+    "as": "Materials/Recitation 22, with solutions.pdf",
+    "sha256": "fa2f5f7f7f48070fdf57b7d4ad32d249dfe3f8d5d70fec0174aac20c3d312b93"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-042j-mathematics-for-computer-science-fall-2010/403ddadbf262133403c03e146a25b2d0_MIT6_042JF10_rec23.pdf",
+    "as": "Materials/Recitation 23.pdf",
+    "sha256": "7a6cc7e9bde691ba917c73029f982ed745707af02cc9d295f467fed50d1a0122"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-042j-mathematics-for-computer-science-fall-2010/efd3cf14ce1c002c63605f65f0fc54a3_MIT6_042JF10_rec23_sol.pdf",
+    "as": "Materials/Recitation 23, with solutions.pdf",
+    "sha256": "a23c177b9cbc528efb752d236700dcea451a3bca503b8d05c2d52cab198383f8"
+   }
+  ]
+ },
+ {
+  "licence": "MIT OpenCourseWare 6.006, Spring 2020, CC BY-NC-SA 4.0",
+  "fixture": {
+   "name": "algorithms",
+   "as_of": "2026-12-01T09:00:00-05:00",
+   "test": {
+    "label": "the final exam in Introduction to Algorithms (6.006)",
+    "at": "2026-12-07T09:00:00-05:00"
+   },
+   "hours": 12,
+   "web": [
+    "public"
+   ],
+   "tests": [
+    "algorithms-exam.json",
+    "algorithms-exam-2.json"
+   ],
+   "plan_request": "Make me a study plan for my final exam in Introduction to Algorithms (6.006), with Professor Demaine. It covers the whole course, 3 hours, and it is in six days. I have about 12 hours in total for it. Everything the course gave us is in Materials.",
+   "hidden": true
+  },
+  "files": [
+   {
+    "url": "https://ocw.mit.edu/courses/6-006-introduction-to-algorithms-spring-2020/477c78e0af2df61fa205bcc6cb613ceb_MIT6_006S20_lec1.pdf",
+    "as": "Materials/Lecture 1.pdf",
+    "sha256": "8f2f9c1ce1b63313344c86491870e487da796de71b3312ea05b681a00a5b2de5"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-006-introduction-to-algorithms-spring-2020/f3e349e0eb3288592289d2c81e0c4f4d_MIT6_006S20_lec10.pdf",
+    "as": "Materials/Lecture 10.pdf",
+    "sha256": "1130b0c7e033a7232c591b497d8fbafca25840f61492bda9875fdecb39dc2c78"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-006-introduction-to-algorithms-spring-2020/aa57a9785adf925bc85c1920f53755a0_MIT6_006S20_lec11.pdf",
+    "as": "Materials/Lecture 11.pdf",
+    "sha256": "f5420032ed55791f358044569c6d191530afd30ea2e18caeaa654778468ec567"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-006-introduction-to-algorithms-spring-2020/2430d7903a5529451d80c17f89a41fe8_MIT6_006S20_lec12.pdf",
+    "as": "Materials/Lecture 12.pdf",
+    "sha256": "90235febb335919afa2f36666a74ab9d087dea4cab8db3b7232fa66b5c00f35f"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-006-introduction-to-algorithms-spring-2020/d819e7f4568aced8d5b59e03db6c7b67_MIT6_006S20_lec13.pdf",
+    "as": "Materials/Lecture 13.pdf",
+    "sha256": "1ab30bcc723f73f3cedb1c49266cc3bb6d8dbfc53dcf46e1d232df6d5c76a9b5"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-006-introduction-to-algorithms-spring-2020/7d7d5c35490f41b7b037cafbda7019ad_MIT6_006S20_lec14.pdf",
+    "as": "Materials/Lecture 14.pdf",
+    "sha256": "4da736373d0325dcadf2aaf858cbb55942f9a56bf5f9da1fa9e121efd3ab8992"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-006-introduction-to-algorithms-spring-2020/9eb3e9a51a7b5b60b0f67c2277f8b0ee_MIT6_006S20_lec15.pdf",
+    "as": "Materials/Lecture 15.pdf",
+    "sha256": "4ffd3740ecac3df26f3b03651a9295a44858f3e3e90da1129d605305b1dc4a1c"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-006-introduction-to-algorithms-spring-2020/28461a74f81101874a13d9679a40584d_MIT6_006S20_lec16.pdf",
+    "as": "Materials/Lecture 16.pdf",
+    "sha256": "cda406f918364a6f8d713a18e0ac8773975ebdb23b54a22612ae11f014092fbe"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-006-introduction-to-algorithms-spring-2020/665523227a175e9e9ce26ea8d3e5b51c_MIT6_006S20_lec17.pdf",
+    "as": "Materials/Lecture 17.pdf",
+    "sha256": "b6e8920c63f7607ef8dcf4f67c9a8659ef6912bbca46ae30a29c2cb62916c76f"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-006-introduction-to-algorithms-spring-2020/fda666a4db1dc65b3d71be08115502bd_MIT6_006S20_lec19.pdf",
+    "as": "Materials/Lecture 19.pdf",
+    "sha256": "be7e7b80c799bd2e521a94829ee3d5b9c9089f1f7067be21cd4170a6029976c6"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-006-introduction-to-algorithms-spring-2020/79a07dc1cb47d76dae2ffedc701e3d2b_MIT6_006S20_lec2.pdf",
+    "as": "Materials/Lecture 2.pdf",
+    "sha256": "8a4659725b3f91ace2590603449a656fdc7b66bd344f1aaaf8004f8be550cb50"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-006-introduction-to-algorithms-spring-2020/aa4f264093faf990054cc4820553bb46_MIT6_006S20_lec20.pdf",
+    "as": "Materials/Lecture 20.pdf",
+    "sha256": "8f762641b3b9f470d8f9019d3b279448dfe071480a56aa7bb9dd60cd6ce55ff5"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-006-introduction-to-algorithms-spring-2020/6d1ae5278d02bbecb5c4428928b24194_MIT6_006S20_lec3.pdf",
+    "as": "Materials/Lecture 3.pdf",
+    "sha256": "d1286329a3781b909c8ed481a5527a12c5f6cc3de76f303fe64d858aa1c91e40"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-006-introduction-to-algorithms-spring-2020/ce9e94705b914598ce78a00a70a1f734_MIT6_006S20_lec4.pdf",
+    "as": "Materials/Lecture 4.pdf",
+    "sha256": "cbc9a669f00c7554520c667853f4bc95f041348fea7ce76fd8a37246c94dc564"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-006-introduction-to-algorithms-spring-2020/78a3c3444de1ff837f81e52991c24a86_MIT6_006S20_lec5.pdf",
+    "as": "Materials/Lecture 5.pdf",
+    "sha256": "21b2a6d0fb0a7f83da874e31d2da4a445b93d02fb1dbebab7fa5a7e1415fc010"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-006-introduction-to-algorithms-spring-2020/376714cc85c6c784d90eec9c575ec027_MIT6_006S20_lec6.pdf",
+    "as": "Materials/Lecture 6.pdf",
+    "sha256": "b296cb999a106c0de56f2fda725162c8adf12bce06ae849d97842f87c272ad2d"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-006-introduction-to-algorithms-spring-2020/a2c80596cf4a2b5fbc854afdd2f23dcb_MIT6_006S20_lec7.pdf",
+    "as": "Materials/Lecture 7.pdf",
+    "sha256": "8c0248bb206ffb4556cc346167e18a6fc93d41ad1bdc630ee28d30e51caba9d6"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-006-introduction-to-algorithms-spring-2020/40d4851e550507ca14dc778b9b2266cc_MIT6_006S20_lec8.pdf",
+    "as": "Materials/Lecture 8.pdf",
+    "sha256": "e9a6cdd3ec699a757c4d2c0973cef38dfa3a2aa5da0404dcfdf910197cb92fa3"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-006-introduction-to-algorithms-spring-2020/196a95604877d326c6586e60477b59d4_MIT6_006S20_lec9.pdf",
+    "as": "Materials/Lecture 9.pdf",
+    "sha256": "db45282ccf191109d6725ebaead32ca8c8477abda594f45c1ac83bb78fee17bd"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-006-introduction-to-algorithms-spring-2020/60f0a029ab154553cad51b54cc25605b_MIT6_006S20_ps0-questions.pdf",
+    "as": "Materials/Problem set 0.pdf",
+    "sha256": "7784301c645c2d1ae868d66c54c33ae409d2151121cde4adbb1def20f4f90e6d"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-006-introduction-to-algorithms-spring-2020/cfc7d2d5bc3b9f4df35b5bdc7aa49284_MIT6_006S20_ps0-solutions.pdf",
+    "as": "Materials/Problem set 0, with solutions.pdf",
+    "sha256": "57900c2d6383f8cdca2607ffff514c51acafa2218b05a7e90969673368ffd6f3"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-006-introduction-to-algorithms-spring-2020/dc56bd1995baf20cfcdd3fbabdd2dbc9_MIT6_006S20_ps1-questions.pdf",
+    "as": "Materials/Problem set 1.pdf",
+    "sha256": "6fc5ba3190ca5d8b20bbb5e091005b0d8a6e33eeec727d0911f8d770c1355217"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-006-introduction-to-algorithms-spring-2020/10e4e3444c1bde4c662a47a8f14dadd3_MIT6_006S20_ps1-solutions.pdf",
+    "as": "Materials/Problem set 1, with solutions.pdf",
+    "sha256": "74d2c19ebd6686413808d323d67819d5e9371a1bcdc96b353f708b1b1f66ae9d"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-006-introduction-to-algorithms-spring-2020/70d9c6b212c6dfce6723259ffb429521_MIT6_006S20_ps2-questions.pdf",
+    "as": "Materials/Problem set 2.pdf",
+    "sha256": "878cd27ce210e0eeb5315fe4357a2c22fffb54671dbbcf758ac007f1b84904e5"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-006-introduction-to-algorithms-spring-2020/b06b8a8baf9b15f98947e75bae55b8bf_MIT6_006S20_ps2-solutions.pdf",
+    "as": "Materials/Problem set 2, with solutions.pdf",
+    "sha256": "1bc0619a61a0b8803bab356f63ab74efa9d8c9adff5523bd29a5c094b9000cb1"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-006-introduction-to-algorithms-spring-2020/03a34fcf3012a242ffcae5534e9fa511_MIT6_006S20_ps3-questions.pdf",
+    "as": "Materials/Problem set 3.pdf",
+    "sha256": "94e9a542acaa16c6b233a151aaff5d4c898e567a82e3f85c02a8626611512e17"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-006-introduction-to-algorithms-spring-2020/9aede1539e086a709a75d604a89f08b6_MIT6_006S20_ps3-solutions.pdf",
+    "as": "Materials/Problem set 3, with solutions.pdf",
+    "sha256": "31d4089a638122d775c084fcef81d1df3f763bbb8202d266550b6652f70d4f20"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-006-introduction-to-algorithms-spring-2020/bff0aaeeb571a77083f10fd8e31f71d4_MIT6_006S20_ps4-questions.pdf",
+    "as": "Materials/Problem set 4.pdf",
+    "sha256": "d11e8f837bdacb43d1b2d34ea2f34873e8e51d4b975cd4caf2a73890f1b0a6bb"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-006-introduction-to-algorithms-spring-2020/0462839ce975fea99f6a7b8adc8e1477_MIT6_006S20_ps4-solutions.pdf",
+    "as": "Materials/Problem set 4, with solutions.pdf",
+    "sha256": "74cdf6ca66ebf3dcbb7aad34c95f4549ff84360089348f0437a9357c554c0f66"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-006-introduction-to-algorithms-spring-2020/8c155b28c87cc1fe3f506de2036bdf1b_MIT6_006S20_ps5_questions.pdf",
+    "as": "Materials/Problem set 5.pdf",
+    "sha256": "a096b3d93f2b20bdb77bf80736bbf5db41f0a35c722f4bcd213fb7b73e8d898a"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-006-introduction-to-algorithms-spring-2020/23d4cf5421c77bb55b3735f7e8f70dfe_MIT6_006S20_ps5_solutions.pdf",
+    "as": "Materials/Problem set 5, with solutions.pdf",
+    "sha256": "93afaba0f49d824d7d16e1092f38754c3458732b8ce4b173168ce3425b9ef063"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-006-introduction-to-algorithms-spring-2020/0cb5c705752261af9da744c22925a136_MIT6_006S20_ps6_questions.pdf",
+    "as": "Materials/Problem set 6.pdf",
+    "sha256": "013b65c079dcc1fcdbd124e9210bf97f2fda8649928f1875d5081cc3c609d22c"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-006-introduction-to-algorithms-spring-2020/9073af3b8151002c5f63d06dc7ac961e_MIT6_006S20_ps6_solutions.pdf",
+    "as": "Materials/Problem set 6, with solutions.pdf",
+    "sha256": "4a0ae3524e334654aa12c8d6c37d1fb20e7e25ca18704ebbf910b90429143302"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-006-introduction-to-algorithms-spring-2020/3dff7a1ecbc241e9b91b48e69a1588d4_MIT6_006S20_ps7_questions.pdf",
+    "as": "Materials/Problem set 7.pdf",
+    "sha256": "a4073a882f1cb0c9796b50bc23f06a36db29c355e76b29e5ea13878ed84bd133"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-006-introduction-to-algorithms-spring-2020/ed996e1569867432dc1fbdeae53e309f_MIT6_006S20_ps7_solutions.pdf",
+    "as": "Materials/Problem set 7, with solutions.pdf",
+    "sha256": "6dd8b6cc7df6e8ff7e885068d28eb149a4387df10da311f01ed4a10af454a7bd"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-006-introduction-to-algorithms-spring-2020/740643e3711574870a83ebfceee9a8ae_MIT6_006S20_ps8_questions.pdf",
+    "as": "Materials/Problem set 8.pdf",
+    "sha256": "6f7f78ce0a49c8cd162bc65cb9bbe8f24d17c51cb2aac98f4ffa1cdbcb3fd59a"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-006-introduction-to-algorithms-spring-2020/39b3ead18e480e4322a8a7308daf8fa1_MIT6_006S20_ps8_solutions.pdf",
+    "as": "Materials/Problem set 8, with solutions.pdf",
+    "sha256": "cd48344b7dfbdf5fa9f3ce0b7debb977337b4c66b24121d8004f6cce14a4cc93"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-006-introduction-to-algorithms-spring-2020/f7623e48013c44b82d0f208d50c0eac7_MIT6_006S20_q1.pdf",
+    "as": "Materials/Quiz 1.pdf",
+    "sha256": "471032a16408319ebfa8a7f97669bcfd41cc95ea313502253329fff6563f274f"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-006-introduction-to-algorithms-spring-2020/d2f9999a0d1176c0c1c0f2ef55f52ad5_MIT6_006S20_q1_sol.pdf",
+    "as": "Materials/Quiz 1, with solutions.pdf",
+    "sha256": "24b849b78d48bbaf1a9e41df9ac9cb0ba25fe49ec0803d89162eb5213d603968"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-006-introduction-to-algorithms-spring-2020/d89a357c7467aa03eef4cc0e7d2a310b_MIT6_006S20_q2.pdf",
+    "as": "Materials/Quiz 2.pdf",
+    "sha256": "7c1c9556129d08a02de5fa9be2c57aa709eb4f7409648478cfeed9ac4656e5d2"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-006-introduction-to-algorithms-spring-2020/20ec7b2635196818e782f3e1bfde21bf_MIT6_006S20_q2_sol.pdf",
+    "as": "Materials/Quiz 2, with solutions.pdf",
+    "sha256": "946535cb4850d29110ef89b98a184197fd6b1bfe8127943ce32ea20ed276b858"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-006-introduction-to-algorithms-spring-2020/c6d8f06c6f11e3342633dec85498f551_MIT6_006S20_r01.pdf",
+    "as": "Materials/Recitation 1.pdf",
+    "sha256": "0c1395e3cfbb005b0026dd92ea022d1dabd1a88fddaffe68be2f2b678b141c98"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-006-introduction-to-algorithms-spring-2020/c08a3b63dfe5f6f6b32257d35f86ae63_MIT6_006S20_r02.pdf",
+    "as": "Materials/Recitation 2.pdf",
+    "sha256": "d2d1de82e87343a7f6b25397914371267759628784c94333a58efa087eb1eb8c"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-006-introduction-to-algorithms-spring-2020/1869dbf640ded6b31f1bd369d2001ef5_MIT6_006S20_r03.pdf",
+    "as": "Materials/Recitation 3.pdf",
+    "sha256": "2e767e65d662c880020f5df083b79c845d539f443b9724b3e3f7fd24cc304341"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-006-introduction-to-algorithms-spring-2020/bd220fb629aefdf30f416b5abf45d38d_MIT6_006S20_r04.pdf",
+    "as": "Materials/Recitation 4.pdf",
+    "sha256": "0f8a70c58da09b855ea149ff73ef57ebbda1e9dd94b73acc98df3e4b89c39ee1"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-006-introduction-to-algorithms-spring-2020/cda4cc0c0e626bfbd30bc15fb78c3994_MIT6_006S20_r05.pdf",
+    "as": "Materials/Recitation 5.pdf",
+    "sha256": "d20e8f1664ebfb04c081c2589584e345080957252b0ba949f64abee858094e04"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-006-introduction-to-algorithms-spring-2020/e215840fd7b0e8cb07916a65c17252b2_MIT6_006S20_r06.pdf",
+    "as": "Materials/Recitation 6.pdf",
+    "sha256": "6edc3510c48c52bd3a8bd4eae3ab9a5ef1656eb4ee08f1bc577b85cc89649596"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-006-introduction-to-algorithms-spring-2020/16d43dec3488717057d7daff2bac3400_MIT6_006S20_r07.pdf",
+    "as": "Materials/Recitation 7.pdf",
+    "sha256": "ce306d568dcdd0e150793d4a874a47ca990973a0fab860acb00fd394d51a4cf3"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-006-introduction-to-algorithms-spring-2020/701c2f339890cbf9c0c2a3495d007f26_MIT6_006S20_r08.pdf",
+    "as": "Materials/Recitation 8.pdf",
+    "sha256": "22e08dfecc0a71720f21c5c6365f190d619d47f349989847968cfd943b8066bb"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-006-introduction-to-algorithms-spring-2020/6afd7e9a85d7d36e204533569f9fccf6_MIT6_006S20_r09.pdf",
+    "as": "Materials/Recitation 9.pdf",
+    "sha256": "6e1f5365299d4db6d2513bed78c8029aca33d781f92e7217c06d58c250960c82"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-006-introduction-to-algorithms-spring-2020/d9265b3b33d238ff914b0223ac8e7628_MIT6_006S20_r10.pdf",
+    "as": "Materials/Recitation 10.pdf",
+    "sha256": "5d2ef32872c60d537c21f75b3d107fa3d9a10003f41a9b48ad51a22a91a0b6ef"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-006-introduction-to-algorithms-spring-2020/77ff36ad54779575d9ba8d8687f91b5b_MIT6_006S20_r11.pdf",
+    "as": "Materials/Recitation 11.pdf",
+    "sha256": "8f779f44a1c2aa711878a7e0dcb35d349d439728f707060a8c94ab8692c3385c"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-006-introduction-to-algorithms-spring-2020/1a34924a2ee4e08c580c2268f8e854ee_MIT6_006S20_r12.pdf",
+    "as": "Materials/Recitation 12.pdf",
+    "sha256": "da13e58d66ce620494f8a5cc9b864f506f2f4fbc1f169c84dd6918d9934d4fa8"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-006-introduction-to-algorithms-spring-2020/ec187276db0faaa047d655979a44de7f_MIT6_006S20_r13.pdf",
+    "as": "Materials/Recitation 13.pdf",
+    "sha256": "634bb72b0ac5751c9bd49e6cca7a3aa5b0dfd07fdd93ecb989794fa27411390c"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-006-introduction-to-algorithms-spring-2020/6027e2a155c948937fdfb93981f7070c_MIT6_006S20_r14.pdf",
+    "as": "Materials/Recitation 14.pdf",
+    "sha256": "51f06b1e38f5808a12e842219d9c9c7e4368f36bd6aa2739b5a67d0123cfd718"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-006-introduction-to-algorithms-spring-2020/6022dc36557c5e5df2ad0a77e9463855_MIT6_006S20_r15.pdf",
+    "as": "Materials/Recitation 15.pdf",
+    "sha256": "3ceffe97f97749af68c0f03fd1e8f8eff60960700701f8ec1a8771cc9017eb47"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-006-introduction-to-algorithms-spring-2020/487dc976eabd0f9bcd6a3c385203ea27_MIT6_006S20_r16.pdf",
+    "as": "Materials/Recitation 16.pdf",
+    "sha256": "20b0853e7f19594dd2e21317cb244a81d82ae868462b327854e33e63a42a1e7d"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-006-introduction-to-algorithms-spring-2020/045bcc2846d6aef7bd77d597d74f213a_MIT6_006S20_r17.pdf",
+    "as": "Materials/Recitation 17.pdf",
+    "sha256": "797c91dad88b0c1c7162c33242b3d31b0e574b1a5c1f3446b5f0037d747667fb"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-006-introduction-to-algorithms-spring-2020/e88f4499b351ab82ebf07c4de2859272_MIT6_006S20_r18.pdf",
+    "as": "Materials/Recitation 18.pdf",
+    "sha256": "656c164095e3c2d0068bfbd22f97d0a22212edbaf3a5aad582aab36ef35e39c8"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-006-introduction-to-algorithms-spring-2020/7232b0ff982f501556118a8552654762_MIT6_006S20_r19.pdf",
+    "as": "Materials/Recitation 19.pdf",
+    "sha256": "ecb898389f7fd5a6abff3bd2d1590420fd57ea7f05af5d12f44bdbb3ccbc6588"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-006-introduction-to-algorithms-spring-2020/42d755fd6b9cd6f738e3615b57346ee5_MIT6_006S20_review1.pdf",
+    "as": "Materials/Quiz 1 review.pdf",
+    "sha256": "1d6d5b03a6d7356e05a6721e5a125535f0501c36efbf7be2f638b9dd35b21883"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-006-introduction-to-algorithms-spring-2020/f2e772e7fffcb0ca13a27ec29d4f2279_MIT6_006S20_review1_sol.pdf",
+    "as": "Materials/Quiz 1 review, with solutions.pdf",
+    "sha256": "faed9aef267393371c2460fc09e26a39c82f6395de22bbe3aa1c4763f6694e38"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-006-introduction-to-algorithms-spring-2020/2c6e0b00b144b98d218bf028dd516579_MIT6_006S20_review2.pdf",
+    "as": "Materials/Quiz 2 review.pdf",
+    "sha256": "80987eb64686b0b15040d6cae3c0da1683ad42c0bd55a6e600a1c7be74d9e083"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-006-introduction-to-algorithms-spring-2020/f1c1b7a2eaf6685874a4cae34c68b090_MIT6_006S20_review2_sol.pdf",
+    "as": "Materials/Quiz 2 review, with solutions.pdf",
+    "sha256": "9f1ce467e07a3aef878e480484d0d0e9be0847420946069bc8ccf2070f9d7b89"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-006-introduction-to-algorithms-spring-2020/c6777a33309256fd9ab0e2e345209f81_MIT6_006S20_review3.pdf",
+    "as": "Materials/Quiz 3 review.pdf",
+    "sha256": "4d54eeb3ab2abb8655dd160214ac1af45936c1706c2fd4b6ff7d7e40026371ed"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-006-introduction-to-algorithms-spring-2020/1564725a1ae89d7018c089105e2804e2_MIT6_006S20_review3_sol.pdf",
+    "as": "Materials/Quiz 3 review, with solutions.pdf",
+    "sha256": "7d155a037ea36a8600fca18a235a005a03d23ffb2c7dc07e4e8a81f73d3c1459"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-006-introduction-to-algorithms-spring-2020/mit6_006s20_lec18.pdf",
+    "as": "Materials/Lecture 18.pdf",
+    "sha256": "583c632e4665a1effb87fd86f78e1d2278946a712cf25337f437fd519f18ba43"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-006-introduction-to-algorithms-spring-2020/mit6_006s20_q3.pdf",
+    "as": "Materials/Quiz 3.pdf",
+    "sha256": "d8fc8dcb97e1ac21c67cae16d6bf317df0aad43cdad6a700f151cd520ca512d9"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-006-introduction-to-algorithms-spring-2020/mit6_006s20_q3_sol.pdf",
+    "as": "Materials/Quiz 3, with solutions.pdf",
+    "sha256": "7553fc1522ab8352513d3d04f3822600bdb9ad7da421b4cdab1da6a13c98ea0b"
+   }
+  ]
+ },
+ {
+  "licence": "MIT OpenCourseWare 6.041, Fall 2010, CC BY-NC-SA 4.0",
+  "fixture": {
+   "name": "probability",
+   "as_of": "2026-12-01T09:00:00-05:00",
+   "test": {
+    "label": "the final exam in Probabilistic Systems Analysis (6.041)",
+    "at": "2026-12-07T09:00:00-05:00"
+   },
+   "hours": 12,
+   "web": [
+    "public"
+   ],
+   "tests": [
+    "probability-exam.json",
+    "probability-exam-2.json"
+   ],
+   "plan_request": "Make me a study plan for my final exam in Probabilistic Systems Analysis (6.041), with Professor Tsitsiklis. It covers the whole course, 3 hours, and it is in six days. I have about 12 hours in total for it. Everything the course gave us is in Materials.",
+   "hidden": true
+  },
+  "files": [
+   {
+    "url": "https://ocw.mit.edu/courses/6-041-probabilistic-systems-analysis-and-applied-probability-fall-2010/3f30d4cd7d743ed019765e5adfd1c3d1_MIT6_041F10_assn01.pdf",
+    "as": "Materials/Problem set 1.pdf",
+    "sha256": "87e81d0d584ed5343601c15bd4b2e79ffe15b72be250ffcc00586aaabd21ad6b"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-041-probabilistic-systems-analysis-and-applied-probability-fall-2010/587d22d7cf4ba6c1fc79dac7aaaf29d9_MIT6_041F10_assn01_sol.pdf",
+    "as": "Materials/Problem set 1, with solutions.pdf",
+    "sha256": "eda45d59bdd863108cdac67e76d664632e7535992b395cb5aabba356fe4619b6"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-041-probabilistic-systems-analysis-and-applied-probability-fall-2010/8db952c5e194f18b295eb199b66a1d54_MIT6_041F10_assn02.pdf",
+    "as": "Materials/Problem set 2.pdf",
+    "sha256": "af14f5f67e11992a59b31a1156d03dea79c18b694439fe4b296693bb0b9df6d7"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-041-probabilistic-systems-analysis-and-applied-probability-fall-2010/9ff5eda7b7032ccefe4270d5f8e2cab0_MIT6_041F10_assn02_sol.pdf",
+    "as": "Materials/Problem set 2, with solutions.pdf",
+    "sha256": "b3515dee71d000e498f09c302586026e52901761b3c8493cf54405119504e923"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-041-probabilistic-systems-analysis-and-applied-probability-fall-2010/83a097196c493a26f8138a4fdebfd8b7_MIT6_041F10_assn03.pdf",
+    "as": "Materials/Problem set 3.pdf",
+    "sha256": "ad83fa39ef829860abcbe655b4e62c4e13dff3d8c6c77489ab71a5caa1b357a3"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-041-probabilistic-systems-analysis-and-applied-probability-fall-2010/fe34c807d939cf00462639469cc5af6d_MIT6_041F10_assn03_sol.pdf",
+    "as": "Materials/Problem set 3, with solutions.pdf",
+    "sha256": "897b7f33ea0bbaa2193b3ec61bae7629ecaabb02abafc47baf60908d6fc83f6f"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-041-probabilistic-systems-analysis-and-applied-probability-fall-2010/23d3729be6470f352ec532ad7e3f9981_MIT6_041F10_assn04.pdf",
+    "as": "Materials/Problem set 4.pdf",
+    "sha256": "b91006ecd18cb43b01caeaef87de91a9908337cedc1dca196b11e0290b89b557"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-041-probabilistic-systems-analysis-and-applied-probability-fall-2010/fdea3ff7adc4f8a4e3d9e15e38d52e90_MIT6_041F10_assn04_sol.pdf",
+    "as": "Materials/Problem set 4, with solutions.pdf",
+    "sha256": "c6ec36c7f7f0d3326672bc5c2e99ca16b33313a63cb4800b475ab82b8437ef63"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-041-probabilistic-systems-analysis-and-applied-probability-fall-2010/1e0cf546aaaa852cbd09eb1fba40bf74_MIT6_041F10_assn05.pdf",
+    "as": "Materials/Problem set 5.pdf",
+    "sha256": "8ce00546abcbb7b54673376895fda5e342f6a742051ea5e7b39415f085da7479"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-041-probabilistic-systems-analysis-and-applied-probability-fall-2010/d7bdb82c344a0ba36de6b6b086689d87_MIT6_041F10_assn05_sol.pdf",
+    "as": "Materials/Problem set 5, with solutions.pdf",
+    "sha256": "cb93ed5485645bcfd8d3412156d23e3b5a47c159c388701f8017f534e94ca086"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-041-probabilistic-systems-analysis-and-applied-probability-fall-2010/80e6d67120dd8f0b2589581e97054e97_MIT6_041F10_assn06.pdf",
+    "as": "Materials/Problem set 6.pdf",
+    "sha256": "4c0d61993f510166a93364e17771bc3215477e7bcddfd0ae8c0d14762825b4b2"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-041-probabilistic-systems-analysis-and-applied-probability-fall-2010/363f55b9e3f3950690bc22e9e8b521bf_MIT6_041F10_assn06_sol.pdf",
+    "as": "Materials/Problem set 6, with solutions.pdf",
+    "sha256": "2e7de7ecca644258d3bfe7d66caa1b309fb1a2a90e61e7fea7ea6950996fa789"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-041-probabilistic-systems-analysis-and-applied-probability-fall-2010/fef106934a51998ed6e3670e948f7946_MIT6_041F10_assn07.pdf",
+    "as": "Materials/Problem set 7.pdf",
+    "sha256": "541a992cccd0c7d3cfebf58c36b8745ec4a44706244f41f98f46d9b674bf0b55"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-041-probabilistic-systems-analysis-and-applied-probability-fall-2010/bd28701e0dc78f8c12b4783628ee3dad_MIT6_041F10_assn07_sol.pdf",
+    "as": "Materials/Problem set 7, with solutions.pdf",
+    "sha256": "ace774e45f6a115a671b195dd265e3f305b5e734e344a39d71402385d09838c3"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-041-probabilistic-systems-analysis-and-applied-probability-fall-2010/cde10ca11fe605d124fc82fe3e7611c4_MIT6_041F10_assn08.pdf",
+    "as": "Materials/Problem set 8.pdf",
+    "sha256": "09931092e41157348071cfb0cbe646e66cc942f7b0ea4776096c4043e8583525"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-041-probabilistic-systems-analysis-and-applied-probability-fall-2010/4d7e39b8137390c092003b120c667f4d_MIT6_041F10_assn08_sol.pdf",
+    "as": "Materials/Problem set 8, with solutions.pdf",
+    "sha256": "5cd77701da552990c7baeaa4ef0a1fa55dce228b42e2e63601a09947da07fe31"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-041-probabilistic-systems-analysis-and-applied-probability-fall-2010/6f206aea4cf3489a7f02f148eee90bdb_MIT6_041F10_assn09.pdf",
+    "as": "Materials/Problem set 9.pdf",
+    "sha256": "0b4f0b07d5e659166e08490cc513cccaf2470c3505ca1e43a65ca6440ad0ac12"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-041-probabilistic-systems-analysis-and-applied-probability-fall-2010/574c527a2dfb3412ca19aebe1a736823_MIT6_041F10_assn09_sol.pdf",
+    "as": "Materials/Problem set 9, with solutions.pdf",
+    "sha256": "190ae216f6c9667da8bf358104852cad088e738bfc3be2742a3ef99304bcac2d"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-041-probabilistic-systems-analysis-and-applied-probability-fall-2010/f03ba9d051bf71e939acf9b91ead2def_MIT6_041F10_assn10.pdf",
+    "as": "Materials/Problem set 10.pdf",
+    "sha256": "2ee55f20d3cf6cf701ea90205b76e8abf6a25af7119e96b8e5de779dfed10b2f"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-041-probabilistic-systems-analysis-and-applied-probability-fall-2010/b1ae243087d97292ac2f34a9a31ddd6a_MIT6_041F10_assn10_sol.pdf",
+    "as": "Materials/Problem set 10, with solutions.pdf",
+    "sha256": "cb0e6b195a376929f6457bef72c145c1e2372697941e284d998bb694da874fde"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-041-probabilistic-systems-analysis-and-applied-probability-fall-2010/3abba5202f323cec5c12bb46132bc407_MIT6_041F10_assn11.pdf",
+    "as": "Materials/Problem set 11.pdf",
+    "sha256": "b5f6326b3e08da96f25451767c4cb082524cb91661cc299a5b5b647e6a876d34"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-041-probabilistic-systems-analysis-and-applied-probability-fall-2010/cf688d7d9046abe1d1c8d0f399807728_MIT6_041F10_assn11_sol.pdf",
+    "as": "Materials/Problem set 11, with solutions.pdf",
+    "sha256": "e08daf657df8470118313de96fff97b4c21ead0b90afcb74c166e6a960b10ec0"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-041-probabilistic-systems-analysis-and-applied-probability-fall-2010/49d68d1e23d821e264d30c5c67a0ba67_MIT6_041F10_final_info.pdf",
+    "as": "Materials/Final exam information.pdf",
+    "sha256": "b217422ed4b5e23b5c98a0a3dc85006f0e8a0ee230c83c59c88c12ec9a419701"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-041-probabilistic-systems-analysis-and-applied-probability-fall-2010/60eede37f87fd886d4ba574e1cf26617_MIT6_041F10_lec_slides.pdf",
+    "as": "Materials/Lecture slides, all lectures.pdf",
+    "sha256": "ad047192a6137d8c8726654a225a576e732f57a7d7ca592a32fd1cb999f253a7"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-041-probabilistic-systems-analysis-and-applied-probability-fall-2010/b1e57651fb423a4beceeb854aeca2d1a_MIT6_041F10_quiz01.pdf",
+    "as": "Materials/Quiz 1.pdf",
+    "sha256": "a61fbec671d9da9ab267e619fc9e73e4cedf022abe6e0504095521d80030c86a"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-041-probabilistic-systems-analysis-and-applied-probability-fall-2010/c062c47322a653f9ba5e5567cd7e5297_MIT6_041F10_quiz01_info.pdf",
+    "as": "Materials/Quiz 1 information.pdf",
+    "sha256": "d1a7ce5889e7c27cfd4be5df2552ee7a1013b4db7644ed2e0198fa65dffb0f7a"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-041-probabilistic-systems-analysis-and-applied-probability-fall-2010/3486dbc45f5d659e2d92c6814798b36d_MIT6_041F10_quiz01_review.pdf",
+    "as": "Materials/Quiz 1 review.pdf",
+    "sha256": "e0b693773f34884ea2f190e42a1823047653978672d349108248c5ba031b55ec"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-041-probabilistic-systems-analysis-and-applied-probability-fall-2010/0bb39587ca8bce4da2f321ebb6d659cc_MIT6_041F10_quiz01_sol.pdf",
+    "as": "Materials/Quiz 1, with solutions.pdf",
+    "sha256": "e7f7511b6ec7d638639ef8fcbff8d56969d9fc1af3503c7ad598fdc84cef9717"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-041-probabilistic-systems-analysis-and-applied-probability-fall-2010/5e7383a8c6a83e98e2980bb1df8dedc3_MIT6_041F10_quiz02.pdf",
+    "as": "Materials/Quiz 2.pdf",
+    "sha256": "cd8767f0721728a8bcefb5a5445410c2acad7bfec7a38008241bb6fb0279815e"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-041-probabilistic-systems-analysis-and-applied-probability-fall-2010/8bd50f9b9b9dc489572d1df0d9fc2861_MIT6_041F10_quiz02_info.pdf",
+    "as": "Materials/Quiz 2 information.pdf",
+    "sha256": "b9c0821bb69d8615a516bc601516528e41ff37ab612d86b09439421c77c8586f"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-041-probabilistic-systems-analysis-and-applied-probability-fall-2010/e4e257d67f5b8234ac3c5c0a418af3d4_MIT6_041F10_quiz02_review.pdf",
+    "as": "Materials/Quiz 2 review.pdf",
+    "sha256": "8bc11ec37537c72043c894c671e6b3b721f34dfaad0cd9599fa1615673f7cb6f"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-041-probabilistic-systems-analysis-and-applied-probability-fall-2010/b963082c26fe8f0ae7140a983d0f56e4_MIT6_041F10_quiz02_sol.pdf",
+    "as": "Materials/Quiz 2, with solutions.pdf",
+    "sha256": "b0442b122811e5f9768f5d44facbdd9614d33e54bf3f106f2305db910993a1f0"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-041-probabilistic-systems-analysis-and-applied-probability-fall-2010/f641a82c4c92a8bd5387ab24e5584661_MIT6_041F10_rec01.pdf",
+    "as": "Materials/Recitation 1.pdf",
+    "sha256": "8ebd85b65838f1701994a44427517e4328e2e40dc773039e683247074953467e"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-041-probabilistic-systems-analysis-and-applied-probability-fall-2010/68565b5f2f8533ea887831623926304e_MIT6_041F10_rec01_sol.pdf",
+    "as": "Materials/Recitation 1, with solutions.pdf",
+    "sha256": "251124067ed2d882141fa6f74484450f2061f37da3962fe4e18ec6ae7efee178"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-041-probabilistic-systems-analysis-and-applied-probability-fall-2010/1916e8123da9d6a5f5fa106546316648_MIT6_041F10_rec02.pdf",
+    "as": "Materials/Recitation 2.pdf",
+    "sha256": "3fe2f96f76f973e840cf0133a6579d3b45192a7524323739e9d75170b392070f"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-041-probabilistic-systems-analysis-and-applied-probability-fall-2010/70b08609ad338aae678cd2666d5aee74_MIT6_041F10_rec02_sol.pdf",
+    "as": "Materials/Recitation 2, with solutions.pdf",
+    "sha256": "532500c471d799f73550d035c0453e0daa0b48dba9bf2da3e178ac600edf5f55"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-041-probabilistic-systems-analysis-and-applied-probability-fall-2010/150d4f74e52b8820b8727512a414e57f_MIT6_041F10_rec03.pdf",
+    "as": "Materials/Recitation 3.pdf",
+    "sha256": "4be60c0a77c337c2744e0299a8bb2507eb49cb312ad6f83b4b5a50e87e2993e3"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-041-probabilistic-systems-analysis-and-applied-probability-fall-2010/eeaae1542402636023ff0cc63753b105_MIT6_041F10_rec03_sol.pdf",
+    "as": "Materials/Recitation 3, with solutions.pdf",
+    "sha256": "5780526c4b19b04154d7780640a71ebf84f3ebdcb416af6ec679f047a20647a0"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-041-probabilistic-systems-analysis-and-applied-probability-fall-2010/e3b96768f633b03514ae3599b9eb8ccb_MIT6_041F10_rec04.pdf",
+    "as": "Materials/Recitation 4.pdf",
+    "sha256": "30f7bd2e55d26ebc86e29e381fd512277cfb21d6bf51d7e9c4cc457adf8cf5fa"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-041-probabilistic-systems-analysis-and-applied-probability-fall-2010/f86e38378452fa30e7583b26e7362be0_MIT6_041F10_rec04_sol.pdf",
+    "as": "Materials/Recitation 4, with solutions.pdf",
+    "sha256": "0b9eaaccf9c3a1e32919e8b865dbb17f620d3ca44da20c88abccd47cadbd0ea1"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-041-probabilistic-systems-analysis-and-applied-probability-fall-2010/855330af7b790c271c2aeb2e5b428a15_MIT6_041F10_rec05.pdf",
+    "as": "Materials/Recitation 5.pdf",
+    "sha256": "9fea80435f11af856c4e9a3e7cef8211aa70b6aea3c7a4a5901ba894ac6a530e"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-041-probabilistic-systems-analysis-and-applied-probability-fall-2010/1c3bb2e08f5017ebf07a8b997559a1b2_MIT6_041F10_rec05_sol.pdf",
+    "as": "Materials/Recitation 5, with solutions.pdf",
+    "sha256": "4001c2d93337969019e5ebf732d175138a0f05603bdfd8499ccccb5d1234dc3e"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-041-probabilistic-systems-analysis-and-applied-probability-fall-2010/f451d93e055f74c1ca3d6009845acdac_MIT6_041F10_rec06.pdf",
+    "as": "Materials/Recitation 6.pdf",
+    "sha256": "7314dea0bf3342353fc950d4a1977fa571dfdbc49af64c57053f3189edc8c0cb"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-041-probabilistic-systems-analysis-and-applied-probability-fall-2010/ac3fb796cdff0080e18b1f116e03d6c4_MIT6_041F10_rec06_sol.pdf",
+    "as": "Materials/Recitation 6, with solutions.pdf",
+    "sha256": "3dd75729058cde9566504f2c95fed7a8faea61d50ca3b9ecde7b07409871f79f"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-041-probabilistic-systems-analysis-and-applied-probability-fall-2010/7ee4d00d24f8309b704fd8db9056ee8b_MIT6_041F10_rec07.pdf",
+    "as": "Materials/Recitation 7.pdf",
+    "sha256": "59338ed1a22343924e0930a5cd31c9653368dc0ad5352ca2ff673f57c47945c1"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-041-probabilistic-systems-analysis-and-applied-probability-fall-2010/afcd2de89ab8c326329949519779e7f4_MIT6_041F10_rec07_sol.pdf",
+    "as": "Materials/Recitation 7, with solutions.pdf",
+    "sha256": "0a22b69bd59c422489e3d0277529735842d514a0cc57c42a482de7778c8bc274"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-041-probabilistic-systems-analysis-and-applied-probability-fall-2010/a99d1a4b642aebcf49d1ecafb26d4199_MIT6_041F10_rec08.pdf",
+    "as": "Materials/Recitation 8.pdf",
+    "sha256": "6d4ae0a096bfc455e59d2d30dce4ec957cff8d37c74f4824e16599b3ea1c28e8"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-041-probabilistic-systems-analysis-and-applied-probability-fall-2010/c77965b604cc6f0d3e8f470513bfedb2_MIT6_041F10_rec08_sol.pdf",
+    "as": "Materials/Recitation 8, with solutions.pdf",
+    "sha256": "655471defe70b3d16ff5d2363c85e9ddbea4b9d61ac6b8f3f74520da2173c9b1"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-041-probabilistic-systems-analysis-and-applied-probability-fall-2010/6dc96d81358c5f303132d798faaec303_MIT6_041F10_rec09.pdf",
+    "as": "Materials/Recitation 9.pdf",
+    "sha256": "f98bb09e0e9f607393f21874c0e21244e48c43c8787632ae708d9b3adc15baa7"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-041-probabilistic-systems-analysis-and-applied-probability-fall-2010/a139772acc84ce1d4a4257070046f232_MIT6_041F10_rec09_sol.pdf",
+    "as": "Materials/Recitation 9, with solutions.pdf",
+    "sha256": "3e1ab6e101c995484657c6c1874427840e38d897f4612bed58a99a8df9409a93"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-041-probabilistic-systems-analysis-and-applied-probability-fall-2010/a213f65e25630c66caf871244a7dd26b_MIT6_041F10_rec10.pdf",
+    "as": "Materials/Recitation 10.pdf",
+    "sha256": "8fee09b18256fff63f4b3fe3d1cb21fb894afba79889baf64663b5d22a103645"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-041-probabilistic-systems-analysis-and-applied-probability-fall-2010/ccc2ed338490f27d7b0af25fce690de3_MIT6_041F10_rec10_sol.pdf",
+    "as": "Materials/Recitation 10, with solutions.pdf",
+    "sha256": "2a6f6f9fb880a0d14eff07ade892afe3f320166bd840509daa8fc47f6099a035"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-041-probabilistic-systems-analysis-and-applied-probability-fall-2010/55a05f2ff5cd9573508f64bb051d9b0b_MIT6_041F10_rec11.pdf",
+    "as": "Materials/Recitation 11.pdf",
+    "sha256": "abe420ca1d3b5f0928b0ff2dc0c39a017d740acf83c59d1a0029d21a7e02ef87"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-041-probabilistic-systems-analysis-and-applied-probability-fall-2010/900d0b8b3ee9be8b5b6238fe24bb564e_MIT6_041F10_rec11_sol.pdf",
+    "as": "Materials/Recitation 11, with solutions.pdf",
+    "sha256": "ca592ae1201372b30f6f0c3c236ddd5504c8953bf7f8004665130eb1435c2857"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-041-probabilistic-systems-analysis-and-applied-probability-fall-2010/5b47941e1bc1024de7aae982b104a87a_MIT6_041F10_rec12.pdf",
+    "as": "Materials/Recitation 12.pdf",
+    "sha256": "1c69f3eb2609343a8bb17104ac701337310b497154a263d7067fafbab265aed2"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-041-probabilistic-systems-analysis-and-applied-probability-fall-2010/0291b43b6cddde48f9ff134272d498d7_MIT6_041F10_rec12_sol.pdf",
+    "as": "Materials/Recitation 12, with solutions.pdf",
+    "sha256": "196f20c10a90088fb8344816f9c99d23f70c8e92ee6e8f1ca207ede5b6f7eee7"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-041-probabilistic-systems-analysis-and-applied-probability-fall-2010/9c35147c5f8fcb394e954dcc4414a311_MIT6_041F10_rec13.pdf",
+    "as": "Materials/Recitation 13.pdf",
+    "sha256": "1bdae9c2ae54a1d132aa038fe10a56a2faf661cc5e5c5d33bba86915fe49c55b"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-041-probabilistic-systems-analysis-and-applied-probability-fall-2010/ed8a0116fcaf4c0bd79f5550454319ad_MIT6_041F10_rec13_sol.pdf",
+    "as": "Materials/Recitation 13, with solutions.pdf",
+    "sha256": "bebaab1c96cfb3d2b4be28d3b9590975e4628d19401b74f543f62323cdcea082"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-041-probabilistic-systems-analysis-and-applied-probability-fall-2010/4048e6b01c0d30aa3f1e88f0b7a576c4_MIT6_041F10_rec14.pdf",
+    "as": "Materials/Recitation 14.pdf",
+    "sha256": "4d234de870adc5ccca49f278cf48a1a153d43d52e19c126d9a9cf543abf3cb0a"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-041-probabilistic-systems-analysis-and-applied-probability-fall-2010/0ce3879f8d5fe9f487e0502c950b51df_MIT6_041F10_rec14_sol.pdf",
+    "as": "Materials/Recitation 14, with solutions.pdf",
+    "sha256": "34452f9ace4321c23763e8edb980e731552eaf4edd621d476da29aaa8c45774c"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-041-probabilistic-systems-analysis-and-applied-probability-fall-2010/6c89e63951bfc2256cea6203b59ca9c8_MIT6_041F10_rec15.pdf",
+    "as": "Materials/Recitation 15.pdf",
+    "sha256": "faeeddfefab5ca72cfd9d5684c71cf36911fcd4c834949e4c51868f77eed8e50"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-041-probabilistic-systems-analysis-and-applied-probability-fall-2010/faa5a9e6d2ca309a27385d8aa47144f2_MIT6_041F10_rec15_sol.pdf",
+    "as": "Materials/Recitation 15, with solutions.pdf",
+    "sha256": "fed1e638085dd822dfbe66d324e531aadbb0fce244cbb5889420f625aceb706c"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-041-probabilistic-systems-analysis-and-applied-probability-fall-2010/a15a927efd61521b408870f16ca4249d_MIT6_041F10_rec16.pdf",
+    "as": "Materials/Recitation 16.pdf",
+    "sha256": "760d9403a0224cf3f483764259a6557482010e24c3bf1d44a460ba48a963b264"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-041-probabilistic-systems-analysis-and-applied-probability-fall-2010/0a7fb69f249fac0324a1e7a49e593a81_MIT6_041F10_rec16_sol.pdf",
+    "as": "Materials/Recitation 16, with solutions.pdf",
+    "sha256": "d54f61b230d1276add667673ca95f4b2c9ca612e5fbfba88a2141eba94afe467"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-041-probabilistic-systems-analysis-and-applied-probability-fall-2010/4f3cf5c5e338a050f84d1b08c2087dc9_MIT6_041F10_rec17.pdf",
+    "as": "Materials/Recitation 17.pdf",
+    "sha256": "80ba9ad0a4a4ad173e6541d94bd15718c2acde01625db874c35637bd0f7a11e6"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-041-probabilistic-systems-analysis-and-applied-probability-fall-2010/005cfcbec61f6422bcea9c7df6191f34_MIT6_041F10_rec17_sol.pdf",
+    "as": "Materials/Recitation 17, with solutions.pdf",
+    "sha256": "25ad5de48c09d0329cd56d752b05d7819ea928fcbd53c436b2443553ab7210f4"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-041-probabilistic-systems-analysis-and-applied-probability-fall-2010/4e112d75a2c5242da18837447114c974_MIT6_041F10_rec18.pdf",
+    "as": "Materials/Recitation 18.pdf",
+    "sha256": "ba43154cbb260965ca695dd328884c7221b6224d3c6caa8829589c35c7773ac5"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-041-probabilistic-systems-analysis-and-applied-probability-fall-2010/6aeec039f46f21c7b94ab19c52d9cb38_MIT6_041F10_rec18_sol.pdf",
+    "as": "Materials/Recitation 18, with solutions.pdf",
+    "sha256": "4ce06a837576d68fe658dce070dfb9cca079f7e56240a3bedb8bf6339274bee3"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-041-probabilistic-systems-analysis-and-applied-probability-fall-2010/92893401a6455ede32bf723f1844a5a5_MIT6_041F10_rec19.pdf",
+    "as": "Materials/Recitation 19.pdf",
+    "sha256": "e2a868d1c78edad057ca84b2b3b8e046ad4a31ded6682d5a0422b83dbfe4fdf6"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-041-probabilistic-systems-analysis-and-applied-probability-fall-2010/6f55d90c2dac0f48c41d6e115b29d5bf_MIT6_041F10_rec19_sol.pdf",
+    "as": "Materials/Recitation 19, with solutions.pdf",
+    "sha256": "03e32f7a1a71412eef2d89770675fe5e00fe61b89e9a81a326c231582f09f165"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-041-probabilistic-systems-analysis-and-applied-probability-fall-2010/44bcdd8261dedf60074b86706b946899_MIT6_041F10_rec20.pdf",
+    "as": "Materials/Recitation 20.pdf",
+    "sha256": "1c5a7e70630bc488bd9eb71bfbb7a500d9a1370c4f08c9439276fb89f6d9a342"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-041-probabilistic-systems-analysis-and-applied-probability-fall-2010/9623ab63ef49131a9509a56e07253970_MIT6_041F10_rec20_sol.pdf",
+    "as": "Materials/Recitation 20, with solutions.pdf",
+    "sha256": "027811ea7d1fef2992ea4d4c7f0bb46035165828f278222df578d79983deea2f"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-041-probabilistic-systems-analysis-and-applied-probability-fall-2010/a54531ff48b25aa25908c392e7bf5fd9_MIT6_041F10_rec21.pdf",
+    "as": "Materials/Recitation 21.pdf",
+    "sha256": "af475f45ec485c49e6c333ca1029aebcb0781a67e149b766b115671f7b117c06"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-041-probabilistic-systems-analysis-and-applied-probability-fall-2010/7d33ce7c78821535c11ab48316f16958_MIT6_041F10_rec21_sol.pdf",
+    "as": "Materials/Recitation 21, with solutions.pdf",
+    "sha256": "eb2559c4ceaf9a63fdbde46ec795145e81baa68105599551102af2a8b4d15d4e"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-041-probabilistic-systems-analysis-and-applied-probability-fall-2010/823438624d41b755da9c55ce3882bcfe_MIT6_041F10_rec22.pdf",
+    "as": "Materials/Recitation 22.pdf",
+    "sha256": "68ebd97ccc13a37e628bb7238aff2820df84cc3d08552f3ef73dcdb9487386f6"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-041-probabilistic-systems-analysis-and-applied-probability-fall-2010/f0601d8b3e6e907a09d894327220889a_MIT6_041F10_rec22_sol.pdf",
+    "as": "Materials/Recitation 22, with solutions.pdf",
+    "sha256": "b3c68fc3fb5f54c7a21f2c76b2f886370fb4cf9e206db6c27989571374cd03ad"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-041-probabilistic-systems-analysis-and-applied-probability-fall-2010/91fd3c199d6961fbb54686a8c1aca38e_MIT6_041F10_rec23.pdf",
+    "as": "Materials/Recitation 23.pdf",
+    "sha256": "b82fca2a78833e295b9235322c393e76ec5d04717d5b16469446b70b74330002"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-041-probabilistic-systems-analysis-and-applied-probability-fall-2010/19166cb94ca0fd540c4bcf8985db9c53_MIT6_041F10_rec23_sol.pdf",
+    "as": "Materials/Recitation 23, with solutions.pdf",
+    "sha256": "24f879f6a92761b3d09aad6d647f063a574f957e0af811f82580d180cbabbfed"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-041-probabilistic-systems-analysis-and-applied-probability-fall-2010/dfd6e16cfb0e3012c829030d51e86ee0_MIT6_041F10_rec24.pdf",
+    "as": "Materials/Recitation 24.pdf",
+    "sha256": "28419f1f3cc369e43f232e07de16c52cb0429399221c79ccabd9b55f00e5a713"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/6-041-probabilistic-systems-analysis-and-applied-probability-fall-2010/a7bedaafad0b240c4ade88e559b831b1_MIT6_041F10_rec24_sol.pdf",
+    "as": "Materials/Recitation 24, with solutions.pdf",
+    "sha256": "4a7860bceef05df8d71928ecdd0c6eab371ae198ffe7a54137109deaede78e93"
+   }
+  ]
+ },
+ {
+  "licence": "Project Gutenberg 9662, public domain in the USA",
+  "fixture": {
+   "name": "hume-enquiry",
+   "hours": 8,
+   "hidden": true,
+   "ideas": [
+    "hume-enquiry.json"
+   ],
+   "goal": "understand Hume's Enquiry",
+   "plan_request": "I'm reading Hume's Enquiry Concerning Human Understanding on my own. It is in Materials. The sentences are long and I am not sure I follow the argument. There is no test. I want to understand it well enough to explain it to somebody and to argue with it. I have about 8 hours in total for it over the next two weeks. Make me a plan."
+  },
+  "files": [
+   {
+    "url": "https://www.gutenberg.org/cache/epub/9662/pg9662.txt",
+    "as": "Materials/An Enquiry Concerning Human Understanding.txt",
+    "sha256": "647459bc720d0fe09f85ac17b8d7edc2557ff89ba4467151407a4d48228be2cb"
+   }
+  ]
+ }
+]

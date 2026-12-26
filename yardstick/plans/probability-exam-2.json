@@ -1,0 +1,166 @@
+{
+  "name": "probability-exam-2",
+  "label": "Probabilistic Systems Analysis 6.041, final, Spring 2009",
+  "holdout": true,
+  "basis": "read from 6-041-probabilistic-systems-analysis-and-applied-probability-fall-2010__MIT6_041F10_final_s09.pdf",
+  "leaks": [
+    "MIT6_041F10_final_s09"
+  ],
+  "parts": [
+    {
+      "id": "0",
+      "marks": 2,
+      "asks": "Fill in the cover page of the exam booklet with your name and recitation instructor. No probability work is involved."
+    },
+    {
+      "id": "1a-A",
+      "marks": 2,
+      "asks": "True or false: for random variables taking values in a bounded interval [0, 0.5], if the second moment E[Xn^2] tends to 0 then Xn converges to 0 in probability. Decided by the Markov/Chebyshev inequality."
+    },
+    {
+      "id": "1a-B",
+      "marks": 2,
+      "asks": "True or false: if every Xn has the same mean and the variance of Xn tends to 0, then Xn converges in probability to that mean. Decided by the Chebyshev inequality."
+    },
+    {
+      "id": "1a-C",
+      "marks": 2,
+      "asks": "True or false: the running product X1·X2···Xn of random variables taking values in [0, 0.5] converges to 0 in probability. Decided by bounding the product by a power of one half."
+    },
+    {
+      "id": "1b-A",
+      "marks": 2,
+      "asks": "True or false: the sample average of i.i.d. zero-mean, finite-variance variables Xi converges to 0 in probability. A direct use of the weak law of large numbers."
+    },
+    {
+      "id": "1b-B",
+      "marks": 2,
+      "asks": "True or false: the average of the squares Xi^2 of i.i.d. zero-mean variables converges in probability to their variance. Apply the weak law of large numbers to the squares, using E[X^2] = variance."
+    },
+    {
+      "id": "1b-C",
+      "marks": 2,
+      "asks": "True or false: the average of the products XiYi converges to 0 in probability, where the Xi have mean zero and are independent of the Yi. Apply the weak law to the products, using E[XY] = E[X]E[Y]."
+    },
+    {
+      "id": "1c-A",
+      "marks": 2,
+      "asks": "True or false: the sample mean is a maximum-likelihood estimator of the true mean whatever the distribution of the i.i.d. data. Needs the realisation that the ML estimator depends on the distribution."
+    },
+    {
+      "id": "1c-B",
+      "marks": 2,
+      "asks": "True or false: the sample mean is a consistent estimator of the true mean whatever the distribution of the i.i.d. data. Decided by the law of large numbers."
+    },
+    {
+      "id": "1c-C",
+      "marks": 2,
+      "asks": "True or false: the sample mean is an asymptotically unbiased estimator of the true mean whatever the distribution of the i.i.d. data. Decided by linearity of expectation."
+    },
+    {
+      "id": "2a",
+      "marks": 4,
+      "asks": "Multiple choice: earthquakes follow a Poisson process and exactly two occur in a year; find the probability that both fell in the first three months. Uses the fact that, given the count, arrival times are independent and uniform over the year."
+    },
+    {
+      "id": "2b",
+      "marks": 4,
+      "asks": "Multiple choice: for a three-state continuous-time Markov chain with given exponential dwelling rates and a transition graph, find the long-run fraction of time spent in state 2. Solve the balance equations, or weight the embedded chain's probabilities by mean dwelling times."
+    },
+    {
+      "id": "2c",
+      "marks": 4,
+      "asks": "Multiple choice: given a discrete Markov chain diagram and starting state 3, find the steady-state probability of being in state 1. Classify the states and find the long-run behaviour of the class reached from the start."
+    },
+    {
+      "id": "2d",
+      "marks": 4,
+      "asks": "Multiple choice: (X, Y) is uniform over a trapezoid and X is estimated from Y by least mean squares; find the variance of the estimation error given a particular value of Y. The conditional distribution of X is uniform on a slice, so use the uniform variance."
+    },
+    {
+      "id": "2e",
+      "marks": 4,
+      "asks": "Multiple choice: for i.i.d. normal data with mean and variance both unknown, choose the exact 99% confidence interval for the mean valid for every sample size. Needs the t-distribution with n−1 degrees of freedom and the correct two-sided tail value."
+    },
+    {
+      "id": "2f",
+      "marks": 4,
+      "asks": "Multiple choice: two i.i.d. exponential observations are used to test one value of the parameter against a larger one; choose the form of the likelihood-ratio rejection region. Simplify the ratio to a threshold on the sum x1 + x2 and get the inequality direction right."
+    },
+    {
+      "id": "3a",
+      "marks": 4,
+      "asks": "Blue and green aliens arrive as independent Poisson processes; express the expected time until the first alien of any colour is registered in terms of the two rates. Merge the processes, or take the minimum of two exponentials."
+    },
+    {
+      "id": "3b",
+      "marks": 4,
+      "asks": "Blue and green aliens arrive as independent Poisson processes; express the probability that the first alien registered is green in terms of the two rates. Uses competing exponentials, or the origin of an arrival in a merged process."
+    },
+    {
+      "id": "3c",
+      "marks": 4,
+      "asks": "Blue and green aliens arrive as independent Poisson processes; express the expected time until at least one alien of each race has been registered. Condition on which colour comes first and use memorylessness, or take the maximum of two exponentials."
+    },
+    {
+      "id": "4a",
+      "marks": 6,
+      "asks": "The sample mean of employee counts at n firms estimates the true mean p; find the limit of its CDF P(Mn ≤ x) as n grows, for x below p and for x above p. Uses the weak law of large numbers."
+    },
+    {
+      "id": "4b",
+      "marks": 6,
+      "asks": "Find the smallest number of firms to sample so that the Chebyshev inequality guarantees the sample mean is far from the true mean with at most a given small probability. Give the answer as a function of the variance v."
+    },
+    {
+      "id": "4c",
+      "marks": 6,
+      "asks": "For a fixed large sample of firms, approximate the probability that the sample mean differs from the true mean by at least a given amount, using the Central Limit Theorem. Give the answer in terms of the variance v and the normal CDF Φ."
+    },
+    {
+      "id": "5a",
+      "marks": 6,
+      "asks": "Given the total weight of 1000 i.i.d. window panes and an upper bound on the variance of each, find an approximate 95% confidence interval for the mean pane weight. Uses the Central Limit Theorem and the normal table."
+    },
+    {
+      "id": "5b",
+      "marks": 6,
+      "asks": "Window pane weights are i.i.d. exponential with unknown parameter θ and only the total truckload weight is given; find the maximum likelihood estimate of θ. Write the likelihood in terms of the sum and maximise it."
+    },
+    {
+      "id": "6a",
+      "marks": 4,
+      "asks": "For the Markov chain of six Wonderland seasons, classify each state as recurrent or transient, with reasons. Decided by which states can be reached from which and whether return is always possible."
+    },
+    {
+      "id": "6b",
+      "marks": 4,
+      "asks": "In the Wonderland seasons chain, given that it is Fall on Monday, find the probability that it is Summer on Thursday. A three-step transition probability, found by summing over paths or by recursion."
+    },
+    {
+      "id": "6c",
+      "marks": 4,
+      "asks": "In the Wonderland seasons chain starting from Spring, decide whether the chain converges to steady-state probabilities, and compute them for every state or explain why they do not exist. Check the recurrent class reached and its periodicity, then solve the balance equations."
+    },
+    {
+      "id": "6d",
+      "marks": 5,
+      "asks": "In the Wonderland seasons chain starting from Fall, find the probability that Bitter Cold never arrives. An absorption probability problem: find the chance of entering the recurrent class that does not contain Bitter Cold."
+    },
+    {
+      "id": "6e",
+      "marks": 5,
+      "asks": "In the Wonderland seasons chain starting from Fall, find the expected number of days until either Summer or Golden Sunshine first arrives. Treat those two states as absorbing and solve the expected time to absorption equations."
+    },
+    {
+      "id": "7a",
+      "marks": 6,
+      "asks": "Viewers each independently receive the correct game result with probability p and combine their reports by the sign of the sum; find the limiting probability that the group is correct when p exceeds one half and Y Nakee won. Uses the weak law of large numbers."
+    },
+    {
+      "id": "7b",
+      "marks": 6,
+      "asks": "Viewers combine independent noisy reports of the game result by the sign of the sum; find the limiting probability that the group is correct when each report is right with probability exactly one half and Y Nakee won. The sum has mean zero, so use the Central Limit Theorem or symmetry."
+    }
+  ]
+}

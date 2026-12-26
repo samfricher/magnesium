@@ -1,0 +1,55 @@
+use std::fs::OpenOptions;
+use std::io::Write;
+use std::path::PathBuf;
+
+use serde_json::{Value, json};
+
+use crate::workspace::Workspace;
+
+const FILE: &str = "problems.jsonl";
+const MAX_CHARS: usize = 600;
+
+fn read(workspace: &Workspace) -> std::io::Result<(PathBuf, String)> {
+    let path = workspace.private_file(FILE)?;
+    let kept = match std::fs::read_to_string(&path) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
+        kept => kept?,
+    };
+    Ok((path, kept))
+}
+
+pub(crate) fn note(
+    workspace: &Workspace,
+    from: &str,
+    text: Option<&str>,
+    now_ms: i64,
+) -> Result<(), String> {
+    let words: Vec<&str> = text.unwrap_or_default().split_whitespace().collect();
+    let text: String = words.join(" ").chars().take(MAX_CHARS).collect();
+    if text.is_empty() {
+        return Ok(());
+    }
+    let fail = |error: std::io::Error| format!("the problems file was not written: {error}");
+    let (path, kept) = read(workspace).map_err(fail)?;
+    let last: Value = kept
+        .lines()
+        .last()
+        .and_then(|line| serde_json::from_str(line).ok())
+        .unwrap_or_default();
+    if last["from"] == from && last["problem"] == text {
+        return Ok(());
+    }
+    let line = json!({"at_ms": now_ms, "from": from, "problem": text});
+    OpenOptions::new()
+        .append(true)
+        .create(true)
+        .open(path)
+        .and_then(|mut file| file.write_all(format!("{line}\n").as_bytes()))
+        .map_err(fail)
+}
+
+pub(crate) fn on_file(workspace: &Workspace) -> Option<Value> {
+    let (path, kept) = read(workspace).ok()?;
+    let count = kept.lines().filter(|line| !line.trim().is_empty()).count();
+    (count > 0).then(|| json!({"count": count, "file": path.to_string_lossy()}))
+}

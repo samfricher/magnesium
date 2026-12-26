@@ -1,0 +1,284 @@
+import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useRef } from "react";
+import { flushSync } from "react-dom";
+import { Annotation, Compartment, EditorState, Facet, Prec, StateField, findClusterBreak, type Range, type TransactionSpec } from "@codemirror/state";
+import { Decoration, type DecorationSet, EditorView, type KeyBinding, WidgetType, drawSelection, keymap, placeholder } from "@codemirror/view";
+import { history, historyKeymap, insertNewline, standardKeymap } from "@codemirror/commands";
+
+import { largeTex, readLine, texSpans, typeOnto } from "../maths";
+import { actionOf } from "../prefs";
+import { renderPlain } from "../render";
+import { useLatest } from "../stable";
+
+export type LineBox = {
+  el: HTMLElement;
+  value: () => string;
+  from: () => number;
+  to: () => number;
+  select: (from: number, to?: number) => void;
+  focus: () => void;
+  focused: () => boolean;
+  blur: () => void;
+};
+
+type Props = {
+  value: string;
+  reads: boolean;
+  drive: string;
+  label: string;
+  placeholder: string;
+  hidden: boolean;
+  shown: boolean;
+  onChange: (value: string) => void;
+  onKey: (event: KeyboardEvent, box: LineBox) => void;
+  onPaste: (event: ClipboardEvent) => void;
+  onBlur: (to: HTMLElement | null) => void;
+  onPress: () => void;
+};
+
+const readsOn = Facet.define<boolean, boolean>({ combine: (values) => values.some(Boolean) });
+const fromOutside = Annotation.define<boolean>();
+
+class Drawn extends WidgetType {
+  constructor(readonly tex: string) {
+    super();
+  }
+  eq(other: Drawn): boolean {
+    return other.tex === this.tex;
+  }
+  toDOM(): HTMLElement {
+    const span = document.createElement("span");
+    span.className = "line-maths";
+    span.innerHTML = renderPlain(`$${largeTex(this.tex)}$`);
+    for (const each of span.querySelectorAll("mi, mo, mn")) if (each.textContent === "\u25a1") each.classList.add("hole");
+    return span;
+  }
+  ignoreEvent(): boolean {
+    return false;
+  }
+}
+
+const walked = StateField.define<boolean>({
+  create: () => false,
+  update: (old, tr) => (tr.docChanged ? false : tr.selection && tr.isUserEvent("select") ? true : old),
+});
+
+function draw(state: EditorState): DecorationSet {
+  if (!state.facet(readsOn)) return Decoration.none;
+  const doc = state.doc;
+  if (doc.line(1).text.trimStart().startsWith("/")) return Decoration.none;
+  const picked = state.selection.main;
+  const typing = !state.field(walked);
+  const marks: Range<Decoration>[] = [];
+  const given = texSpans(doc.toString());
+  for (const span of given) {
+    const open = picked.empty ? picked.head > span.from && picked.head < span.to : picked.from < span.to && picked.to > span.from;
+    if (!open) marks.push(Decoration.replace({ widget: new Drawn(span.tex) }).range(span.from, span.to));
+  }
+  for (let n = 1; n <= doc.lines; n++) {
+    const line = doc.line(n);
+    if (line.length === 0) continue;
+    for (const part of readLine(line.text, true).parts) {
+      const at = line.from + part.from;
+      const to = at + part.src.length;
+      if (part.tex === null || given.some((span) => span.from < to && span.to > at)) continue;
+      const within = picked.empty && picked.head > at && picked.head < to;
+      const closing = within && typing && /^[)\]]+$/.test(doc.sliceString(picked.head, to));
+      const open = picked.empty ? within && !closing : picked.from < to && picked.to > at;
+      if (open) continue;
+      marks.push(Decoration.replace({ widget: new Drawn(part.tex) }).range(at, closing ? picked.head : to));
+      if (closing) marks.push(Decoration.replace({}).range(picked.head, to));
+    }
+  }
+  return Decoration.set(marks, true);
+}
+
+const drawing = StateField.define<DecorationSet>({
+  create: draw,
+  update: (old, tr) => (tr.docChanged || tr.selection || tr.startState.facet(readsOn) !== tr.state.facet(readsOn) ? draw(tr.state) : old),
+  provide: (field) => EditorView.decorations.from(field),
+});
+
+const KEYS = standardKeymap.filter((each) => each.key !== "Enter" && !/Page|Ctrl-v/.test(`${each.key ?? ""} ${each.mac ?? ""}`));
+
+const unless = (taken: () => boolean, keys: readonly KeyBinding[]): KeyBinding[] =>
+  keys.map((each) => ({
+    ...each,
+    run: each.run && ((editor) => !taken() && each.run!(editor)),
+    shift: each.shift && ((editor) => !taken() && each.shift!(editor)),
+  }));
+
+export const AnswerLine = forwardRef<LineBox, Props>(function AnswerLine(props, ref) {
+  const host = useRef<HTMLDivElement>(null);
+  const view = useRef<EditorView | null>(null);
+  const kept = useRef<EditorState | null>(null);
+  const box = useRef<LineBox | null>(null);
+  const latest = useLatest(props);
+  const { shown } = props;
+  const change = (spec: TransactionSpec) => {
+    if (view.current) view.current.dispatch(spec);
+    else if (kept.current) kept.current = kept.current.update(spec).state;
+  };
+  const built = useRef<{ after: string; raw: string; caret: number; at: number } | null>(null);
+  const taken = useRef(false);
+  const part = useRef(new Compartment()).current;
+  const given = ({ reads, placeholder: hint, drive, label }: Props) => [
+    readsOn.of(reads),
+    placeholder(hint),
+    EditorView.contentAttributes.of({
+      "data-drive": drive,
+      "aria-label": label,
+      "aria-multiline": "true",
+      spellcheck: "true",
+      autocapitalize: "sentences",
+      writingsuggestions: "false",
+    }),
+  ];
+
+  useLayoutEffect(() => {
+    kept.current = EditorState.create({
+      doc: latest.current.value,
+      extensions: [
+        Prec.highest(
+          EditorView.domEventHandlers({
+            keydown(event, editor) {
+              taken.current = false;
+              if (event.isComposing || event.keyCode === 229) return false;
+              taken.current = actionOf(event) !== null;
+              const undo = built.current;
+              const picked = editor.state.selection.main;
+              const plain = !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey;
+              if (event.key === "Backspace" && plain && undo && picked.empty && picked.head === undo.at && editor.state.doc.toString() === undo.after) {
+                event.preventDefault();
+                built.current = null;
+                editor.dispatch({ changes: { from: 0, to: undo.after.length, insert: undo.raw }, selection: { anchor: undo.caret }, userEvent: "delete.backward" });
+                return true;
+              }
+              if (box.current) latest.current.onKey(event, box.current);
+              return event.defaultPrevented;
+            },
+            paste(event) {
+              latest.current.onPaste(event);
+              return event.defaultPrevented;
+            },
+            blur(event) {
+              latest.current.onBlur(event.relatedTarget as HTMLElement | null);
+              return false;
+            },
+            mousedown(event, editor) {
+              latest.current.onPress();
+              const target = event.target instanceof Element ? event.target.closest<HTMLElement>(".line-maths") : null;
+              if (!target || event.button !== 0 || event.detail > 1 || event.shiftKey) return false;
+              const from = editor.posAtDOM(target);
+              let to = -1;
+              editor.state.field(drawing).between(from, from, (start, end) => {
+                if (start === from) to = end;
+              });
+              if (to - from < 2) return false;
+              const rect = target.getBoundingClientRect();
+              const across = rect.width > 0 ? (event.clientX - rect.left) / rect.width : 1;
+              const text = editor.state.sliceDoc(from, to);
+              const aimed = Math.min(to - from - 1, Math.max(1, Math.round(across * (to - from))));
+              let edge = 0;
+              while (edge < aimed) edge = findClusterBreak(text, edge);
+              if (edge >= text.length) return false;
+              event.preventDefault();
+              editor.dispatch({ selection: { anchor: from + edge }, userEvent: "select.pointer" });
+              editor.focus();
+              return true;
+            },
+          }),
+        ),
+        EditorView.inputHandler.of((editor, from, to, text) => {
+          built.current = null;
+          if (!editor.state.facet(readsOn) || editor.composing || from !== to) return false;
+          const doc = editor.state.doc.toString();
+          const before = doc.slice(0, from) + text;
+          const after = doc.slice(to);
+          if ((before + after).trimStart().startsWith("/")) return false;
+          const shown = typeOnto(doc.slice(0, from), text);
+          if (shown === before) return false;
+          let same = 0;
+          while (same < from && same < shown.length && doc[same] === shown[same]) same += 1;
+          editor.dispatch({ changes: { from: same, to, insert: shown.slice(same) }, selection: { anchor: shown.length }, userEvent: "input.type", scrollIntoView: true });
+          built.current = { after: shown + after, raw: before + after, caret: before.length, at: shown.length };
+          return true;
+        }),
+        history(),
+        keymap.of(unless(() => taken.current, [{ key: "Enter", run: insertNewline, shift: insertNewline }, ...KEYS, ...historyKeymap.filter((each) => each.key !== "Mod-u")])),
+        EditorView.lineWrapping,
+        drawSelection(),
+        walked,
+        drawing,
+        part.of(given(latest.current)),
+        EditorView.updateListener.of((update) => {
+          if (!update.docChanged || update.transactions.some((tr) => tr.annotation(fromOutside))) return;
+          const value = update.state.doc.toString();
+          flushSync(() => latest.current.onChange(value));
+        }),
+      ],
+    });
+    const now = () => view.current?.state ?? kept.current!;
+    box.current = {
+      get el() {
+        return view.current?.contentDOM ?? host.current!;
+      },
+      value: () => now().doc.toString(),
+      from: () => now().selection.main.from,
+      to: () => now().selection.main.to,
+      select: (from, to = from) => {
+        const end = now().doc.length;
+        change({ selection: { anchor: Math.min(from, end), head: Math.min(to, end) } });
+        view.current?.requestMeasure({
+          read: (editor) => ({ caret: editor.coordsAtPos(editor.state.selection.main.head), shown: editor.scrollDOM.getBoundingClientRect() }),
+          write: ({ caret, shown }, editor) => {
+            if (!caret) return;
+            if (caret.bottom > shown.bottom) editor.scrollDOM.scrollTop += caret.bottom - shown.bottom;
+            else if (caret.top < shown.top) editor.scrollDOM.scrollTop -= shown.top - caret.top;
+          },
+        });
+      },
+      focus: () => {
+        const editor = view.current;
+        if (!editor) return;
+        const picked = window.getSelection();
+        if (picked && picked.rangeCount > 0 && document.activeElement !== editor.contentDOM && editor.contentDOM.contains(picked.anchorNode)) picked.removeAllRanges();
+        editor.focus();
+      },
+      focused: () => view.current !== null && document.activeElement === view.current.contentDOM,
+      blur: () => view.current?.contentDOM.blur(),
+    };
+  }, []);
+  useImperativeHandle(ref, () => box.current!, []);
+
+  useLayoutEffect(() => {
+    const parent = host.current;
+    if (!parent || !shown || !kept.current) return;
+    const made = new EditorView({ parent, state: kept.current });
+    view.current = made;
+    return () => {
+      kept.current = made.state;
+      made.destroy();
+      view.current = null;
+    };
+  }, [shown]);
+
+  useLayoutEffect(() => {
+    const state = view.current?.state ?? kept.current;
+    if (!state) return;
+    const doc = state.doc.toString();
+    const next = props.value;
+    if (next === doc) return;
+    let head = 0;
+    while (head < doc.length && head < next.length && doc[head] === next[head]) head += 1;
+    let tail = 0;
+    while (tail < doc.length - head && tail < next.length - head && doc[doc.length - 1 - tail] === next[next.length - 1 - tail]) tail += 1;
+    built.current = null;
+    change({ changes: { from: head, to: doc.length - tail, insert: next.slice(head, next.length - tail) }, annotations: fromOutside.of(true) });
+  }, [props.value]);
+
+  useEffect(() => {
+    change({ effects: part.reconfigure(given(props)) });
+  }, [props.reads, props.placeholder, props.drive, props.label]);
+
+  return <div ref={host} className="field" hidden={props.hidden} />;
+});

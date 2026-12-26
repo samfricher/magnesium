@@ -1,0 +1,132 @@
+{
+ "name": "probability-exam",
+ "label": "Probabilistic Systems Analysis 6.041, final, Fall 2010",
+ "holdout": true,
+ "basis": "read from 6-041-probabilistic-systems-analysis-and-applied-probability-fall-2010__MIT6_041F10_final_sol.pdf",
+ "leaks": [
+  "MIT6_041F10_final.pdf",
+  "MIT6_041F10_final_sol"
+ ],
+ "parts": [
+  {
+   "id": "1.1",
+   "marks": 4,
+   "asks": "Given a three-state birth-death Markov chain diagram and a start in state 1, find the probability of being in state 2 after two transitions, by summing over the two-step paths."
+  },
+  {
+   "id": "1.2",
+   "marks": 4,
+   "asks": "Find the steady-state probabilities of the three states of a birth-death Markov chain, using local balance equations and normalization."
+  },
+  {
+   "id": "1.3",
+   "marks": 4,
+   "asks": "With Yn defined as the change in state at the nth transition of the chain, find the limiting probability that a transition is to the right, by weighting the upward transition probabilities by the steady-state probabilities."
+  },
+  {
+   "id": "1.4",
+   "marks": 4,
+   "asks": "Decide whether the sequence of state changes Yn = Xn − Xn−1 of a three-state chain is itself a Markov chain, and justify it, for example by noting that too many consecutive right moves are impossible."
+  },
+  {
+   "id": "1.5",
+   "marks": 4,
+   "asks": "Given that the nth transition (n large) of the chain was to the right, find the probability that the previous state was state 1, using Bayes' rule with steady-state probabilities."
+  },
+  {
+   "id": "1.6",
+   "marks": 4,
+   "asks": "For the chain started in state 1, write the equations that give the expected time of first return to state 1 (mean recurrence time), using mean first passage times from the other states."
+  },
+  {
+   "id": "1.7",
+   "marks": 4,
+   "asks": "State whether the sequence of states Xn of the three-state Markov chain converges in probability, and if so to what; no explanation is needed."
+  },
+  {
+   "id": "1.8",
+   "marks": 4,
+   "asks": "State whether the running maximum of the Markov chain's states, Zn = max{X1,…,Xn}, converges in probability and to what value, given that the chain eventually visits its highest state."
+  },
+  {
+   "id": "2.1",
+   "marks": 3,
+   "asks": "Alice's emails form a Poisson process with a given hourly rate. Find the probability that exactly three are sent in a one-hour interval, using the Poisson PMF."
+  },
+  {
+   "id": "2.2a",
+   "marks": 3,
+   "asks": "For a Poisson process of emails, find the conditional expectation of the second email's time given the first email's time, using the independent exponential interarrival time."
+  },
+  {
+   "id": "2.2b",
+   "marks": 3,
+   "asks": "Find the PDF of the square of the first arrival time in a Poisson process, as a derived distribution of an exponential random variable (find the CDF, then differentiate)."
+  },
+  {
+   "id": "2.2c",
+   "marks": 3,
+   "asks": "Find the joint PDF of the first and second arrival times of a Poisson process, including the region where it is nonzero, by multiplying the marginal and conditional densities."
+  },
+  {
+   "id": "2.3a",
+   "marks": 3,
+   "asks": "Given that exactly one email was sent by time 1, give the conditional expectation of the time of the second email, using memorylessness from time 1. Answer only."
+  },
+  {
+   "id": "2.3b",
+   "marks": 3,
+   "asks": "Given that exactly one email was sent by time 1, give the conditional expectation of the time of that first email, using the uniform distribution of the arrival over the interval. Answer only."
+  },
+  {
+   "id": "2.4a",
+   "marks": 5,
+   "asks": "Alice sends emails from time 0 and Bob starts an independent Poisson process at time 1. Find the PMF of the total number of emails the two send during [0, 2], as a sum of independent Poisson variables."
+  },
+  {
+   "id": "2.4b",
+   "marks": 5,
+   "asks": "Find the expected total typing time of the email Alice is working on when Bob arrives at time 1, counting time before and after his arrival (random incidence, with the backward part cut off at time 0)."
+  },
+  {
+   "id": "2.4c",
+   "marks": 5,
+   "asks": "Find the expected time, from time 0, until both Alice and Bob have sent at least one email, when Bob only starts at time 1. Condition on whether Alice sent one before time 1 and on who sends first afterwards."
+  },
+  {
+   "id": "2.4d",
+   "marks": 5,
+   "asks": "Given the total number of emails sent by Alice and Bob together during [0, 2], find the probability that a specified number were Alice's, which reduces to a binomial probability based on their Poisson rates."
+  },
+  {
+   "id": "2.5",
+   "marks": 5,
+   "asks": "With a known Poisson email rate, use Chebyshev's inequality to bound the probability that Alice sent at least a given number of emails in an hour, and say whether the Markov inequality gives a better bound."
+  },
+  {
+   "id": "2.6",
+   "marks": 5,
+   "asks": "Derive the maximum likelihood estimate of Alice's unknown Poisson rate from the number of emails observed in one hour, by maximizing the Poisson log-likelihood."
+  },
+  {
+   "id": "2.7",
+   "marks": 5,
+   "asks": "For a large Poisson rate, justify why the central limit theorem applies to the number of emails in an hour, by splitting the interval into many i.i.d. Poisson pieces, and state the CLT precisely for this case."
+  },
+  {
+   "id": "2.8",
+   "marks": 5,
+   "asks": "Treating the hourly email count N as normal because the rate is large, construct an approximate 95% confidence interval for the Poisson rate from the observed N, and state the approximations made, such as estimating the variance by N."
+  },
+  {
+   "id": "2.9a",
+   "marks": 5,
+   "asks": "The Poisson rate is now itself an exponential random variable with known parameter. Find the second moment E[N²] of the email count, using iterated expectations conditioned on the rate."
+  },
+  {
+   "id": "2.9b",
+   "marks": 5,
+   "asks": "With the Poisson rate Λ having an exponential prior, find the linear least squares estimator of Λ given the email count N, by computing the means, the variance of N and the covariance."
+  }
+ ]
+}

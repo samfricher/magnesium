@@ -22,76 +22,57 @@ Everything you learn starts to fade as soon as you learn it. Reproducing the mat
 
 Magnesium started with exams, because exams are where the gap between feeling ready and being ready gets measured. In the courses Magnesium was built for, the hours that raised the grade were the hours spent sitting a practice paper cold, marking the paper, and fixing what the marking exposed. The hours spent re-reading slides were pleasant and changed almost nothing. The same loop fits a framework you are learning for work or a book you want to keep. Read a piece, close the source, reproduce the piece, find the step that broke, repair that step, and return to the piece later.
 
-Every answer you give goes into a learner record in your study folder, and the record persists across conversations. After a few weeks the record shows which skills keep failing for you, and which prerequisite keeps appearing under those failures. Practice then goes to those skills and prerequisites. The record is yours. You can read the record and export it, and if the record is wrong you can show the tutor your original work and have the record corrected.
+Every answer you give goes into a learner record in your study folder, and the record persists across conversations. After a few weeks the record shows which skills keep failing for you, and which prerequisite keeps appearing under those failures. Practice then goes to those skills and prerequisites. The record is yours. You can read it, and if it is wrong you can show the tutor your original work and have it corrected.
 
 The magnesium ion in the receptor moves aside only when both sides of the synapse fire together. A question you answer, followed by feedback on the step you missed, is the closest a tutor can come to firing both sides together.
 
 ## What it does
 
-Magnesium works in a study folder. A study folder is any course or project folder where you ran `magnesium init`. Each study folder keeps its own learning history: your reasoning, useful explanations, and unfinished work from earlier conversations.
+Magnesium works in a study folder: any course or project folder where you ran `magnesium init`.
 
-- **Practise for a test.** The tutor writes a study plan and timed practice papers for your test. It marks your answers and helps you fix each mistake.
-- **Continue where you left off.** The tutor resumes a problem with its context and next step.
-- **Remember how you reason.** Magnesium keeps your strengths, your difficulties, your original answers, and the help that you received.
-- **Learn from your materials.** The tutor searches your local notes, PDFs, and source code during a conversation.
-- **Correct a wrong memory.** Tell the tutor what really happened. The tutor checks the memory against your original work and corrects it.
-- **Control what is recorded.** You can pause a lesson, turn recording off, or export your history.
+- **Practise for a test.** The tutor writes a study plan and timed practice papers from your own course files, marks your answers and helps you fix each mistake.
+- **Continue where you left off.** The tutor goes on with an open problem, and asks again for what you are about to forget.
+- **Learn from your materials.** The tutor searches your notes, PDFs and source code during a lesson, and links the page it used.
+- **Correct a wrong mark.** Tell the tutor what really happened. It checks your original work again and corrects the record.
+- **Keep your record in your folder.** What you type in a lesson, your answers and their marks stay in `.magnesium/` in the study folder, on your computer. The [user guide](docs/user-guide.md#privacy) says what is kept and what the model is sent.
 
-Magnesium uses Claude Code's existing model connection. Your usual model limits and charges apply. Magnesium needs no separate API key, embedding model, or database server.
+Magnesium runs inside Claude Code and uses its model, limits and billing. It needs no API key, embedding model or database server of its own. It is built and tested for Claude Code only.
 
 ## Get started
 
-Hand this repository to your coding agent and ask it to install Magnesium by following [docs/install.md](docs/install.md). The agent asks before it installs anything beyond the build.
+**With a coding agent:** hand it this repository and ask it to install Magnesium by following [docs/install.md](docs/install.md). It asks before it installs anything beyond the build. Then, in Claude Code in your study folder, type:
 
-On an Apple Silicon Mac you can instead download the study window, which installs Magnesium and sets up each study folder itself, with no terminal. [Download](#download) gives the steps.
+```text
+/magnesium:help
+/magnesium:learn Teach me how confidence intervals work using the notes in this folder.
+/magnesium:papers I have a midterm Monday
+```
 
-In Claude Code, type `/magnesium:help` first. It shows a short guide and suggests a next step for your folder, such as adding your materials, studying a chapter, or continuing your study plan. To read about one topic, type `/magnesium:help papers`, `/magnesium:help recording`, `/magnesium:help setup`, or `/magnesium:help trouble`.
+The first suggests a next step, the second starts a lesson, and the third writes a plan and practice papers for a test. Magnesium is off in each new session until you type one of the last two. The [user guide](docs/user-guide.md) covers the rest.
 
-To start a lesson, ask for one. For example:
-
-> Teach me how confidence intervals work using the notes in this folder.
-
-Ordinary coding conversations do not start a lesson. Ask to learn, practise, or review when you want Magnesium involved.
-
-To practise for a test in Claude Code, tell the tutor about the test, for example "I have a midterm Monday". You can also type `/magnesium:papers`. The tutor writes your plan and papers in `Study/<target>/`, for example `Study/midterm-1/`. Later conversations continue from that plan. The [user guide](docs/user-guide.md#practise-with-timed-papers) gives the steps.
-
-Magnesium is built and tested for Claude Code. Its learner record, its files and its tools are open to any agent that can call them. The hooks that keep a lesson on track, the skills and the plan templates work only in Claude Code. An adapter for another agent is separate work.
-
-Magnesium stores your learning history in `.magnesium/` inside the study folder. Your assistant's model receives the memories and file excerpts that a lesson needs. The [user guide](docs/user-guide.md#control-recording-and-keep-a-copy) explains how to control recording and export your history.
-
-## The study window
-
-One window, made for studying. It sits over Magnesium and the coding agent you already use, and adds no teaching rule of its own: a lesson behaves the same here and in a terminal. macOS on Apple Silicon. Claude Code is the agent.
+**With the study window:** on an Apple Silicon Mac you can download an app instead, and need no terminal. It is a window made for studying, over the same Magnesium and the same Claude Code.
 
 ### Download
+
+You need [Claude Code](https://code.claude.com/docs/en/setup), and a paid Claude plan or an Anthropic Console account.
 
 1. From the [releases page](https://github.com/samfricher/magnesium/releases), download the newest `Magnesium-<version>-arm64.dmg` and open it.
 2. Drag Magnesium to Applications, then open it from Applications.
 3. macOS says it could not check the app for malware. Choose **Done**.
 4. Open **System Settings → Privacy & Security**. Under Security, choose **Open Anyway** next to Magnesium, and confirm.
 
-Step 4 is needed once for each new version. The app is signed ad hoc, which is free and needs no Apple account, but it is not signed by Apple. If macOS ever says the app is damaged, the copy did not come from the release page: download it again.
+Each new version needs step 4 once, because the app is signed ad hoc and not by Apple. If macOS says the app is damaged, the copy did not come from the release page: download it again.
 
-You need [Claude Code](https://code.claude.com/docs/en/setup), and a paid Claude plan or an Anthropic Console account. No terminal step is needed.
+The first screen shows what the app sets up:
 
-#### What the app sets up
+- **The `magnesium` program.** The app puts its own copy in `~/.local/bin`, and replaces any other version there without asking.
+- **Claude Code.** The app checks that it is installed and signed in, and offers Claude Code's own sign-in. It never installs Claude Code, and never reads or stores a credential.
+- **How lessons are paid for.** Choose your Claude plan, the default, or an API key. With the plan chosen, the app starts Claude Code without the `ANTHROPIC_API_KEY` and `ANTHROPIC_AUTH_TOKEN` variables. It cannot hold back a key that Claude Code keeps in its own settings, and says so when a lesson is not paid with the plan.
+- **Your study folders,** which the window calls spaces. Open a folder, make a new one, or let the app look through your home folder for ones you set up in a terminal. It looks only when you press the button, and reads only folder names.
 
-The first screen shows each step, and moves on when they are done.
+## Contributing
 
-- **The `magnesium` program.** It is inside the app, built from the same commit. On first open the app puts it in `~/.local/bin`, where Claude Code's own installer puts `claude`. The window, Claude Code's hooks and a terminal then all run that one copy. If another version is already installed, the app asks before it replaces it, because a newer program upgrades each study folder's record when it opens the folder. If you keep the other version, lessons run on it, and the app says what that version cannot do. A program older than the window needs is refused, whatever its version number says: the app offers to replace it, or, run from source, names the install guide, and starts no lesson until it is fixed. "Keep" is not offered for it.
-- **Claude Code.** The app looks for `claude` and asks it whether you are signed in (`claude auth status`). Signed out, a button starts Claude Code's own sign-in (`claude auth login`), which opens Anthropic's page in your browser. Without Claude Code, the app links to Anthropic's install page and offers Check again. The app never installs Claude Code, and never reads or stores a credential.
-- **How lessons are paid for.** Choose your Claude plan, the default, or an API key, paid per use. The first screen and ⌘K show which one Claude Code would use. With the plan chosen, the app starts Claude Code without the `ANTHROPIC_API_KEY` and `ANTHROPIC_AUTH_TOKEN` variables, because Claude Code started by another program uses such a key over the plan without asking. A key that Claude Code keeps itself, such as an API key helper in its settings, cannot be held back: the app then says the lesson is not paid with the plan.
-- **Your spaces.** The window calls a study folder a space. Home lists every space the window knows. **Open a folder…** adds one, and **Make a new folder…** makes one. **Find spaces on this Mac** looks through your home folder for folders that Magnesium was set up in from a terminal, and adds them. It runs only when you press it, it reads folder names only, and macOS may ask whether the app may read Documents or Desktop. A folder Magnesium has never been set up in is set up when you press Start. A folder an earlier version set up asks once, then is upgraded: Magnesium keeps a copy of its record in `.magnesium/backups` before it changes it. Say "Not now" and the folder stays as it was, and the window starts no lesson in it. **Take this space off the list**, on a space's page, takes it out of Home and leaves the folder as it is.
-
-Setting a folder up also writes two things outside it: Magnesium's plugin for Claude Code in `~/Library/Application Support/magnesium`, and one entry in Claude Code's settings that names it. The [install guide](docs/install.md#5-set-up-a-study-folder) lists every file.
-
-## Find your way around
-
-| I want to… | Start here |
-| --- | --- |
-| Use Magnesium in a study session | [User guide](docs/user-guide.md) |
-| Build, test, or change the project | [Contributing](CONTRIBUTING.md) |
-| Download the study window | [The study window](#the-study-window) |
+[CONTRIBUTING.md](CONTRIBUTING.md) says how to build, check and release.
 
 ## License
 

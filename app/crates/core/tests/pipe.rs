@@ -1,1035 +1,545 @@
+#![cfg(unix)]
+
+mod common;
+
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{channel, Receiver};
-use std::sync::{Arc, Mutex};
+use std::sync::mpsc::{Receiver, channel};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
-use mg_core::agent::{AgentEvent, Answer, Decision, NoticeKind};
+use common::{executable, until};
+use mg_core::agent::{AgentEvent, Decision, NoticeKind, Payment, Signals};
 use mg_core::claude::ClaudeCode;
-use mg_core::{Manager, Store};
+use mg_core::{Manager, Store, runtime};
 use serde_json::Value;
 
+const RUNTIME: &str = r#"#!/bin/sh
+case "$1" in
+--version) echo "magnesium $(cat "$0-version" 2>/dev/null || echo 1)" && exit ;;
+init) pwd >> "$0-prepared" && exit ;;
+adapter) [ ! -e slow ] || sleep 2; echo '{"text":"Teach by asking."}' && exit ;;
+attempts) cat marks.json 2>/dev/null && exit ;;
+esac
+exit 2
+"#;
+
+static SURROUNDINGS: LazyLock<()> = LazyLock::new(|| {
+    let name = format!("magnesium-{}", std::process::id());
+    let program = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
+    executable(&program, RUNTIME);
+    for left in ["prepared", "version"] {
+        let _ = fs::remove_file(format!("{}-{left}", program.display()));
+    }
+    unsafe {
+        std::env::set_var(runtime::PROGRAM_ENV, program);
+        std::env::set_var("ANTHROPIC_API_KEY", "sk-ant-not-a-real-key");
+    }
+});
+
 struct Bench {
-    _dir: tempfile::TempDir,
+    dir: tempfile::TempDir,
     folder: PathBuf,
-    home: PathBuf,
-    program: PathBuf,
-    log: PathBuf,
-}
-
-impl Bench {
-    fn new(extra_env: &[(&str, &str)]) -> Self {
-        let dir = tempfile::tempdir().unwrap();
-        let folder = dir.path().join("study");
-        let home = dir.path().join("home");
-        let state = dir.path().join("agent-state");
-        for path in [&folder, &home, &state] {
-            fs::create_dir_all(path).unwrap();
-        }
-        let log = dir.path().join("agent.log");
-        let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/stand_in_agent.py");
-        let mut wrapper = format!(
-            "#!/bin/sh\nexport STAND_IN_LOG='{}'\nexport STAND_IN_STATE='{}'\n",
-            log.display(),
-            state.display()
-        );
-        for (name, value) in extra_env {
-            wrapper.push_str(&format!("export {name}='{value}'\n"));
-        }
-        wrapper.push_str(&format!("exec python3 '{}' \"$@\"\n", script.display()));
-        let program = dir.path().join("claude");
-        fs::write(&program, wrapper).unwrap();
-        fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
-        Self {
-            _dir: dir,
-            folder,
-            home,
-            program,
-            log,
-        }
-    }
-
-    fn manager(&self) -> (Manager, Events) {
-        let (sender, receiver) = channel();
-        let sender = Mutex::new(sender);
-        let manager = Manager::new(
-            Arc::new(Store::at(self.home.clone())),
-            Arc::new(ClaudeCode::with_program(self.program.clone())),
-            Arc::new(move |event| {
-                let _ = sender.lock().unwrap().send(event);
-            }),
-        );
-        manager.open_folder(&self.folder).unwrap();
-        (
-            manager,
-            Events {
-                receiver,
-                seen: Vec::new(),
-            },
-        )
-    }
-
-    fn logged(&self, kind: &str) -> Vec<Value> {
-        fs::read_to_string(&self.log)
-            .unwrap_or_default()
-            .lines()
-            .filter_map(|line| serde_json::from_str::<Value>(line).ok())
-            .filter(|entry| entry["kind"] == kind)
-            .map(|entry| entry["value"].clone())
-            .collect()
-    }
-}
-
-struct Events {
-    receiver: Receiver<AgentEvent>,
+    manager: Manager,
+    events: Receiver<AgentEvent>,
     seen: Vec<AgentEvent>,
 }
 
-impl Events {
-    fn until(&mut self, what: &str, matches: impl Fn(&AgentEvent) -> bool) -> AgentEvent {
-        let deadline = Instant::now() + Duration::from_secs(20);
-        loop {
-            let left = deadline.saturating_duration_since(Instant::now());
-            let event = self
-                .receiver
-                .recv_timeout(left)
-                .unwrap_or_else(|_| panic!("no {what} within 20 s; saw {:#?}", self.seen));
-            self.seen.push(event.clone());
-            if matches(&event) {
-                return event;
-            }
+impl Bench {
+    fn new(extra_env: &str, quiet: Duration) -> Self {
+        Self::hearing(extra_env, quiet, Duration::ZERO)
+    }
+
+    fn hearing(extra_env: &str, quiet: Duration, page_takes: Duration) -> Self {
+        LazyLock::force(&SURROUNDINGS);
+        let dir = tempfile::tempdir().unwrap();
+        let at = dir.path().canonicalize().unwrap();
+        let folder = at.join("study");
+        fs::create_dir_all(&folder).unwrap();
+        executable(
+            &at.join("claude"),
+            &format!(
+                "#!/bin/sh\n\
+                 if [ -e '{at}/deadly' ]; then while read -r line; do case $line in *HISTORY*) exit 1 ;; esac; done; fi\n\
+                 export STAND_IN_LOG='{at}/log' STAND_IN_STATE='{at}' {extra_env}\n\
+                 exec python3 '{}/tests/stand_in_agent.py' \"$@\"\n",
+                env!("CARGO_MANIFEST_DIR"),
+                at = at.display(),
+            ),
+        );
+        let (sender, events) = channel();
+        let sender = Mutex::new(sender);
+        let manager = Manager::new(
+            Arc::new(Store::at(at.join("window"))),
+            Arc::new(ClaudeCode::with_program(at.join("claude"))),
+            Arc::new(move |event| {
+                let ended = matches!(event, AgentEvent::TurnEnded { .. });
+                let _ = sender.lock().unwrap().send(event);
+                if ended {
+                    std::thread::sleep(page_takes);
+                }
+            }),
+        )
+        .with_quiet(quiet);
+        Self {
+            dir,
+            folder,
+            manager,
+            events,
+            seen: Vec::new(),
         }
     }
 
-    fn turn_end(&mut self) -> AgentEvent {
-        self.until("end of turn", |e| matches!(e, AgentEvent::TurnEnded { .. }))
+    fn open(&self, resume: bool) {
+        self.manager
+            .open_session_at(&self.folder, resume, None, None)
+            .unwrap();
     }
 
-    fn take_text(&mut self) -> String {
-        let text = self
-            .seen
+    fn until(&mut self, what: &str, matches: impl Fn(&AgentEvent) -> bool) -> AgentEvent {
+        until(&self.events, &mut self.seen, what, matches)
+    }
+
+    fn reply(&mut self) -> String {
+        self.seen.clear();
+        self.until("end of turn", |e| matches!(e, AgentEvent::TurnEnded { .. }));
+        self.seen
             .iter()
             .filter_map(|event| match event {
                 AgentEvent::TextDone { text } => Some(text.as_str()),
                 _ => None,
             })
-            .collect::<Vec<_>>()
-            .join("\n\n");
-        self.seen.clear();
-        text
-    }
-}
-
-fn ended_well(event: &AgentEvent) -> bool {
-    matches!(
-        event,
-        AgentEvent::TurnEnded {
-            ok: true,
-            interrupted: false,
-            error: None
-        }
-    )
-}
-
-#[test]
-fn one_process_holds_a_lesson_across_several_turns() {
-    let bench = Bench::new(&[]);
-    let (manager, mut events) = bench.manager();
-    let opened = manager.open_session(true).unwrap();
-    assert!(!opened.resumed, "a new folder has nothing to resume");
-
-    manager.send("hello tutor").unwrap();
-    let ready = events.until("ready", |e| matches!(e, AgentEvent::Ready { .. }));
-    assert!(matches!(ready, AgentEvent::Ready { ref problems, .. } if problems.is_empty()));
-    assert!(ended_well(&events.turn_end()));
-    let streamed: String = events
-        .seen
-        .iter()
-        .filter_map(|e| match e {
-            AgentEvent::TextDelta { text } => Some(text.as_str()),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(
-        streamed, "You said: hello tutor",
-        "the text arrives as it is written"
-    );
-    assert_eq!(events.take_text(), "You said: hello tutor");
-
-    manager.send("HISTORY").unwrap();
-    assert!(ended_well(&events.turn_end()));
-    assert!(events.take_text().starts_with("This is turn 2 of "));
-
-    manager.send("HISTORY").unwrap();
-    assert!(ended_well(&events.turn_end()));
-    assert!(events.take_text().starts_with("This is turn 3 of "));
-
-    let starts = bench.logged("start");
-    assert_eq!(starts.len(), 1, "three turns, one process");
-    let args: Vec<&str> = starts[0]["args"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter_map(Value::as_str)
-        .collect();
-    assert!(
-        !args.contains(&"--bare"),
-        "bare mode would skip Magnesium's hooks"
-    );
-    assert!(args.contains(&"--include-partial-messages"));
-    let after = |flag: &str| args.iter().position(|a| *a == flag).map(|at| args[at + 1]);
-    assert_eq!(after("--setting-sources"), Some("project,local"));
-    assert_eq!(
-        after("--tools"),
-        Some("Read,Write,Edit,Glob,Grep,AskUserQuestion,WebSearch,WebFetch,Bash")
-    );
-    assert_eq!(after("--model"), None);
-    assert_eq!(after("--effort"), None);
-    assert_eq!(starts[0]["surface"], "window");
-    assert_eq!(starts[0]["connectors"], "false");
-    assert_eq!(
-        Path::new(starts[0]["cwd"].as_str().unwrap())
-            .canonicalize()
-            .unwrap(),
-        bench.folder.canonicalize().unwrap(),
-        "the agent runs in the study folder, so it loads that folder's settings"
-    );
-}
-
-#[test]
-fn a_permission_request_is_allowed_once_always_and_refused() {
-    let bench = Bench::new(&[]);
-    let (manager, mut events) = bench.manager();
-    manager.open_session(true).unwrap();
-
-    for (decision, expected) in [
-        (Decision::AllowOnce, "The command ran."),
-        (
-            Decision::AllowAlways,
-            "The command ran and it is remembered.",
-        ),
-        (
-            Decision::Refuse,
-            "The command was refused: The learner refused this.",
-        ),
-    ] {
-        manager.send("PERMISSION please").unwrap();
-        let request = events.until("permission request", |e| {
-            matches!(e, AgentEvent::Permission { .. })
-        });
-        let AgentEvent::Permission {
-            id,
-            title,
-            detail,
-            exact,
-            always,
-            ..
-        } = request
-        else {
-            unreachable!()
-        };
-        assert_eq!(title, "The tutor asks to run a command");
-        assert_eq!(detail, "Build the paper as a PDF");
-        assert_eq!(exact.as_deref(), Some("tectonic paper.tex"));
-        assert_eq!(always.as_deref(), Some("Always allow tectonic commands"));
-        manager.decide(&id, decision).unwrap();
-        assert!(ended_well(&events.turn_end()));
-        let text = events.take_text();
-        assert!(text.starts_with(expected), "{decision:?} gave {text:?}");
-    }
-    assert!(
-        manager.decide("gone", Decision::AllowOnce).is_err(),
-        "a request can be answered once"
-    );
-}
-
-#[test]
-fn a_question_from_the_tutor_is_answered() {
-    let bench = Bench::new(&[]);
-    let (manager, mut events) = bench.manager();
-    manager.open_session(true).unwrap();
-    manager.send("QUESTION").unwrap();
-    let asked = events.until("question", |e| matches!(e, AgentEvent::Question { .. }));
-    let AgentEvent::Question { id, questions } = asked else {
-        unreachable!()
-    };
-    assert_eq!(questions.len(), 1);
-    assert_eq!(questions[0].options.len(), 2);
-    manager
-        .answer(
-            &id,
-            &[Answer {
-                question: questions[0].question.clone(),
-                chosen: vec![questions[0].options[1].label.clone()],
-            }],
-        )
-        .unwrap();
-    assert!(ended_well(&events.turn_end()));
-    assert_eq!(
-        events.take_text(),
-        r#"You chose: {"Which did you have in mind?": "the intercept is 1/Vmax"}"#
-    );
-}
-
-#[test]
-fn a_reply_is_interrupted_and_the_lesson_goes_on() {
-    let bench = Bench::new(&[]);
-    let (manager, mut events) = bench.manager();
-    manager.open_session(true).unwrap();
-    manager.send("SLOW").unwrap();
-    events.until("first words", |e| matches!(e, AgentEvent::TextDelta { .. }));
-    manager.interrupt().unwrap();
-    let end = events.turn_end();
-    assert!(
-        matches!(
-            end,
-            AgentEvent::TurnEnded {
-                ok: true,
-                interrupted: true,
-                error: None
-            }
-        ),
-        "{end:?}"
-    );
-    events.take_text();
-
-    manager.send("still there?").unwrap();
-    assert!(ended_well(&events.turn_end()));
-    assert_eq!(events.take_text(), "You said: still there?");
-    assert_eq!(
-        bench.logged("start").len(),
-        1,
-        "an interrupt does not end the process"
-    );
-}
-
-#[test]
-fn a_closed_lesson_is_resumed_with_its_earlier_turns() {
-    let bench = Bench::new(&[]);
-    let session = {
-        let (manager, mut events) = bench.manager();
-        manager.open_session(true).unwrap();
-        manager.send("first").unwrap();
-        let ready = events.until("ready", |e| matches!(e, AgentEvent::Ready { .. }));
-        let AgentEvent::Ready { session_id, .. } = ready else {
-            unreachable!()
-        };
-        events.turn_end();
-        manager.send("second").unwrap();
-        events.turn_end();
-        manager.stop(Some("step 3: what result collects")).unwrap();
-        let deadline = Instant::now() + Duration::from_secs(20);
-        while bench.logged("end").is_empty() {
-            assert!(Instant::now() < deadline, "the process never ended");
-            std::thread::sleep(Duration::from_millis(50));
-        }
-        session_id
-    };
-
-    let (manager, mut events) = bench.manager();
-    let home = manager.home().unwrap();
-    assert!(home.can_resume);
-    let opened = manager.open_session(true).unwrap();
-    assert!(opened.resumed);
-    assert_eq!(opened.turns.len(), 2);
-    assert_eq!(opened.turns[0].learner, "first");
-    assert_eq!(opened.turns[1].tutor, "You said: second");
-
-    manager.send("HISTORY").unwrap();
-    assert!(ended_well(&events.turn_end()));
-    assert_eq!(events.take_text(), format!("This is turn 3 of {session}."));
-
-    let starts = bench.logged("start");
-    assert_eq!(starts.len(), 2);
-    let resume = format!("--resume={session}");
-    assert!(starts[1]["args"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .any(|a| a == resume.as_str()));
-    assert_eq!(
-        manager.store().folder(&bench.folder).stopped_at.as_deref(),
-        Some("step 3: what result collects")
-    );
-
-    let opened = manager.open_session(false).unwrap();
-    assert!(!opened.resumed && opened.turns.is_empty());
-    manager.send_new_lesson("teach me enzyme kinetics").unwrap();
-    assert!(ended_well(&events.turn_end()));
-    assert_eq!(
-        events.take_text(),
-        "You said: /magnesium:learn teach me enzyme kinetics"
-    );
-    let starts = bench.logged("start");
-    assert!(!starts[2]["args"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .any(|a| a.as_str().unwrap().starts_with("--resume")));
-}
-
-#[test]
-fn a_replaced_conversation_says_nothing_more() {
-    let bench = Bench::new(&[]);
-    let (manager, mut events) = bench.manager();
-    manager.open_session(true).unwrap();
-    manager.send("SLOW").unwrap();
-    events.until("first words", |e| matches!(e, AgentEvent::TextDelta { .. }));
-
-    manager.open_session(false).unwrap();
-    events.seen.clear();
-    manager.send("hello new lesson").unwrap();
-    let ready = events.until("ready", |e| matches!(e, AgentEvent::Ready { .. }));
-    let AgentEvent::Ready { session_id, .. } = ready else {
-        unreachable!()
-    };
-    assert!(ended_well(&events.turn_end()));
-    assert_eq!(events.take_text(), "You said: hello new lesson");
-    events.until("the record read", |e| matches!(e, AgentEvent::Settled));
-
-    let deadline = Instant::now() + Duration::from_secs(20);
-    while bench.logged("end").is_empty() {
-        assert!(Instant::now() < deadline, "the old process never ended");
-        std::thread::sleep(Duration::from_millis(50));
-    }
-    std::thread::sleep(Duration::from_millis(800));
-    let late: Vec<AgentEvent> = events.receiver.try_iter().collect();
-    assert!(
-        late.is_empty(),
-        "the old conversation still spoke: {late:#?}"
-    );
-
-    let folder = bench.folder.canonicalize().unwrap();
-    assert_eq!(
-        manager.store().folder(&folder).session_id,
-        Some(session_id),
-        "the new conversation's id is kept"
-    );
-}
-
-#[test]
-fn a_stopped_reply_says_nothing_more() {
-    let bench = Bench::new(&[]);
-    let (manager, mut events) = bench.manager();
-    manager.open_session(true).unwrap();
-    manager.send("SLOW").unwrap();
-    events.until("first words", |e| matches!(e, AgentEvent::TextDelta { .. }));
-    manager.stop(None).unwrap();
-    let deadline = Instant::now() + Duration::from_secs(20);
-    while bench.logged("end").is_empty() {
-        assert!(Instant::now() < deadline, "the process never ended");
-        std::thread::sleep(Duration::from_millis(50));
-    }
-    std::thread::sleep(Duration::from_millis(800));
-    let late: Vec<AgentEvent> = events.receiver.try_iter().collect();
-    assert!(
-        late.is_empty(),
-        "the stopped conversation still spoke: {late:#?}"
-    );
-    assert!(
-        bench
-            .logged("received")
-            .iter()
-            .any(|m| m["request"]["subtype"] == "interrupt"),
-        "a reply under way is interrupted before the input closes"
-    );
-}
-
-#[test]
-fn a_missing_plugin_is_reported_with_the_first_reply() {
-    let bench = Bench::new(&[("STAND_IN_NO_PLUGIN", "1")]);
-    let (manager, mut events) = bench.manager();
-    manager.open_session(true).unwrap();
-    manager.send("hello").unwrap();
-    let ready = events.until("ready", |e| matches!(e, AgentEvent::Ready { .. }));
-    let AgentEvent::Ready {
-        problems,
-        plugin_missing,
-        ..
-    } = ready
-    else {
-        unreachable!()
-    };
-    assert!(plugin_missing);
-    assert_eq!(problems.len(), 1);
-    assert!(problems[0].contains("plugin did not load"));
-    assert!(!events
-        .seen
-        .iter()
-        .any(|e| matches!(e, AgentEvent::Notice { .. })));
-}
-
-#[test]
-fn a_reply_is_interrupted_before_its_first_word() {
-    let bench = Bench::new(&[]);
-    let (manager, mut events) = bench.manager();
-    manager.open_session(true).unwrap();
-    manager.send("WAIT a long time").unwrap();
-    manager.interrupt().unwrap();
-    let end = events.turn_end();
-    assert!(
-        matches!(
-            end,
-            AgentEvent::TurnEnded {
-                ok: true,
-                interrupted: true,
-                error: None
-            }
-        ),
-        "{end:?}"
-    );
-    assert!(events.take_text().is_empty());
-
-    manager.send("and now?").unwrap();
-    assert!(ended_well(&events.turn_end()));
-    assert_eq!(events.take_text(), "You said: and now?");
-    assert_eq!(bench.logged("start").len(), 1);
-}
-
-#[test]
-fn words_written_before_an_interrupt_are_kept_for_the_next_sitting() {
-    let bench = Bench::new(&[]);
-    let (manager, mut events) = bench.manager();
-    manager.open_session(true).unwrap();
-    manager.send("SLOW").unwrap();
-    events.until("first words", |e| matches!(e, AgentEvent::TextDelta { .. }));
-    manager.interrupt().unwrap();
-    events.turn_end();
-    let folder = bench.folder.canonicalize().unwrap();
-    let session = manager.store().folder(&folder).session_id.unwrap();
-    let turns = manager.store().turns(&folder, &session);
-    assert_eq!(turns.len(), 1);
-    assert!(turns[0].interrupted);
-    assert!(turns[0].tutor.starts_with("word0"), "{:?}", turns[0].tutor);
-}
-
-#[test]
-fn a_helpers_text_is_never_shown_as_the_tutors() {
-    let bench = Bench::new(&[]);
-    let (manager, mut events) = bench.manager();
-    manager.open_session(true).unwrap();
-    manager.send("HELPER at work").unwrap();
-    assert!(ended_well(&events.turn_end()));
-    let shown = format!("{:?}", events.seen);
-    assert!(!shown.contains("SECRET HELPER TEXT"));
-    assert_eq!(events.take_text(), "You said: HELPER at work");
-}
-
-#[test]
-fn a_usage_limit_is_one_plain_line() {
-    let bench = Bench::new(&[]);
-    let (manager, mut events) = bench.manager();
-    manager.open_session(true).unwrap();
-    manager.send("LIMIT").unwrap();
-    let notice = events.until("notice", |e| matches!(e, AgentEvent::Notice { .. }));
-    assert!(
-        matches!(notice, AgentEvent::Notice { kind: NoticeKind::UsageLimit, ref text } if text.contains("usage limit"))
-    );
-    let end = events.turn_end();
-    assert!(
-        matches!(
-            end,
-            AgentEvent::TurnEnded {
-                ok: false,
-                error: None,
-                ..
-            }
-        ),
-        "{end:?}"
-    );
-}
-
-#[test]
-fn a_sign_in_that_ran_out_is_a_notice_and_never_the_tutors_reply() {
-    let bench = Bench::new(&[]);
-    let (manager, mut events) = bench.manager();
-    manager.open_session(true).unwrap();
-    manager.send("first").unwrap();
-    assert!(ended_well(&events.turn_end()));
-    events.take_text();
-    let folder = bench.folder.canonicalize().unwrap();
-    let session = manager.store().folder(&folder).session_id.unwrap();
-
-    manager
-        .send_with("EXPIRED answer", Some(mg_core::agent::Intent::Answer))
-        .unwrap();
-    let end = events.turn_end();
-    assert!(
-        matches!(
-            end,
-            AgentEvent::TurnEnded {
-                ok: false,
-                interrupted: false,
-                error: None,
-            }
-        ),
-        "{end:?}"
-    );
-    assert!(
-        events
-            .seen
-            .iter()
-            .any(|e| matches!(e, AgentEvent::Notice { kind: NoticeKind::SignIn, text } if text.contains("signed out"))),
-        "{:#?}",
-        events.seen
-    );
-    let shown = format!("{:?}", events.seen);
-    assert!(!shown.contains("Failed to authenticate"), "{shown}");
-    assert_eq!(events.take_text(), "");
-    let turns = manager.store().turns(&folder, &session);
-    assert_eq!(turns.len(), 1, "{turns:#?}");
-    assert_eq!(turns[0].learner, "first");
-}
-
-#[test]
-fn a_program_that_is_missing_gives_a_plain_message() {
-    let bench = Bench::new(&[]);
-    let (sender, _receiver) = channel::<AgentEvent>();
-    let sender = Mutex::new(sender);
-    let manager = Manager::new(
-        Arc::new(Store::at(bench.home.clone())),
-        Arc::new(ClaudeCode::with_program(
-            bench.folder.join("no-such-program"),
-        )),
-        Arc::new(move |event| {
-            let _ = sender.lock().unwrap().send(event);
-        }),
-    );
-    manager.open_folder(&bench.folder).unwrap();
-    let error = manager
-        .open_session(true)
-        .expect_err("no program, no session");
-    assert!(error.to_string().contains("Claude Code is not installed"));
-}
-
-#[test]
-fn a_conversation_the_agent_no_longer_has_is_forgotten_not_asked_for_twice() {
-    let bench = Bench::new(&[]);
-    Store::at(bench.home.clone()).update(&bench.folder.canonicalize().unwrap(), |state| {
-        state.session_id = Some("0b9f1c1e-7a52-4f6e-9a57-3f1b8d2c4e10".into());
-    });
-    let (manager, mut events) = bench.manager();
-    assert!(manager.open_session(true).unwrap().resumed);
-    let exit = events.until("exit", |e| matches!(e, AgentEvent::Exited { .. }));
-    let AgentEvent::Exited { expected, detail } = exit else {
-        unreachable!()
-    };
-    assert!(!expected);
-    assert!(detail.unwrap().contains("No conversation found"));
-    assert_eq!(manager.store().folder(&bench.folder).session_id, None);
-
-    let opened = manager.open_session(true).unwrap();
-    assert!(!opened.resumed);
-    manager.send("hello again").unwrap();
-    assert!(ended_well(&events.turn_end()));
-}
-
-#[test]
-fn an_earlier_session_is_listed_by_its_name_and_continues_when_chosen() {
-    let bench = Bench::new(&[]);
-    let (manager, mut events) = bench.manager();
-    let folder = bench.folder.canonicalize().unwrap();
-
-    manager
-        .open_session_at(Some(&folder), false, None, Some("Sampling distributions"))
-        .unwrap();
-    manager.send("first").unwrap();
-    let ready = events.until("ready", |e| matches!(e, AgentEvent::Ready { .. }));
-    let AgentEvent::Ready {
-        session_id: first, ..
-    } = ready
-    else {
-        unreachable!()
-    };
-    assert!(ended_well(&events.turn_end()));
-
-    manager
-        .open_session_at(Some(&folder), false, None, Some("Confidence intervals"))
-        .unwrap();
-    events.seen.clear();
-    manager.send("second").unwrap();
-    let ready = events.until("ready", |e| matches!(e, AgentEvent::Ready { .. }));
-    let AgentEvent::Ready {
-        session_id: second, ..
-    } = ready
-    else {
-        unreachable!()
-    };
-    assert!(ended_well(&events.turn_end()));
-    assert_ne!(first, second);
-
-    let listed = manager.lessons(Some(&folder)).unwrap();
-    assert_eq!(listed.len(), 2);
-    assert_eq!(listed[0].session, second);
-    assert_eq!(listed[0].title.as_deref(), Some("Confidence intervals"));
-    assert!(listed[0].current);
-    assert_eq!(listed[1].title.as_deref(), Some("Sampling distributions"));
-    let saved = manager.lesson_turns(Some(&folder), &first).unwrap();
-    assert_eq!(saved.len(), 1);
-    assert_eq!(saved[0].learner, "first");
-
-    let other = bench.folder.parent().unwrap().join("other");
-    fs::create_dir_all(&other).unwrap();
-    manager.visit_folder(&other).unwrap();
-    assert_eq!(manager.folder().as_deref(), Some(folder.as_path()));
-    assert!(manager.lessons(Some(&other)).unwrap().is_empty());
-    events.seen.clear();
-    manager.send("still here").unwrap();
-    assert!(ended_well(&events.turn_end()));
-
-    let opened = manager
-        .open_session_at(Some(&folder), true, Some(&first), None)
-        .unwrap();
-    assert!(opened.resumed);
-    assert_eq!(opened.turns.len(), 1);
-    events.seen.clear();
-    manager.send("HISTORY").unwrap();
-    assert!(ended_well(&events.turn_end()));
-    assert_eq!(events.take_text(), format!("This is turn 2 of {first}."));
-    assert_eq!(manager.store().folder(&folder).session_id, Some(first));
-    let workspaces = manager.workspaces();
-    assert_eq!(workspaces[0].folder, folder.to_string_lossy());
-}
-
-#[test]
-fn a_new_window_takes_the_agents_default_then_starts_on_the_pick_and_a_session_resumes_on_its_own()
-{
-    let bench = Bench::new(&[]);
-    let (manager, mut events) = bench.manager();
-    assert_eq!(
-        manager.models().pick,
-        None,
-        "nothing picked before the list"
-    );
-    manager.open_session(false).unwrap();
-    manager.send("first").unwrap();
-    let AgentEvent::Ready { session_id, .. } =
-        events.until("ready", |e| matches!(e, AgentEvent::Ready { .. }))
-    else {
-        unreachable!()
-    };
-    events.turn_end();
-    assert!(
-        !events
-            .seen
-            .iter()
-            .any(|e| matches!(e, AgentEvent::Models { .. })),
-        "the list is the window's own, not drawn in the lesson"
-    );
-    let choice = manager.models();
-    assert_eq!(choice.models.len(), 7);
-    assert_eq!(
-        choice.models.iter().filter(|m| m.current).count(),
-        5,
-        "{:?}",
-        choice.models
-    );
-    let pick = choice.pick.unwrap();
-    assert_eq!(pick.model, "claude-opus-5-5");
-    assert_eq!(pick.name.as_deref(), Some("Opus 5.5"));
-    let note = manager.store().folder(&bench.folder).sessions[&session_id].clone();
-    assert_eq!(note.model.as_deref(), Some("claude-opus-5-5"));
-
-    assert!(manager.set_pick("claude-fable-4", None).is_err());
-    assert!(manager.set_pick("haiku", Some("max")).is_err());
-    let choice = manager.set_pick("sonnet", Some("high")).unwrap();
-    assert_eq!(choice.pick.as_ref().unwrap().model, "claude-sonnet-5-5");
-
-    manager.open_session(false).unwrap();
-    manager.send("second").unwrap();
-    events.turn_end();
-    let starts = bench.logged("start");
-    let args = |at: usize| -> Vec<String> {
-        starts[at]["args"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .filter_map(|a| a.as_str().map(str::to_owned))
             .collect()
-    };
-    let after = |args: &[String], flag: &str| {
-        args.iter()
-            .position(|a| a == flag)
-            .map(|at| args[at + 1].clone())
-    };
-    let second = args(1);
-    assert_eq!(
-        after(&second, "--model").as_deref(),
-        Some("claude-sonnet-5-5")
-    );
-    assert_eq!(after(&second, "--effort").as_deref(), Some("high"));
-
-    manager
-        .open_session_at(None, true, Some(&session_id), None)
-        .unwrap();
-    manager.send("third").unwrap();
-    events.turn_end();
-    let starts = bench.logged("start");
-    let third: Vec<String> = starts[2]["args"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter_map(|a| a.as_str().map(str::to_owned))
-        .collect();
-    assert_eq!(after(&third, "--model").as_deref(), Some("claude-opus-5-5"));
-    assert_eq!(after(&third, "--effort"), None);
-}
-
-#[test]
-fn a_running_session_changes_its_model_and_effort_at_once_and_keeps_them() {
-    let bench = Bench::new(&[]);
-    let (manager, mut events) = bench.manager();
-    let folder = bench.folder.canonicalize().unwrap();
-    manager.open_session(false).unwrap();
-    manager.send("first").unwrap();
-    let AgentEvent::Ready { session_id, .. } =
-        events.until("ready", |e| matches!(e, AgentEvent::Ready { .. }))
-    else {
-        unreachable!()
-    };
-    events.turn_end();
-    events.seen.clear();
-
-    let choice = manager.models_at(Some(&folder), Some(&session_id), true);
-    let on = choice.on.unwrap();
-    assert_eq!(on.model, "claude-opus-5-5");
-    assert!(on.live);
-    assert_eq!(on.effort, None);
-
-    let choice = manager
-        .set_model_at(Some(&folder), Some(&session_id), true, "haiku", Some("low"))
-        .unwrap();
-    let on = choice.on.unwrap();
-    assert_eq!(on.model, "claude-haiku-5-5");
-    assert_eq!(on.effort.as_deref(), Some("low"));
-    assert_eq!(
-        choice.pick.as_ref().unwrap().model,
-        "claude-haiku-5-5",
-        "new sessions start on it too"
-    );
-    manager.send("RUNS_ON").unwrap();
-    events.turn_end();
-    assert_eq!(events.take_text(), "On claude-haiku-5-5 at low.");
-    assert_eq!(bench.logged("start").len(), 1, "the same process");
-    let asked: Vec<String> = bench
-        .logged("received")
-        .iter()
-        .filter_map(|m| m["request"]["subtype"].as_str().map(str::to_owned))
-        .collect();
-    for subtype in ["set_model", "apply_flag_settings", "get_settings"] {
-        assert!(asked.iter().any(|a| a == subtype), "{subtype} in {asked:?}");
     }
 
-    let choice = manager
-        .set_model_at(Some(&folder), Some(&session_id), true, "sonnet", None)
-        .unwrap();
-    assert_eq!(choice.on.as_ref().unwrap().effort, None);
-    manager.send("RUNS_ON").unwrap();
-    events.turn_end();
-    assert_eq!(events.take_text(), "On claude-sonnet-5-5 at medium.");
+    fn say(&mut self, words: &str) -> String {
+        self.manager.send(words, None).unwrap();
+        self.reply()
+    }
 
-    assert!(manager
-        .set_model_at(Some(&folder), Some(&session_id), true, "haiku", Some("max"))
-        .is_err());
+    fn say_and_decide(&mut self, words: &str, decision: Decision) -> String {
+        self.manager.send(words, None).unwrap();
+        let asked = self.until("request", |e| matches!(e, AgentEvent::Permission { .. }));
+        let AgentEvent::Permission { id, .. } = asked else {
+            unreachable!()
+        };
+        self.manager.decide(&id, decision).unwrap();
+        self.reply()
+    }
 
-    let note = manager.store().folder(&folder).sessions[&session_id].clone();
-    assert_eq!(note.model.as_deref(), Some("claude-sonnet-5-5"));
-    assert_eq!(note.effort, None);
-    manager.open_session(false).unwrap();
-    manager.send("second").unwrap();
-    events.turn_end();
+    fn lesson(&self) -> String {
+        self.manager
+            .store()
+            .folder(&self.folder)
+            .session_id
+            .unwrap()
+    }
 
-    let choice = manager
-        .set_model_at(
-            Some(&folder),
-            Some(&session_id),
-            false,
-            "opus",
-            Some("high"),
-        )
-        .unwrap();
-    assert!(!choice.on.as_ref().unwrap().live);
-    assert_eq!(choice.on.as_ref().unwrap().model, "claude-opus-5-5");
-    manager
-        .open_session_at(Some(&folder), true, Some(&session_id), None)
-        .unwrap();
-    events.seen.clear();
-    manager.send("RUNS_ON").unwrap();
-    events.turn_end();
-    assert_eq!(events.take_text(), "On claude-opus-5-5 at high.");
-    let starts = bench.logged("start");
-    let args: Vec<String> = starts.last().unwrap()["args"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter_map(|a| a.as_str().map(str::to_owned))
-        .collect();
-    let at = args.iter().position(|a| a == "--model").unwrap();
-    assert_eq!(args[at + 1], "claude-opus-5-5");
-}
-
-#[test]
-fn a_change_the_agent_refuses_leaves_the_session_on_what_it_runs() {
-    let bench = Bench::new(&[("STAND_IN_REFUSE_MODEL", "1")]);
-    let (manager, mut events) = bench.manager();
-    let folder = bench.folder.canonicalize().unwrap();
-    manager.open_session(false).unwrap();
-    manager.send("first").unwrap();
-    let AgentEvent::Ready { session_id, .. } =
-        events.until("ready", |e| matches!(e, AgentEvent::Ready { .. }))
-    else {
-        unreachable!()
-    };
-    events.turn_end();
-    let error = manager
-        .set_model_at(Some(&folder), Some(&session_id), true, "haiku", None)
-        .unwrap_err();
-    assert!(error.0.contains("did not change the model"), "{error}");
-    let choice = manager.models_at(Some(&folder), Some(&session_id), true);
-    assert_eq!(choice.on.unwrap().model, "claude-opus-5-5");
-    let note = manager.store().folder(&folder).sessions[&session_id].clone();
-    assert_eq!(note.model.as_deref(), Some("claude-opus-5-5"));
-}
-
-#[test]
-fn a_list_that_does_not_come_leaves_the_pick_alone_and_the_session_keeps_the_model_it_ran_on() {
-    let bench = Bench::new(&[("STAND_IN_NO_MODELS", "1")]);
-    let (manager, mut events) = bench.manager();
-    manager.open_session(false).unwrap();
-    manager.send("first").unwrap();
-    let AgentEvent::Ready { session_id, .. } =
-        events.until("ready", |e| matches!(e, AgentEvent::Ready { .. }))
-    else {
-        unreachable!()
-    };
-    events.turn_end();
-    let choice = manager.models();
-    assert!(choice.failed && choice.models.is_empty());
-    assert_eq!(choice.pick, None);
-    let note = manager.store().folder(&bench.folder).sessions[&session_id].clone();
-    assert_eq!(note.model.as_deref(), Some("claude-opus-5-5"));
-    manager.open_session(false).unwrap();
-    manager.send("second").unwrap();
-    events.turn_end();
-    manager
-        .open_session_at(None, true, Some(&session_id), None)
-        .unwrap();
-    manager.send("again").unwrap();
-    events.turn_end();
-    let starts = bench.logged("start");
-    let resumed: Vec<String> = starts[2]["args"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter_map(|a| a.as_str().map(str::to_owned))
-        .collect();
-    let at = resumed.iter().position(|a| a == "--model").unwrap();
-    assert_eq!(resumed[at + 1], "claude-opus-5-5");
-}
-
-#[test]
-fn the_list_is_asked_for_without_a_lesson_and_no_message_is_sent() {
-    let bench = Bench::new(&[]);
-    let (manager, _events) = bench.manager();
-    assert!(manager.models().models.is_empty());
-    let choice = manager.ask_models();
-    assert_eq!(choice.models.len(), 7);
-    assert!(!choice.failed);
-    assert_eq!(choice.pick.unwrap().model, "claude-opus-5-5");
-    let starts = bench.logged("start");
-    assert_eq!(starts.len(), 1);
-    assert_ne!(
-        Path::new(starts[0]["cwd"].as_str().unwrap())
-            .canonicalize()
-            .ok(),
-        bench.folder.canonicalize().ok()
-    );
-    let received = bench.logged("received");
-    assert_eq!(received.len(), 1);
-    assert_eq!(received[0]["request"]["subtype"], "initialize");
-    assert_eq!(manager.ask_models().models.len(), 7);
-    assert_eq!(bench.logged("start").len(), 1);
-    let later = Store::at(bench.home.clone());
-    assert_eq!(later.models().models.len(), 7);
-}
-
-#[test]
-fn asked_without_a_lesson_an_agent_with_no_list_is_noted_and_the_pick_is_left_alone() {
-    let bench = Bench::new(&[("STAND_IN_NO_MODELS", "1")]);
-    let (manager, _events) = bench.manager();
-    let choice = manager.ask_models();
-    assert!(choice.failed && choice.models.is_empty());
-    assert_eq!(choice.pick, None);
-}
-
-#[test]
-fn a_new_lesson_that_never_opens_the_record_says_so_at_any_effort() {
-    let bench = Bench::new(&[]);
-    let (manager, mut events) = bench.manager();
-    let unopened = |events: &Events| -> Vec<(NoticeKind, String)> {
-        events
-            .seen
+    fn notices(&self) -> Vec<(NoticeKind, &str)> {
+        self.seen
             .iter()
             .filter_map(|event| match event {
-                AgentEvent::Notice { kind, text }
-                    if matches!(
-                        kind,
-                        NoticeKind::RecordUnopened | NoticeKind::RecordUnopenedAtEffort
-                    ) =>
-                {
-                    Some((*kind, text.clone()))
-                }
+                AgentEvent::Notice { kind, text } => Some((*kind, text.as_str())),
                 _ => None,
             })
             .collect()
+    }
+
+    fn logged(&self, kind: &str) -> Vec<Value> {
+        fs::read_to_string(self.dir.path().join("log"))
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str::<Value>(line).unwrap())
+            .filter(|entry| entry["kind"] == kind)
+            .map(|entry| entry["value"].clone())
+            .collect()
+    }
+
+    fn starts(&self) -> Vec<Value> {
+        let mut starts = self.logged("start");
+        starts.retain(|start| start["args"][0] != "auth");
+        starts
+    }
+}
+
+fn flag<'a>(start: &'a Value, name: &str) -> Option<&'a str> {
+    let args = start["args"].as_array().unwrap();
+    let at = args.iter().position(|arg| arg == name)?;
+    args[at + 1].as_str()
+}
+
+fn resumed(start: &Value) -> Option<&str> {
+    let args = start["args"].as_array().unwrap();
+    args.iter()
+        .find_map(|arg| arg.as_str()?.strip_prefix("--resume="))
+}
+
+const HOUR: Duration = Duration::from_secs(60 * 60);
+const NONE: Duration = Duration::ZERO;
+
+#[test]
+fn a_lesson_starts_with_the_tutors_instructions_and_cannot_touch_the_record() {
+    let mut bench = Bench::new("", HOUR);
+    bench.open(false);
+    assert_eq!(bench.say("first"), "You said: first");
+    assert_eq!(bench.notices(), []);
+    let loaded = |event: &AgentEvent| matches!(event, AgentEvent::Ready { problems, .. } if problems.is_empty());
+    assert!(bench.seen.iter().any(loaded), "{:#?}", bench.seen);
+
+    let start = &bench.starts()[0];
+    assert!(
+        flag(start, "--append-system-prompt")
+            .unwrap()
+            .ends_with("Teach by asking.")
+    );
+    assert_eq!(start["MAGNESIUM_GUIDANCE"], "system");
+    assert_eq!(start["MAGNESIUM_SURFACE"], "window");
+    assert_eq!(start["MAGNESIUM_SESSION"], "on");
+    assert_eq!(start["ENABLE_CLAUDEAI_MCP_SERVERS"], "false");
+    assert_eq!(flag(start, "--setting-sources"), Some("project,local"));
+    assert_eq!(flag(start, "--permission-mode"), Some("auto"));
+    assert_eq!(
+        flag(start, "--tools"),
+        Some("Read,Write,Edit,Glob,Grep,AskUserQuestion,WebSearch,WebFetch,Bash")
+    );
+    let settings: Value = serde_json::from_str(flag(start, "--settings").unwrap()).unwrap();
+    assert_eq!(settings["sandbox"]["enabled"], true);
+    assert_eq!(settings["sandbox"]["allowUnsandboxedCommands"], false);
+    assert_eq!(settings["sandbox"]["autoAllowBashIfSandboxed"], false);
+    assert_eq!(settings["enableAllProjectMcpServers"], false);
+    let folder = bench.folder.display();
+    let denied = settings["permissions"]["deny"].to_string();
+    for tool in ["Edit", "Write"] {
+        assert!(denied.contains(&format!("{tool}(/{folder}/.magnesium/**)")));
+    }
+    assert!(settings["permissions"]["allow"].is_null());
+}
+
+#[test]
+fn making_a_new_space_leaves_the_lesson_in_another_one_running() {
+    let mut bench = Bench::new("", HOUR);
+    bench.open(false);
+    bench.say("first");
+    let lesson = bench.lesson();
+    bench.manager.send("SLOW", None).unwrap();
+    bench.until("words", |e| matches!(e, AgentEvent::TextDelta { .. }));
+    let made = bench.dir.path().join("another");
+    bench.manager.new_folder(&made).unwrap();
+    assert!(bench.reply().ends_with("word59"), "{:#?}", bench.seen);
+    assert_eq!(bench.say("HISTORY"), format!("This is turn 3 of {lesson}."));
+    assert_eq!(bench.starts().len(), 1);
+}
+
+#[test]
+fn a_tutor_without_its_plugin_or_its_record_is_said() {
+    let mut bench = Bench::new("STAND_IN_NO_PLUGIN=1", HOUR);
+    bench.open(false);
+    bench.say("DROPPED");
+    let missing = |event: &AgentEvent| matches!(event, AgentEvent::Ready { plugin_missing: true, problems, .. } if problems[0].contains("plugin did not load"));
+    assert!(bench.seen.iter().any(missing), "{:#?}", bench.seen);
+    bench.say("UNOPENED");
+    bench.until("the notice", |e| {
+        matches!(e, AgentEvent::Notice { kind: NoticeKind::RecordUnopened, text } if text.ends_with("It ran on Opus 5.5 at Claude Code’s usual effort."))
+    });
+}
+
+#[test]
+fn a_study_folder_gets_the_new_tools_before_its_first_lesson_after_an_update() {
+    let bench = Bench::new("", HOUR);
+    fs::create_dir_all(bench.folder.join(".magnesium")).unwrap();
+    let program = std::env::var(runtime::PROGRAM_ENV).unwrap();
+    let prepared = || fs::read_to_string(format!("{program}-prepared")).unwrap_or_default();
+    let here = format!("{}\n", bench.folder.display());
+
+    bench.open(false);
+    bench.open(false);
+    assert_eq!(prepared(), here);
+    fs::write(format!("{program}-version"), "2").unwrap();
+    bench.open(true);
+    assert_eq!(prepared(), here.repeat(2));
+}
+
+#[test]
+fn the_plan_pays_even_with_an_api_key_on_the_mac_and_another_payer_is_named() {
+    let mut bench = Bench::new("", HOUR);
+    for (payment, had_a_key) in [(Payment::Plan, false), (Payment::ApiKey, true)] {
+        let account = bench.manager.set_payment(payment);
+        assert_eq!(account.problem, None);
+        bench.open(false);
+        bench.say("hello");
+        assert_eq!(bench.starts().last().unwrap()["api_key"], had_a_key);
+        assert_eq!(bench.notices(), []);
+    }
+
+    let mut bench = Bench::new("STAND_IN_KEY_SOURCE=apiKeyHelper", HOUR);
+    let account = bench.manager.account();
+    let problem = account.problem.unwrap();
+    assert!(problem.contains("not your Claude plan"), "{problem}");
+    bench.open(false);
+    bench.say("hello");
+    let notices = bench.notices();
+    assert!(
+        matches!(notices[..], [(NoticeKind::SignIn, text)] if text.contains("not your Claude plan"))
+    );
+}
+
+#[test]
+fn a_sign_in_that_ran_out_is_said_and_the_lesson_goes_on_after_signing_in() {
+    let mut bench = Bench::new("", HOUR);
+    bench.open(false);
+    bench.say("first");
+    assert_eq!(bench.say("EXPIRED answer"), "", "never the tutor's words");
+    let words = "Claude Code is signed out. Sign in, then send your message again.";
+    assert!(bench.notices().contains(&(NoticeKind::SignIn, words)));
+    assert!(!bench.manager.account().signed_in);
+
+    bench.manager.sign_in().unwrap();
+    let started = Instant::now();
+    while !bench.manager.account().signed_in {
+        assert!(started.elapsed() < Duration::from_secs(10));
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert_eq!(bench.say("again"), "You said: again");
+}
+
+#[test]
+fn a_tutor_that_hangs_is_ended_and_the_same_lesson_takes_the_next_message() {
+    let mut bench = Bench::new("", HOUR);
+    bench.open(false);
+    bench.say("first");
+    let lesson = bench.lesson();
+    bench.manager.send("HANGS", None).unwrap();
+    bench.manager.interrupt().unwrap();
+    let ended = bench.until("end of turn", |e| matches!(e, AgentEvent::TurnEnded { .. }));
+    assert!(matches!(
+        ended,
+        AgentEvent::TurnEnded {
+            interrupted: true,
+            error: None,
+            ..
+        }
+    ));
+    bench.until("exit", |e| matches!(e, AgentEvent::Exited { .. }));
+    assert_eq!(bench.say("HISTORY"), format!("This is turn 3 of {lesson}."));
+}
+
+#[test]
+fn a_lesson_claude_code_no_longer_has_goes_on_in_a_clean_conversation() {
+    let mut bench = Bench::new("", HOUR);
+    bench.open(false);
+    bench.say("first");
+    let lesson = bench.lesson();
+    bench.manager.shut_down();
+    fs::remove_file(bench.dir.path().join(format!("{lesson}.json"))).unwrap();
+    bench.open(true);
+    bench.until("exit", |e| {
+        matches!(e, AgentEvent::Exited { expected: false, detail: Some(why) } if why.contains("No conversation found"))
+    });
+    assert!(bench.say("HISTORY").starts_with("This is turn 1 of "));
+    assert_eq!(bench.lesson(), lesson);
+    let starts = bench.starts();
+    assert_eq!(resumed(&starts[1]), Some(lesson.as_str()));
+    assert_eq!(resumed(&starts[2]), None, "it is not asked for twice");
+    assert_eq!(starts[2]["MAGNESIUM_LESSON"], lesson.as_str());
+}
+
+#[test]
+fn a_clean_conversation_keeps_the_model_and_what_was_allowed_and_nothing_more() {
+    let mut bench = Bench::new("", NONE);
+    bench.open(false);
+    let changed = bench.say_and_decide("PLANEDIT", Decision::AllowAlways);
+    assert_eq!(changed, "The plan was changed.");
+    let lesson = bench.lesson();
+    bench
+        .manager
+        .set_model_at(&bench.folder, Some(&lesson), true, "sonnet", Some("high"))
+        .unwrap();
+
+    assert_eq!(bench.say("PLANEDIT"), changed, "it is not asked again");
+    let start = &bench.starts()[1];
+    assert_eq!(resumed(start), None);
+    assert_eq!(start["MAGNESIUM_LESSON"], lesson.as_str());
+    assert_eq!(flag(start, "--model"), Some("claude-sonnet-5-5"));
+    assert_eq!(flag(start, "--effort"), Some("high"));
+
+    let remembered = "The command ran and it is remembered.";
+    assert_eq!(
+        bench.say_and_decide("PERMISSION", Decision::AllowAlways),
+        remembered
+    );
+    let once = bench.say_and_decide("PERMISSION", Decision::AllowOnce);
+    assert_eq!(
+        once, "The command ran.",
+        "Claude Code's settings hold it, not the window"
+    );
+    assert_eq!(bench.lesson(), lesson);
+}
+
+#[test]
+fn a_message_a_clean_conversation_dies_on_reaches_the_one_before_it_whole() {
+    let mut bench = Bench::new("", NONE);
+    bench.open(false);
+    bench.say("first");
+    let lesson = bench.lesson();
+    fs::write(bench.dir.path().join("deadly"), "").unwrap();
+    let signals = Signals {
+        line: true,
+        ..Signals::default()
     };
-    manager.open_session(false).unwrap();
-    manager.send("first").unwrap();
-    events.turn_end();
-    assert!(unopened(&events).is_empty());
+    bench.manager.send("HISTORY", Some(signals)).unwrap();
+    assert_eq!(bench.reply(), format!("This is turn 2 of {lesson}."));
+    assert_eq!(bench.notices(), []);
+    let told = bench.logged("received").last().unwrap().to_string();
+    assert!(told.contains("Sent from: the line"), "{told}");
+}
 
-    manager.open_session(false).unwrap();
-    events.seen.clear();
-    manager.send("UNOPENED").unwrap();
-    events.turn_end();
-    let said = events.until("the notice", |e| {
-        matches!(
-            e,
-            AgentEvent::Notice {
-                kind: NoticeKind::RecordUnopened,
-                ..
-            }
-        )
-    });
-    assert!(matches!(said, AgentEvent::Notice { .. }));
+#[test]
+fn a_planning_run_follows_the_lessons_model_and_reports_to_the_tutor() {
+    let mut bench = Bench::new("", HOUR);
+    bench.open(false);
+    bench.say("first");
+    let lesson = bench.lesson();
+    bench
+        .manager
+        .set_model_at(&bench.folder, Some(&lesson), true, "haiku", Some("low"))
+        .unwrap();
+    assert_eq!(bench.say("PLANNING"), "You said: PLANNING");
     assert_eq!(
-        unopened(&events),
-        [(
-            NoticeKind::RecordUnopened,
-            "This lesson started without opening your record, so its answers may not be marked. It ran on Opus 5.5 at Claude Code’s usual effort.".to_owned()
-        )]
+        bench.reply(),
+        "You said: <agent-message from=\"magnesium:planner\">\nPlan built.\n</agent-message>"
     );
+    let starts = bench.starts();
+    let planner = starts.last().unwrap();
+    assert_eq!(flag(planner, "--agent"), Some("planner"));
+    assert_eq!(flag(planner, "--effort"), Some("low"));
+    assert!(flag(planner, "--model").unwrap().contains("haiku"));
+}
 
-    manager.set_pick("haiku", Some("low")).unwrap();
-    manager.open_session(false).unwrap();
-    events.seen.clear();
-    manager.send("UNOPENED").unwrap();
-    events.turn_end();
-    events.until("the notice", |e| {
-        matches!(
-            e,
-            AgentEvent::Notice {
-                kind: NoticeKind::RecordUnopenedAtEffort,
-                ..
-            }
-        )
-    });
-    assert_eq!(
-        unopened(&events),
-        [(
-            NoticeKind::RecordUnopenedAtEffort,
-            "This lesson started without opening your record, so its answers may not be marked. It ran at low effort.".to_owned()
-        )]
+#[test]
+fn only_the_turn_tool_starts_a_planning_run() {
+    let mut bench = Bench::new("", HOUR);
+    bench.open(false);
+    bench.say("PRINTED PLANNING");
+    std::thread::sleep(Duration::from_secs(1));
+    assert_eq!(bench.say("next"), "You said: next");
+    assert_eq!(bench.starts().len(), 1);
+}
+
+#[test]
+fn a_planning_report_whose_lesson_closed_reaches_the_next_one_there_and_no_second_run_starts() {
+    let mut bench = Bench::new("STAND_IN_PLANNER_WAITS=1", HOUR);
+    bench.open(false);
+    bench.say("PLANNING");
+    bench.manager.shut_down();
+    bench.open(false);
+    bench.say("PLANNING");
+    assert!(bench.reply().contains("is still going"));
+    bench.manager.shut_down();
+    fs::write(bench.dir.path().join("planner-goes"), "").unwrap();
+    std::thread::sleep(Duration::from_secs(1));
+    bench.open(false);
+    assert_eq!(bench.say("hello"), "You said: hello");
+    assert!(bench.reply().contains("Plan built."));
+    let planners = bench.logged("start").into_iter();
+    let planners = planners.filter(|start| flag(start, "--agent").is_some());
+    assert_eq!(planners.count(), 1);
+}
+
+#[test]
+fn a_usage_limit_is_said_as_one_however_it_is_worded_and_not_as_a_terminals_business() {
+    let mut bench = Bench::new("", HOUR);
+    bench.open(false);
+    for (sent, last) in [
+        (
+            "LIMIT",
+            "You've hit your limit \u{b7} resets 3pm. Send your message again once it resets.",
+        ),
+        (
+            "WEEKLY",
+            "You've hit your weekly limit \u{b7} resets Dec 29 at 10am. Send your message again once it resets.",
+        ),
+    ] {
+        bench.say(sent);
+        let ended = bench.seen.last();
+        assert!(matches!(
+            ended,
+            Some(AgentEvent::TurnEnded { error: None, .. })
+        ));
+        assert_eq!(
+            bench.notices().last(),
+            Some(&(NoticeKind::UsageLimit, last))
+        );
+    }
+}
+
+#[test]
+fn a_turn_that_could_not_be_saved_is_said() {
+    let mut bench = Bench::new("", HOUR);
+    fs::create_dir_all(bench.dir.path().join("window")).unwrap();
+    fs::write(bench.dir.path().join("window/transcripts"), "").unwrap();
+    bench.open(false);
+    bench.say("first");
+    bench.until(
+        "the notice",
+        |e| matches!(e, AgentEvent::Notice { text, .. } if text.contains("could not be saved")),
     );
+}
+
+#[test]
+fn a_late_mark_is_still_said_when_the_next_message_could_not_start_the_tutor() {
+    let mut bench = Bench::new("", HOUR);
+    let marks = bench.folder.join("marks.json");
+    fs::write(&marks, r#"{"attempts":[]}"#).unwrap();
+    bench.open(false);
+    bench.say("first");
+    bench.say("QUITS during");
+    bench.until("exit", |e| matches!(e, AgentEvent::Exited { .. }));
+    let claude = bench.dir.path().join("claude");
+    fs::set_permissions(claude, fs::Permissions::from_mode(0o644)).unwrap();
+    fs::write(bench.folder.join("slow"), "").unwrap();
+    assert!(bench.manager.send("next", None).is_err());
+    fs::write(
+        &marks,
+        r#"{"attempts":[{"attempt_id":"a:1","answered_at":"2026-12-01 10:00","label":"Bayes","mark":"correct","help":"none","cold":true,"corrected":false}]}"#,
+    )
+    .unwrap();
+    bench.until(
+        "the mark",
+        |e| matches!(e, AgentEvent::Marked { mark, .. } if mark.id == "a:1"),
+    );
+}
+
+#[test]
+fn a_model_can_be_picked_for_a_lesson_before_the_list_of_models_arrives() {
+    let bench = Bench::new("", HOUR);
+    let pick = |model: &str| {
+        let folder = bench.folder.as_path();
+        let picked = bench
+            .manager
+            .set_model_at(folder, Some("lesson"), false, model, None);
+        picked.map(|choice| choice.on.map(|on| on.model))
+    };
+    assert_eq!(pick("claude-opus-5-5"), Ok(Some("claude-opus-5-5".into())));
+    assert!(pick("--dangerously-skip-permissions").is_err());
+}
+
+#[test]
+fn a_mark_belongs_to_the_turn_it_was_given_in_when_the_next_message_goes_at_once() {
+    let mut bench = Bench::hearing("", HOUR, Duration::from_millis(500));
+    let marks = bench.folder.join("marks.json");
+    fs::write(&marks, r#"{"attempts":[]}"#).unwrap();
+    bench.open(false);
+    bench.say("first");
+    bench.say("second");
+    std::thread::sleep(Duration::from_millis(500));
+    fs::write(
+        &marks,
+        r#"{"attempts":[{"attempt_id":"a:1","answered_at":"2099-12-01 10:00","label":"Bayes","mark":"correct","help":"none","cold":true,"corrected":false}]}"#,
+    )
+    .unwrap();
+    std::thread::sleep(Duration::from_secs(2));
+    let turns = bench.manager.store().turns(&bench.folder, &bench.lesson());
+    let kept: Vec<_> = turns.into_iter().map(|turn| turn.mark_ids).collect();
+    assert_eq!(kept, [None, Some(vec!["a:1".to_owned()])]);
 }

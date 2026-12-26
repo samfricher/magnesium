@@ -1,0 +1,285 @@
+use std::collections::{BTreeMap, BTreeSet};
+
+use rusqlite::Connection;
+use serde_json::json;
+
+use super::evidence::Evidence;
+use super::map::{Block, Links, Map, Target};
+use super::plan::{Standing, TaskState, words};
+use super::request::CourseMapRequest;
+use super::scope::{Scoped, Slot};
+use super::{A_GUESS_WITH_REPAIR, cuts_not_agreed, days_left, store};
+use crate::record::PlanEvidence;
+use crate::workspace::Workspace;
+
+#[derive(Default)]
+pub(crate) struct RecordView {
+    pub(crate) items: BTreeMap<String, String>,
+    pub(crate) kinds: BTreeMap<String, String>,
+    pub(crate) sections: BTreeMap<String, String>,
+    pub(crate) uses: BTreeMap<String, Vec<String>>,
+    pub(crate) used_by: BTreeMap<String, Vec<String>>,
+    pub(crate) confusable: BTreeMap<String, Vec<String>>,
+    pub(crate) targets: Vec<RecordTarget>,
+    pub(crate) retired: BTreeSet<String>,
+    pub(crate) item_kinds: BTreeMap<String, String>,
+    pub(crate) places: BTreeMap<String, Place>,
+    pub(crate) course: BTreeMap<String, Vec<String>>,
+    pub(crate) ahead: BTreeMap<String, Vec<Block>>,
+    pub(crate) takes: BTreeMap<String, f64>,
+}
+
+pub(crate) struct RecordTarget {
+    pub(crate) slug: String,
+    pub(crate) label: String,
+    pub(crate) at: Option<String>,
+    pub(crate) next_minutes: Option<i64>,
+    pub(crate) hours: Option<f64>,
+    pub(crate) cut: BTreeSet<String>,
+    pub(crate) scope: BTreeSet<String>,
+    pub(crate) shares: BTreeMap<String, f64>,
+    pub(crate) beyond_forecast: BTreeMap<String, f64>,
+    pub(crate) topics: BTreeMap<String, String>,
+    pub(crate) slots: Vec<Slot>,
+    pub(crate) rule_at: Option<i64>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Place {
+    pub(crate) title: String,
+    pub(crate) reference: Option<String>,
+    pub(crate) parent: Option<String>,
+    pub(crate) file: Option<String>,
+    pub(crate) start: Option<u32>,
+    pub(crate) end: Option<u32>,
+}
+
+fn owned<T: FromIterator<String>>(ids: &[&str]) -> T {
+    ids.iter().map(|id| (*id).to_owned()).collect()
+}
+
+impl RecordView {
+    pub(crate) fn knowledge(&self, item: &str) -> Option<&'static str> {
+        Some(match self.kinds.get(item)?.as_str() {
+            "fact" => "fact",
+            "skill" => "skill",
+            _ => "causal model",
+        })
+    }
+
+    pub(crate) fn of(map: &Map) -> Self {
+        let linked = |links: &Links| {
+            let lists = links.iter();
+            let lists = lists.map(|(id, linked)| (id.clone(), linked.iter().cloned().collect()));
+            lists.collect()
+        };
+        let takes = map.takes.iter();
+        let takes = takes.map(|(task, told)| (task.clone(), *told as f64 * A_GUESS_WITH_REPAIR));
+        let mut view = Self {
+            uses: linked(&map.uses),
+            used_by: linked(&map.used_by),
+            confusable: linked(&map.confusable),
+            retired: map.retired.clone(),
+            takes: takes.collect(),
+            ..Self::default()
+        };
+        for item in &map.items {
+            let id = || item.id.clone();
+            let top = map.above(&item.id).last().copied().unwrap_or(&item.id);
+            view.items.insert(id(), item.title.clone());
+            view.item_kinds.insert(id(), item.kind.clone());
+            view.sections.insert(id(), top.to_owned());
+            let known = map.knowledge_type(&item.id);
+            view.kinds
+                .extend(known.map(|known| (id(), known.to_owned())));
+            let place = Place {
+                title: map.title(&item.id),
+                reference: item.r#ref.clone(),
+                parent: item.parent.clone(),
+                file: map.file_of(item).map(|file| file.path.clone()),
+                start: item.anchor_start,
+                end: item.anchor_end,
+            };
+            view.places.insert(id(), place);
+        }
+        for target in &map.targets {
+            view.add_target(map, target);
+        }
+        view
+    }
+
+    fn add_target(&mut self, map: &Map, target: &Target) {
+        let slug = &target.slug;
+        let scoped = Scoped::new(map, target);
+        let weights = scoped.weights();
+        let topics = scoped.topics(&weights);
+        let each = |part: fn(f64, f64) -> f64| {
+            let topics = topics.iter();
+            topics
+                .map(|(id, topic)| ((*id).to_owned(), part(topic.share, topic.beyond)))
+                .collect()
+        };
+        let mut open = target.blocks.iter().filter(|block| block.done.is_none());
+        let ahead = open.clone().cloned().collect();
+        let rules = map.rules.iter().filter(|rule| rule.target == *slug);
+        self.targets.push(RecordTarget {
+            slug: slug.clone(),
+            label: target.label.clone(),
+            at: target.at.clone(),
+            next_minutes: open.next().and_then(|block| block.minutes),
+            hours: target.hours,
+            cut: owned(&scoped.cut),
+            scope: owned(&scoped.items),
+            shares: each(|share, _| share),
+            beyond_forecast: each(|_, beyond| beyond),
+            topics: topics
+                .iter()
+                .map(|(id, topic)| ((*id).to_owned(), topic.id.to_owned()))
+                .collect(),
+            slots: scoped.slots(),
+            rule_at: rules.map(|rule| rule.at_ms).max(),
+        });
+        self.course.insert(slug.clone(), course_order(&scoped));
+        self.ahead.insert(slug.clone(), ahead);
+    }
+
+    pub(crate) fn after_answers(mut self, map: &Map, marks: &PlanEvidence) -> Self {
+        let evidence = Evidence::of_marks(map, marks);
+        for (seen, target) in self.targets.iter_mut().zip(&map.targets) {
+            let standing = Standing::new(&evidence, target);
+            seen.next_minutes = standing.ahead().next.and_then(|block| block.minutes);
+            let Some(blocks) = self.ahead.get_mut(&target.slug) else {
+                continue;
+            };
+            blocks.retain_mut(|block| {
+                let only_sections = block.tasks.is_empty() && !block.sections.is_empty();
+                let left = |task: &String| standing.task_state(task) == TaskState::Left;
+                block.tasks.retain(left);
+                only_sections || !block.tasks.is_empty()
+            });
+        }
+        self
+    }
+}
+
+fn course_order(scoped: &Scoped<'_>) -> Vec<String> {
+    let map = scoped.map;
+    let mut seen: BTreeSet<&str> = scoped.items.iter().chain(&scoped.cut).copied().collect();
+    let mut order = Vec::new();
+    for id in &scoped.items {
+        order.push(*id);
+        let under = map.under(id).into_iter().skip(1);
+        order.extend(under.filter(|child| map.is_form(child) && seen.insert(child)));
+    }
+    owned(&order)
+}
+
+pub(crate) fn record_view(workspace: &Workspace, marks: &PlanEvidence) -> Option<RecordView> {
+    let map = Plan::load(workspace)?.map;
+    Some(RecordView::of(&map).after_answers(&map, marks))
+}
+
+pub(crate) struct PlanBlock {
+    pub(crate) n: i64,
+    pub(crate) title: String,
+    pub(crate) minutes: Option<i64>,
+    pub(crate) items: BTreeSet<String>,
+}
+
+#[derive(Default)]
+pub(crate) struct PlanFacts {
+    pub(crate) blocks: Vec<PlanBlock>,
+    pub(crate) next: Option<i64>,
+    pub(crate) skipped: Vec<String>,
+    pub(crate) broke: Vec<String>,
+    pub(crate) answered: Vec<String>,
+    pub(crate) moved_on: Vec<String>,
+    pub(crate) untried: Vec<String>,
+    pub(crate) not_agreed: Vec<String>,
+    pub(crate) written_ms: Option<i64>,
+    pub(crate) replan_asked_ms: Option<i64>,
+    pub(crate) past: bool,
+}
+
+pub(crate) struct Plan {
+    conn: Connection,
+    map: Map,
+}
+
+impl Plan {
+    pub(crate) fn load(workspace: &Workspace) -> Option<Self> {
+        let (conn, map) = store::load(workspace).ok()??;
+        Some(Self { conn, map })
+    }
+
+    pub(crate) fn facts(&self, slug: &str, marks: &PlanEvidence) -> Option<PlanFacts> {
+        let map = &self.map;
+        let target = map.target(slug)?;
+        let evidence = Evidence::of_marks(map, marks);
+        let standing = Standing::new(&evidence, target);
+        let open = standing.open_blocks();
+        if open.clone().all(|block| block.tasks.is_empty()) {
+            return None;
+        }
+        let ahead = standing.ahead();
+        let tasks = target.blocks.iter().flat_map(|block| block.tasks.iter());
+        let done = tasks.filter(|task| standing.task_state(task) == TaskState::Done);
+        let rolled = target.rolled.iter().map(|row| &row.task);
+        let moved_on = rolled.filter(|task| open.clone().any(|b| b.tasks.contains(task)));
+        let forms = standing.forms().all.into_iter();
+        let untried = forms.filter(|(_, form)| !form.tried && !form.cut);
+        let block = |block: &Block| {
+            let own = |task| map.item(task).filter(|item| item.kind == "task");
+            let own_ref = |task| own(task)?.r#ref.as_deref();
+            let tasks = words(&block.tasks);
+            let asked = tasks.flat_map(|task| map.asks(task).into_iter().chain(own_ref(task)));
+            let under = words(&block.sections).flat_map(|section| map.under(section));
+            let items = words(&block.tasks).chain(asked).chain(under);
+            PlanBlock {
+                n: block.n,
+                title: block.title.clone(),
+                minutes: block.minutes,
+                items: items.map(str::to_owned).collect(),
+            }
+        };
+        let not_agreed = cuts_not_agreed(&standing.scoped).into_iter();
+        let skipped = ahead.skipped.iter().map(|(_, task)| *task);
+        let written = target.schedule.as_ref();
+        let calendar_day = crate::study_day::now().date_naive();
+        Some(PlanFacts {
+            blocks: open.clone().map(block).collect(),
+            next: ahead.next.map(|block| block.n),
+            skipped: skipped.map(str::to_owned).collect(),
+            broke: owned(&ahead.broke),
+            answered: done.cloned().collect(),
+            moved_on: moved_on.cloned().collect(),
+            untried: untried.map(|(id, _)| id.to_owned()).collect(),
+            not_agreed: not_agreed.map(|(reason, _)| reason.to_owned()).collect(),
+            written_ms: written.map(|written| written.written_ms),
+            replan_asked_ms: written.and_then(|written| written.replan_asked_ms),
+            past: days_left(target.at.as_deref(), calendar_day).is_some_and(|days| days < 0),
+        })
+    }
+
+    pub(crate) fn replan_asked(&self, slug: &str, now_ms: i64) {
+        let _ = self.conn.execute(
+            "UPDATE schedules SET replan_asked_ms = ?2 WHERE target = ?1",
+            rusqlite::params![slug, now_ms],
+        );
+    }
+}
+
+pub(crate) fn cut_from_lesson(
+    workspace: &Workspace,
+    target: &str,
+    item: &str,
+    reason: &str,
+) -> Result<(), String> {
+    let request: CourseMapRequest = serde_json::from_value(json!({
+        "action": "write",
+        "target": target,
+        "scope": [{"ref": item, "state": "cut", "reason": reason, "confirmed": true}],
+    }))
+    .map_err(|e| e.to_string())?;
+    super::handle(workspace.root(), request).map(|_| ())
+}

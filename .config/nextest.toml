@@ -1,0 +1,21 @@
+[test-groups]
+python = { max-threads = 1 }
+sources = { max-threads = 1 }
+
+[[profile.default.overrides]]
+filter = 'test(/^compute::tests::/)'
+test-group = "python"
+
+[[profile.default.overrides]]
+filter = '''
+binary(it) & (
+    test(/^source_catch_up::/)
+    | test(/^sources_view::/)
+    | test(/^course_map::/)
+)
+'''
+test-group = "sources"
+
+[[profile.default.overrides]]
+filter = 'test(/every_hook_ends_within_its_limit/) | test(/a_pdf_that_takes_too_long/) | test(/the_paper_build_withholds/)'
+priority = 100

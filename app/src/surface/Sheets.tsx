@@ -1,32 +1,49 @@
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 
-export function PasteSheet(props: { initial: string; saving: boolean; onSave: (text: string) => void; onClose: () => void }) {
-  const [text, setText] = useState(props.initial);
-  const field = useRef<HTMLTextAreaElement>(null);
-  useEffect(() => field.current?.focus(), []);
+import { api } from "../bridge";
+import { addMaterial } from "../shell";
+import { change } from "../state";
+import { withoutPaths } from "../words";
+
+export function PasteSheet({ folder }: { folder: string }) {
+  const [text, setText] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [failed, setFailed] = useState<string | null>(null);
+  const close = () => {
+    if (!saving) change({ overlay: null });
+  };
+  const keepIt = async () => {
+    if (saving) return;
+    setSaving(true);
+    try {
+      const added = await api.addPastedText(text, folder);
+      change({ overlay: null });
+      void addMaterial(async () => added);
+    } catch (problem) {
+      setFailed(withoutPaths(String(problem).replace(/^Error: /, "")));
+      setSaving(false);
+    }
+  };
+  const onKeyDown = (event: React.KeyboardEvent) => {
+    const keep = event.key === "Enter" && event.metaKey && text.trim() !== "";
+    if (!keep && event.key !== "Escape") return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (keep) void keepIt();
+    else close();
+  };
   return (
     <>
-      <div className="scrim" onMouseDown={props.onClose} />
+      <div className="scrim" onMouseDown={close} />
       <div className="layer sheet paste" role="dialog" aria-modal="true" aria-label="Paste text as material">
         <p className="sheet-name">Text to keep with the material</p>
-        <textarea
-          ref={field}
-          className="paste-field"
-          value={text}
-          placeholder="Paste here"
-          onChange={(event) => setText(event.target.value)}
-          onKeyDown={(event) => {
-            if (event.key === "Escape") {
-              event.preventDefault();
-              event.stopPropagation();
-              props.onClose();
-            } else if (event.key === "Enter" && event.metaKey && text.trim() !== "" && !props.saving) {
-              event.preventDefault();
-              props.onSave(text);
-            }
-          }}
-        />
-        <p className="layer-keys">{props.saving ? "Saving…" : "⌘↩ keep it   esc close"}</p>
+        <textarea autoFocus className="paste-field" value={text} placeholder="Paste here" onChange={(event) => setText(event.target.value)} onKeyDown={onKeyDown} />
+        {failed && (
+          <p className="record note" role="alert">
+            {failed}
+          </p>
+        )}
+        <p className="layer-keys">⌘↩ keep it   esc close</p>
       </div>
     </>
   );

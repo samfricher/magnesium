@@ -1,19 +1,19 @@
+use std::collections::HashSet;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use serde::{Deserialize, Serialize};
 
-use crate::plan::PlanPart;
+use crate::models::ModelOption;
 use crate::runtime::Mark;
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum AgentEvent {
     Ready {
         session_id: String,
         problems: Vec<String>,
         plugin_missing: bool,
-        #[serde(default)]
         model: Option<String>,
     },
     TurnStarted,
@@ -30,10 +30,9 @@ pub enum AgentEvent {
         id: String,
         title: String,
         detail: String,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[serde(skip_serializing_if = "Option::is_none")]
         exact: Option<String>,
-        can_always: bool,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[serde(skip_serializing_if = "Option::is_none")]
         always: Option<String>,
     },
     Question {
@@ -56,47 +55,78 @@ pub enum AgentEvent {
         expected: bool,
         detail: Option<String>,
     },
-    PlanChanged {
-        what: Vec<PlanPart>,
-    },
+    PlanChanged,
     Marked {
         mark: Mark,
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        quiet: bool,
+    },
+    Unmarked {
+        id: String,
     },
     OpenTask {
         task: Option<String>,
         posed: bool,
-        #[serde(default)]
-        fallback: bool,
+        check: bool,
     },
     Closing {
         lines: Vec<String>,
     },
-    StepBegun {
-        n: usize,
-        of: usize,
-        name: String,
-    },
-    RouteRead {
-        steps: Option<Vec<crate::runtime::Step>>,
-    },
-    QueuedDropped {
-        count: u64,
-    },
     SittingEnded,
     Settled,
     Models {
-        models: Option<Vec<crate::models::ModelOption>>,
+        models: Option<Vec<ModelOption>>,
     },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum Intent {
-    Talk,
-    Answer,
+pub enum SourceSeen {
+    Closed,
+    Open,
+    Peeked,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Signals {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub answer: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub line: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<SourceSeen>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dispute: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub picture: Option<String>,
+}
+
+pub const WINDOW_SAYS: &str = "(Study window)";
+
+impl Signals {
+    pub fn after(&self, words: &str) -> String {
+        let source = self.source.map(|seen| match seen {
+            SourceSeen::Closed => "closed",
+            SourceSeen::Open => "open",
+            SourceSeen::Peeked => "peeked",
+        });
+        let mut sent = format!("{}\n\n{WINDOW_SAYS}", words.trim_end());
+        for (name, value) in [
+            ("Sent as", self.answer.then_some("answer")),
+            ("Sent from", self.line.then_some("the line")),
+            ("Source", source),
+            ("Mark disputed", self.dispute.as_deref()),
+            ("Picture", self.picture.as_deref()),
+        ] {
+            if let Some(value) = value {
+                sent.push_str(&format!("\n{name}: {}", value.trim()));
+            }
+        }
+        sent
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum NoticeKind {
     UsageLimit,
@@ -113,8 +143,10 @@ pub enum NoticeKind {
 pub struct Question {
     pub question: String,
     pub header: Option<String>,
+    #[serde(default)]
     pub options: Vec<Choice>,
-    pub multi: bool,
+    #[serde(default, alias = "multiSelect")]
+    pub several: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -155,19 +187,17 @@ pub enum Permissions {
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Account {
-    pub name: String,
     pub installed: bool,
     pub signed_in: bool,
-    pub paid_with: Option<Payment>,
-    pub detail: Option<String>,
     pub problem: Option<String>,
-    pub install_page: Option<String>,
 }
 
 #[derive(Clone, Debug)]
 pub struct StartOptions {
     pub folder: PathBuf,
+    pub lesson: Option<String>,
     pub resume: Option<String>,
+    pub allowed: HashSet<String>,
     pub payment: Payment,
     pub model: Option<String>,
     pub effort: Option<String>,
@@ -182,62 +212,17 @@ pub struct Applied {
 
 pub type EventSink = Arc<dyn Fn(AgentEvent) + Send + Sync>;
 
-pub type SavedWaiter = Arc<dyn Fn(std::time::Duration) -> bool + Send + Sync>;
-
-#[derive(Debug)]
-pub struct AgentError(pub String);
-
-impl std::fmt::Display for AgentError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.0)
-    }
+pub fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-impl std::error::Error for AgentError {}
-
-pub type AgentResult<T> = Result<T, AgentError>;
-
-pub trait Harness: Send + Sync {
-    fn locate(&self) -> AgentResult<PathBuf>;
-    fn start(&self, options: StartOptions, sink: EventSink) -> AgentResult<Box<dyn Conversation>>;
-    fn new_lesson(&self, goal: &str) -> String;
-    fn papers(&self, request: &str) -> String;
-    fn account(&self, payment: Payment) -> Account;
-    fn sign_in(&self, payment: Payment) -> AgentResult<()>;
-    fn models(&self, _payment: Payment) -> AgentResult<Option<Vec<crate::models::ModelOption>>> {
-        Err(AgentError("This agent does not list its models.".into()))
+pub(crate) fn clip(text: &str, chars: usize) -> String {
+    let text = text.trim();
+    if text.chars().count() <= chars {
+        return text.to_owned();
     }
-}
-
-pub trait Conversation: Send {
-    fn send(&mut self, text: &str) -> AgentResult<()>;
-    fn send_with(&mut self, text: &str, intent: Option<Intent>) -> AgentResult<()> {
-        let _ = intent;
-        self.send(text)
-    }
-    fn interrupt(&mut self) -> AgentResult<()>;
-    fn decide(&mut self, id: &str, decision: Decision) -> AgentResult<()>;
-    fn answer(&mut self, id: &str, answers: &[Answer]) -> AgentResult<()>;
-    fn change_model(&mut self, model: &str, effort: Option<&str>) -> AgentResult<Applied> {
-        let _ = (model, effort);
-        Err(AgentError(
-            "This tutor cannot change its model while it runs.".into(),
-        ))
-    }
-    fn set_permissions(&mut self, permissions: Permissions) -> AgentResult<()> {
-        let _ = permissions;
-        Ok(())
-    }
-    fn applied(&mut self) -> AgentResult<Applied> {
-        Err(AgentError(
-            "This tutor does not say which model it runs on.".into(),
-        ))
-    }
-    fn close(&mut self);
-    fn wait_saved(&self, _limit: std::time::Duration) -> bool {
-        true
-    }
-    fn saved_waiter(&self) -> Option<SavedWaiter> {
-        None
-    }
+    let kept: String = text.chars().take(chars - 1).collect();
+    format!("{kept}…")
 }
