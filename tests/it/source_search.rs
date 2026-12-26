@@ -59,6 +59,9 @@ fn course_files_are_read_and_private_generated_and_foreign_ones_are_left_out() {
         ("wide.txt", &utf16),
         ("data/table.zzz", marker),
         ("deep/kept/again.md", marker),
+        ("my python/pyvenv.cfg", marker),
+        ("my python/answers.md", marker),
+        ("my python/lib/helpers.py", marker),
     ];
     let left_out: &[(&str, &[u8], Option<&str>)] = &[
         (".env", marker, Some("sensitive")),
@@ -70,6 +73,11 @@ fn course_files_are_read_and_private_generated_and_foreign_ones_are_left_out() {
         (".ssh/readme.md", marker, None),
         ("node_modules/a/readme.md", marker, None),
         ("Build/readme.md", marker, None),
+        (
+            "my python/lib/python3.12/site-packages/a/readme.md",
+            marker,
+            None,
+        ),
         ("other course/.git/HEAD", marker, None),
         ("other course/notes.md", marker, None),
         ("study folder/.magnesium/workspace.json", marker, None),
