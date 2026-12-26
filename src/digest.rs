@@ -2,9 +2,10 @@ use std::fs;
 use std::path::Path;
 use std::process::ExitCode;
 
+use chrono::NaiveDate;
 use serde_json::{Value, json};
 
-use crate::course_map::{Map, Scoped};
+use crate::course_map::{Map, Scoped, Target};
 use crate::workspace::Workspace;
 
 mod sessions;
@@ -31,28 +32,23 @@ fn digest_here() -> Result<Value, String> {
         let due = checks(&workspace, map.as_ref(), Some(&target.slug), now_ms)?;
         let path = format!("Study/{}/plan.md", target.slug);
         let planned = sessions::read(&target.sessions, today);
-        let days_left = crate::course_map::days_left(target.at.as_deref(), today);
-        plans.push(json!({
-            "target": target.slug,
-            "path": path,
-            "title": target.label,
-            "when": crate::course_map::when(target),
-            "date": days_left.and(target.at.as_deref()).and_then(|at| at.get(..10)),
-            "days_left": days_left,
-            "length_minutes": target.length_minutes,
-            "blocks": target.blocks.iter().map(|block| json!({
-                "title": block.label(),
-                "done": block.done.is_some(),
-            })).collect::<Vec<_>>(),
-            "planned_sessions_today": planned.today,
-            "session": sessions.iter().find(|session| session["target"] == target.slug.as_str()),
-            "unreadable": planned.unreadable.iter().map(|(session, reason)| json!({
-                "session": session,
-                "reason": reason,
-            })).collect::<Vec<_>>(),
-            "checks_due": due["due"],
-            "first_check": due["first"],
-        }));
+        let mut plan = plan_of(target, today);
+        plan["path"] = json!(path);
+        plan["when"] = json!(crate::course_map::when(target));
+        plan["planned_sessions_today"] = json!(planned.today);
+        plan["session"] = json!(
+            sessions
+                .iter()
+                .find(|session| session["target"] == target.slug.as_str())
+        );
+        plan["unreadable"] = planned
+            .unreadable
+            .iter()
+            .map(|(session, reason)| json!({"session": session, "reason": reason}))
+            .collect();
+        plan["checks_due"] = due["due"].clone();
+        plan["first_check"] = due["first"].clone();
+        plans.push(plan);
     }
     let mut digest = json!({
         "active": true,
@@ -69,6 +65,40 @@ fn digest_here() -> Result<Value, String> {
         digest["problems"] = problems;
     }
     Ok(digest)
+}
+
+fn plan_of(target: &Target, today: NaiveDate) -> Value {
+    let days_left = crate::course_map::days_left(target.at.as_deref(), today);
+    json!({
+        "target": target.slug,
+        "title": target.label,
+        "date": days_left.and(target.at.as_deref()).and_then(|at| at.get(..10)),
+        "days_left": days_left,
+        "length_minutes": target.length_minutes,
+        "blocks": target.blocks.iter().map(|block| json!({
+            "title": block.label(),
+            "done": block.done.is_some(),
+        })).collect::<Vec<_>>(),
+    })
+}
+
+pub(crate) fn print_for_window() -> ExitCode {
+    crate::cli::show(for_window(), true, |_| String::new())
+}
+
+fn for_window() -> Result<Value, String> {
+    let Some(workspace) = Workspace::here()? else {
+        return Ok(json!({"active": false}));
+    };
+    let now_ms = crate::study_day::now_ms();
+    let today = crate::study_day::local_day(now_ms);
+    let map = crate::course_map::current(&workspace)?;
+    let targets = map.iter().flat_map(|map| &map.targets);
+    Ok(json!({
+        "active": true,
+        "plans": targets.map(|target| plan_of(target, today)).collect::<Vec<_>>(),
+        "record": crate::record::for_window(&workspace, now_ms)?,
+    }))
 }
 
 fn checks(

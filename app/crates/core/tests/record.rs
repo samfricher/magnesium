@@ -21,7 +21,9 @@ static MAGNESIUM: LazyLock<()> = LazyLock::new(|| {
     let nearest = "until [ -e \"$1.json\" ] || [ \"$PWD\" = / ]; do cd ..; done";
     executable(
         &program,
-        &format!("#!/bin/sh\n{nearest}\ncat \"$1.json\" 2>/dev/null"),
+        &format!(
+            "#!/bin/sh\n[ \"$1\" = _internal ] && shift\n{nearest}\ncat \"$1.json\" 2>/dev/null"
+        ),
     );
     unsafe { std::env::set_var(runtime::PROGRAM_ENV, program) };
 });
@@ -256,10 +258,11 @@ fn a_course_opened_at_an_inner_folder_offers_its_papers_unsat_first_and_no_key()
         fs::write(papers.join(name), b"%PDF-1.4").unwrap();
     }
     let plans = json!([{"target": "exam", "title": "Exam", "days_left": 5, "length_minutes": 110}]);
-    course.says("digest", json!({"active": true, "plans": plans}));
-    let mut sat = row("a-1:t1");
-    sat["paper"] = json!("mock-a");
-    course.marks(&[sat]);
+    let record = json!({"schedule": {}, "papers_sat": ["mock-a"]});
+    course.says(
+        "home",
+        json!({"active": true, "plans": plans, "record": record}),
+    );
 
     let home = mg_core::study::home(&inner);
     let shown: Vec<_> = home

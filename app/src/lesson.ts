@@ -114,6 +114,8 @@ function marked(state: SessionState, mark: Mark, quiet: boolean): SessionState {
   const holds = (turn: LessonTurn | null) => turn?.marks?.some((held) => held.id === mark.id) === true;
   if (state.earlier.some(holds)) return { ...state, earlier: state.earlier.map((turn) => (holds(turn) ? { ...turn, marks: withMark(turn.marks!, mark) } : turn)) };
   if (quiet && !holds(state.live)) return state;
+  const before = state.live?.status === "waiting" ? state.earlier.at(-1) : undefined;
+  if (before) return { ...state, earlier: [...state.earlier.slice(0, -1), { ...before, marks: [...(before.marks ?? []), mark] }] };
   return onLive(state, { marks: [...(state.live?.marks ?? []).filter((held) => held.id !== mark.id), mark] });
 }
 
