@@ -65,10 +65,12 @@ export function readingSpot(view: () => HTMLElement | null, section: () => HTMLE
     anchor = anchorAt(shown, page);
   };
   const apply = (shown: HTMLElement, page: HTMLElement) => {
-    const scrolledBy = shown.scrollTop - seenTop;
+    const most = shown.scrollHeight - shown.clientHeight;
+    const cutShort = most < seenMost - MOVED && most < seenTop;
+    const scrolledBy = cutShort ? 0 : shown.scrollTop - seenTop;
     const moved = Math.abs(scrolledBy) > MOVED;
     const resized = sizeOf(shown) !== seenSize;
-    if (resized || Math.abs(shown.scrollHeight - shown.clientHeight - seenMost) > MOVED || (writing && moved)) resting = false;
+    if (resized || Math.abs(most - seenMost) > MOVED || (writing && moved)) resting = false;
     if (moved && !writing) {
       const fromFoot = fromFootOf(shown);
       const near = fromFoot < AT_FOOT;
@@ -83,6 +85,7 @@ export function readingSpot(view: () => HTMLElement | null, section: () => HTMLE
         const by = Math.round(el.getBoundingClientRect().top - (anchor.y - scrolledBy));
         if (by !== 0) shown.scrollBy(0, by);
       }
+      if (cutShort && fromFootOf(shown) < AT_FOOT) following = resting = true;
     }
     look(shown, page);
   };

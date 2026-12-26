@@ -266,11 +266,30 @@ const opensThePlan = async (on) => {
   const { steps, length, whole } = await on.page.evaluate(() => {
     const lesson = document.querySelector(".in-front .now");
     const [steps, length] = [window.lengths.size, lesson.offsetHeight];
-    for (const reply of lesson.querySelectorAll(".tutor > .prose")) reply.style.contentVisibility = "visible";
-    return { steps, length, whole: lesson.offsetHeight };
+    const show = (how) => lesson.querySelectorAll(".tutor > .prose").forEach((reply) => (reply.style.contentVisibility = how));
+    show("visible");
+    const whole = lesson.offsetHeight;
+    show("");
+    return { steps, length, whole };
   });
   if (steps > 8) throw new Error(`the page changed length ${steps} times as the plan opened`);
   if (Math.abs(length - whole) > 2) throw new Error(`the page is ${length}px long, and its turns come to ${whole}px`);
+};
+const closesThePlan = async (on) => {
+  await on.page.evaluate(() => {
+    const view = document.querySelector(".in-front .surface");
+    view.scrollTop = view.scrollHeight - view.clientHeight - 600;
+  });
+  await on.page.waitForTimeout(500);
+  const top = await on.page.evaluateHandle(() => {
+    const line = document.querySelector(".in-front .surface").getBoundingClientRect().top;
+    const held = [...document.querySelectorAll(".in-front .prose > *")].find((piece) => piece.getBoundingClientRect().bottom > line);
+    return { held, was: held.getBoundingClientRect().top };
+  });
+  await menu("plan")(on);
+  await on.page.waitForTimeout(1000);
+  const moved = await top.evaluate(({ held, was }) => held.getBoundingClientRect().top - was);
+  if (Math.abs(moved) > 2) throw new Error(`the words moved ${Math.round(moved)}px as the plan closed`);
 };
 
 const SCENES = {
@@ -278,7 +297,7 @@ const SCENES = {
   "s1-cold-first": { ...atHome, workspaces: () => [] },
   "s2-start": lesson(),
   "s2-answer": answered(),
-  "long-lesson": { ...lesson(readsBack, opensThePlan), lesson_page: longPage },
+  "long-lesson": { ...lesson(readsBack, opensThePlan, closesThePlan), lesson_page: longPage },
   "s3-before": answered(writes("I skipped three days and the midterm moved, change the plan", CHANGED, { cut: 120 })),
   "s3-after": answered(changes),
   "s4-return": answered(changes, asksAside, writes("OK, back to the task", BACK, { task: BACK.slice(BACK.indexOf("The line")) })),
