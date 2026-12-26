@@ -543,3 +543,24 @@ fn a_mark_belongs_to_the_turn_it_was_given_in_when_the_next_message_goes_at_once
     let kept: Vec<_> = turns.into_iter().map(|turn| turn.mark_ids).collect();
     assert_eq!(kept, [None, Some(vec!["a:1".to_owned()])]);
 }
+
+#[test]
+fn a_mark_is_shown_before_the_reply_and_kept_once_as_the_tutor_left_it() {
+    let mut bench = Bench::new("", HOUR);
+    fs::write(bench.folder.join("marks.json"), r#"{"attempts":[]}"#).unwrap();
+    bench.open(false);
+    bench.manager.send("MARKED", None).unwrap();
+    for given in ["wrong", "right"] {
+        bench.until(
+            "mark while the tutor is still at work",
+            |e| matches!(e, AgentEvent::Marked { mark, quiet: false } if mark.mark == given),
+        );
+        fs::write(bench.folder.join(format!("seen-{given}")), "").unwrap();
+    }
+    bench.until("end", |e| matches!(e, AgentEvent::Settled));
+    let marked = |event: &&AgentEvent| matches!(event, AgentEvent::Marked { .. });
+    assert_eq!(bench.seen.iter().filter(marked).count(), 2);
+    let turns = bench.manager.store().turns(&bench.folder, &bench.lesson());
+    let kept: Vec<_> = turns.into_iter().map(|turn| turn.mark_ids).collect();
+    assert_eq!(kept, [Some(vec!["a:1".to_owned()])]);
+}

@@ -72,7 +72,10 @@ pub enum AgentEvent {
     Closing {
         lines: Vec<String>,
     },
-    SittingEnded,
+    RecordWritten {
+        marks: bool,
+        sitting_ended: bool,
+    },
     Settled,
     Models {
         models: Option<Vec<ModelOption>>,
