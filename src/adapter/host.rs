@@ -76,6 +76,7 @@ pub(crate) const ON: &str = "on";
 pub(crate) const TICKET: &str = "ticket";
 pub(crate) const HANDED: &str = "handed";
 pub(crate) const TAUGHT: &str = "taught";
+pub(crate) const REFUSED: &str = "refused";
 const TOLD: &str = "told";
 
 pub(crate) fn session_file(
@@ -105,6 +106,16 @@ pub(crate) fn mark(
 ) -> Result<(), String> {
     let path = session_file(workspace, stored_session_id, kind)?;
     write_private_atomic(&path, text.as_bytes()).map_err(|error| error.to_string())
+}
+
+pub(crate) fn marked_as(
+    workspace: &Workspace,
+    stored_session_id: &str,
+    kind: &str,
+    text: &str,
+) -> bool {
+    session_file(workspace, stored_session_id, kind)
+        .is_ok_and(|path| std::fs::read_to_string(path).is_ok_and(|kept| kept == text))
 }
 
 pub(crate) fn unmark(

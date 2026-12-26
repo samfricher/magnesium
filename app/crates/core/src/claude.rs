@@ -15,13 +15,14 @@ use serde_json::{Value, json};
 use crate::account::payment_notice;
 use crate::agent::{
     AgentEvent, Answer, Applied, Decision, EventSink, NoticeKind, Payment, Permissions, Question,
-    StartOptions, clip, lock,
+    StartOptions, WINDOW_SAYS, clip, lock,
 };
 use crate::asks;
 use crate::helpers::{Helpers, Picked, Planning};
 use crate::models::{self, ModelOption};
 use crate::paths;
 use crate::runtime;
+use crate::say::Say;
 use crate::study::enclosing_root;
 
 const PROGRAM_ENV: &str = "MAGNESIUM_APP_AGENT";
@@ -307,6 +308,10 @@ struct State {
     model: Option<String>,
     effort: Option<String>,
     failed_code: Option<String>,
+    say: Option<Say>,
+    replying: String,
+    replied: bool,
+    cut_off: String,
 }
 
 type Reply = Box<dyn FnOnce(Result<Value, String>) + Send>;
@@ -357,7 +362,16 @@ impl Shared {
     }
 
     fn say(&self, text: &str) -> Result<(), String> {
-        self.write(&user_message(text))?;
+        let cut_off = match text.contains(WINDOW_SAYS) {
+            true => std::mem::take(&mut self.state().cut_off),
+            false => String::new(),
+        };
+        if cut_off.is_empty() {
+            self.write(&user_message(text))?;
+        } else {
+            let read = Value::from(cut_off);
+            self.write(&user_message(&format!("{text}\nReply cut off: {read}")))?;
+        }
         let mut state = self.state();
         if state.turn == Turn::Idle {
             state.turn = Turn::Awaited;
@@ -590,6 +604,10 @@ impl Shared {
             }
             "content_block_start" => {
                 let block = &event["content_block"];
+                let mut state = self.state();
+                let replies = is_turn(block) && !state.replied;
+                state.say = replies.then(Say::default);
+                drop(state);
                 match block["type"].as_str().unwrap_or_default() {
                     "tool_use" => self.working(doing(block, &self.folder)),
                     "thinking" | "redacted_thinking" => self.working(Some("thinking".into())),
@@ -599,11 +617,49 @@ impl Shared {
             "content_block_delta" => {
                 let text = event["delta"]["text"].as_str().unwrap_or_default();
                 if !text.is_empty() {
+                    self.drop_a_reply_begun_again();
                     let text = text.to_owned();
                     self.emit(AgentEvent::TextDelta { text });
                 }
+                if let Some(json) = event["delta"]["partial_json"].as_str() {
+                    self.on_say(json);
+                }
             }
             _ => {}
+        }
+    }
+
+    fn on_say(&self, json: &str) {
+        let mut state = self.state();
+        let Some(say) = &mut state.say else { return };
+        let words = say.read(json);
+        let over = say.over;
+        if words.is_empty() && !over {
+            return;
+        }
+        let begins = !std::mem::replace(&mut say.begun, true);
+        drop(state);
+        if begins {
+            self.drop_a_reply_begun_again();
+        }
+        let mut state = self.state();
+        state.replying.push_str(&words);
+        let whole = over.then(|| state.replying.clone());
+        state.say.take_if(|_| over);
+        drop(state);
+        if !words.is_empty() {
+            self.emit(AgentEvent::TextDelta { text: words });
+        }
+        if let Some(text) = whole.filter(|text| !text.trim().is_empty()) {
+            self.emit(AgentEvent::TextDone { text });
+            self.working(Some("saving your work".into()));
+        }
+    }
+
+    fn drop_a_reply_begun_again(&self) {
+        let begun = std::mem::take(&mut self.state().replying);
+        if !begun.is_empty() {
+            self.emit(AgentEvent::TextDropped);
         }
     }
 
@@ -638,7 +694,18 @@ impl Shared {
                             state.turn_calls.insert(id.to_owned());
                         }
                     }
-                    self.working(doing(block, &self.folder));
+                    let say = block["input"]["say"].as_str().filter(|_| is_turn(block));
+                    let Some(say) = say.filter(|say| !say.trim().is_empty()) else {
+                        self.working(doing(block, &self.folder));
+                        continue;
+                    };
+                    let mut state = self.state();
+                    let heard = !std::mem::take(&mut state.replying).is_empty();
+                    let again = std::mem::replace(&mut state.replied, true);
+                    drop(state);
+                    if !heard && !again {
+                        self.emit(AgentEvent::TextDone { text: say.into() });
+                    }
                 }
                 _ => {}
             }
@@ -687,6 +754,9 @@ impl Shared {
             let mut state = self.state();
             state.turn = Turn::Idle;
             state.turn_calls.clear();
+            state.say = None;
+            state.replied = false;
+            state.cut_off = std::mem::take(&mut state.replying);
             state.pending.clear();
             let code = state.failed_code.take().unwrap_or_default();
             let failed = result["is_error"] == true || result["subtype"] != "success";
@@ -993,6 +1063,11 @@ pub(crate) fn what_went_wrong(result: &Value) -> String {
         .filter(|error| !error.starts_with("[ede_diagnostic]"))
         .collect::<Vec<_>>()
         .join(" ")
+}
+
+fn is_turn(call: &Value) -> bool {
+    let tool = call["name"].as_str().unwrap_or_default();
+    tool.strip_prefix(OWN_TOOL) == Some("turn")
 }
 
 fn doing(call: &Value, folder: &Path) -> Option<String> {

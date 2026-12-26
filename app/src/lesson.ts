@@ -136,6 +136,8 @@ function onEvent(state: SessionState, event: AgentEvent): SessionState {
       return { ...state, live: wrote(live, live.done, live.streaming + event.text) };
     case "text_done":
       return { ...state, live: wrote(live, live.done.includes(event.text) ? live.done : [...live.done, event.text], "") };
+    case "text_dropped":
+      return { ...state, live: wrote(live, live.streaming === "" ? live.done.slice(0, -1) : live.done, "") };
     case "working":
       return { ...state, live: { ...live, status: "working", doing: event.doing ?? live.doing } };
     case "permission":

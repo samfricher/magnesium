@@ -137,14 +137,30 @@ def say(text, slow=0):
     return True
 
 
-def use_tool(name, tool_input, answer=None):
+def write_input(name, tool_input, slow=0, only=None):
     tool_id = "toolu_" + uuid.uuid4().hex[:12]
     stream("message_start")
     stream("content_block_start", index=0, content_block={"type": "tool_use", "id": tool_id, "name": name, "input": {}})
+    for piece in re.findall(r"\S+\s*", json.dumps(tool_input))[:only]:
+        if interrupted.is_set():
+            return None
+        stream("content_block_delta", index=0, delta={"type": "input_json_delta", "partial_json": piece})
+        time.sleep(slow)
+    if only:
+        return stream("message_stop")
     stream("content_block_stop", index=0)
     message("assistant", [{"type": "tool_use", "id": tool_id, "name": name, "input": tool_input}])
-    if answer is not None:
-        message("user", [{"type": "tool_result", "tool_use_id": tool_id, "content": answer}])
+    return tool_id
+
+
+def answer_tool(tool_id, answer):
+    message("user", [{"type": "tool_result", "tool_use_id": tool_id, "content": answer}])
+
+
+def use_tool(name, tool_input, answer=None):
+    tool_id = write_input(name, tool_input)
+    if tool_id and answer is not None:
+        answer_tool(tool_id, answer)
 
 
 def ask(name, tool_input, suggestions=None):
@@ -173,10 +189,14 @@ def own_error(said, code, status):
 
 def hook(event, **fields):
     told = {"session_id": session, "cwd": os.getcwd(), "hook_event_name": event, **fields}
-    subprocess.run(["magnesium", "_internal", "hook"], input=json.dumps(told), text=True, check=True, stdout=subprocess.DEVNULL)
+    done = subprocess.run(["magnesium", "_internal", "hook"], input=json.dumps(told), text=True, check=True, stdout=subprocess.PIPE)
+    return json.loads(done.stdout or "{}")
 
 
-def call(tool, arguments):
+def call(tool, arguments, slow=0):
+    tool_id = write_input(OWN + tool, arguments, slow)
+    if tool_id is None:
+        return
     asked = [
         {"id": 1, "method": "initialize", "params": {
             "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "stand-in", "version": "1"}}},
@@ -189,7 +209,22 @@ def call(tool, arguments):
         env={**os.environ, "CLAUDE_CODE_SESSION_ID": session}, text=True, check=True, stdout=subprocess.PIPE)
     answer = json.loads(done.stdout.splitlines()[-1])["result"]["content"][0]["text"]
     log(tool, json.loads(answer))
-    use_tool(OWN + tool, arguments, answer)
+    answer_tool(tool_id, answer)
+
+
+def reply_in_turn(found, prompt_id):
+    calls = [*found.get("calls", [])]
+    kept = calls.pop()[1] if calls and calls[-1][0] == "turn" else {}
+    if "answers" in kept:
+        calls.append(["turn", {"answers": kept["answers"]}])
+    calls.append(["turn", {"say": found["say"], **{name: kept[name] for name in kept if name != "answers"}}])
+    for tool, arguments in calls:
+        call(tool, arguments, slow=found.get("pace", 0))
+        if interrupted.is_set():
+            return stopped()
+        if tool == "turn" and hook("PostToolUse", prompt_id=prompt_id, tool_input=arguments).get("continue") is False:
+            return result("", terminal_reason="hook_stopped")
+    sys.exit("the turn went on after its reply")
 
 
 def scripted(text, count):
@@ -200,6 +235,9 @@ def scripted(text, count):
     if count == 1:
         hook("SessionStart", source="startup")
     hook("UserPromptSubmit", prompt=text, prompt_id=f"prompt-{count}")
+    if not found.get("in_text"):
+        reply_in_turn(found, f"prompt-{count}")
+        return True
     for tool, arguments in found.get("calls", []):
         call(tool, arguments)
     if say(found["say"], slow=found.get("pace", 0)):
@@ -282,6 +320,11 @@ def turn(text):
         return own_error("You've hit your weekly limit \u00b7 resets Dec 29 at 10am", "rate_limit", 429)
     if "HANGS" in text and once("hangs"):
         time.sleep(60)
+    if "CUT OFF" in text:
+        for pieces in (3, 5):
+            write_input(OWN + "turn", {"say": "The first half of"}, only=pieces)
+        use_tool(OWN + "turn", {"say": "The whole reply.", "answers": []}, "{}")
+        return result("", terminal_reason="hook_stopped")
     answer = None if interrupted.is_set() else reply_to(text, count)
     if answer is None or not say(answer, slow=0.15 if "SLOW" in text else 0):
         return stopped()

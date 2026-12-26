@@ -15,13 +15,13 @@ pub(crate) struct Said {
     pub(crate) at_ms: Option<i64>,
 }
 
-pub(crate) fn said_before(transcript: &Path, prompt: &str, last: Option<&str>) -> Option<String> {
+pub(crate) fn said_besides(transcript: &Path, prompt: &str, kept: &[&str]) -> Option<String> {
     let whole = read_back(transcript, |entries| {
         prompts(entries)
             .position(|one| one == prompt)
             .is_some_and(|at| at > 0)
     })?;
-    said_to(&whole, prompt, last).map(|said| said.words)
+    said_to(&whole, prompt, kept).map(|said| said.words)
 }
 
 pub(crate) fn said_to_earlier_prompts(transcript: &Path, now: Option<&str>) -> Vec<Said> {
@@ -33,7 +33,7 @@ pub(crate) fn said_to_earlier_prompts(transcript: &Path, now: Option<&str>) -> V
     let earlier: BTreeSet<&str> = prompts(&whole).filter(|one| Some(*one) != now).collect();
     earlier
         .into_iter()
-        .filter_map(|prompt| said_to(&whole, prompt, None))
+        .filter_map(|prompt| said_to(&whole, prompt, &[]))
         .collect()
 }
 
@@ -90,10 +90,17 @@ fn asked_in_a_box(part: &Value) -> Option<String> {
     (!lines.is_empty()).then(|| format!("[A question box]\n{}", lines.join("\n")))
 }
 
-fn said_to(entries: &[Value], prompt: &str, last: Option<&str>) -> Option<Said> {
+fn said_in_a_turn(part: &Value) -> Option<String> {
+    let turn = part["type"] == "tool_use" && part["name"].as_str()?.ends_with("__turn");
+    let say = part["input"]["say"].as_str().filter(|_| turn)?;
+    Some(say.trim().to_owned())
+}
+
+fn said_to(entries: &[Value], prompt: &str, kept: &[&str]) -> Option<Said> {
     let mut answering = None;
     let mut at_ms = None;
     let mut said: Vec<String> = Vec::new();
+    let mut replied = false;
     for entry in entries.iter().filter(|entry| entry["isSidechain"] != true) {
         if entry["type"] == "user" {
             answering = entry["promptId"].as_str().or(answering);
@@ -105,16 +112,19 @@ fn said_to(entries: &[Value], prompt: &str, last: Option<&str>) -> Option<Said> 
         for part in entry["message"]["content"].as_array().into_iter().flatten() {
             let words = match part["type"].as_str() {
                 Some("text") => part["text"].as_str().map(|text| text.trim().to_owned()),
-                _ => asked_in_a_box(part),
+                _ if replied => asked_in_a_box(part),
+                _ => asked_in_a_box(part).or_else(|| {
+                    let say = said_in_a_turn(part);
+                    replied = say.is_some();
+                    say
+                }),
             };
-            if let Some(words) = words.filter(|words| !words.is_empty()) {
+            let kept = |words: &str| words.is_empty() || kept.iter().any(|one| one.trim() == words);
+            if let Some(words) = words.filter(|words| !kept(words)) {
                 said.push(words);
                 at_ms = entry["timestamp"].as_str().and_then(when).or(at_ms);
             }
         }
-    }
-    if last.is_some() && said.last().map(String::as_str) == last.map(str::trim) {
-        said.pop();
     }
     let mut words = said.join("\n\n");
     words.truncate(words.floor_char_boundary(MOST_KEPT));
@@ -153,7 +163,7 @@ mod tests {
         ];
         let file = std::env::temp_dir().join(crate::ids::new_id("asides").unwrap());
         std::fs::write(&file, whole.join("\n")).unwrap();
-        let said = said_before(&file, "p1", Some("Now try it."));
+        let said = said_besides(&file, "p1", &["Now try it."]);
         assert_eq!(said.as_deref(), Some("Swap the order first."));
         std::fs::remove_file(file).unwrap();
     }

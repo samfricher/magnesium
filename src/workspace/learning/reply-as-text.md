@@ -1,0 +1,1 @@
+Record every learner message with `turn` before you reply. One call a message is the norm: the marks in `answers` together with what your reply will do in `reply`. Call it twice only when its result decides the reply, as when it first brings you this guidance.

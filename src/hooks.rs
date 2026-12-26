@@ -7,8 +7,9 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::adapter::host::{self, HostIdentity};
-use crate::adapter::native_capture::{event_key, from_claude_code};
+use crate::adapter::native_capture::{event_key, from_claude_code, reply_cut_off};
 use crate::diagnostics::record_hook_error;
+use crate::message::HostContext;
 use crate::workspace::Workspace;
 
 mod notices;
@@ -24,6 +25,7 @@ struct Input {
     event: Event,
 }
 
+const REPLIED: &str = "The learner has the reply.";
 const NOT_KEPT: &str = "Magnesium. This message could not be kept. If a lesson is active or it is about studying, call turn before you reply, with learner_text set to the learner's exact words.";
 
 #[derive(Deserialize)]
@@ -34,6 +36,14 @@ enum Event {
         prompt: String,
         prompt_id: Option<String>,
     },
+    PostToolUse {
+        prompt_id: String,
+        tool_input: TurnCall,
+    },
+    PostToolUseFailure {
+        prompt_id: String,
+        tool_input: TurnCall,
+    },
     Stop {
         prompt_id: String,
         last_assistant_message: Option<String>,
@@ -41,11 +51,18 @@ enum Event {
     SessionEnd,
 }
 
+#[derive(Deserialize)]
+struct TurnCall {
+    say: Option<String>,
+}
+
 impl Event {
     const fn name(&self) -> &'static str {
         match self {
             Self::SessionStart => "SessionStart",
             Self::UserPromptSubmit { .. } => "UserPromptSubmit",
+            Self::PostToolUse { .. } => "PostToolUse",
+            Self::PostToolUseFailure { .. } => "PostToolUseFailure",
             Self::Stop { .. } => "Stop",
             Self::SessionEnd => "SessionEnd",
         }
@@ -119,6 +136,34 @@ fn handle(input: &Input, workspace: &Workspace) -> Result<Option<Value>, String>
                 NOT_KEPT.to_owned()
             })
         }
+        Event::PostToolUse {
+            prompt_id,
+            tool_input: TurnCall { say },
+        } => {
+            let over = turn_called(
+                workspace,
+                &host,
+                transcript,
+                prompt_id,
+                say.as_deref(),
+                true,
+            )?;
+            return Ok(over.then(|| json!({"continue": false, "stopReason": REPLIED})));
+        }
+        Event::PostToolUseFailure {
+            prompt_id,
+            tool_input: TurnCall { say },
+        } => {
+            turn_called(
+                workspace,
+                &host,
+                transcript,
+                prompt_id,
+                say.as_deref(),
+                false,
+            )?;
+            return Ok(None);
+        }
         Event::Stop {
             prompt_id,
             last_assistant_message: last,
@@ -142,6 +187,9 @@ fn prompted(
 ) -> Result<String, String> {
     if let Some(transcript) = transcript {
         keep_replies_cut_short(workspace, host, transcript, prompt_id)?;
+    }
+    if let Some(words) = reply_cut_off(prompt) {
+        crate::record::keep_cut_reply(workspace, &host.context(), &words)?;
     }
     if from_claude_code(prompt) {
         return Ok(FROM_CLAUDE_CODE.to_owned());
@@ -176,6 +224,54 @@ fn keep_replies_cut_short(
     crate::record::keep_replies_cut_short(workspace, &host.context(), unkept)
 }
 
+fn turn_called(
+    workspace: &Workspace,
+    host: &HostIdentity,
+    transcript: Option<&Path>,
+    prompt_id: &str,
+    say: Option<&str>,
+    recorded: bool,
+) -> Result<bool, String> {
+    if !crate::mcp::catalog::window_surface() {
+        return Ok(false);
+    }
+    let context = host.context();
+    let turn = host.stored_turn_id(prompt_id)?;
+    let lesson = &context.host_thread_id;
+    let say = say.filter(|say| !say.trim().is_empty());
+    let first = say.is_some() && crate::record::link_reply(workspace, &context, &turn)?.is_none();
+    if let Some(say) = say {
+        crate::record::keep_reply(workspace, &context, &turn, say)?;
+    }
+    if !recorded {
+        host::mark(workspace, lesson, host::REFUSED, &turn)?;
+        return Ok(false);
+    }
+    if first && host::marked_as(workspace, lesson, host::REFUSED, &turn) {
+        return Ok(false);
+    }
+    let Some(reply) = crate::record::link_reply(workspace, &context, &turn)? else {
+        return Ok(false);
+    };
+    host::unmark(workspace, lesson, host::REFUSED)?;
+    keep_the_rest(workspace, &context, transcript, prompt_id, &turn, &[&reply])?;
+    Ok(true)
+}
+
+fn keep_the_rest(
+    workspace: &Workspace,
+    context: &HostContext,
+    transcript: Option<&Path>,
+    prompt_id: &str,
+    turn: &str,
+    kept: &[&str],
+) -> Result<(), String> {
+    let rest = transcript.and_then(|path| crate::asides::said_besides(path, prompt_id, kept));
+    rest.map_or(Ok(()), |rest| {
+        crate::record::keep_aside(workspace, context, turn, &rest)
+    })
+}
+
 fn stopped(
     workspace: &Workspace,
     host: &HostIdentity,
@@ -185,14 +281,14 @@ fn stopped(
 ) -> Result<Value, String> {
     let context = host.context();
     let turn = host.stored_turn_id(prompt_id)?;
-    if let Some(last) = last {
-        crate::record::keep_reply(workspace, &context, &turn, last)?;
-    }
-    if let Some(earlier) =
-        transcript.and_then(|path| crate::asides::said_before(path, prompt_id, last))
+    if let Some(last) = last
+        && !crate::record::keep_reply(workspace, &context, &turn, last)?
     {
-        crate::record::keep_aside(workspace, &context, &turn, &earlier)?;
+        crate::record::keep_aside(workspace, &context, &turn, last)?;
     }
+    let reply = crate::record::link_reply(workspace, &context, &turn)?;
+    let kept: Vec<&str> = reply.as_deref().into_iter().chain(last).collect();
+    keep_the_rest(workspace, &context, transcript, prompt_id, &turn, &kept)?;
     Ok(
         match crate::closing::stop_hook_lines(workspace, &context.host_thread_id) {
             Some(lines) => json!({"systemMessage": lines}),

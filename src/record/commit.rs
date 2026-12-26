@@ -24,6 +24,9 @@ const NO_MESSAGE: &str = "turn: no learner message was captured for this turn. R
 const REPLY_SENT: &str = "turn: the reply to the learner's latest message was sent while this call ran, so nothing more can be added to it";
 const REPLAYED: &str =
     "This turn was already recorded exactly as sent, and nothing was added. Do not send it again.";
+const SAY_IN_TEXT: &str = "turn: nothing shows the learner say here. Send this turn again without it, then write your reply as text.";
+const NO_LEARNER_MESSAGE: &str = "Your reply is shown. It answered no message from the learner, so nothing else in this call was recorded.";
+const SAY_NEXT: &str = "No reply yet. Give it in say, in your next turn call.";
 const NO_REPLY: &str = "This turn records no reply yet. If your reply explains, hints at or works an item, or sets a task other than the open one, send turn again with reply, and with answers for marks not sent yet, before you write it.";
 const CLOSING: &str = "Under your reply, Magnesium shows the learner what the record says they earned today and when each item can count next. Do not say it yourself. Set no task and ask no question: close in a line.";
 const PLANNER_BY_WINDOW: &str = "The window starts the planning run with this brief and brings its report back to you as a message from the planner. Teach meanwhile, as the guidance says.";
@@ -681,7 +684,10 @@ fn plan_only(request: &TurnRequest) -> bool {
     sent.iter().eq(["plan"])
 }
 
-fn adds_to_message(request: &TurnRequest) -> bool {
+fn adds_to_message(request: &TurnRequest, said: bool) -> bool {
+    if said {
+        return request.ticket.is_none();
+    }
     let sent = fields_sent(request);
     let any = |names: &[&str]| names.iter().any(|name| sent.contains(*name));
     any(&[
@@ -766,8 +772,12 @@ fn record(
     mut request: TurnRequest,
     now_ms: i64,
 ) -> Done<Value> {
+    let said = kept_words(request.say.take().as_deref()).is_some();
+    if said && !window_surface() {
+        return Err(SAY_IN_TEXT.into());
+    }
     check_shape(&request)?;
-    if plan_only(&request) {
+    if !said && plan_only(&request) {
         let conn = store::open_read(workspace).ok().flatten();
         return Ok(json!({"planning": planning(conn.as_ref(), &request)}));
     }
@@ -797,8 +807,11 @@ fn record(
     if !message_waits && let Some(out) = replay(&book, &thread, request)? {
         return Ok(out);
     }
-    let adds = adds_to_message(request) && !message_waits;
+    let adds = adds_to_message(request, said) && !message_waits;
     let unsent = unsent_turn(&book, &thread).filter(|_| adds);
+    if said && !message_waits && unsent.is_none() && request.learner_text.is_none() {
+        return Ok(json!({"unrecorded": NO_LEARNER_MESSAGE}));
+    }
     let id = crate::ids::new_id("t")?;
     let captured = match unsent.map(|turn| &turn.learner_event) {
         Some(event) => Captured {
@@ -866,7 +879,11 @@ fn record(
     if let Some(conversation) = &carried_on {
         let _ = hosts::mark_carried(workspace, conversation, hosts::TAUGHT);
     }
-    if request.reply.is_none() && !request.end_sitting {
+    if window_surface() {
+        if !said {
+            out["reply"] = json!(SAY_NEXT);
+        }
+    } else if request.reply.is_none() && !request.end_sitting {
         out["reply"] = json!(NO_REPLY);
     }
     if let Some(plan) = planning(Some(&conn), request) {

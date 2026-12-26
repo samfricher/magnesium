@@ -564,3 +564,22 @@ fn a_mark_is_shown_before_the_reply_and_kept_once_as_the_tutor_left_it() {
     let kept: Vec<_> = turns.into_iter().map(|turn| turn.mark_ids).collect();
     assert_eq!(kept, [Some(vec!["a:1".to_owned()])]);
 }
+
+#[test]
+fn a_reply_the_tutor_begins_again_after_a_drop_takes_the_place_of_the_first_half() {
+    let mut bench = Bench::new("", HOUR);
+    bench.open(false);
+    bench.say("CUT OFF");
+    let mut shown = vec![String::new()];
+    for event in &bench.seen {
+        match event {
+            AgentEvent::TextDelta { text } => shown.last_mut().unwrap().push_str(text),
+            AgentEvent::TextDropped => shown.push(String::new()),
+            _ => {}
+        }
+    }
+    let halves = ["The first ", "The first half of", "The whole reply."];
+    assert_eq!(shown, halves);
+    let turns = bench.manager.store().turns(&bench.folder, &bench.lesson());
+    assert_eq!(turns[0].tutor, "The whole reply.");
+}

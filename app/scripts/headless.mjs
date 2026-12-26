@@ -28,7 +28,7 @@ const LESSON = [
     ],
   },
   { when: "^Another one", say: "**Task.** What is the slope from $(0, 0)$ to $(5, 5)$?", calls: [["turn", { message: "talk", ...setting("t4", "new_setting") }]] },
-  { when: "^Where is it said", say: "On [Week 4 slides, p. 3](slides.pdf#page=3)." },
+  { when: "^Where is it said", in_text: true, say: "On [Week 4 slides, p. 3](slides.pdf#page=3)." },
   { when: "^Count slowly", say: Array.from({ length: 60 }, (_, n) => `word${n}`).join(" "), pace: 0.05 },
 ];
 
@@ -302,6 +302,16 @@ await check("messages sent from both boxes while a reply is written go after it,
   await said("goes when the tutor finishes");
   await said("You said: and then this");
   assert.deepEqual(heard().slice(-3).map((each) => each.split("\n")[0]), ["Count slowly", "my answer", "and then this"]);
+});
+
+await check("a reply stopped half-way stays on the page, and the tutor hears how far it got", async () => {
+  await send("Count slowly");
+  await until("the new reply is half-way", async () => /word3 .*word9/.test(await page.locator(".in-front .tutor").last().innerText()));
+  await page.keyboard.press("Escape");
+  await until("the reply is over", async () => (await page.locator(".live-dot").count()) === 0);
+  await send("Go on");
+  await said("You said: Go on");
+  assert.match(heard().at(-1), /^Go on\n\n\(Study window\)[^]*\nReply cut off: "word0 .*word9/);
 });
 
 await check("a message the tutor could not take comes back to the line, and can go again", async () => {

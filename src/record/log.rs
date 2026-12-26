@@ -275,16 +275,31 @@ pub(crate) fn keep_reply(
     host: &HostContext,
     key: &str,
     text: &str,
-) -> Result<(), String> {
+) -> Result<bool, String> {
     let Some(conn) = in_lesson(workspace, host)? else {
-        return Ok(());
+        return Ok(false);
     };
     let reply = tutor_said(key.to_owned(), DELIVERY, text);
-    let event = match capture(&conn, host, &reply, now_ms()) {
-        Err(error) if error.starts_with(ALREADY_KEPT) => {
-            return aside(&conn, host, key, text, now_ms());
-        }
-        captured => captured?,
+    match capture(&conn, host, &reply, now_ms()) {
+        Err(error) if error.starts_with(ALREADY_KEPT) => Ok(false),
+        kept => kept.map(|_| true),
+    }
+}
+
+pub(crate) fn link_reply(
+    workspace: &Workspace,
+    host: &HostContext,
+    key: &str,
+) -> Result<Option<String>, String> {
+    let Some(conn) = in_lesson(workspace, host)? else {
+        return Ok(None);
+    };
+    let kept = conn.row::<(String, String)>(
+        "SELECT event_id, text FROM messages WHERE thread = ?1 AND external_event_key = ?2 AND kind = ?3",
+        params![thread_key(host), key, DELIVERY],
+    );
+    let Some((event, text)) = kept.map_err(fail)? else {
+        return Ok(None);
     };
     conn.execute(
         "WITH heard(turn_no, message_no, reported, key) AS (
@@ -307,7 +322,7 @@ pub(crate) fn keep_reply(
         ],
     )
     .map_err(fail)?;
-    Ok(())
+    Ok(Some(text))
 }
 
 pub(crate) fn keep_aside(
@@ -318,6 +333,25 @@ pub(crate) fn keep_aside(
 ) -> Result<(), String> {
     match in_lesson(workspace, host)? {
         Some(conn) => aside(&conn, host, key, text, now_ms()),
+        None => Ok(()),
+    }
+}
+
+pub(crate) fn keep_cut_reply(
+    workspace: &Workspace,
+    host: &HostContext,
+    words: &str,
+) -> Result<(), String> {
+    let Some(conn) = in_lesson(workspace, host)? else {
+        return Ok(());
+    };
+    let answered = conn.row::<(i64,)>(
+        "SELECT message_no FROM messages WHERE thread = ?1 AND kind = 'message'
+          ORDER BY message_no DESC LIMIT 1",
+        params![thread_key(host)],
+    );
+    match answered.map_err(fail)? {
+        Some((message,)) => aside(&conn, host, &format!("cut:{message}"), words, now_ms()),
         None => Ok(()),
     }
 }

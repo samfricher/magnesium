@@ -41,9 +41,13 @@ pub(crate) fn get_tool(name: &str) -> Option<Tool> {
             "Manage the course map and study plan: inventory (list files), add_files (register + auto-section), write (atomic items/links/facts/scope/blocks/carried/traces/forecast), or read (coverage/forms/item/file). Never edit Study/<target>/map.md or plan.md by hand.".to_owned(),
             schema_of::<crate::course_map::CourseMapRequest>(),
         ),
+        "turn" if window_surface() => (
+            "Reply to the learner and record the turn: say (your whole reply, always first), message, answers, reply, noticed, standing, leave, dispute, correct, opening, end_sitting, or plan. An answer is marked first, in a call with answers and no say: the learner sees the mark at once. Example: {\"answers\":[{\"items\":[{\"item\":\"lec04.s2\",\"mark\":\"wrong\",\"error\":\"gap\",\"note\":\"used sample sd without sqrt(n)\"}],\"help\":\"none\",\"confidence\":\"sure\",\"source\":\"closed\"}]} and then {\"say\":\"Not quite: ...\",\"reply\":{\"explained\":[{\"item\":\"lec04.s2\",\"form\":\"four heights, spread of their means\"}],\"task\":{\"ref\":\"d2\",\"items\":[\"lec04.s2\"],\"posed\":\"new_setting\"}}}.".to_owned(),
+            schema_of::<crate::record::TurnRequest>(),
+        ),
         "turn" => (
             "Record each learner turn before replying: message, answers, reply, noticed, standing, leave, dispute, correct, opening, end_sitting, or plan. Call again before replying to amend the same message. Example: {\"message\":\"answer\",\"answers\":[{\"items\":[{\"item\":\"lec04.s2\",\"mark\":\"wrong\",\"error\":\"gap\",\"note\":\"used sample sd without sqrt(n)\"}],\"help\":\"none\",\"confidence\":\"sure\",\"source\":\"closed\"}],\"reply\":{\"explained\":[{\"item\":\"lec04.s2\",\"form\":\"four heights, spread of their means\"}],\"task\":{\"ref\":\"d2\",\"items\":[\"lec04.s2\"],\"posed\":\"new_setting\"}}}.".to_owned(),
-            schema_of::<crate::record::TurnRequest>(),
+            without_say(schema_of::<crate::record::TurnRequest>()),
         ),
         "record" => (
             "Look up prior turns and verbatim history: search, read, or query.".to_owned(),
@@ -62,6 +66,13 @@ pub(crate) fn get_tool(name: &str) -> Option<Tool> {
                 .destructive(false),
         ),
     )
+}
+
+fn without_say(mut schema: Arc<JsonObject>) -> Arc<JsonObject> {
+    if let Some(Value::Object(fields)) = Arc::make_mut(&mut schema).get_mut("properties") {
+        fields.remove("say");
+    }
+    schema
 }
 
 fn compute_description() -> String {

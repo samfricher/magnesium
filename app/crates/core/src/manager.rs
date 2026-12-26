@@ -241,6 +241,11 @@ impl Desk {
                 buffer.writing.clear();
                 buffer.tutor.push(text.clone());
             }
+            AgentEvent::TextDropped => {
+                if std::mem::take(&mut buffer.writing).is_empty() {
+                    buffer.tutor.pop();
+                }
+            }
             AgentEvent::TurnEnded {
                 ok, interrupted, ..
             } => {
