@@ -10,6 +10,7 @@ const SPARE_AFTER_MS = 1000;
 
 let reader: Promise<Reader> | null = null;
 let spare: InstanceType<Reader["PDFWorker"]> | null = null;
+let apart: Document | null = null;
 
 async function load(): Promise<Reader> {
   const lib = await import("pdfjs-dist/legacy/build/pdf.mjs");
@@ -19,12 +20,20 @@ async function load(): Promise<Reader> {
 
 const pdfLib = () => (reader ??= load());
 
+function fontsApart(): Document {
+  if (apart) return apart;
+  const frame = document.createElement("iframe");
+  frame.style.cssText = "position:fixed;width:0;height:0;border:0;visibility:hidden";
+  document.body.append(frame);
+  return (apart = frame.contentDocument!);
+}
+
 export async function openPdf(bytes: ArrayBuffer): Promise<{ pdf: Pdf; close: () => void }> {
   const lib = await pdfLib();
   const worker = spare ?? new lib.PDFWorker();
   spare = null;
   window.setTimeout(() => (spare ??= new lib.PDFWorker()), SPARE_AFTER_MS);
-  const opening = lib.getDocument({ data: new Uint8Array(bytes), worker });
+  const opening = lib.getDocument({ data: new Uint8Array(bytes), worker, ownerDocument: fontsApart() });
   const close = () => void opening.destroy().finally(() => worker.destroy());
   try {
     return { pdf: await opening.promise, close };
@@ -52,7 +61,7 @@ export async function wordsOn(pdf: Pdf, n: number): Promise<string[]> {
 export async function inkAcross(pdf: Pdf, n: number): Promise<Across | null> {
   const page = await pdf.getPage(n);
   const viewport = page.getViewport({ scale: INK_SCALE });
-  const canvas = document.createElement("canvas");
+  const canvas = fontsApart().createElement("canvas");
   const width = (canvas.width = Math.max(1, Math.ceil(viewport.width)));
   const height = (canvas.height = Math.max(1, Math.ceil(viewport.height)));
   const canvasContext = canvas.getContext("2d", { willReadFrequently: true })!;
@@ -99,7 +108,7 @@ export function paintPages(root: HTMLElement, pdf: Pdf, scale: number, onPainted
       if (gone()) return;
       const ratio = Math.min(window.devicePixelRatio || 1, 3);
       const viewport = source.getViewport({ scale: mine.scale });
-      const canvas = document.createElement("canvas");
+      const canvas = fontsApart().createElement("canvas");
       canvas.width = Math.floor(viewport.width * ratio);
       canvas.height = Math.floor(viewport.height * ratio);
       const picture = source.render({ canvasContext: canvas.getContext("2d")!, viewport: source.getViewport({ scale: mine.scale * ratio }) });

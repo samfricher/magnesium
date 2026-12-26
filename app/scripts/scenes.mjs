@@ -88,11 +88,20 @@ const REPAIR = "Repair: reading $V_{max}$ and $K_m$";
 const PLANNED = plan("2026-11-17", ["Diagnostic paper", REPAIR, "Paper B", "Cold redos of the gap log", "Paper C"]);
 const MOVED = plan("2026-11-24", ["Diagnostic paper", REPAIR, "Cold redos of the gap log", "Paper B", "Paper C"]);
 
-export const pdf = (lines) => {
+export const pdf = (lines, squares) => {
+  const own = 4 + lines.length * 2;
   const pages = lines.map((line, n) => {
-    const words = `BT /F1 30 Tf 60 700 Td (Week 4 slides) Tj ET BT /F1 22 Tf 60 640 Td (${line}) Tj ET`;
-    return `${4 + n * 2} 0 obj <</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]/Contents ${5 + n * 2} 0 R/Resources<</Font<</F1 3 0 R>>>>>> endobj\n${5 + n * 2} 0 obj <</Length ${words.length}>> stream\n${words}\nendstream endobj\n`;
+    const words = `BT /F1 30 Tf 60 700 Td (Week 4 slides) Tj ET BT /F1 22 Tf 60 640 Td (${line}) Tj ET${squares ? " BT /F2 100 Tf 60 500 Td (n) Tj ET" : ""}`;
+    return `${4 + n * 2} 0 obj <</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]/Contents ${5 + n * 2} 0 R/Resources<</Font<</F1 3 0 R/F2 ${own} 0 R>>>>>> endobj\n${5 + n * 2} 0 obj <</Length ${words.length}>> stream\n${words}\nendstream endobj\n`;
   });
+  if (squares) {
+    const font = squares.toString("hex");
+    pages.push(
+      `${own} 0 obj <</Type/Font/Subtype/Type1/BaseFont/AAAAAA+Squares/FirstChar 110/LastChar 110/Widths[761]/Encoding<</Differences[110/a73]>>/FontDescriptor ${own + 1} 0 R>> endobj\n`,
+      `${own + 1} 0 obj <</Type/FontDescriptor/FontName/AAAAAA+Squares/Flags 4/FontFile3 ${own + 2} 0 R>> endobj\n`,
+      `${own + 2} 0 obj <</Subtype/Type1C/Filter/ASCIIHexDecode/Length ${font.length}>> stream\n${font}\nendstream endobj\n`,
+    );
+  }
   const kids = lines.map((_, n) => `${4 + n * 2} 0 R`).join(" ");
   return `%PDF-1.4\n1 0 obj <</Type/Catalog/Pages 2 0 R>> endobj\n2 0 obj <</Type/Pages/Kids[${kids}]/Count ${lines.length}>> endobj\n3 0 obj <</Type/Font/Subtype/Type1/BaseFont/Helvetica>> endobj\n${pages.join("")}trailer <</Root 1 0 R>>\n%%EOF`;
 };
