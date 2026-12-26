@@ -1,18 +1,16 @@
-import { PIECES } from "./render";
+import { replacePieces } from "./render";
 
 export const texKey = (tex: string): string => tex.replace(/\\text\{([^{}]*)\}/g, "$1").replace(/[\s{}]+/g, "");
 
 export function taskPlain(markdown: string): string {
   const kept: string[] = [];
   const keep = (text: string) => `\u0000${kept.push(text) - 1}\u0000`;
-  const text = markdown
-    .replace(PIECES, (whole, ...found) => {
-      const { dollars, square, block, round, dollar } = found.at(-1);
-      const tex = dollars ?? square ?? block ?? round ?? dollar;
-      if (tex !== undefined) return keep(texKey(tex));
-      const code = /(`+)(?!`)([^]*[^`])\1/.exec(whole)?.[2];
-      return code ? keep(code) : whole;
-    })
+  const text = replacePieces(markdown, (whole, { dollars, square, block, round, dollar }) => {
+    const tex = dollars ?? square ?? block ?? round ?? dollar;
+    if (tex !== undefined) return keep(texKey(tex));
+    const code = /(`+)(?!`)([^]*[^`])\1/.exec(whole)?.[2];
+    return code ? keep(code) : whole;
+  })
     .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
     .replace(/(\*\*|__)(?=\S)([\s\S]*?\S)\1/g, "$2")
     .replace(/(?<![\p{L}\p{N}*])\*(?=\S)([\s\S]*?\S)\*(?![\p{L}\p{N}*])/gu, "$1")
