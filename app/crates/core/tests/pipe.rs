@@ -21,7 +21,7 @@ case "$1" in
 init) pwd >> "$0-prepared" && exit ;;
 adapter) [ ! -e slow ] || sleep 2; echo '{"text":"Teach by asking."}' && exit ;;
 attempts) cat marks.json 2>/dev/null && exit ;;
-digest) cat plan.json 2>/dev/null && exit ;;
+_internal) [ "$2" = home ] && cat plan.json 2>/dev/null && exit ;;
 esac
 exit 2
 "#;
