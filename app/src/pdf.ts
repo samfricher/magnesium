@@ -33,7 +33,10 @@ export async function openPdf(reading: Promise<ArrayBuffer>): Promise<Pdf> {
   const [lib, bytes] = await Promise.all([pdfLib(), reading]);
   const worker = idle ?? new lib.PDFWorker();
   idle = null;
-  const pdf = await lib.getDocument({ data: new Uint8Array(bytes), worker }).promise;
+  const pdf = await lib.getDocument({ data: new Uint8Array(bytes), worker }).promise.catch((problem) => {
+    worker.destroy();
+    throw problem;
+  });
   workers.set(pdf, worker);
   return pdf;
 }
@@ -121,7 +124,7 @@ export function paintPages(root: HTMLElement, pdf: Pdf, { scaleOf, measure, onPa
       mine.cancel = () => picture.cancel();
       const [resized] = await Promise.all([measure(n), picture.promise]);
       if (gone()) return;
-      if (resized) return draw(page);
+      if (resized && scaleOf(n) !== scale) return draw(page);
       const words = document.createElement("div");
       words.className = "textLayer";
       words.style.setProperty("--scale-factor", String(scale));

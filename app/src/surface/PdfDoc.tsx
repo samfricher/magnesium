@@ -116,6 +116,7 @@ export function PdfDoc({ pdf, doc, goTo, find, onPlace, onNote, onZoom }: Props)
     if (!holder) return;
     root.scrollTop = holder.offsetTop + within * holder.offsetHeight - lead;
     place.current = { page, within };
+    if (fitting) root.scrollLeft = 0;
     if (!across || fitting) return;
     const beside = root.clientWidth - 2 * PAD - fitted * scale;
     root.scrollLeft = Math.max(0, across.left * scale - PAD - Math.max(0, beside / 2));
@@ -152,12 +153,12 @@ export function PdfDoc({ pdf, doc, goTo, find, onPlace, onNote, onZoom }: Props)
     const painting = (painter.current = paintPages(box.current!, pdf, { scaleOf, measure: measured, onPainted, onFailed: onNote }));
     return painting.stop;
   }, [sizes]);
-  useEffect(() => settleSoon(() => painter.current?.again(), SETTLE_MS), [scale]);
+  useEffect(() => settleSoon(() => painter.current?.again(), SETTLE_MS), [scale, room, fitting]);
   useEffect(() => painter.current?.again(), [settled]);
 
   useLayoutEffect(() => {
     if (sizes) goToPlace(place.current.page, place.current.within);
-  }, [sizes, scale, room, wide]);
+  }, [sizes, scale, room, fitting && wide]);
 
   const wentTo = useRef(goTo);
   useEffect(() => {
@@ -183,6 +184,7 @@ export function PdfDoc({ pdf, doc, goTo, find, onPlace, onNote, onZoom }: Props)
   const onScroll = () => {
     const root = box.current!;
     if (root.clientWidth === 0) return;
+    if (fitting) root.scrollLeft = 0;
     const top = root.scrollTop + lead;
     const above = (Array.from(root.children) as HTMLElement[]).filter((page) => page.offsetTop <= top + 1);
     const page = Math.max(1, above.length);

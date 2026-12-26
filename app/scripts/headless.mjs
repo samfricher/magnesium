@@ -250,6 +250,16 @@ await check("a citation opens its file beside the lesson, at the page it names",
   await press(page.locator(".in-front .side-close"));
 });
 
+await check("a page with wider print than the rest is drawn at a zoom the learner set", async () => {
+  await press(page.locator(".in-front .tutor a.source").last());
+  await page.locator('.in-front [data-page="3"] canvas').waitFor();
+  await press(by("zoom-in"));
+  const wide = page.locator('.in-front [data-page="10"]');
+  await wide.evaluate((sheet) => sheet.scrollIntoView());
+  await until("the page is drawn", () => wide.evaluate((sheet) => sheet.querySelector("canvas")?.width > 0));
+  await press(page.locator(".in-front .side-close"));
+});
+
 await check("a page does not move or change size once it is seen, though the next one is wider", async () => {
   await send("What comes after?");
   await page.evaluate(() => {
