@@ -2,7 +2,7 @@ use std::fs;
 use std::sync::Barrier;
 use std::time::{Duration, Instant};
 
-use pdf_extract::{Object, content::Operation};
+use pdf_extract::{Document, Object, content::Operation, dictionary};
 use serde_json::{Value, json};
 
 use crate::support::sources::{
@@ -564,6 +564,40 @@ fn a_pdf_that_takes_too_long_is_given_up_and_the_rest_is_read() {
         )
         .unwrap();
     assert_eq!(why, "PDF extraction exceeded the 5-second deadline");
+    course.close();
+}
+
+#[test]
+fn pages_that_give_one_font_name_to_two_fonts_keep_their_own_letters() {
+    let mut document = Document::load_mem(&pdf(&["ab", "ab", "ab", "ab"])).unwrap();
+    let pages = document.get_pages().into_values().collect::<Vec<_>>();
+    for page in [pages[1], pages[3]] {
+        let font = document.add_object(dictionary! {
+            "Type"=>"Font", "Subtype"=>"Type1", "BaseFont"=>"Helvetica",
+            "Encoding"=>dictionary! {"Type"=>"Encoding", "Differences"=>vec![
+                97.into(), Object::Name(b"x".into()), Object::Name(b"y".into()),
+            ]},
+        });
+        let resources = dictionary! {"Font"=>dictionary! {"F1"=>font}};
+        document
+            .get_dictionary_mut(page)
+            .unwrap()
+            .set("Resources", resources);
+    }
+    let mut bytes = Vec::new();
+    document.save_to(&mut bytes).unwrap();
+    let mut course = Course::new(&[("fonts.pdf", &bytes)]);
+    course.read_everything();
+    let index = course.index();
+    let mut bodies = index
+        .prepare(
+            "SELECT trim(body, char(10)) FROM source_candidates
+             WHERE chunk_kind = 'page' ORDER BY anchor_start",
+        )
+        .unwrap();
+    let bodies = bodies.query_map([], |row| row.get(0)).unwrap();
+    let bodies = bodies.collect::<Result<Vec<String>, _>>().unwrap();
+    assert_eq!(bodies, ["ab", "xy", "ab", "xy"]);
     course.close();
 }
 
