@@ -1,7 +1,10 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
-use pdf_extract::{Document, MediaBox, OutputDev, OutputError, Toc, Transform};
+use pdf_extract::{
+    Dictionary, Document, MediaBox, Object, ObjectId, OutputDev, OutputError, Toc, Transform,
+    dictionary,
+};
 
 use super::pdf::Page;
 use super::text::one_line;
@@ -28,21 +31,42 @@ pub(super) fn read_pdf(bytes: &[u8]) -> Result<Vec<Page>, String> {
     if document.is_encrypted() {
         document.decrypt("").map_err(|error| failed(error.into()))?;
     }
+    let mut outline = document.get_toc().unwrap_or_default();
+    for entry in &mut outline.toc {
+        entry.title = one_line(&entry.title);
+    }
+    outline.toc.retain(|entry| !entry.title.is_empty());
+    let pages = document.get_pages().into_values().collect::<Vec<_>>();
+    let mut reader = Reader::default();
+    reader.pages.resize_with(pages.len(), PageText::default);
+    let mut last_failure = None;
+    let tree = document.new_object_id();
+    for group in pages_with_the_same_fonts(&document, &pages) {
+        reader.waiting = group.into();
+        while !reader.waiting.is_empty() {
+            let kids = reader.waiting.iter().map(|page| pages[*page].into());
+            let kids = kids.collect::<Vec<Object>>();
+            let only = dictionary! {"Type"=>"Pages", "Count"=>kids.len() as i64, "Kids"=>kids};
+            document.objects.insert(tree, only.into());
+            document
+                .catalog_mut()
+                .map_err(|error| failed(error.into()))?
+                .set("Pages", tree);
+            let output = AssertUnwindSafe(|| {
+                pdf_extract::output_doc(&document, &mut reader).map_err(failed)
+            });
+            match catch_unwind(output) {
+                Ok(Ok(())) => break,
+                Ok(Err(error)) => last_failure = Some(error),
+                Err(_) => last_failure = Some("the PDF parser panicked on every page".to_owned()),
+            }
+            reader.waiting.pop_front();
+        }
+    }
     let mut texts = Vec::new();
     let mut tops = Vec::new();
     let mut sizes: HashMap<i64, usize> = HashMap::new();
-    let mut read = 0;
-    let mut last_failure = None;
-    for number in document.get_pages().into_keys() {
-        let mut page = PageText::default();
-        let output = AssertUnwindSafe(|| {
-            pdf_extract::output_doc_page(&document, &mut page, number).map_err(failed)
-        });
-        match catch_unwind(output) {
-            Ok(Ok(())) => read += 1,
-            Ok(Err(error)) => last_failure = Some(error),
-            Err(_) => last_failure = Some("the PDF parser panicked on every page".to_owned()),
-        }
+    for mut page in reader.pages {
         page.close_line();
         for (size, chars) in page.sizes {
             *sizes.entry(size).or_insert(0) += chars;
@@ -50,23 +74,78 @@ pub(super) fn read_pdf(bytes: &[u8]) -> Result<Vec<Page>, String> {
         tops.push(page.tops);
         texts.push(page.text);
     }
-    if read == 0
+    if !reader.finished_a_page
         && texts.iter().all(|text| text.trim().is_empty())
         && let Some(failure) = last_failure
     {
         return Err(failure);
     }
-    let mut outline = document.get_toc().unwrap_or_default();
-    for entry in &mut outline.toc {
-        entry.title = one_line(&entry.title);
-    }
-    outline.toc.retain(|entry| !entry.title.is_empty());
     let titles = page_titles(outline, &tops, weighted_mode(sizes));
     Ok(texts
         .into_iter()
         .zip(titles)
         .map(|(text, title)| Page { text, title })
         .collect())
+}
+
+type Fonts<'a> = HashMap<&'a [u8], &'a Object>;
+
+fn pages_with_the_same_fonts(document: &Document, pages: &[ObjectId]) -> Vec<Vec<usize>> {
+    let mut groups: Vec<(Option<Fonts>, Vec<usize>)> = Vec::new();
+    for (place, page) in pages.iter().enumerate() {
+        let fonts = page_fonts(document, *page);
+        let agreeing = groups.iter_mut().find_map(|(known, group)| {
+            let (known, fonts) = (known.as_mut()?, fonts.as_ref()?);
+            let agree = |(name, font)| known.get(name).is_none_or(|known| known == font);
+            fonts.iter().all(agree).then_some((known, group))
+        });
+        if let Some((known, group)) = agreeing {
+            known.extend(fonts.unwrap_or_default());
+            group.push(place);
+        } else {
+            groups.push((fonts, vec![place]));
+        }
+    }
+    groups.into_iter().map(|(_, group)| group).collect()
+}
+
+fn page_fonts(document: &Document, page: ObjectId) -> Option<Fonts<'_>> {
+    let mut at = document.get_dictionary(page).ok()?;
+    let mut above = HashSet::new();
+    let resources = loop {
+        if let Ok(resources) = document.get_dict_in_dict(at, b"Resources") {
+            break resources;
+        }
+        let parent = at.get(b"Parent").and_then(Object::as_reference).ok()?;
+        if !above.insert(parent) {
+            return None;
+        }
+        at = document.get_dictionary(parent).ok()?;
+    };
+    let mut fonts = Fonts::new();
+    let mut waiting = vec![resources];
+    let mut seen: HashSet<*const Dictionary> = HashSet::new();
+    while let Some(resources) = waiting.pop() {
+        if !seen.insert(resources) {
+            continue;
+        }
+        if let Ok(own) = document.get_dict_in_dict(resources, b"Font") {
+            for (name, font) in own {
+                if *fonts.entry(name).or_insert(font) != font {
+                    return None;
+                }
+            }
+        }
+        if let Ok(forms) = document.get_dict_in_dict(resources, b"XObject") {
+            let forms = forms
+                .iter()
+                .filter_map(|(_, form)| document.dereference(form).ok()?.1.as_stream().ok());
+            waiting.extend(
+                forms.filter_map(|form| document.get_dict_in_dict(&form.dict, b"Resources").ok()),
+            );
+        }
+    }
+    Some(fonts)
 }
 
 #[derive(Clone, Copy, Default, Eq, PartialEq)]
@@ -128,33 +207,8 @@ impl PageText {
         self.line.clear();
         self.line_top = None;
     }
-}
 
-impl OutputDev for PageText {
-    fn begin_page(
-        &mut self,
-        _page_num: u32,
-        media_box: &MediaBox,
-        _: Option<(f64, f64, f64, f64)>,
-    ) -> Result<(), OutputError> {
-        self.last_end = 100000.;
-        self.height = media_box.ury - media_box.lly;
-        self.ury = media_box.ury;
-        Ok(())
-    }
-
-    fn end_page(&mut self) -> Result<(), OutputError> {
-        Ok(())
-    }
-
-    fn output_character(
-        &mut self,
-        trm: &Transform,
-        width: f64,
-        _spacing: f64,
-        font_size: f64,
-        char: &str,
-    ) -> Result<(), OutputError> {
+    fn add(&mut self, trm: &Transform, width: f64, font_size: f64, char: &str) {
         let turned = Turn::of(trm);
         let (x, y) = match turned {
             Turn::Upright => (trm.m31, self.height - trm.m32),
@@ -196,11 +250,56 @@ impl OutputDev for PageText {
         self.turned = turned;
         self.last_y = y;
         self.last_end = x + width * transformed_font_size;
+    }
+}
+
+#[derive(Default)]
+struct Reader {
+    pages: Vec<PageText>,
+    waiting: VecDeque<usize>,
+    finished_a_page: bool,
+}
+
+impl Reader {
+    fn page(&mut self) -> &mut PageText {
+        &mut self.pages[self.waiting[0]]
+    }
+}
+
+impl OutputDev for Reader {
+    fn begin_page(
+        &mut self,
+        _page_num: u32,
+        media_box: &MediaBox,
+        _: Option<(f64, f64, f64, f64)>,
+    ) -> Result<(), OutputError> {
+        let page = self.page();
+        page.last_end = 100000.;
+        page.height = media_box.ury - media_box.lly;
+        page.ury = media_box.ury;
+        Ok(())
+    }
+
+    fn end_page(&mut self) -> Result<(), OutputError> {
+        self.waiting.pop_front();
+        self.finished_a_page = true;
+        Ok(())
+    }
+
+    fn output_character(
+        &mut self,
+        trm: &Transform,
+        width: f64,
+        _spacing: f64,
+        font_size: f64,
+        char: &str,
+    ) -> Result<(), OutputError> {
+        self.page().add(trm, width, font_size, char);
         Ok(())
     }
 
     fn begin_word(&mut self) -> Result<(), OutputError> {
-        self.first_char = true;
+        self.page().first_char = true;
         Ok(())
     }
 
