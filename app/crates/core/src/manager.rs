@@ -261,10 +261,9 @@ impl Desk {
         if !live {
             return;
         }
-        told.into_iter().for_each(|event| (self.out)(event));
-        if let Some((session, turn_ms)) = settling {
+        let settling = settling.map(|(session, turn_ms)| {
             let mut watch = lock(&self.watch);
-            let settling = Settling {
+            Settling {
                 desk: Arc::clone(self),
                 folder: folder.to_path_buf(),
                 generation,
@@ -275,7 +274,10 @@ impl Desk {
                 turn_ms,
                 told: None,
                 closed: Vec::new(),
-            };
+            }
+        });
+        told.into_iter().for_each(|event| (self.out)(event));
+        if let Some(settling) = settling {
             std::thread::spawn(move || settling.run());
         }
     }

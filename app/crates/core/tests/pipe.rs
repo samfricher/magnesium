@@ -48,6 +48,10 @@ struct Bench {
 
 impl Bench {
     fn new(extra_env: &str, quiet: Duration) -> Self {
+        Self::hearing(extra_env, quiet, Duration::ZERO)
+    }
+
+    fn hearing(extra_env: &str, quiet: Duration, page_takes: Duration) -> Self {
         LazyLock::force(&SURROUNDINGS);
         let dir = tempfile::tempdir().unwrap();
         let at = dir.path().canonicalize().unwrap();
@@ -70,7 +74,11 @@ impl Bench {
             Arc::new(Store::at(at.join("window"))),
             Arc::new(ClaudeCode::with_program(at.join("claude"))),
             Arc::new(move |event| {
+                let ended = matches!(event, AgentEvent::TurnEnded { .. });
                 let _ = sender.lock().unwrap().send(event);
+                if ended {
+                    std::thread::sleep(page_takes);
+                }
             }),
         )
         .with_quiet(quiet);
@@ -514,4 +522,24 @@ fn a_model_can_be_picked_for_a_lesson_before_the_list_of_models_arrives() {
     };
     assert_eq!(pick("claude-opus-5-5"), Ok(Some("claude-opus-5-5".into())));
     assert!(pick("--dangerously-skip-permissions").is_err());
+}
+
+#[test]
+fn a_mark_belongs_to_the_turn_it_was_given_in_when_the_next_message_goes_at_once() {
+    let mut bench = Bench::hearing("", HOUR, Duration::from_millis(500));
+    let marks = bench.folder.join("marks.json");
+    fs::write(&marks, r#"{"attempts":[]}"#).unwrap();
+    bench.open(false);
+    bench.say("first");
+    bench.say("second");
+    std::thread::sleep(Duration::from_millis(500));
+    fs::write(
+        &marks,
+        r#"{"attempts":[{"attempt_id":"a:1","answered_at":"2099-12-01 10:00","label":"Bayes","mark":"correct","help":"none","cold":true,"corrected":false}]}"#,
+    )
+    .unwrap();
+    std::thread::sleep(Duration::from_secs(2));
+    let turns = bench.manager.store().turns(&bench.folder, &bench.lesson());
+    let kept: Vec<_> = turns.into_iter().map(|turn| turn.mark_ids).collect();
+    assert_eq!(kept, [None, Some(vec!["a:1".to_owned()])]);
 }
