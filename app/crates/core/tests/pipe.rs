@@ -1,12 +1,14 @@
 #![cfg(unix)]
 
+mod common;
+
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
+use common::{executable, until};
 use mg_core::agent::{AgentEvent, Decision, NoticeKind, Payment, Signals};
 use mg_core::claude::ClaudeCode;
 use mg_core::{Manager, Store, runtime};
@@ -34,16 +36,6 @@ static SURROUNDINGS: LazyLock<()> = LazyLock::new(|| {
         std::env::set_var("ANTHROPIC_API_KEY", "sk-ant-not-a-real-key");
     }
 });
-
-fn executable(path: &Path, script: &str) {
-    let written_outside_this_process = Command::new("/bin/sh")
-        .args(["-c", r#"printf %s "$2" > "$1" && chmod 755 "$1""#, "sh"])
-        .arg(path)
-        .arg(script)
-        .status()
-        .unwrap();
-    assert!(written_outside_this_process.success());
-}
 
 struct Bench {
     dir: tempfile::TempDir,
@@ -92,23 +84,12 @@ impl Bench {
 
     fn open(&self, resume: bool) {
         self.manager
-            .open_session_at(Some(&self.folder), resume, None, None)
+            .open_session_at(&self.folder, resume, None, None)
             .unwrap();
     }
 
     fn until(&mut self, what: &str, matches: impl Fn(&AgentEvent) -> bool) -> AgentEvent {
-        let deadline = Instant::now() + Duration::from_secs(20);
-        loop {
-            let left = deadline.saturating_duration_since(Instant::now());
-            let event = self
-                .events
-                .recv_timeout(left)
-                .unwrap_or_else(|_| panic!("no {what} within 20 s; saw {:#?}", self.seen));
-            self.seen.push(event.clone());
-            if matches(&event) {
-                return event;
-            }
-        }
+        until(&self.events, &mut self.seen, what, matches)
     }
 
     fn reply(&mut self) -> String {
@@ -363,13 +344,7 @@ fn a_clean_conversation_keeps_the_model_and_what_was_allowed_and_nothing_more() 
     let lesson = bench.lesson();
     bench
         .manager
-        .set_model_at(
-            Some(&bench.folder),
-            Some(&lesson),
-            true,
-            "sonnet",
-            Some("high"),
-        )
+        .set_model_at(&bench.folder, Some(&lesson), true, "sonnet", Some("high"))
         .unwrap();
 
     assert_eq!(bench.say("PLANEDIT"), changed, "it is not asked again");
@@ -418,13 +393,7 @@ fn a_planning_run_follows_the_lessons_model_and_reports_to_the_tutor() {
     let lesson = bench.lesson();
     bench
         .manager
-        .set_model_at(
-            Some(&bench.folder),
-            Some(&lesson),
-            true,
-            "haiku",
-            Some("low"),
-        )
+        .set_model_at(&bench.folder, Some(&lesson), true, "haiku", Some("low"))
         .unwrap();
     assert_eq!(bench.say("PLANNING"), "You said: PLANNING");
     assert_eq!(
@@ -534,7 +503,7 @@ fn a_late_mark_is_still_said_when_the_next_message_could_not_start_the_tutor() {
 fn a_model_can_be_picked_for_a_lesson_before_the_list_of_models_arrives() {
     let bench = Bench::new("", HOUR);
     let pick = |model: &str| {
-        let folder = Some(bench.folder.as_path());
+        let folder = bench.folder.as_path();
         let picked = bench
             .manager
             .set_model_at(folder, Some("lesson"), false, model, None);

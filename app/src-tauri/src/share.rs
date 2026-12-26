@@ -1,4 +1,5 @@
 use std::cell::RefCell;
+use std::path::PathBuf;
 
 use mg_core::Manager;
 use objc2::rc::Retained;
@@ -19,14 +20,14 @@ thread_local! {
 pub fn share_file(
     window: WebviewWindow,
     manager: State<'_, Manager>,
-    folder: Option<String>,
+    folder: PathBuf,
     path: String,
     x: f64,
     y: f64,
     width: f64,
     height: f64,
 ) -> Result<(), String> {
-    let file = manager.shareable_at(mg_core::commands::named(&folder), &path)?;
+    let file = manager.shareable_at(&folder, &path)?;
     webkit::on_view(&window, move |view, _| {
         let file = NSURL::fileURLWithPath(&NSString::from_str(&file.to_string_lossy()));
         let files = NSArray::from_slice(&[&*file as &AnyObject]);

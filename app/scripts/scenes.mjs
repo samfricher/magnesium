@@ -109,7 +109,6 @@ const HOME = {
   name: "Biochemistry",
   state: "ready",
   message: null,
-  last: { goal: "Reading $V_{max}$ and $K_m$ from a Lineweaver–Burk plot" },
   checks_due: 0,
   next_up: null,
   papers: [paper("Paper B", false), paper("Paper A", true)],
@@ -171,7 +170,7 @@ const inEarlier = windowOf(homeTab(), sessionTab("demo-0", "Taking reciprocals o
 
 const COURSE = {
   workspaces: () => spaces,
-  home: ({ folder }) => (folder === FOLDER ? HOME : { ...HOME, folder, name: folder.split("/").pop(), last: null, papers: [] }),
+  home: ({ folder }) => (folder === FOLDER ? HOME : { ...HOME, folder, name: folder.split("/").pop(), papers: [] }),
   setup: () => SETUP,
   account: () => ACCOUNT,
   about: () => ({ version: "0.3.0", commit: "4f1c2ad9e0b7" }),

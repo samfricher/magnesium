@@ -3,15 +3,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use serde::Serialize;
-use serde_json::Value;
 
 use crate::runtime::{self, text};
 use crate::{keys, plan};
-
-#[derive(Debug, Serialize)]
-pub struct Last {
-    pub goal: String,
-}
 
 #[derive(Clone, Debug, Serialize)]
 pub struct Paper {
@@ -35,7 +29,6 @@ pub struct Home {
     pub name: String,
     pub state: HomeState,
     pub message: Option<String>,
-    pub last: Option<Last>,
     #[serde(flatten)]
     pub checks: runtime::Checks,
     pub papers: Vec<Paper>,
@@ -63,7 +56,6 @@ pub fn home(folder: &Path) -> Home {
         name: named(folder),
         state: HomeState::Ready,
         message: None,
-        last: None,
         checks: runtime::Checks::default(),
         papers: Vec::new(),
     };
@@ -85,24 +77,12 @@ pub fn home(folder: &Path) -> Home {
     }
     let plans = digest["plans"].as_array().cloned().unwrap_or_default();
     home.checks = runtime::checks(folder);
-    home.last = last(folder, &plans);
     if let Some(plan) = plan::nearest(&plans)
         && let Some(target) = text(&plan["target"])
     {
         home.papers = papers(folder, &target, plan["length_minutes"].as_u64());
     }
     home
-}
-
-fn last(folder: &Path, plans: &[Value]) -> Option<Last> {
-    let lesson = runtime::lesson(folder, None)?;
-    let title = plans
-        .iter()
-        .find(|plan| plan["target"] == lesson.goal.as_str())
-        .and_then(|plan| text(&plan["title"]));
-    Some(Last {
-        goal: title.unwrap_or(lesson.goal),
-    })
 }
 
 fn plain(name: &str) -> String {

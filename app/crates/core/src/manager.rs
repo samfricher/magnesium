@@ -440,10 +440,10 @@ impl Settling {
     }
 
     fn look_at_the_lesson(&mut self) {
-        if self.session.is_none() || !self.is_latest() {
+        let Some(session) = self.session.as_deref().filter(|_| self.is_latest()) else {
             return;
-        }
-        let lesson = runtime::lesson(&self.folder, self.session.as_deref());
+        };
+        let lesson = runtime::lesson(&self.folder, session);
         let Some(lesson) = lesson.filter(|_| self.is_latest()) else {
             return;
         };
@@ -545,7 +545,7 @@ impl Manager {
         &self.desk.store
     }
 
-    pub fn shareable_at(&self, folder: Option<&Path>, path: &str) -> Result<PathBuf, String> {
+    pub fn shareable_at(&self, folder: &Path, path: &str) -> Result<PathBuf, String> {
         files::shareable(&study::enclosing_root(&self.at(folder)?), path)
     }
 
@@ -608,12 +608,7 @@ impl Manager {
         })
     }
 
-    pub fn models_at(
-        &self,
-        folder: Option<&Path>,
-        session: Option<&str>,
-        live: bool,
-    ) -> ModelChoice {
+    pub fn models_at(&self, folder: &Path, session: Option<&str>, live: bool) -> ModelChoice {
         let mut choice = self.models();
         if let Ok(folder) = self.at(folder) {
             choice.on = match self.on_running(&folder, session, live, None) {
@@ -633,7 +628,7 @@ impl Manager {
 
     pub fn set_model_at(
         &self,
-        folder: Option<&Path>,
+        folder: &Path,
         session: Option<&str>,
         live: bool,
         model: &str,
@@ -650,7 +645,7 @@ impl Manager {
             });
         }
         self.store().set(|all| all.pick = Some(pick));
-        Ok(self.models_at(Some(&folder), session, live))
+        Ok(self.models_at(&folder, session, live))
     }
 
     fn on_running(
@@ -749,21 +744,16 @@ impl Manager {
         self.inner().folder.clone()
     }
 
-    pub fn at(&self, folder: Option<&Path>) -> Result<PathBuf, String> {
-        match folder {
-            Some(path) => path
-                .canonicalize()
-                .ok()
-                .filter(|p| p.is_dir())
-                .ok_or_else(|| "That folder is not there any more.".to_owned()),
-            None => self
-                .folder()
-                .ok_or_else(|| "Open a space first.".to_owned()),
-        }
+    pub fn at(&self, folder: &Path) -> Result<PathBuf, String> {
+        folder
+            .canonicalize()
+            .ok()
+            .filter(|p| p.is_dir())
+            .ok_or_else(|| "That folder is not there any more.".to_owned())
     }
 
     pub fn visit_folder(&self, path: &Path) -> Result<Home, String> {
-        let folder = self.at(Some(path))?;
+        let folder = self.at(path)?;
         self.store().opened(&folder);
         Ok(study::home(&folder))
     }
@@ -828,7 +818,7 @@ impl Manager {
 
     pub fn open_session_at(
         &self,
-        folder: Option<&Path>,
+        folder: &Path,
         resume: bool,
         session: Option<&str>,
         title: Option<&str>,

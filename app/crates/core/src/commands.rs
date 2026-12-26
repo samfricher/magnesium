@@ -24,16 +24,8 @@ pub fn json<T: Serialize>(value: T) -> Reply {
         .map_err(|error| error.to_string())
 }
 
-pub fn named(folder: &Option<String>) -> Option<&Path> {
-    folder.as_deref().filter(|f| !f.is_empty()).map(Path::new)
-}
-
-fn at(manager: &Manager, folder: Option<String>) -> Result<PathBuf, String> {
-    manager.at(named(&folder))
-}
-
-fn root(manager: &Manager, folder: Option<String>) -> Result<PathBuf, String> {
-    Ok(study::enclosing_root(&at(manager, folder)?))
+fn root(manager: &Manager, folder: &Path) -> Result<PathBuf, String> {
+    Ok(study::enclosing_root(&manager.at(folder)?))
 }
 
 pub fn arg<'a, T: Deserialize<'a>>(
@@ -65,18 +57,18 @@ pub static SHARED: &[(&str, Handler)] = commands![manager;
         let found = find::study_folders(&paths::home(), Duration::from_secs(6));
         json(manager.store().add_folders(&found))
     };
-    home(folder: Option<String>) =>
-        json(study::home(&at(manager, folder)?));
+    home(folder: PathBuf) =>
+        json(study::home(&manager.at(&folder)?));
     visit_folder(path: PathBuf) => json(manager.visit_folder(&path)?);
     workspaces() => json(workspace::workspaces(manager.store()));
-    lessons(folder: Option<String>) =>
-        json(workspace::lessons(manager.store(), &at(manager, folder)?));
-    lesson_page(folder: Option<String>, session: String, before: Option<i64>, limit: usize) => {
-        let folder = at(manager, folder)?;
+    lessons(folder: PathBuf) =>
+        json(workspace::lessons(manager.store(), &manager.at(&folder)?));
+    lesson_page(folder: PathBuf, session: String, before: Option<i64>, limit: usize) => {
+        let folder = manager.at(&folder)?;
         json(manager.store().page(&folder, &session, before, limit.clamp(1, 400)))
     };
-    touch_session(folder: Option<String>, session: String) => {
-        manager.touch_session(&at(manager, folder)?, &session);
+    touch_session(folder: PathBuf, session: String) => {
+        manager.touch_session(&manager.at(&folder)?, &session);
         json(())
     };
     window_state() => json(manager.store().settings().window);
@@ -84,8 +76,8 @@ pub static SHARED: &[(&str, Handler)] = commands![manager;
         manager.store().set(|all| all.window = Some(value));
         json(())
     };
-    set_up(folder: Option<String>) => {
-        let folder = at(manager, folder)?;
+    set_up(folder: PathBuf) => {
+        let folder = manager.at(&folder)?;
         runtime::init(&folder)
             .map_err(|e| format!("Magnesium could not set this space up: {e}."))?;
         json(study::home(&folder))
@@ -97,16 +89,16 @@ pub static SHARED: &[(&str, Handler)] = commands![manager;
     set_permissions(permissions: Permissions) => json(manager.set_permissions(permissions)?);
     sign_in() => json(manager.sign_in()?);
     ask_models() => json(manager.ask_models());
-    session_models(folder: Option<String>, session: Option<String>, live: bool) =>
-        json(manager.models_at(named(&folder), session.as_deref(), live));
+    session_models(folder: PathBuf, session: Option<String>, live: bool) =>
+        json(manager.models_at(&folder, session.as_deref(), live));
     set_session_model(
-        folder: Option<String>,
+        folder: PathBuf,
         session: Option<String>,
         live: bool,
         model: String,
         effort: Option<String>
     ) => json(manager.set_model_at(
-        named(&folder),
+        &folder,
         session.as_deref(),
         live,
         &model,
@@ -114,11 +106,11 @@ pub static SHARED: &[(&str, Handler)] = commands![manager;
     )?);
     open_session(
         resume: bool,
-        folder: Option<String>,
+        folder: PathBuf,
         session: Option<String>,
         title: Option<String>
     ) => json(manager.open_session_at(
-        named(&folder),
+        &folder,
         resume,
         session.as_deref(),
         title.as_deref(),
@@ -132,31 +124,31 @@ pub static SHARED: &[(&str, Handler)] = commands![manager;
         manager.shut_down();
         json(())
     };
-    plan(folder: Option<String>) => json(plan::read(&at(manager, folder)?)?);
-    attach(folder: Option<String>, path: PathBuf, group: String) =>
-        json(files::hand_in(&at(manager, folder)?, &group, &path)?);
-    attach_bytes(folder: Option<String>, name: String, bytes: Vec<u8>, group: String) =>
-        json(files::hand_in_bytes(&at(manager, folder)?, &group, &name, &bytes)?);
-    add_material(folder: Option<String>, paths: Vec<PathBuf>) =>
-        json(material::add(&root(manager, folder)?, &paths));
-    add_pasted_text(folder: Option<String>, text: String) =>
-        json(material::add_text(&root(manager, folder)?, &text)?);
-    marks(folder: Option<String>) => json(runtime::marks(&at(manager, folder)?));
-    course_map(folder: Option<String>, target: Option<String>) =>
-        json(runtime::course_map(&at(manager, folder)?, target.as_deref())?);
-    standing(folder: Option<String>, change: Option<StandingChange>) =>
-        json(runtime::standing(&at(manager, folder)?, &change.unwrap_or_default())?);
-    logged_message(folder: Option<String>, event: String) =>
-        json(runtime::message(&at(manager, folder)?, &event)?);
-    material_list(folder: Option<String>) => json(material::list(&root(manager, folder)?));
-    source(folder: Option<String>, path: String) =>
-        json(files::source(&root(manager, folder)?, &path)?);
-    source_pdf(folder: Option<String>, path: String) =>
-        files::source_pdf(&root(manager, folder)?, &path).map(Out::Bytes);
-    open_file(folder: Option<String>, path: String) =>
-        json(files::open(&root(manager, folder)?, &path)?);
-    image(folder: Option<String>, path: String) =>
-        json(files::image(&at(manager, folder)?, &path)?);
+    plan(folder: PathBuf) => json(plan::read(&manager.at(&folder)?)?);
+    attach(folder: PathBuf, path: PathBuf, group: String) =>
+        json(files::hand_in(&manager.at(&folder)?, &group, &path)?);
+    attach_bytes(folder: PathBuf, name: String, bytes: Vec<u8>, group: String) =>
+        json(files::hand_in_bytes(&manager.at(&folder)?, &group, &name, &bytes)?);
+    add_material(folder: PathBuf, paths: Vec<PathBuf>) =>
+        json(material::add(&root(manager, &folder)?, &paths));
+    add_pasted_text(folder: PathBuf, text: String) =>
+        json(material::add_text(&root(manager, &folder)?, &text)?);
+    marks(folder: PathBuf) => json(runtime::marks(&manager.at(&folder)?));
+    course_map(folder: PathBuf, target: Option<String>) =>
+        json(runtime::course_map(&manager.at(&folder)?, target.as_deref())?);
+    standing(folder: PathBuf, change: Option<StandingChange>) =>
+        json(runtime::standing(&manager.at(&folder)?, &change.unwrap_or_default())?);
+    logged_message(folder: PathBuf, event: String) =>
+        json(runtime::message(&manager.at(&folder)?, &event)?);
+    material_list(folder: PathBuf) => json(material::list(&root(manager, &folder)?));
+    source(folder: PathBuf, path: String) =>
+        json(files::source(&root(manager, &folder)?, &path)?);
+    source_pdf(folder: PathBuf, path: String) =>
+        files::source_pdf(&root(manager, &folder)?, &path).map(Out::Bytes);
+    open_file(folder: PathBuf, path: String) =>
+        json(files::open(&root(manager, &folder)?, &path)?);
+    image(folder: PathBuf, path: String) =>
+        json(files::image(&manager.at(&folder)?, &path)?);
 ];
 
 pub fn find(name: &str) -> Option<Handler> {

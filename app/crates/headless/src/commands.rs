@@ -1,11 +1,12 @@
-use mg_core::commands::{Handler, Reply, json, named};
+use mg_core::commands::{Handler, Reply, json};
 use mg_core::{Manager, commands};
 use serde_json::{Value, json};
+use std::path::PathBuf;
 
 static STAND_INS: &[(&str, Handler)] = commands![manager;
     initial_folder() => json(std::env::var("MAGNESIUM_APP_FOLDER").ok());
-    share_file(folder: Option<String>, path: String) => {
-        manager.shareable_at(named(&folder), &path)?;
+    share_file(folder: PathBuf, path: String) => {
+        manager.shareable_at(&folder, &path)?;
         json(())
     };
     close_window() => {

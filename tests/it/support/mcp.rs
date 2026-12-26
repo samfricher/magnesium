@@ -47,22 +47,8 @@ impl McpClient {
     }
 
     pub fn call_value(&mut self, id: u64, name: &str, arguments: Value) -> Value {
-        let response = self.request(
-            id,
-            "tools/call",
-            json!({ "name": name, "arguments": arguments }),
-        );
-        assert_ne!(
-            response["result"]["isError"], true,
-            "tool error: {response}"
-        );
-        let value: Value = serde_json::from_str(
-            response["result"]["content"][0]["text"]
-                .as_str()
-                .expect("tool text"),
-        )
-        .expect("tool result JSON");
-        value
+        self.try_call(id, name, arguments)
+            .unwrap_or_else(|error| panic!("tool error: {error}"))
     }
 
     pub fn try_call(&mut self, id: u64, name: &str, arguments: Value) -> Result<Value, String> {

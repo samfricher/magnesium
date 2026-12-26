@@ -31,7 +31,7 @@ pub(crate) const CONNECTORS_ENV: &str = "ENABLE_CLAUDEAI_MCP_SERVERS";
 const LESSON_ENV: &str = "MAGNESIUM_LESSON";
 const GUIDANCE_ENV: &str = "MAGNESIUM_GUIDANCE";
 const IN_THE_SYSTEM_PROMPT: &str = "system";
-const DRAWS: &str = "This lesson is shown in Magnesium's study window, which draws your replies as Markdown and draws mathematics with KaTeX. Write every formula in TeX, even a short one inside a sentence: inline as `$\\frac{1}{1+e^{-s}}$` (no space after the opening dollar), display as `$$...$$` on its own lines. Maths written as plain text, such as 1/(1 + e^(−s)), is shown as typed, never as a formula. A diagram is a fenced `mermaid` block.";
+const DRAWS: &str = include_str!("draws.txt");
 
 const TOOLS: &str = "Read,Write,Edit,Glob,Grep,AskUserQuestion,WebSearch,WebFetch,Bash";
 pub(crate) const OWN_TOOL: &str = "mcp__plugin_magnesium_magnesium__";

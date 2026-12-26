@@ -23,8 +23,6 @@ struct Verdict {
     reason: Option<&'static str>,
     word: Option<&'static str>,
     detail: String,
-    pages: Option<usize>,
-    pages_without_text: Option<usize>,
 }
 
 impl Verdict {
@@ -35,8 +33,6 @@ impl Verdict {
             reason: None,
             word: None,
             detail: "Search reads it.".to_owned(),
-            pages: None,
-            pages_without_text: None,
         }
     }
 
@@ -198,26 +194,21 @@ fn check_pdf(shown: &str, full: &Path) -> Verdict {
         .iter()
         .filter(|page| page.body.trim().is_empty())
         .count();
-    let counts = |verdict: Verdict| Verdict {
-        pages: Some(pages.len()),
-        pages_without_text: Some(without_text),
-        ..verdict
-    };
     if passages_have_secret(&pages) {
-        return counts(Verdict::no(
+        return Verdict::no(
             shown,
             "secret_content",
             "Search leaves it out, because its text looks like it holds a password or key.",
-        ));
+        );
     }
     if without_text == pages.len() {
-        return counts(Verdict::no(
+        return Verdict::no(
             shown,
             "scanned",
             "It is a scan with no text, so its text cannot be searched.",
-        ));
+        );
     }
-    counts(if without_text > 0 {
+    if without_text > 0 {
         Verdict {
             reason: Some("partly_scanned"),
             detail: format!(
@@ -228,7 +219,7 @@ fn check_pdf(shown: &str, full: &Path) -> Verdict {
         }
     } else {
         Verdict::yes(shown)
-    })
+    }
 }
 
 fn from_root(root: &Path, cwd: &Path, given: &Path) -> Option<PathBuf> {
