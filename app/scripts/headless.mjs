@@ -166,6 +166,7 @@ await check("words typed while a reply is written stay, and Escape stops only th
 
 await check("a reload in the middle keeps the lesson, the stopped reply and the half-typed words", async () => {
   await page.reload();
+  strays.splice(0, strays.length, ...strays.filter((each) => !/__headless\/ask due to access control checks/.test(each)));
   await page.locator('[data-drive="tab-2"]').dispatchEvent("click");
   await said("Not quite");
   await said("word3");

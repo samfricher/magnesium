@@ -1,0 +1,7 @@
+[[profile.default.overrides]]
+filter = '''
+test(/^making_a_new_space_leaves_the_lesson/)
+| test(/^a_tutor_that_hangs_is_ended/)
+| test(/^helpers::tests::a_planning_run_is_warned/)
+'''
+priority = 100
