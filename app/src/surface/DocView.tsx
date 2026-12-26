@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { api } from "../bridge";
 import type { OpenDoc } from "../docs";
-import { openPdf, type Pdf } from "../pdf";
+import { closePdf, openPdf, type Pdf } from "../pdf";
 import { renderMarkdown } from "../render";
 import { useTimer } from "../timer";
 import type { Source } from "../types";
@@ -93,8 +93,8 @@ export function DocView({ doc, folder, goTo, find, onPlace, onNote, onState, onR
     void (async () => {
       try {
         const source = await api.source(doc.path, folder);
-        if (!left && source.kind === "pdf") opened = await openPdf(await api.sourcePdf(doc.path, folder));
-        if (left) return void opened?.destroy();
+        if (!left && source.kind === "pdf") opened = await openPdf(api.sourcePdf(doc.path, folder));
+        if (left) return void (opened && closePdf(opened));
         if (!opened) onState({ zoom: null, refused: false });
         setShown({ source, pdf: opened });
       } catch (problem) {
@@ -106,7 +106,7 @@ export function DocView({ doc, folder, goTo, find, onPlace, onNote, onState, onR
     })();
     return () => {
       left = true;
-      void opened?.destroy();
+      if (opened) void closePdf(opened);
     };
   }, []);
 

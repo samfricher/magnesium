@@ -29,6 +29,7 @@ const LESSON = [
   },
   { when: "^Another one", say: "**Task.** What is the slope from $(0, 0)$ to $(5, 5)$?", calls: [["turn", { message: "talk", ...setting("t4", "new_setting") }]] },
   { when: "^Where is it said", say: "On [Week 4 slides, p. 3](slides.pdf#page=3)." },
+  { when: "^What comes after", say: "On [Week 4 slides, p. 9](slides.pdf#page=9)." },
   { when: "^Count slowly", say: Array.from({ length: 60 }, (_, n) => `word${n}`).join(" "), pace: 0.05 },
 ];
 
@@ -36,7 +37,7 @@ const work = mkdtempSync(join(tmpdir(), "mg-headless-"));
 const { course, magnesium, env } = scratchCourse(work, program, LESSON);
 const photo = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
 const solutions = "%PDF-1.4\nthe slope is 2\n";
-writeFileSync(join(course, "slides.pdf"), pdf([..."abcdefghijk"].map((part) => (part === "j" ? "A line that runs much further across than any before it" : `Part ${part}`))));
+writeFileSync(join(course, "slides.pdf"), pdf([..."abcdefghijk"].map((part) => (part === "j" ? "A line that runs much further across than any before it" : `A line of the usual width, part ${part}`))));
 env.MAGNESIUM_HEADLESS_PICK = join(work, "my work.pdf");
 writeFileSync(env.MAGNESIUM_HEADLESS_PICK, solutions);
 const log = createWriteStream(join(work, "host.log"));
@@ -246,6 +247,25 @@ await check("a citation opens its file beside the lesson, at the page it names",
       return ends.length > 0 && Math.max(...ends) <= sheet.parentElement.getBoundingClientRect().right;
     }),
   );
+  await press(page.locator(".in-front .side-close"));
+});
+
+await check("a page does not move or change size once it is seen, though the next one is wider", async () => {
+  await send("What comes after?");
+  await page.evaluate(() => {
+    window.places = new Set();
+    const look = () => {
+      const sheet = document.querySelector('.in-front [data-page="9"]');
+      const { top, left, width } = sheet?.getBoundingClientRect() ?? {};
+      if (sheet?.querySelector("canvas") && getComputedStyle(sheet.parentElement).opacity !== "0") window.places.add(`${width} wide at ${left}, ${top}`);
+      window.looking = requestAnimationFrame(look);
+    };
+    look();
+  });
+  await press(page.locator(".in-front .tutor a.source").last());
+  await page.locator('.in-front [data-page="10"] canvas').waitFor();
+  await sleep(500);
+  assert.equal(await page.evaluate(() => (cancelAnimationFrame(window.looking), [...window.places].join("; then "))), await page.locator('.in-front [data-page="9"]').evaluate((sheet) => (({ top, left, width }) => `${width} wide at ${left}, ${top}`)(sheet.getBoundingClientRect())));
   await press(page.locator(".in-front .side-close"));
   await page.keyboard.press("Meta+P");
 });
