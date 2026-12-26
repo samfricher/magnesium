@@ -6,13 +6,12 @@ use serde_json::{Value, json};
 
 use super::evidence::{Counts, Evidence};
 use super::folder::beside_the_scope;
-use super::for_record::RecordView;
 use super::map::{Block, Item, LeftOut, Map, ScopeRow, Target};
 use super::plan::{Standing, words};
 use super::scope::{Scoped, share_basis};
 use super::{
-    A_GUESS_WITH_REPAIR, Open, cuts_not_agreed, days_left, in_group, now_ms, tenth, today,
-    unconfirmed, without_nulls,
+    A_GUESS_WITH_REPAIR, Open, cuts_not_agreed, days_left, in_group, tenth, today, unconfirmed,
+    without_nulls,
 };
 use crate::record::schedule::{HELP_AFTER, HOURS_AT_MOST, NO_PACE_MINUTES};
 
@@ -489,7 +488,6 @@ fn item_fields(evidence: &Evidence<'_>, item: &Item) -> Value {
 fn everything(open: &Open<'_>, standing: &Standing<'_>) -> Value {
     let Standing { map, evidence, .. } = standing;
     let slug = &standing.target.slug;
-    let workspace = open.workspace;
     let item = |item: &Item| {
         let id = item.id.as_str();
         let mut value = item_fields(evidence, item);
@@ -505,22 +503,14 @@ fn everything(open: &Open<'_>, standing: &Standing<'_>) -> Value {
         value
     };
     let items = standing.scoped.items.iter().filter_map(|id| map.item(id));
-    let carrying = crate::record::carrying(workspace, slug, now_ms()).into_iter();
-    let carrying = carrying.filter_map(|(task, items)| {
-        let carries = items.iter().filter(|item| **item != task);
-        let carries = some(carries.map(|item| json!({"item": item, "title": map.title(item)})))?;
-        Some(json!({"task": task, "title": map.title(&task), "carries": carries}))
-    });
-    let sureness = crate::record::sureness(workspace);
-    let after_answers = RecordView::of(map).after_answers(map, &evidence.marks);
-    json!({
+    let after_answers = open.view.clone().after_answers(map, &evidence.marks);
+    let mut value = json!({
         "items": items.map(item).collect::<Vec<_>>(),
         "noticed_beside": noticed_beside(evidence),
-        "not_tried": crate::record::not_tried(workspace, &after_answers, slug, now_ms()),
-        "sureness": sureness,
-        "carrying": carrying.collect::<Vec<_>>(),
-        "errors": crate::record::errors(workspace, Some(&open.view)),
-    })
+    });
+    let beside = crate::record::beside_the_map(open.workspace, &after_answers, slug);
+    add(&mut value, beside);
+    value
 }
 
 pub(crate) fn noticed_beside(evidence: &Evidence<'_>) -> Value {
