@@ -9,7 +9,7 @@ use sha2::{Digest, Sha256};
 use super::chunking::{ChunkDraft, chunk_text, page_chunks};
 use super::index::Index;
 use super::policy::{Policy, SourceKind};
-use super::ranking::{SearchWords, navigation_lines, search_words};
+use super::ranking::{SearchWords, navigation_lines, plain_letters, search_words};
 use super::refresh::{Stamp, exclude, forget_passages};
 use super::secrets::{passages_have_secret, text_has_secret};
 use super::text::decode_text;
@@ -106,46 +106,74 @@ pub(crate) fn read_unchanged(
     Ok((scan.sha256 == sha256).then_some(scan.text))
 }
 
-struct Row {
+#[derive(Eq, PartialEq)]
+pub(super) struct Waiting {
+    pub(super) relative: PathBuf,
+    pub(super) size: i64,
+    pub(super) given_up: bool,
     manifest_id: i64,
-    content_sha256: Option<String>,
+    modified: i64,
     kind: SourceKind,
+    read_before: Option<String>,
 }
 
-pub(crate) fn read_file(
-    policy: &Policy,
-    index: &Index,
-    relative: &Path,
-    cancellation: &OperationCancellation,
-) -> Result<Reading, SourceError> {
-    let row: Option<(i64, Option<String>, String)> = index.row(
-        "SELECT manifest_id, content_sha256, source_kind FROM source_manifest
-         WHERE display_path = ?1 AND index_status IN ('pending', 'failed')",
-        [shown_path(relative)],
-    )?;
-    let Some((manifest_id, content_sha256, kind)) = row else {
-        return Ok(Reading::Done);
-    };
-    if policy.exclusion(relative)?.is_some() {
-        return Ok(Reading::Changing);
+pub(super) const WAITING_SQL: &str = "SELECT display_path, file_size, index_status = 'failed',
+        manifest_id, modified_unix_ns, source_kind,
+        CASE WHEN EXISTS(SELECT 1 FROM source_candidates candidate
+             WHERE candidate.manifest_id = manifest.manifest_id) THEN content_sha256 END
+    FROM source_manifest manifest";
+
+impl TryFrom<&rusqlite::Row<'_>> for Waiting {
+    type Error = rusqlite::Error;
+
+    fn try_from(row: &rusqlite::Row<'_>) -> rusqlite::Result<Self> {
+        Ok(Self {
+            relative: PathBuf::from(row.get::<_, String>(0)?),
+            size: row.get(1)?,
+            given_up: row.get(2)?,
+            manifest_id: row.get(3)?,
+            modified: row.get(4)?,
+            kind: SourceKind::parse(&row.get::<_, String>(5)?),
+            read_before: row.get(6)?,
+        })
     }
-    let row = Row {
-        manifest_id,
-        content_sha256,
-        kind: SourceKind::parse(&kind),
-    };
+}
+
+pub(super) struct ReadFile {
+    pub(super) waiting: Waiting,
+    stamp: Option<Stamp>,
+    sha256: Option<String>,
+    outcome: Result<Outcome, SourceError>,
+}
+
+impl ReadFile {
+    pub(super) fn was_cut_short(&self) -> bool {
+        matches!(self.outcome, Err(SourceError::PdfTimeout))
+    }
+}
+
+pub(super) fn read(
+    policy: &Policy,
+    waiting: Waiting,
+    seconds: u32,
+    cancellation: &OperationCancellation,
+) -> Result<Option<ReadFile>, SourceError> {
+    let relative = &waiting.relative;
+    if policy.exclusion(relative)?.is_some() {
+        return Ok(None);
+    }
     let mut stamp = None;
     let mut sha256 = None;
-    let read = open_source(&policy.root, relative).and_then(|mut source| {
+    let outcome = open_source(&policy.root, relative).and_then(|mut source| {
         let metadata = source
             .file
             .metadata()
             .map_err(|error| SourceError::io("inspect source", &source.path, error))?;
         stamp = Some(Stamp::of(&metadata));
-        let scan = scan(&mut source, row.kind, cancellation)?;
+        let scan = scan(&mut source, waiting.kind, cancellation)?;
         sha256 = Some(scan.sha256.clone());
         catch_unwind(AssertUnwindSafe(|| {
-            extract(index, relative, &row, source.file, scan, cancellation)
+            extract(&waiting, source.file, scan, seconds, cancellation)
         }))
         .unwrap_or_else(|_| {
             Err(SourceError::Invalid(format!(
@@ -154,49 +182,87 @@ pub(crate) fn read_file(
             )))
         })
     });
-    let outcome = match read {
-        Err(error @ (SourceError::Cancelled | SourceError::Index(_))) => return Err(error),
-        Err(error) if error.is_missing_file() => return Ok(Reading::Changing),
-        outcome => outcome,
-    };
-    cancellation.check()?;
-    let transaction = index.write()?;
-    let status: Option<(String,)> = transaction.row(
-        "SELECT index_status FROM source_manifest WHERE manifest_id = ?1",
+    match outcome {
+        Err(SourceError::Cancelled) => Err(SourceError::Cancelled),
+        Err(SourceError::NotStarted(_)) => Ok(None),
+        Err(error) if error.is_missing_file() => Ok(None),
+        outcome => Ok(Some(ReadFile {
+            waiting,
+            stamp,
+            sha256,
+            outcome,
+        })),
+    }
+}
+
+pub(super) fn store_read(
+    policy: &Policy,
+    transaction: &Transaction<'_>,
+    read: ReadFile,
+) -> Result<Reading, SourceError> {
+    let manifest_id = read.waiting.manifest_id;
+    let still_waiting: Option<Waiting> = transaction.row(
+        &format!("{WAITING_SQL} WHERE manifest_id = ?1 AND index_status IN ('pending', 'failed')"),
         [manifest_id],
     )?;
-    if status.is_none_or(|(status,)| !matches!(status.as_str(), "pending" | "failed")) {
+    let Some(still_waiting) = still_waiting else {
         return Ok(Reading::Done);
+    };
+    if still_waiting != read.waiting {
+        return Ok(Reading::Changing);
     }
+    let relative = &read.waiting.relative;
     let now = Stamp::at(&policy.root.join(relative));
-    let Some(stamp) = now.filter(|now| stamp.is_none_or(|read| read == *now)) else {
+    let Some(stamp) = now.filter(|now| read.stamp.is_none_or(|read| read == *now)) else {
         return Ok(Reading::Changing);
     };
     transaction.execute(
         "UPDATE source_manifest SET file_size = ?2, modified_unix_ns = ?3 WHERE manifest_id = ?1",
         params![manifest_id, stamp.size, stamp.modified],
     )?;
-    let failure = publish(&transaction, manifest_id, sha256, outcome)?;
-    transaction.commit()?;
+    let path = shown_path(relative);
+    let failure = publish(transaction, manifest_id, &path, read.sha256, read.outcome)?;
     Ok(failure.map_or(Reading::Done, Reading::Failed))
 }
 
-fn extract(
+pub(super) fn read_file(
+    policy: &Policy,
     index: &Index,
     relative: &Path,
-    row: &Row,
+    cancellation: &OperationCancellation,
+) -> Result<Reading, SourceError> {
+    let waiting: Option<Waiting> = index.row(
+        &format!("{WAITING_SQL} WHERE display_path = ?1 AND index_status IN ('pending', 'failed')"),
+        [shown_path(relative)],
+    )?;
+    let Some(waiting) = waiting else {
+        return Ok(Reading::Done);
+    };
+    let Some(read) = read(policy, waiting, pdf::LAST_TRY, cancellation)? else {
+        return Ok(Reading::Changing);
+    };
+    if read.was_cut_short() {
+        return Err(SourceError::Cancelled);
+    }
+    cancellation.check()?;
+    let transaction = index.write()?;
+    let reading = store_read(policy, &transaction, read)?;
+    transaction.commit()?;
+    Ok(reading)
+}
+
+fn extract(
+    waiting: &Waiting,
     mut file: File,
     scan: Scan,
+    seconds: u32,
     cancellation: &OperationCancellation,
 ) -> Result<Outcome, SourceError> {
-    let has_passages: bool = index.value(
-        "SELECT EXISTS(SELECT 1 FROM source_candidates WHERE manifest_id = ?1)",
-        [row.manifest_id],
-    )?;
-    if has_passages && row.content_sha256.as_ref() == Some(&scan.sha256) {
+    if waiting.read_before.as_ref() == Some(&scan.sha256) {
         return Ok(Outcome::Unchanged);
     }
-    let drafts = match row.kind {
+    let relative = &waiting.relative;
+    let drafts = match waiting.kind {
         SourceKind::Text => {
             let text = decode_text(scan.text).ok_or_else(|| {
                 SourceError::Invalid(format!("{} is not valid UTF-8 text", relative.display()))
@@ -210,7 +276,7 @@ fn extract(
         SourceKind::Pdf => {
             let io = |error| SourceError::io("read source", relative, error);
             file.seek(SeekFrom::Start(0)).map_err(io)?;
-            let drafts = page_chunks(pdf::extract(file, cancellation)?);
+            let drafts = page_chunks(pdf::extract(file, seconds, cancellation)?);
             if passages_have_secret(&drafts) {
                 return Ok(Outcome::Secret);
             }
@@ -224,6 +290,7 @@ fn extract(
 fn publish(
     transaction: &Transaction<'_>,
     manifest_id: i64,
+    path: &str,
     sha256: Option<String>,
     outcome: Result<Outcome, SourceError>,
 ) -> Result<Option<SourceError>, SourceError> {
@@ -251,7 +318,7 @@ fn publish(
         Ok(Outcome::Passages(passages)) => {
             settle("indexed", None)?;
             for passage in &passages {
-                store(transaction, manifest_id, passage)?;
+                store(transaction, manifest_id, path, passage)?;
             }
             None
         }
@@ -289,17 +356,18 @@ fn passages(shown: &str, drafts: Vec<ChunkDraft>) -> Vec<Passage> {
 fn store(
     transaction: &Transaction<'_>,
     manifest_id: i64,
+    path: &str,
     passage: &Passage,
 ) -> rusqlite::Result<()> {
-    let draft = &passage.draft;
-    let words = &passage.words;
-    let number: i64 = transaction.value(
-        "INSERT INTO source_candidates(
-             manifest_id, anchor_start, anchor_end, body, chunk_kind, structural_path,
-             defined_names_json, names, ranked_path, ranked_title, ranked_body, ranked_symbols
-         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
-         RETURNING candidate_no",
-        params![
+    let Passage { draft, words } = passage;
+    transaction
+        .prepare_cached(
+            "INSERT INTO source_candidates(
+                 manifest_id, anchor_start, anchor_end, body, chunk_kind, structural_path,
+                 defined_names_json, names, ranked_path, ranked_title, ranked_body, ranked_symbols
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+        )?
+        .execute(params![
             manifest_id,
             draft.line_start,
             draft.line_end,
@@ -312,17 +380,33 @@ fn store(
             words.title,
             words.body,
             words.symbols,
-        ],
-    )?;
-    for sql in [
-        "INSERT INTO source_search(rowid, path, structural_path, body, symbols)
-         SELECT candidate_no, path, structural_path, body, symbols
-         FROM source_words WHERE candidate_no = ?1",
-        "INSERT INTO source_search_ranked(rowid, path, structural_path, body, symbols)
-         SELECT candidate_no, path, structural_path, body, symbols
-         FROM source_words_ranked WHERE candidate_no = ?1",
-    ] {
-        transaction.prepare_cached(sql)?.execute([number])?;
-    }
+        ])?;
+    let number = transaction.last_insert_rowid();
+    let body = plain_letters(&draft.body);
+    transaction
+        .prepare_cached(
+            "INSERT INTO source_search(rowid, path, structural_path, body, symbols)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+        )?
+        .execute(params![
+            number,
+            path,
+            draft.structural_path,
+            body,
+            words.names
+        ])?;
+    let ranked_body = words.body.as_deref().unwrap_or(&body);
+    transaction
+        .prepare_cached(
+            "INSERT INTO source_search_ranked(rowid, path, structural_path, body, symbols)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+        )?
+        .execute(params![
+            number,
+            words.path,
+            words.title,
+            ranked_body,
+            words.symbols
+        ])?;
     Ok(())
 }

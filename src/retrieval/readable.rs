@@ -182,7 +182,7 @@ fn check_pdf(shown: &str, full: &Path) -> Verdict {
     let Ok(file) = fs::File::open(full) else {
         return Verdict::no(shown, "unreadable", "The file could not be read.");
     };
-    let Ok(pages) = pdf::extract(file, &OperationCancellation::none()) else {
+    let Ok(pages) = pdf::extract(file, pdf::LAST_TRY, &OperationCancellation::none()) else {
         return Verdict::no(
             shown,
             "unreadable",

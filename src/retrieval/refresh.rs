@@ -14,6 +14,7 @@ use crate::sql::Sql;
 use crate::workspace::{shown_path, source_index_path};
 
 const SECOND_TRY_LIMIT: Duration = Duration::from_millis(150);
+const ONE_FILE_LIMIT: Duration = Duration::from_secs(5);
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub(super) struct Stamp {
@@ -279,8 +280,8 @@ pub(super) fn refresh_file(
 
 fn pending(index: &Index, wanted: &[PathBuf]) -> Result<Vec<PathBuf>, SourceError> {
     let paths: Vec<String> = index.values(
-        "SELECT display_path FROM source_manifest WHERE index_status = 'pending'
-         ORDER BY display_path",
+        "SELECT display_path FROM source_manifest
+         WHERE index_status = 'pending' ORDER BY source_kind DESC, display_path",
         [],
     )?;
     let mut paths = paths.into_iter().map(PathBuf::from).collect::<Vec<_>>();
@@ -319,11 +320,12 @@ pub(crate) fn read_now(root: &Path, relative: &Path) -> Result<(Index, &'static 
              WHERE display_path = ?1 AND index_status = 'failed')",
         [shown_path(relative)],
     )?;
-    let within = if failed_before {
-        OperationCancellation::until(Instant::now() + SECOND_TRY_LIMIT)
+    let limit = if failed_before {
+        SECOND_TRY_LIMIT
     } else {
-        caller.clone()
+        ONE_FILE_LIMIT
     };
+    let within = OperationCancellation::until(Instant::now() + limit);
     let preparation = match read_file(&policy, &index, relative, &within) {
         Ok(Reading::Done) => "complete",
         Ok(Reading::Changing) => "deferred_concurrent_update",
