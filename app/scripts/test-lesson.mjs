@@ -95,12 +95,15 @@ const ended = { type: "turn_ended", ok: true, interrupted: false, error: null };
 {
   const mark = (id, more = {}) => ({ id, label: id, mark: "wrong", ...more });
   const drawn = { ms: 1, learner: "x = 3", tutor: "Not quite.", interrupted: false, marks: [mark("a1:b"), mark("a2:c")] };
-  const talking = send({ ...emptySession, earlier: [drawn] }, { learner: "look again", ms: 5 });
+  const sent = send({ ...emptySession, earlier: [drawn] }, { learner: "look again", ms: 5 });
+  const talking = heard(sent, { type: "turn_started" });
   const marked = (id, more, quiet) => heard(talking, { type: "marked", mark: mark(id, more), quiet });
   const corrected = marked("a1:b", { mark: "right", corrected: true });
   assert.deepEqual(corrected.earlier[0].marks.map((each) => each.mark), ["right", "wrong"], "a corrected mark replaces the one its own turn holds");
   assert.equal(corrected.live.marks, undefined);
   assert.deepEqual(marked("a0:z").live.marks.map((each) => each.id), ["a0:z"], "one no drawn turn holds shows under the message that asked");
+  const late = heard(sent, { type: "marked", mark: mark("a3:d") });
+  assert.deepEqual([late.earlier[0].marks.length, late.live.marks], [3, undefined], "one that comes before the tutor has begun on a message belongs to the turn before");
   assert.deepEqual(heard(talking, { type: "unmarked", id: "a1:b" }).earlier[0].marks.map((each) => each.id), ["a2:c"], "a mark that was no answer leaves its turn");
   assert.equal(marked("a0:z", {}, true).live.marks, undefined, "a change that only follows from another answer is not a new mark");
 }
