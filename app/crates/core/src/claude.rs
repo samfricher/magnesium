@@ -659,11 +659,12 @@ impl Shared {
                 .flat_map(|part| tool_values(&part["content"]))
                 .collect()
         };
-        if results
-            .iter()
-            .any(|result| result["sitting_ended"].is_string())
-        {
-            self.emit(AgentEvent::SittingEnded);
+        if !results.is_empty() {
+            let any = |said: fn(&Value) -> bool| results.iter().any(said);
+            self.emit(AgentEvent::RecordWritten {
+                marks: any(|it| it["recorded"].is_array() || it["corrected"].is_array()),
+                sitting_ended: any(|it| it["sitting_ended"].is_string()),
+            });
         }
         if let Some(helpers) = &self.helpers {
             for result in &results {
