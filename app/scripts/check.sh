@@ -13,6 +13,7 @@ wants() { [ -z "$PART" ] || [ "$PART" = "$1" ]; }
 cd "$(dirname "$0")/.."
 APP=$PWD
 PROGRAM=""
+program_built() { if [ -n "$PROGRAM" ]; then wait "$PROGRAM"; PROGRAM=""; fi; }
 if [ "$PART" != --pages ] && [ -z "${MAGNESIUM_TEST_BINARY:-}" ]; then
   (cd .. && cargo build --locked --bin magnesium) & PROGRAM=$!
   export MAGNESIUM_TEST_BINARY="$APP/../target/debug/magnesium"
@@ -31,7 +32,7 @@ if wants --rust; then
   [ -d dist ] || npx vite build --logLevel warn
   cargo fmt --all --check
   cargo clippy --locked --workspace --all-targets -- -D warnings
-  [ -z "$PROGRAM" ] || wait "$PROGRAM"
+  program_built
   if command -v cargo-nextest >/dev/null 2>&1; then
     cargo nextest run --locked --workspace --status-level=fail
   else
@@ -41,7 +42,7 @@ fi
 if wants --headless; then
   [ -n "${MAGNESIUM_HEADLESS_DIST:-}" ] || npx vite build --logLevel warn
   cargo build --locked --workspace --bin mg-headless
-  [ -z "$PROGRAM" ] || wait "$PROGRAM"
+  program_built
   export MAGNESIUM_HEADLESS_HOST="$APP/target/debug/mg-headless" MAGNESIUM_HEADLESS_DIST="${MAGNESIUM_HEADLESS_DIST:-$APP/dist}"
   node scripts/pictures.mjs & PICTURES=$!
   FAILED=0
@@ -51,7 +52,7 @@ if wants --headless; then
 fi
 if [ "$PART" = --window ]; then
   npx tauri build --debug --no-bundle
-  [ -z "$PROGRAM" ] || wait "$PROGRAM"
+  program_built
   MAGNESIUM_WINDOW="$APP/target/debug/magnesium-window" node scripts/window-check.mjs
 fi
 echo "check: ${PART:-everything but the real window} passed"
