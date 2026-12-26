@@ -80,10 +80,16 @@ struct Earlier {
 }
 
 #[derive(Default)]
+struct Marks {
+    known: Option<HashMap<String, Mark>>,
+    given: Vec<String>,
+}
+
+#[derive(Default)]
 struct Watch {
-    seq: u64,
-    marks_before: Option<HashMap<String, Mark>>,
+    marks: Arc<Mutex<Marks>>,
     sent_ms: i64,
+    record_written: bool,
     sitting_ended: bool,
 }
 
@@ -239,7 +245,13 @@ impl Desk {
                 ok, interrupted, ..
             } => {
                 let kept = self.keep_turn(folder, &mut buffer, *ok, *interrupted);
-                settling = Some((buffer.session.clone(), *kept.as_ref().unwrap_or(&None)));
+                if live {
+                    let mut turn = self.settling(folder, generation);
+                    turn.session.clone_from(&buffer.session);
+                    turn.turn_ms = *kept.as_ref().unwrap_or(&None);
+                    turn.all_written &= *ok && !*interrupted;
+                    settling = Some(turn);
+                }
                 if let Err(why) = kept {
                     told.push(AgentEvent::Notice {
                         kind: NoticeKind::Other,
@@ -249,9 +261,19 @@ impl Desk {
                     });
                 }
             }
-            AgentEvent::SittingEnded => {
+            AgentEvent::RecordWritten {
+                marks,
+                sitting_ended,
+            } => {
                 if live {
-                    lock(&self.watch).sitting_ended = true;
+                    let mut watch = lock(&self.watch);
+                    watch.record_written = true;
+                    watch.sitting_ended |= *sitting_ended;
+                    drop(watch);
+                    if *marks {
+                        let turn = self.settling(folder, generation);
+                        std::thread::spawn(move || turn.look_at_the_marks());
+                    }
                 }
                 return;
             }
@@ -261,24 +283,25 @@ impl Desk {
         if !live {
             return;
         }
-        let settling = settling.map(|(session, turn_ms)| {
-            let mut watch = lock(&self.watch);
-            Settling {
-                desk: Arc::clone(self),
-                folder: folder.to_path_buf(),
-                generation,
-                seq: watch.seq,
-                sent_ms: watch.sent_ms,
-                before: watch.marks_before.take(),
-                session,
-                turn_ms,
-                told: None,
-                closed: Vec::new(),
-            }
-        });
         told.into_iter().for_each(|event| (self.out)(event));
         if let Some(settling) = settling {
             std::thread::spawn(move || settling.run());
+        }
+    }
+
+    fn settling(self: &Arc<Self>, folder: &Path, generation: u64) -> Settling {
+        let watch = lock(&self.watch);
+        Settling {
+            desk: Arc::clone(self),
+            folder: folder.to_path_buf(),
+            generation,
+            marks: Arc::clone(&watch.marks),
+            sent_ms: watch.sent_ms,
+            all_written: watch.record_written,
+            session: None,
+            turn_ms: None,
+            told: None,
+            closed: Vec::new(),
         }
     }
 
@@ -387,9 +410,9 @@ struct Settling {
     desk: Arc<Desk>,
     folder: PathBuf,
     generation: u64,
-    seq: u64,
+    marks: Arc<Mutex<Marks>>,
     sent_ms: i64,
-    before: Option<HashMap<String, Mark>>,
+    all_written: bool,
     session: Option<String>,
     turn_ms: Option<i64>,
     told: Option<NotedTask>,
@@ -401,11 +424,8 @@ impl Settling {
         self.look_at_the_plan();
         self.look_at_the_lesson();
         self.look_at_the_closing();
-        let late = self.look_for_marks();
-        if late {
+        if self.look_for_marks() {
             self.look_at_the_lesson();
-        }
-        if late || self.closed.is_empty() {
             self.look_at_the_closing();
         }
         if self.is_latest() {
@@ -423,7 +443,7 @@ impl Settling {
     fn is_latest(&self) -> bool {
         let latest = || {
             let current = lock(&self.desk.current);
-            *current == self.generation && lock(&self.desk.watch).seq == self.seq
+            *current == self.generation && Arc::ptr_eq(&lock(&self.desk.watch).marks, &self.marks)
         };
         latest() || {
             let _no_start_is_under_way = lock(&self.desk.inner);
@@ -478,50 +498,51 @@ impl Settling {
         }
     }
 
-    fn look_for_marks(&mut self) -> bool {
-        let mut before = self.before.take();
+    fn look_for_marks(&self) -> bool {
         let mut read = false;
         let mut waited = 0;
         for at in MARK_LOOKS_MS {
             std::thread::sleep(Duration::from_millis(at - waited));
             waited = at;
-            if !self.is_latest() {
-                return false;
-            }
-            let Some(rows) = runtime::marks(&self.folder) else {
-                continue;
-            };
-            read = true;
-            let before = before.get_or_insert_with(|| marked_before(&rows, self.sent_ms));
-            let held: HashSet<&str> = rows.iter().map(|mark| mark.id.as_str()).collect();
-            for (id, _) in before.extract_if(|id, _| !held.contains(id.as_str())) {
-                self.say(AgentEvent::Unmarked { id });
-            }
-            let mut fresh = Vec::new();
-            for mark in rows {
-                match before.get_mut(&mark.id) {
-                    None => fresh.push(mark),
-                    Some(was) if *was == mark => {}
-                    Some(was) => {
-                        let quiet = was.same_answer(&mark);
-                        was.clone_from(&mark);
-                        self.say(AgentEvent::Marked { mark, quiet });
-                    }
-                }
-            }
-            if !fresh.is_empty() {
-                let ids: Vec<&str> = fresh.iter().map(|mark| mark.id.as_str()).collect();
-                self.keep(json!({ "mark_ids": ids }));
-                for mark in fresh {
-                    self.say(AgentEvent::Marked { mark, quiet: false });
-                }
+            let latest = self.is_latest();
+            read |= latest && self.look_at_the_marks();
+            let given = std::mem::take(&mut lock(&self.marks).given);
+            if !given.is_empty() || (read && self.all_written) {
+                self.keep(json!({ "mark_ids": given }));
                 return at > 0;
+            }
+            if !latest {
+                return false;
             }
         }
         if read {
             self.keep(json!({"mark_ids": []}));
         }
         false
+    }
+
+    fn look_at_the_marks(&self) -> bool {
+        let mut marks = lock(&self.marks);
+        let Some(rows) = runtime::marks(&self.folder) else {
+            return false;
+        };
+        let Marks { known, given } = &mut *marks;
+        let known = known.get_or_insert_with(|| marked_before(&rows, self.sent_ms));
+        let held: HashSet<&str> = rows.iter().map(|mark| mark.id.as_str()).collect();
+        for (id, _) in known.extract_if(|id, _| !held.contains(id.as_str())) {
+            self.say(AgentEvent::Unmarked { id });
+        }
+        for mark in rows {
+            let was = known.insert(mark.id.clone(), mark.clone());
+            if was.is_none() {
+                given.push(mark.id.clone());
+            }
+            if was.as_ref() != Some(&mark) {
+                let quiet = was.is_some_and(|was| was.same_answer(&mark));
+                self.say(AgentEvent::Marked { mark, quiet });
+            }
+        }
+        true
     }
 }
 
@@ -1029,13 +1050,15 @@ impl Manager {
         sent
     }
 
-    fn watch(&self, marks_before: Option<HashMap<String, Mark>>) {
-        let mut watch = lock(&self.desk.watch);
-        *watch = Watch {
-            seq: watch.seq + 1,
-            marks_before,
+    fn watch(&self, known: Option<HashMap<String, Mark>>) {
+        let marks = Marks {
+            known,
+            ..Marks::default()
+        };
+        *lock(&self.desk.watch) = Watch {
+            marks: Arc::new(Mutex::new(marks)),
             sent_ms: now_ms(),
-            sitting_ended: false,
+            ..Watch::default()
         };
     }
 

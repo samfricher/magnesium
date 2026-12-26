@@ -30,8 +30,8 @@ pub(crate) use find::{found_on_the_map, nearest_items};
 pub(crate) use for_record::{
     Plan, PlanFacts, RecordTarget, RecordView, cut_from_lesson, record_view,
 };
-pub(crate) use map::Map;
-use map::{ScopeRow, Target};
+use map::ScopeRow;
+pub(crate) use map::{Map, Target};
 pub(crate) use pages::{many, when};
 use plan::Standing;
 use request::MapAction;
@@ -264,15 +264,18 @@ pub(crate) fn facts_changed_since(workspace: &Workspace, since_ms: i64) -> Vec<V
     conn.map_or_else(Vec::new, |conn| history::changed_since(&conn, since_ms))
 }
 
-pub(crate) fn notice_clause(workspace: &Workspace) -> Option<String> {
-    let open = Open::existing(workspace).ok()??;
+fn nearest<'a>(targets: impl Iterator<Item = &'a Target>) -> Option<&'a Target> {
     let today = today();
-    let scoped = open.map.targets.iter().filter(|t| !t.scope.is_empty());
-    let target = scoped.min_by_key(|target| match days_left(target.at.as_deref(), today) {
+    targets.min_by_key(|target| match days_left(target.at.as_deref(), today) {
         Some(days) if days >= 0 => (0, days),
         None => (1, 0),
         Some(days) => (2, -days),
-    })?;
+    })
+}
+
+pub(crate) fn notice_clause(workspace: &Workspace) -> Option<String> {
+    let open = Open::existing(workspace).ok()??;
+    let target = nearest(open.map.targets.iter().filter(|t| !t.scope.is_empty()))?;
     let evidence = open.evidence(Some(&target.slug)).ok()?;
     let counts = views::target_counts(&Standing::new(&evidence, target));
     let line = counts_line(&target.slug, &counts);
@@ -318,6 +321,26 @@ fn told(workspace: &Workspace, target: Option<&str>, as_of: Option<&str>) -> Res
         value["noticed_beside"] = views::noticed_beside(evidence);
     }
     Ok(value)
+}
+
+pub(crate) fn for_window(workspace: &Workspace, wanted: Option<&str>) -> Result<Value, String> {
+    workspace.id().map_err(|error| error.to_string())?;
+    let open = Open::existing(workspace)?;
+    let targets = open.iter().flat_map(|open| &open.map.targets);
+    let known = targets.clone().find(|known| Some(&*known.slug) == wanted);
+    let Some((open, target)) = open
+        .as_ref()
+        .zip(known.or_else(|| nearest(targets.clone())))
+    else {
+        let found = told(workspace, None, None)?;
+        return Ok(json!({"map": "none", "noticed_beside": found["noticed_beside"]}));
+    };
+    let evidence = open.evidence(Some(&target.slug))?;
+    let mut view = views::target_view(open, &evidence, &target.slug, true);
+    view["targets"] = targets
+        .map(|target| json!({"target": target.slug, "label": target.label}))
+        .collect();
+    Ok(view)
 }
 
 fn text_view(value: &Value) -> String {

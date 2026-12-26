@@ -264,6 +264,14 @@ def turn(text):
         os._exit(3)
     if "PLANNING" in text:
         use_tool("Bash" if "PRINTED" in text else OWN + "turn", {}, json.dumps({"planning": {"target": "midterm-2", "brief": "Plan it.", "by": "tutor"}}))
+    elif "MARKED" in text:
+        for said, mark in (("recorded", "wrong"), ("corrected", "right")):
+            with open("marks.json", "w", encoding="utf-8") as handle:
+                json.dump({"attempts": [{"attempt_id": "a:1", "answered_at": "2099-12-01 10:00", "label": "Bayes",
+                                         "mark": mark, "help": "none", "cold": True, "corrected": said == "corrected"}]}, handle)
+            use_tool(OWN + "turn", {}, json.dumps({said: [f"bayes {mark}"]}))
+            while not os.path.exists(f"seen-{mark}"):
+                time.sleep(0.05)
     elif not opened_record and "UNOPENED" not in text:
         opened_record = True
         use_tool(OWN + "turn", {"message": text}, "{}")

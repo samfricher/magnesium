@@ -7,7 +7,7 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::{paths, plan};
+use crate::paths;
 
 pub const PROGRAM_ENV: &str = "MAGNESIUM_APP_RUNTIME";
 pub const TOOL_SERVER: [&str; 2] = ["_internal", "mcp-server"];
@@ -61,8 +61,8 @@ pub fn text(value: &Value) -> Option<String> {
     (!text.is_empty()).then(|| text.to_owned())
 }
 
-pub fn digest(folder: &Path) -> Result<Value, String> {
-    asked(folder, &["digest"])
+pub fn home(folder: &Path) -> Result<Value, String> {
+    by_hand(folder, "home", None)
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -129,7 +129,7 @@ fn next_up(first: &Value) -> Option<NextUp> {
     })
 }
 
-fn checks_in(schedule: &Value) -> Checks {
+pub fn checks(schedule: &Value) -> Checks {
     let items = schedule["items"].as_array().into_iter().flatten();
     Checks {
         checks_due: items.filter(|item| item["due_now"] == true).count(),
@@ -137,27 +137,9 @@ fn checks_in(schedule: &Value) -> Checks {
     }
 }
 
-pub fn checks(folder: &Path) -> Checks {
-    asked(folder, &["schedule", "--json"])
-        .map(|schedule| checks_in(&schedule))
-        .unwrap_or_default()
-}
-
 pub fn course_map(folder: &Path, target: Option<&str>) -> Result<Value, String> {
-    let mut overview = asked(folder, &["map", "--json"])?;
-    let targets = overview["targets"].take();
-    let all = targets.as_array().map(Vec::as_slice).unwrap_or_default();
-    let Some(chosen) = all
-        .iter()
-        .find(|known| target.is_some() && known["target"].as_str() == target)
-        .or_else(|| plan::nearest(all))
-    else {
-        return Ok(json!({"map": "none", "noticed_beside": overview["noticed_beside"]}));
-    };
-    let target = chosen["target"].as_str().ok_or("a target has no name")?;
-    let mut view = asked(folder, &["map", "--target", target, "--json"])?;
-    view["targets"] = targets;
-    Ok(view)
+    let named = target.map(|target| format!("--target={target}"));
+    by_hand(folder, "map", named)
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -264,7 +246,7 @@ mod tests {
                 {"item": "b", "due": "2026-12-06", "due_now": true},
                 {"item": "c", "due": "2026-12-06", "due_now": false}]});
         let said = |schedule: &Value| {
-            let checks = checks_in(schedule);
+            let checks = checks(schedule);
             let next = checks.next_up.map(|next| (next.name, next.day));
             (checks.checks_due, next)
         };

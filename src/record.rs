@@ -89,33 +89,37 @@ pub(crate) fn evidence(
     Ok(found?)
 }
 
-pub(crate) fn errors(workspace: &Workspace, view: Option<&RecordView>) -> Value {
-    let found = read_with(workspace, view, now_ms(), evidence::errors);
-    found.ok().flatten().unwrap_or_default()
-}
-
 pub(crate) fn plan_evidence(workspace: &Workspace) -> Result<Option<PlanEvidence>, String> {
     let found = read_with(workspace, None, now_ms(), |book| adapt::read(book, None));
     Ok(found?)
 }
 
-pub(crate) fn not_tried(
-    workspace: &Workspace,
-    view: &RecordView,
-    slug: &str,
-    now_ms: i64,
-) -> Value {
-    let Some(target) = view.target(Some(slug)) else {
-        return Value::Null;
+pub(crate) fn beside_the_map(workspace: &Workspace, view: &RecordView, slug: &str) -> Value {
+    let now_ms = now_ms();
+    let told = |book: &Book| {
+        let schedule = Schedule::of(book, Some(slug));
+        let named = |item: &String| json!({"item": item, "title": untried::title(view, item)});
+        let carrying = schedule.sitting().entries.into_iter().filter_map(|entry| {
+            let carries = entry.carries.iter().filter(|item| **item != entry.item);
+            let carries: Vec<Value> = carries.map(named).collect();
+            let title = untried::title(view, &entry.item);
+            (!carries.is_empty())
+                .then(|| json!({"task": entry.item, "title": title, "carries": carries}))
+        });
+        let target = view.target(Some(slug));
+        json!({
+            "not_tried": target.map(|target| untried::to_json(view, target, &schedule.untried)),
+            "sureness": evidence::sureness(book),
+            "carrying": carrying.collect::<Vec<_>>(),
+            "errors": evidence::errors(book),
+        })
     };
-    let list =
-        |book: &Book| untried::to_json(view, target, &Schedule::of(book, Some(slug)).untried);
-    let kept = read_with(workspace, Some(view), now_ms, list)
+    let kept = read_with(workspace, Some(view), now_ms, told)
         .ok()
         .flatten();
     kept.unwrap_or_else(|| {
         let empty = store::in_memory();
-        let found = empty.and_then(|empty| read_in(&empty, Some(view), now_ms, list));
+        let found = empty.and_then(|empty| read_in(&empty, Some(view), now_ms, told));
         found.unwrap_or_default()
     })
 }
@@ -180,26 +184,6 @@ pub(crate) fn off_the_map<T>(
     let value = then()?;
     tx.commit().map_err(fail)?;
     Ok((value, told))
-}
-
-pub(crate) fn sureness(workspace: &Workspace) -> Value {
-    let found = read_with(workspace, None, now_ms(), evidence::sureness);
-    found.ok().flatten().unwrap_or_else(|| json!([]))
-}
-
-pub(crate) fn carrying(
-    workspace: &Workspace,
-    target: &str,
-    now_ms: i64,
-) -> Vec<(String, Vec<String>)> {
-    let found = read(workspace, now_ms, |book| {
-        let entries = Schedule::of(book, Some(target)).sitting().entries;
-        let tasks = entries
-            .into_iter()
-            .filter(|entry| !entry.carries.is_empty());
-        tasks.map(|entry| (entry.item, entry.carries)).collect()
-    });
-    found.ok().flatten().unwrap_or_default()
 }
 
 pub(crate) fn handle_turn(
@@ -403,6 +387,16 @@ pub(crate) fn open_lesson(workspace: &Workspace, host: &HostContext) -> Result<(
 pub(crate) fn closing(workspace: &Workspace, now_ms: i64) -> Option<crate::closing::Closing> {
     let closing = |book: &Book| Schedule::of(book, current_target(book, None).as_deref()).closing();
     read(workspace, now_ms, closing).ok()??
+}
+
+pub(crate) fn for_window(workspace: &Workspace, now_ms: i64) -> Done<Option<Value>> {
+    read(workspace, now_ms, |book| {
+        let target = current_target(book, None);
+        json!({
+            "schedule": Schedule::of(book, target.as_deref()).to_json(),
+            "papers_sat": attempts::papers_sat(book),
+        })
+    })
 }
 
 pub(crate) fn print_schedule(target: Option<&str>, as_json: bool) -> ExitCode {
