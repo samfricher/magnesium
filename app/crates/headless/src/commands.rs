@@ -3,7 +3,7 @@ use mg_core::{Manager, commands};
 use serde_json::{Value, json};
 use std::path::PathBuf;
 
-static STAND_INS: &[(&str, Handler)] = commands![manager;
+static STAND_INS: &[(&str, Handler)] = commands![manager, args;
     initial_folder() => json(std::env::var("MAGNESIUM_APP_FOLDER").ok());
     share_file(folder: PathBuf, path: String) => {
         manager.shareable_at(&folder, &path)?;

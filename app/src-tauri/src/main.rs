@@ -8,7 +8,6 @@ use mg_core::claude::ClaudeCode;
 use mg_core::commands::{self, Out};
 use mg_core::{files, Manager, Store};
 use serde::Serialize;
-use serde_json::Value;
 use tauri::ipc::{Invoke, InvokeBody, InvokeResponseBody};
 use tauri::{Emitter, Manager as _, WindowEvent};
 
@@ -93,12 +92,12 @@ fn answer(invoke: Invoke) -> bool {
         message, resolver, ..
     } = invoke;
     resolver.respond_async_serialized(async move {
-        let args = match message.payload() {
-            InvokeBody::Json(args) => args,
-            InvokeBody::Raw(_) => &Value::Null,
-        };
         let manager = message.webview_ref().state::<Manager>();
-        match handler(&manager, args)? {
+        let said = match message.payload() {
+            InvokeBody::Json(args) => handler(&manager, args),
+            InvokeBody::Raw(sent) => commands::attach_bytes(&manager, sent),
+        };
+        match said? {
             Out::Json(text) => Ok(InvokeResponseBody::Json(text)),
             Out::Bytes(bytes) => Ok(InvokeResponseBody::Raw(bytes)),
         }
