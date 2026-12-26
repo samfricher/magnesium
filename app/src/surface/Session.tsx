@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
 
-import { DRAWN_AT_MOST, FIRST_PAGE, takeTurns } from "../ahead";
+import { DRAWN_AT_MOST, FIRST_PAGE, homeOf, pageOf, planOf, take } from "../ahead";
 import { api } from "../bridge";
 import { fitPanelWidth, isPaper } from "../docs";
 import { keptAmong, markedSince, marksSoFar, NO_DRAFT, type Draft, type Sent } from "../draft";
@@ -177,9 +177,9 @@ export function Session({ tab }: { tab: SessionTab }) {
   const togglePicker = useStable(() => picker.toggle());
   useTurnSizes(view, section, { inLesson, active, folded, drawn: turns.length > 0 });
 
-  const refreshHome = () => api.home(folder).then(setHome, (problem) => note(String(problem)));
-  const refreshPlan = async (): Promise<Plan | null> => {
-    const fresh = await api.plan(folder).catch(() => null);
+  const refreshHome = (home = api.home(folder)) => home.then(setHome, (problem) => note(String(problem)));
+  const refreshPlan = async (plan = api.plan(folder)): Promise<Plan | null> => {
+    const fresh = await plan.catch(() => null);
     if (fresh) setPlan(fresh);
     return fresh;
   };
@@ -343,7 +343,7 @@ export function Session({ tab }: { tab: SessionTab }) {
       const marking = api.marks(folder).catch(() => null);
       void refreshHome();
       void refreshPlan();
-      const first = await takeTurns(folder, id);
+      const first = await take(pageOf(folder, id));
       if (!alive) return;
       kept.open(id, first);
       restoring.current = fromFoot;
@@ -359,7 +359,7 @@ export function Session({ tab }: { tab: SessionTab }) {
       if (alive && marks && marks.length > 0) kept.markAll(id, marks);
     };
     const rest = async () => {
-      await Promise.all([refreshHome(), refreshPlan()]);
+      await Promise.all([refreshHome(take(homeOf(folder))), refreshPlan(take(planOf(folder)))]);
       if (!alive) return;
       if (sent) boxes.giveBack(sent);
       setPhase("rest");
