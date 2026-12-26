@@ -8,11 +8,9 @@ use crate::support::{TestEnvironment, lessons, v2};
 #[test]
 fn the_digest_tells_of_each_target_what_is_planned_today_and_what_is_due() {
     let e = TestEnvironment::study();
-    let [before, today, after] = [-1, 0, 1].map(|days| {
-        (Local::now() + TimeDelta::days(days))
-            .format("%A")
-            .to_string()
-    });
+    let study_day = Local::now() - TimeDelta::hours(4);
+    let [before, today, after] =
+        [-1, 0, 1].map(|days| (study_day + TimeDelta::days(days)).format("%A").to_string());
     let sessions = [
         format!("If it is {today} at 18:00, then I do a paper at my desk."),
         format!("If it is {before} to {after} at 7:30, then I do the checks."),
