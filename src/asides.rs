@@ -8,6 +8,8 @@ use serde_json::Value;
 const FIRST_READ: u64 = 8 * 1024 * 1024;
 const MOST_READ: u64 = 512 * 1024 * 1024;
 const MOST_KEPT: usize = 60_000;
+const GO_ON: &str = "<study-window>Go on.</study-window>";
+const SENT_AS: &str = "sentAs";
 
 pub(crate) struct Said {
     pub(crate) prompt: String,
@@ -15,13 +17,25 @@ pub(crate) struct Said {
     pub(crate) at_ms: Option<i64>,
 }
 
-pub(crate) fn said_before(transcript: &Path, prompt: &str, last: Option<&str>) -> Option<String> {
+pub(crate) struct Reply {
+    pub(crate) prompt: String,
+    pub(crate) earlier: Option<String>,
+}
+
+pub(crate) fn goes_on(prompt: &str) -> bool {
+    prompt.trim() == GO_ON
+}
+
+pub(crate) fn reply(transcript: &Path, prompt: &str, last: Option<&str>) -> Option<Reply> {
     let whole = read_back(transcript, |entries| {
+        let prompt = learners(entries, prompt);
         prompts(entries)
             .position(|one| one == prompt)
             .is_some_and(|at| at > 0)
     })?;
-    said_to(&whole, prompt, last).map(|said| said.words)
+    let prompt = learners(&whole, prompt).to_owned();
+    let earlier = said_to(&whole, &prompt, last).map(|said| said.words);
+    Some(Reply { prompt, earlier })
 }
 
 pub(crate) fn said_to_earlier_prompts(transcript: &Path, now: Option<&str>) -> Vec<Said> {
@@ -37,10 +51,14 @@ pub(crate) fn said_to_earlier_prompts(transcript: &Path, now: Option<&str>) -> V
         .collect()
 }
 
+fn is_prompt(entry: &Value) -> bool {
+    entry["type"] == "user" && entry["isSidechain"] != true && entry["promptId"].is_string()
+}
+
 fn prompts(entries: &[Value]) -> impl Iterator<Item = &str> {
     entries
         .iter()
-        .filter(|entry| entry["type"] == "user" && entry["isSidechain"] != true)
+        .filter(|entry| is_prompt(entry))
         .filter_map(|entry| entry["promptId"].as_str())
 }
 
@@ -66,10 +84,31 @@ fn tail(transcript: &Path, length: u64, read: u64) -> Option<String> {
 }
 
 fn entries(transcript: &str) -> Vec<Value> {
-    transcript
+    let mut entries: Vec<Value> = transcript
         .lines()
         .filter_map(|line| serde_json::from_str(line).ok())
-        .collect()
+        .collect();
+    let (mut learners, mut window) = (Value::Null, Value::Null);
+    for entry in entries.iter_mut().filter(|entry| is_prompt(entry)) {
+        if entry["message"]["content"].as_str().is_some_and(goes_on) {
+            window = entry["promptId"].clone();
+            entry[SENT_AS] = window.clone();
+        }
+        if entry["promptId"] == window {
+            entry["promptId"] = learners.clone();
+        } else {
+            learners = entry["promptId"].clone();
+        }
+    }
+    entries
+}
+
+fn learners<'a>(entries: &'a [Value], prompt: &'a str) -> &'a str {
+    entries
+        .iter()
+        .find(|entry| entry[SENT_AS] == prompt)
+        .and_then(|entry| entry["promptId"].as_str())
+        .unwrap_or(prompt)
 }
 
 fn asked_in_a_box(part: &Value) -> Option<String> {
@@ -99,7 +138,8 @@ fn said_to(entries: &[Value], prompt: &str, last: Option<&str>) -> Option<Said> 
             answering = entry["promptId"].as_str().or(answering);
             continue;
         }
-        if entry["type"] != "assistant" || answering != Some(prompt) {
+        let by_the_tutor = entry["type"] == "assistant" && entry["madeBy"] != "input";
+        if !by_the_tutor || answering != Some(prompt) {
             continue;
         }
         for part in entry["message"]["content"].as_array().into_iter().flatten() {
@@ -153,8 +193,8 @@ mod tests {
         ];
         let file = std::env::temp_dir().join(crate::ids::new_id("asides").unwrap());
         std::fs::write(&file, whole.join("\n")).unwrap();
-        let said = said_before(&file, "p1", Some("Now try it."));
-        assert_eq!(said.as_deref(), Some("Swap the order first."));
+        let said = reply(&file, "p1", Some("Now try it.")).unwrap();
+        assert_eq!(said.earlier.as_deref(), Some("Swap the order first."));
         std::fs::remove_file(file).unwrap();
     }
 }

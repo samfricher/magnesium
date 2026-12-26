@@ -237,6 +237,7 @@ impl Desk {
                 told = missing.map(|m| self.not_offered(m)).into_iter().collect();
             }
             AgentEvent::TextDelta { text } => buffer.writing.push_str(text),
+            AgentEvent::TextDropped => buffer.writing.clear(),
             AgentEvent::TextDone { text } => {
                 buffer.writing.clear();
                 buffer.tutor.push(text.clone());

@@ -89,7 +89,7 @@ const unsafe = await view.evaluate((sources) => sources.flatMap((source) => {
 await view.waitForTimeout(200);
 assert.deepEqual({ unsafe, ran: await view.evaluate(() => window.ran ?? null), asked }, { unsafe: [], ran: null, asked: [] }, "a reply ran script or reached the network");
 
-const STREAMED = "First $x^2$ and **bold** words.\n\n$$\\begin{aligned} a &= b \\end{aligned}$$\n\nSee [the slides](a.pdf) here.\n\n**Task.** Find \\(y\\).\n\n```steps\n1. One.\n2. ?\n```\n\nThen say why.";
+const STREAMED = "First $x^2$ and **bold** words.\n\n$$\\begin{aligned} a &= b \\end{aligned}$$\n\nSee [the slides](a.pdf) here:\n| $n$ | mean |\n|---|:--|\n| 1 | $x$ |\n\n**Task.** Find \\(y\\).\n\n```steps\n1. One.\n2. ?\n```\n\nThen say why.";
 const streaming = await view.evaluate((whole) => {
   const root = document.createElement("div");
   const problems = [];
@@ -100,7 +100,7 @@ const streaming = await view.evaluate((whole) => {
     replies.drawBlocks(root, replies.renderMarkdown(text));
     const words = root.cloneNode(true);
     words.querySelectorAll(".formula[data-tex]").forEach((each) => each.remove());
-    if (/\$|\*\*|\\|\]\(/.test(words.textContent)) problems.push(`${end}: ${words.textContent.slice(-40)}`);
+    if (/\$|\*\*|\\|\]\(|\|/.test(words.textContent)) problems.push(`${end}: ${words.textContent.slice(-40)}`);
     if (end > 40) first ??= root.firstElementChild;
     if (first && root.firstElementChild !== first) problems.push(`the first paragraph was made again at ${end}`);
   }

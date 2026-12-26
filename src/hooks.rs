@@ -112,6 +112,9 @@ fn handle(input: &Input, workspace: &Workspace) -> Result<Option<Value>, String>
     let transcript = input.transcript_path.as_deref();
     let notice = match &input.event {
         Event::SessionStart => notices::session_start(workspace, &host)?,
+        Event::UserPromptSubmit { prompt, .. } if crate::asides::goes_on(prompt) => {
+            return Ok(None);
+        }
         Event::UserPromptSubmit { prompt, prompt_id } => {
             let told = prompted(workspace, &host, transcript, prompt, prompt_id.as_deref());
             told.unwrap_or_else(|_| {
@@ -184,13 +187,13 @@ fn stopped(
     last: Option<&str>,
 ) -> Result<Value, String> {
     let context = host.context();
-    let turn = host.stored_turn_id(prompt_id)?;
+    let reply = transcript.and_then(|path| crate::asides::reply(path, prompt_id, last));
+    let prompt = reply.as_ref().map_or(prompt_id, |reply| &reply.prompt);
+    let turn = host.stored_turn_id(prompt)?;
     if let Some(last) = last {
         crate::record::keep_reply(workspace, &context, &turn, last)?;
     }
-    if let Some(earlier) =
-        transcript.and_then(|path| crate::asides::said_before(path, prompt_id, last))
-    {
+    if let Some(earlier) = reply.and_then(|reply| reply.earlier) {
         crate::record::keep_aside(workspace, &context, &turn, &earlier)?;
     }
     Ok(

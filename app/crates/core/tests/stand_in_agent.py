@@ -13,6 +13,7 @@ LOG = os.environ["STAND_IN_LOG"]
 STATE = os.environ["STAND_IN_STATE"]
 SCRIPT = os.environ.get("STAND_IN_SCRIPT")
 OWN = "mcp__plugin_magnesium_magnesium__"
+GO_ON = "<study-window>Go on.</study-window>"
 EFFORTS = ["low", "medium", "high", "xhigh", "max"]
 MODELS = [
     {"value": "default", "resolvedModel": "claude-opus-5-5", "displayName": "Default (recommended)",
@@ -30,6 +31,8 @@ write_lock = threading.Lock()
 replies = {}
 reply_ready = threading.Condition()
 interrupted = threading.Event()
+after_tools = []
+paused = []
 
 
 def log(kind, value):
@@ -144,14 +147,35 @@ def use_tool(name, tool_input, answer=None):
     stream("content_block_stop", index=0)
     message("assistant", [{"type": "tool_use", "id": tool_id, "name": name, "input": tool_input}])
     if answer is not None:
+        if name in after_tools:
+            pause_if_told(name, tool_id)
         message("user", [{"type": "tool_result", "tool_use_id": tool_id, "content": answer}])
+        if paused:
+            going_on = paused[0]
+            result("", terminal_reason="hook_stopped")
+            going_on.wait()
+
+
+def pause_if_told(name, tool_id):
+    told = control_request({"subtype": "hook_callback", "callback_id": "turn", "tool_use_id": tool_id,
+                            "input": {"hook_event_name": "PostToolUse", "tool_name": name}})
+    if told and told.get("continue") is False:
+        holds = os.path.join(STATE, "hold")
+        if os.path.exists(holds):
+            open(os.path.join(STATE, "held"), "w").close()
+        while os.path.exists(holds):
+            time.sleep(0.02)
+        paused.append(threading.Event())
 
 
 def ask(name, tool_input, suggestions=None):
     use_tool(name, tool_input)
-    request_id = "perm_" + uuid.uuid4().hex[:8]
-    emit({"type": "control_request", "request_id": request_id, "request": {
-        "subtype": "can_use_tool", "tool_name": name, "input": tool_input, "permission_suggestions": suggestions}})
+    return control_request({"subtype": "can_use_tool", "tool_name": name, "input": tool_input, "permission_suggestions": suggestions})
+
+
+def control_request(request):
+    request_id = "asked_" + uuid.uuid4().hex[:8]
+    emit({"type": "control_request", "request_id": request_id, "request": request})
     with reply_ready:
         while request_id not in replies and not interrupted.is_set():
             reply_ready.wait(0.05)
@@ -262,6 +286,14 @@ def turn(text):
         stream("content_block_delta", index=0, delta={"type": "text_delta", "text": "The first words of a reply"})
         time.sleep(0.3)
         os._exit(3)
+    if "CUT OFF" in text:
+        for half in ("The first ", "The first half of"):
+            stream("message_start")
+            stream("content_block_start", index=0, content_block={"type": "text", "text": ""})
+            stream("content_block_delta", index=0, delta={"type": "text_delta", "text": half})
+            stream("message_stop")
+        say("The whole reply.")
+        return result("The whole reply.")
     if "PLANNING" in text:
         use_tool("Bash" if "PRINTED" in text else OWN + "turn", {}, json.dumps({"planning": {"target": "midterm-2", "brief": "Plan it.", "by": "tutor"}}))
     elif "MARKED" in text:
@@ -298,6 +330,7 @@ def turn_after(earlier, text):
 def control(request):
     subtype = request["subtype"]
     if subtype == "initialize":
+        after_tools.extend(each["matcher"] for each in (request.get("hooks") or {}).get("PostToolUse", []))
         return {"commands": [], "models": MODELS}
     if subtype == "interrupt":
         interrupted.set()
@@ -323,6 +356,12 @@ def main():
                 replies[told["response"]["request_id"]] = told["response"]["response"]
                 reply_ready.notify_all()
         elif told["type"] == "user":
+            if paused:
+                going_on = paused.pop()
+                if told["message"]["content"] == GO_ON:
+                    going_on.set()
+                    continue
+                worker = None
             earlier = worker if worker is not None and worker.is_alive() else None
             if earlier is None:
                 interrupted.clear()

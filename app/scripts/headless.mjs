@@ -48,7 +48,8 @@ const heard = () =>
     .filter(Boolean)
     .map((line) => JSON.parse(line))
     .filter((each) => each.kind === "received" && each.value.type === "user")
-    .map((each) => each.value.message.content);
+    .map((each) => each.value.message.content)
+    .filter((words) => !words.startsWith("<study-window>"));
 
 const strays = [];
 let open = null;

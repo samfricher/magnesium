@@ -46,6 +46,11 @@ pub(crate) const STREAMED: [&str; 6] = [
     "--verbose",
 ];
 
+const TURN: &str = "turn";
+const PAUSED: &str = "The study window shows the marks, then goes on.";
+const RECORDED: &str = "Recorded.";
+const GO_ON: &str = "<study-window>Go on.</study-window>";
+
 const ASK_LIMIT: Duration = Duration::from_secs(8);
 const LIST_LIMIT: Duration = Duration::from_secs(20);
 
@@ -76,12 +81,25 @@ pub(crate) fn user_message(text: &str) -> Value {
     })
 }
 
+fn tutor_message(text: &str) -> Value {
+    json!({
+        "type": "assistant",
+        "message": {"role": "assistant", "content": [{"type": "text", "text": text}]},
+        "parent_tool_use_id": null,
+        "session_id": "default",
+    })
+}
+
 fn control_request(id: &str, request: Value) -> Value {
     json!({"type": "control_request", "request_id": id, "request": request})
 }
 
-fn initialize() -> Value {
-    json!({"subtype": "initialize", "hooks": null})
+fn initialize(hooks: Value) -> Value {
+    json!({"subtype": "initialize", "hooks": hooks})
+}
+
+fn after_each_turn_call() -> Value {
+    json!({"PostToolUse": [{"matcher": format!("{OWN_TOOL}{TURN}"), "hookCallbackIds": [TURN]}]})
 }
 
 pub(crate) fn wait_or_kill(child: &mut Child, limit: Duration) -> Option<ExitStatus> {
@@ -248,7 +266,7 @@ impl ClaudeCode {
         let reader = Arc::clone(&shared);
         thread::spawn(move || reader.read(stdout));
         let listed = Arc::clone(&shared);
-        shared.request(initialize(), move |reply| {
+        shared.request(initialize(after_each_turn_call()), move |reply| {
             let models = reply.ok().and_then(|reply| models::parse(&reply));
             listed.state().models = models.clone().unwrap_or_default();
             listed.emit(AgentEvent::Models { models });
@@ -267,7 +285,7 @@ impl ClaudeCode {
             .args(STREAMED)
             .args(["--setting-sources", "project,local"])
             .arg("--no-session-persistence");
-        let asked = format!("{}\n", control_request("models", initialize()));
+        let asked = format!("{}\n", control_request("models", initialize(Value::Null)));
         paths::run_with(command, &asked, LIST_LIMIT)
             .ok()?
             .lines()
@@ -290,9 +308,21 @@ enum Turn {
     Running,
 }
 
+#[derive(Clone, Copy, Default, PartialEq)]
+enum Said {
+    #[default]
+    Nothing,
+    Half,
+    Whole,
+}
+
 #[derive(Default)]
 struct State {
     turn: Turn,
+    said: Said,
+    overtaken: bool,
+    paused: bool,
+    waiting: Vec<String>,
     interrupting: bool,
     interrupts: u64,
     closing: bool,
@@ -357,6 +387,14 @@ impl Shared {
     }
 
     fn say(&self, text: &str) -> Result<(), String> {
+        {
+            let mut state = self.state();
+            if state.paused {
+                state.waiting.push(text.to_owned());
+                return Ok(());
+            }
+            state.overtaken |= state.turn != Turn::Idle;
+        }
         self.write(&user_message(text))?;
         let mut state = self.state();
         if state.turn == Turn::Idle {
@@ -583,22 +621,29 @@ impl Shared {
     fn on_stream(&self, event: &Value) {
         match event["type"].as_str().unwrap_or_default() {
             "message_start" => {
-                let before = std::mem::replace(&mut self.state().turn, Turn::Running);
+                let before = {
+                    let mut state = self.state();
+                    state.paused = false;
+                    std::mem::replace(&mut state.turn, Turn::Running)
+                };
                 if before != Turn::Running {
                     self.emit(AgentEvent::TurnStarted);
                 }
+                self.send_what_waited();
             }
             "content_block_start" => {
                 let block = &event["content_block"];
                 match block["type"].as_str().unwrap_or_default() {
                     "tool_use" => self.working(doing(block, &self.folder)),
                     "thinking" | "redacted_thinking" => self.working(Some("thinking".into())),
+                    "text" if self.state().said == Said::Half => self.emit(AgentEvent::TextDropped),
                     _ => {}
                 }
             }
             "content_block_delta" => {
                 let text = event["delta"]["text"].as_str().unwrap_or_default();
                 if !text.is_empty() {
+                    self.state().said = Said::Half;
                     let text = text.to_owned();
                     self.emit(AgentEvent::TextDelta { text });
                 }
@@ -622,6 +667,7 @@ impl Shared {
                 "text" => {
                     let text = block["text"].as_str().unwrap_or_default().to_owned();
                     if !text.trim().is_empty() {
+                        self.state().said = Said::Whole;
                         self.emit(AgentEvent::TextDone { text });
                     }
                 }
@@ -629,10 +675,10 @@ impl Shared {
                     let own = block["name"]
                         .as_str()
                         .and_then(|name| name.strip_prefix(OWN_TOOL));
-                    if matches!(own, Some("turn" | "context")) {
+                    if matches!(own, Some(TURN | "context")) {
                         let mut state = self.state();
                         state.unopened = false;
-                        if own == Some("turn")
+                        if own == Some(TURN)
                             && let Some(id) = block["id"].as_str()
                         {
                             state.turn_calls.insert(id.to_owned());
@@ -682,14 +728,46 @@ impl Shared {
         }
     }
 
+    fn pause_before_the_reply(&self) -> Value {
+        let mut state = self.state();
+        state.paused |= state.said == Said::Nothing && !state.overtaken && !state.interrupting;
+        if state.paused {
+            json!({"continue": false, "stopReason": PAUSED})
+        } else {
+            json!({})
+        }
+    }
+
+    fn go_on_to_the_reply(&self) -> bool {
+        let paused = {
+            let mut state = self.state();
+            std::mem::take(&mut state.paused) && !state.interrupting
+        };
+        let next = [tutor_message(RECORDED), user_message(GO_ON)];
+        paused && next.iter().all(|message| self.write(message).is_ok())
+    }
+
+    fn send_what_waited(&self) {
+        let waiting = std::mem::take(&mut self.state().waiting);
+        for text in waiting {
+            let _ = self.say(&text);
+        }
+    }
+
     fn on_result(&self, result: &Value) {
+        let failed = result["is_error"] == true || result["subtype"] != "success";
+        if !failed && self.go_on_to_the_reply() {
+            return;
+        }
         let (interrupted, trouble, unopened) = {
             let mut state = self.state();
             state.turn = Turn::Idle;
+            state.said = Said::Nothing;
+            state.overtaken = false;
+            state.paused = false;
             state.turn_calls.clear();
             state.pending.clear();
             let code = state.failed_code.take().unwrap_or_default();
-            let failed = result["is_error"] == true || result["subtype"] != "success";
             let interrupted = std::mem::take(&mut state.interrupting);
             let unopened = !failed && !interrupted && std::mem::take(&mut state.unopened);
             (
@@ -715,6 +793,7 @@ impl Shared {
         if let Some((kind, text)) = unopened {
             self.notice(kind, text);
         }
+        self.send_what_waited();
         if ok && !interrupted {
             self.tell_what_was_unheard();
         }
@@ -725,6 +804,10 @@ impl Shared {
             return;
         };
         let request = &value["request"];
+        if request["subtype"] == "hook_callback" {
+            let _ = self.respond(id, self.pause_before_the_reply());
+            return;
+        }
         if request["subtype"] != "can_use_tool" {
             let _ = self.write(&json!({
                 "type": "control_response",
