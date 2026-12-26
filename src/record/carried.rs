@@ -62,6 +62,15 @@ fn moment(book: &Book, ms: i64) -> String {
     format!("{} {}", book.when(ms), clock(ms))
 }
 
+pub(super) fn ask_again(book: &Book, set_ms: i64, ask: &str) -> Option<String> {
+    (crate::study_day::local_day(set_ms) < book.today).then(|| {
+        format!(
+            "It was set {}. {ask} its question again as it stands, with no recap, rule or reminder before it: what comes back unaided shows what stayed.",
+            book.when(set_ms)
+        )
+    })
+}
+
 fn split(room: usize, wants: &[usize]) -> Vec<usize> {
     let mut given = vec![0; wants.len()];
     let mut order: Vec<usize> = (0..wants.len()).collect();
@@ -277,7 +286,7 @@ pub(super) fn text(book: &Book, thread: &str, room: usize) -> String {
     let used = task.iter().flat_map(|task| &task.items);
     let used: Vec<&str> = used.map(String::as_str).collect();
     let mut opening = vec![GOES_ON.to_owned()];
-    let (mut question, mut key, mut ask_again) = (None, Vec::new(), None);
+    let (mut question, mut key, mut again) = (None, Vec::new(), None);
     let spoken = match task {
         Some(task) => {
             let set = book.turn(task.turn);
@@ -290,10 +299,8 @@ pub(super) fn text(book: &Book, thread: &str, room: usize) -> String {
             ));
             key = keys(conn, task).unwrap_or_default();
             question = its_words(conn, task, set.reply_event.as_deref());
-            ask_again = (crate::study_day::local_day(set.at) < book.today).then(|| format!(
-                "It was set {}. If their new message neither answers it nor asks about it, ask its question again as it stands, with no recap, rule or reminder before it: what comes back unaided shows what stayed.",
-                book.when(set.at)
-            ));
+            let unless_taken_up = "If their new message neither answers it nor asks about it, ask";
+            again = ask_again(book, set.at, unless_taken_up);
             match &set.reply_event {
                 Some(event) => said(conn, thread, Some(event)),
                 None => after,
@@ -309,7 +316,7 @@ pub(super) fn text(book: &Book, thread: &str, room: usize) -> String {
     let mut lines: Vec<Line> = spoken.iter().map(line).collect();
 
     let most_left_out = left_out(&lines);
-    let around = opening.iter().chain(&ask_again).chain(&most_left_out);
+    let around = opening.iter().chain(&again).chain(&most_left_out);
     let around =
         around.map(|text| cost(text)).sum::<usize>() + cost(RECORD_BOTH) + cost(SAID_SINCE);
     let mut left = room.saturating_sub(around);
@@ -375,6 +382,6 @@ pub(super) fn text(book: &Book, thread: &str, room: usize) -> String {
         out.extend(exchanges);
     }
     out.extend(waits.then(|| RECORD_BOTH.to_owned()));
-    out.extend(ask_again);
+    out.extend(again);
     start_of(&out.join("\n\n"), room).to_owned()
 }

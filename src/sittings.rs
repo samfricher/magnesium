@@ -16,7 +16,6 @@ CREATE TABLE IF NOT EXISTS sitting(
 const LATEST: &str = "sitting_no = (SELECT max(sitting_no) FROM sitting)";
 
 pub(crate) struct Sitting {
-    pub(crate) started_ms: i64,
     pub(crate) ended_ms: Option<i64>,
     pub(crate) ended_by: Option<String>,
 }
@@ -76,15 +75,11 @@ pub(crate) fn latest(workspace: &Workspace) -> Result<Option<Sitting>, String> {
     }
     let found = open(workspace)?
         .row(
-            &format!("SELECT started_ms, ended_ms, ended_by FROM sitting WHERE {LATEST}"),
+            &format!("SELECT ended_ms, ended_by FROM sitting WHERE {LATEST}"),
             [],
         )
         .map_err(error)?;
-    Ok(found.map(|(started_ms, ended_ms, ended_by)| Sitting {
-        started_ms,
-        ended_ms,
-        ended_by,
-    }))
+    Ok(found.map(|(ended_ms, ended_by)| Sitting { ended_ms, ended_by }))
 }
 
 pub(crate) fn claim_end_shown(workspace: &Workspace, now_ms: i64) -> Result<bool, String> {

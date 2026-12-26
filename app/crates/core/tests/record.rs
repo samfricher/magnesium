@@ -1,5 +1,7 @@
 #![cfg(unix)]
 
+mod common;
+
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -7,6 +9,7 @@ use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
+use common::{executable, until};
 use mg_core::agent::AgentEvent;
 use mg_core::claude::ClaudeCode;
 use mg_core::{Manager, Store, runtime};
@@ -16,14 +19,12 @@ static MAGNESIUM: LazyLock<()> = LazyLock::new(|| {
     let name = format!("magnesium-record-{}", std::process::id());
     let program = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
     let nearest = "until [ -e \"$1.json\" ] || [ \"$PWD\" = / ]; do cd ..; done";
-    executable(&program, &format!("{nearest}\ncat \"$1.json\" 2>/dev/null"));
+    executable(
+        &program,
+        &format!("#!/bin/sh\n{nearest}\ncat \"$1.json\" 2>/dev/null"),
+    );
     unsafe { std::env::set_var(runtime::PROGRAM_ENV, program) };
 });
-
-fn executable(path: &Path, script: &str) {
-    fs::write(path, format!("#!/bin/sh\n{script}\n")).unwrap();
-    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
-}
 
 struct Course {
     dir: tempfile::TempDir,
@@ -42,7 +43,7 @@ impl Course {
         executable(
             &course.dir.path().join("claude"),
             &format!(
-                "export STAND_IN_LOG='{0}/agent.log' STAND_IN_STATE='{0}/agent'\nexec python3 '{1}/tests/stand_in_agent.py' \"$@\"",
+                "#!/bin/sh\nexport STAND_IN_LOG='{0}/agent.log' STAND_IN_STATE='{0}/agent'\nexec python3 '{1}/tests/stand_in_agent.py' \"$@\"",
                 course.dir.path().display(),
                 env!("CARGO_MANIFEST_DIR")
             ),
@@ -76,7 +77,7 @@ impl Course {
             }),
         );
         manager
-            .open_session_at(Some(&self.folder), true, None, None)
+            .open_session_at(&self.folder, true, None, None)
             .unwrap();
         (manager, Events(receiver))
     }
@@ -86,16 +87,9 @@ struct Events(Receiver<AgentEvent>);
 
 impl Events {
     fn until(&self, what: &str, matches: impl Fn(&AgentEvent) -> bool) -> Vec<AgentEvent> {
-        let deadline = Instant::now() + Duration::from_secs(30);
         let mut seen = Vec::new();
-        loop {
-            let left = deadline.saturating_duration_since(Instant::now());
-            let event = self.0.recv_timeout(left);
-            seen.push(event.unwrap_or_else(|_| panic!("no {what} within 30 s; saw {seen:#?}")));
-            if seen.last().is_some_and(&matches) {
-                return seen;
-            }
-        }
+        until(&self.0, &mut seen, what, matches);
+        seen
     }
 
     fn settled(&self) -> Vec<AgentEvent> {

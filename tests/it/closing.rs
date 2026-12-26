@@ -69,20 +69,12 @@ fn three_hours_of_silence_begin_a_new_sitting_with_what_is_due() {
     l.says("next");
     assert!(l.turn(json!({"message": "talk"})).get("state").is_none());
     l.replies("Go on.");
-    let began = || {
-        l.read(&["closing"])["sitting"]["started_ms"]
-            .as_i64()
-            .unwrap()
-    };
-    let first = began();
     l.wait(179);
     l.says("next");
-    assert_eq!(began(), first);
     assert!(l.turn(json!({"message": "talk"})).get("state").is_none());
     l.replies("Go on.");
     l.wait(181);
     l.says("next");
-    assert!(began() > first);
     assert!(l.turn(json!({"message": "talk"}))["state"].is_array());
     l.replies("Go on.");
     l.days(1);

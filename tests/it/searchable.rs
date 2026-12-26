@@ -77,8 +77,6 @@ fn a_pdf_with_text_is_read_whatever_its_name_and_a_scan_is_not() {
             (false, Some("outside")),
         ]
     );
-    assert_eq!(files[0]["pages"], 1);
-    assert_eq!(files[1]["pages_without_text"], 1);
     assert!(
         files[1]["detail"]
             .as_str()

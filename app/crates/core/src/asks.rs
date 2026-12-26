@@ -289,7 +289,6 @@ mod tests {
         let away = dir.path().canonicalize().unwrap().join("away");
         std::fs::create_dir_all(folder.join("Study/midterm-1")).unwrap();
         std::fs::create_dir_all(&away).unwrap();
-        std::fs::write(folder.join("notes.md"), "").unwrap();
         std::fs::write(folder.join("Study/midterm-1/plan.md"), "").unwrap();
         std::os::unix::fs::symlink(&away, folder.join("Study/linked")).unwrap();
         let said = |tool: &str, path: PathBuf| {
@@ -305,14 +304,6 @@ mod tests {
             words(
                 "The tutor asks to change a file in this space",
                 "plan.md",
-                None
-            )
-        );
-        assert_eq!(
-            said("Edit", folder.join("notes.md")),
-            words(
-                "The tutor asks to change a file in this space",
-                "notes.md",
                 None
             )
         );

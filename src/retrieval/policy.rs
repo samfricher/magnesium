@@ -76,10 +76,13 @@ const NOTE_EXTENSIONS: &[&str] = &[
     "md", "mdx", "markdown", "tex", "txt", "rst", "adoc", "qmd", "rmd", "htm", "html",
 ];
 
-const DOCUMENT_EXTENSIONS: &[&str] = &[
-    "pdf", "doc", "docx", "odt", "rtf", "pages", "ppt", "pptx", "odp", "xls", "xlsx", "ods",
-    "numbers", "epub", "mobi", "djvu", "png", "jpg", "jpeg", "gif", "webp", "heic", "heif", "tif",
-    "tiff", "bmp", "svg", "eps",
+pub(crate) const IMAGE_EXTENSIONS: &[&str] = &[
+    "png", "jpg", "jpeg", "gif", "webp", "heic", "heif", "tif", "tiff", "bmp", "svg", "eps",
+];
+
+pub(crate) const DOCUMENT_EXTENSIONS: &[&str] = &[
+    "doc", "docx", "ppt", "pptx", "pages", "xls", "xlsx", "numbers", "odt", "odp", "ods", "rtf",
+    "epub", "mobi", "djvu",
 ];
 
 const PRIVATE_DIRECTORIES: &[&str] = &[".ssh", ".gnupg", ".aws", ".azure", ".docker", ".kube"];
@@ -314,8 +317,14 @@ pub(super) fn is_a_note(path: &Path) -> bool {
     has_extension(path, NOTE_EXTENSIONS)
 }
 
+fn is_a_document_or_image(path: &Path) -> bool {
+    [&["pdf"], DOCUMENT_EXTENSIONS, IMAGE_EXTENSIONS]
+        .iter()
+        .any(|extensions| has_extension(path, extensions))
+}
+
 fn credential_word_in_name(path: &Path) -> Option<&'static str> {
-    if has_extension(path, DOCUMENT_EXTENSIONS) {
+    if is_a_document_or_image(path) {
         return None;
     }
     let note = is_a_note(path);
@@ -356,7 +365,7 @@ pub(super) fn kind_to_read(path: &Path, size: u64) -> Result<SourceKind, Exclusi
     if kind == SourceKind::Pdf || has_extension(path, SUPPORTED_EXTENSIONS) {
         return Ok(kind);
     }
-    if has_extension(path, DOCUMENT_EXTENSIONS) {
+    if is_a_document_or_image(path) {
         return Err(ExclusionReason::Unsupported);
     }
     match starts_as_text(path) {

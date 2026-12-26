@@ -209,15 +209,11 @@ pub struct OpenTask {
 
 #[derive(Clone, Debug, Deserialize)]
 pub struct Lesson {
-    pub goal: String,
     pub open_task: Option<OpenTask>,
 }
 
-pub fn lesson(folder: &Path, conversation: Option<&str>) -> Option<Lesson> {
-    let mut args = vec!["lesson", "--json"];
-    if let Some(conversation) = conversation {
-        args.extend(["--conversation", conversation]);
-    }
+pub fn lesson(folder: &Path, conversation: &str) -> Option<Lesson> {
+    let args = ["lesson", "--json", "--conversation", conversation];
     let mut printed = asked(folder, &args).ok()?;
     serde_json::from_value(printed["lesson"].take()).ok()
 }

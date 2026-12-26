@@ -147,9 +147,7 @@ fn closing_here() -> Result<Value, String> {
     let now_ms = crate::study_day::now_ms();
     let sitting = crate::sittings::latest(&workspace).ok().flatten();
     Ok(json!({
-        "today": crate::study_day::local_day(now_ms).to_string(),
         "sitting": sitting.map(|sitting| json!({
-            "started_ms": sitting.started_ms,
             "ended_ms": sitting.ended_ms,
         })),
         "closing": crate::record::closing(&workspace, now_ms).map(|closing| json!({"lines": closing.lines()})),

@@ -6,7 +6,6 @@ export type Home = {
   name: string;
   state: "ready" | "not_set_up" | "unreadable";
   message: string | null;
-  last: { goal: string } | null;
   checks_due: number | null;
   next_up: { name: string; day: string | null; block: string | null } | null;
   papers: Paper[];

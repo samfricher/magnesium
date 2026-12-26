@@ -13,7 +13,7 @@ from pathlib import Path
 
 import earlier
 import model
-from common import load, now_local, opened
+from common import REPO, load, now_local, opened
 
 LEAVES = {"form", "idea", "foundation", "bridge"}
 START, AT_ONCE = datetime.fromisoformat("2027-02-01T09:00:00-05:00").astimezone(), 6
@@ -22,13 +22,7 @@ PLUGIN = "Library/Application Support/magnesium/claude-plugin"
 TURN_TOOL = "mcp__plugin_magnesium_magnesium__turn"
 WINDOW_TOOLS = "Read,Write,Edit,Glob,Grep,AskUserQuestion,WebSearch,WebFetch,Bash"
 LESSON_TOOLS = f"{WINDOW_TOOLS},Agent"
-DRAWS = (
-    "This lesson is shown in Magnesium's study window, which draws your replies as Markdown and draws "
-    "mathematics with KaTeX. Write every formula in TeX, even a short one inside a sentence: inline as "
-    "`$\\frac{1}{1+e^{-s}}$` (no space after the opening dollar), display as `$$...$$` on its own lines. "
-    "Maths written as plain text, such as 1/(1 + e^(−s)), is shown as typed, never as a formula. "
-    "A diagram is a fenced `mermaid` block."
-)
+DRAWS = (REPO / "app/crates/core/src/draws.txt").read_text(encoding="utf-8")
 
 
 def outside_instructions(root: Path):

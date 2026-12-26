@@ -265,14 +265,9 @@ fn open_task_words(book: &Book, thread: &str) -> Option<String> {
     let set = book.turn(book.open_task(thread)?.turn);
     let text = log::text(book.conn, set.reply_event.as_ref()?)?;
     let end = carried::end_within(&text, TASK_WORDS);
-    let again = if crate::study_day::local_day(set.at) < book.today {
-        format!(
-            " It was set {}. Ask its question again as it stands, with no recap, rule or reminder before it: what comes back unaided shows what stayed.",
-            book.when(set.at)
-        )
-    } else {
-        String::new()
-    };
+    let again = carried::ask_again(book, set.at, "Ask")
+        .map(|again| format!(" {again}"))
+        .unwrap_or_default();
     Some(format!(
         "The reply that set the open task ended: \"{end}\"{again}"
     ))
