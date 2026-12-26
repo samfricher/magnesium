@@ -95,6 +95,7 @@ button {
 .surface {
   position: absolute;
   inset: 0;
+  isolation: isolate;
   overflow-y: auto;
   overflow-x: hidden;
   overflow-anchor: none;
