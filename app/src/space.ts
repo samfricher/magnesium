@@ -63,6 +63,10 @@ export function readMap(folder: string): Promise<void> {
   });
 }
 
+export function readAheadMap(folder: string): void {
+  void api.courseMap(folder, pickedTargets.get(folder) ?? null).catch(() => {});
+}
+
 export function pickTarget(folder: string, target: string): Promise<void> {
   pickedTargets.set(folder, target);
   return readMap(folder);

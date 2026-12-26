@@ -6,7 +6,7 @@ import { fileStatus } from "../courseMap";
 import { fitPanelWidth, isPaper, tellLooked, withClosed } from "../docs";
 import { loadSide, useKit } from "../later";
 import { addMaterial, folderName, forgetFolder, goWorkspace, newSession, openSession, spacePanel } from "../shell";
-import { docsBeside, keepKnown, knownOf, onPanelWidth, openBeside, readHome, readMap, readMaterials, readSessions, setDocsBeside, widenPanel } from "../space";
+import { docsBeside, keepKnown, knownOf, onPanelWidth, openBeside, readAheadMap, readHome, readMap, readMaterials, readSessions, setDocsBeside, widenPanel } from "../space";
 import { attempt, change, note, useShell } from "../state";
 import type { DocHandle } from "../surface/DocView";
 import { Line } from "../surface/Line";
@@ -76,8 +76,10 @@ function Sessions({ folder, blocked }: { folder: string; blocked: boolean }) {
 
 function Work({ folder }: { folder: string }) {
   const { map, mapFailed } = knownOf(folder);
-  if (map && !mapFailed && map.map !== "none") return <CourseMapParts folder={folder} map={map} />;
-  if (map === undefined && !mapFailed)
+  const [read, setRead] = useState(false);
+  useEffect(() => void readMap(folder).then(() => setRead(true)), [folder]);
+  if (read && map && !mapFailed && map.map !== "none") return <CourseMapParts folder={folder} map={map} />;
+  if (!read || (map === undefined && !mapFailed))
     return (
       <Part head="Your work" className="mg-work">
         <p className="mg-cue">&nbsp;</p>
@@ -226,6 +228,7 @@ export function WorkspacePage({ folder, front, focus }: { folder: string; front:
     void readSessions(folder);
     void readHome(folder, visit);
     parts.forEach(readPart);
+    if (!parts.includes("work")) readAheadMap(folder);
   };
   useEffect(() => {
     if (front) read(true);
@@ -249,14 +252,14 @@ export function WorkspacePage({ folder, front, focus }: { folder: string; front:
     });
   const running = state.tabs.some((tab) => tab.kind === "session" && tab.folder === folder && state.lessons[tab.key]?.open);
 
-  const link = (part: string, label: string, drive: string) => {
+  const link = (part: string, label: string, drive: string, readAhead?: () => void) => {
     const on = parts.includes(part);
     const toggle = () => {
       keepKnown(folder, { parts: on ? parts.filter((each) => each !== part) : [...parts, part] });
       readPart(part);
     };
     return (
-      <button className={`space-link${on ? " on" : ""}`} data-drive={drive} aria-expanded={on} onClick={toggle}>
+      <button className={`space-link${on ? " on" : ""}`} data-drive={drive} aria-expanded={on} onPointerEnter={readAhead} onClick={toggle}>
         {label}
       </button>
     );
@@ -296,7 +299,7 @@ export function WorkspacePage({ folder, front, focus }: { folder: string; front:
           <Sessions folder={folder} blocked={blocked} />
           {sessions && (
             <nav className="space-links" aria-label="More about this space">
-              {link("work", "Your work", "your-work")}
+              {link("work", "Your work", "your-work", () => readAheadMap(folder))}
               {papers.length > 0 && link("papers", "Papers", "papers")}
               {link("material", "Material", "material-part")}
               {usable && link("requests", "Your requests", "requests-part")}

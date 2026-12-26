@@ -1,13 +1,17 @@
+use std::collections::HashMap;
 use std::env;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::time::Duration;
+use std::sync::{Arc, LazyLock, Mutex};
+use std::time::{Duration, SystemTime};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::{paths, plan};
+use crate::agent::lock;
+use crate::clock::now_ms;
+use crate::{paths, study};
 
 pub const PROGRAM_ENV: &str = "MAGNESIUM_APP_RUNTIME";
 pub const TOOL_SERVER: [&str; 2] = ["_internal", "mcp-server"];
@@ -46,6 +50,54 @@ fn asked<A: AsRef<OsStr>>(folder: &Path, args: &[A]) -> Result<Value, String> {
     serde_json::from_str(&out).map_err(|e| format!("its answer was not readable ({e})"))
 }
 
+#[derive(PartialEq)]
+struct Stamp {
+    quarter_hour: i64,
+    files: Vec<(PathBuf, u64, SystemTime)>,
+}
+
+fn stamp(folder: &Path) -> Option<Stamp> {
+    let control = study::enclosing_root(folder).join(".magnesium");
+    let index = control.join("index/source-search.sqlite");
+    let mut paths = vec![
+        paths::home().join("Library/Application Support/magnesium/standing.jsonl"),
+        index.with_extension("sqlite-wal"),
+        index,
+    ];
+    for entry in control.read_dir().ok()? {
+        paths.push(entry.ok()?.path());
+    }
+    paths.retain(|path| !path.to_string_lossy().ends_with("-shm"));
+    paths.sort();
+    let known = |path: PathBuf| {
+        let found = path.metadata().ok()?;
+        let holds_facts = found.is_file() && found.len() > 0;
+        holds_facts.then_some((path, found.len(), found.modified().ok()?))
+    };
+    Some(Stamp {
+        quarter_hour: now_ms() / (15 * 60 * 1000),
+        files: paths.into_iter().filter_map(known).collect(),
+    })
+}
+
+type Held = Arc<Mutex<Option<(Stamp, Value)>>>;
+
+fn held(folder: &Path, args: &[&str]) -> Result<Value, String> {
+    static HELD: LazyLock<Mutex<HashMap<(PathBuf, String), Held>>> = LazyLock::new(Mutex::default);
+    let key = (folder.to_path_buf(), args.join(" "));
+    let place = lock(&HELD).entry(key).or_default().clone();
+    let mut place = lock(&place);
+    let now = stamp(folder);
+    if let Some((then, said)) = &*place
+        && now.as_ref() == Some(then)
+    {
+        return Ok(said.clone());
+    }
+    let said = asked(folder, args)?;
+    *place = now.map(|now| (now, said.clone()));
+    Ok(said)
+}
+
 fn by_hand(
     folder: &Path,
     what: &str,
@@ -62,7 +114,7 @@ pub fn text(value: &Value) -> Option<String> {
 }
 
 pub fn digest(folder: &Path) -> Result<Value, String> {
-    asked(folder, &["digest"])
+    held(folder, &["digest"])
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -100,9 +152,18 @@ impl Mark {
     }
 }
 
+const ATTEMPTS: [&str; 2] = ["attempts", "--json"];
+
+fn marks_in(printed: Result<Value, String>) -> Option<Vec<Mark>> {
+    serde_json::from_value(printed.ok()?["attempts"].take()).ok()
+}
+
 pub fn marks(folder: &Path) -> Option<Vec<Mark>> {
-    let mut printed = asked(folder, &["attempts", "--json"]).ok()?;
-    serde_json::from_value(printed["attempts"].take()).ok()
+    marks_in(asked(folder, &ATTEMPTS))
+}
+
+pub fn held_marks(folder: &Path) -> Option<Vec<Mark>> {
+    marks_in(held(folder, &ATTEMPTS))
 }
 
 #[derive(Debug, Default, PartialEq, Serialize)]
@@ -138,26 +199,15 @@ fn checks_in(schedule: &Value) -> Checks {
 }
 
 pub fn checks(folder: &Path) -> Checks {
-    asked(folder, &["schedule", "--json"])
+    held(folder, &["schedule", "--json"])
         .map(|schedule| checks_in(&schedule))
         .unwrap_or_default()
 }
 
 pub fn course_map(folder: &Path, target: Option<&str>) -> Result<Value, String> {
-    let mut overview = asked(folder, &["map", "--json"])?;
-    let targets = overview["targets"].take();
-    let all = targets.as_array().map(Vec::as_slice).unwrap_or_default();
-    let Some(chosen) = all
-        .iter()
-        .find(|known| target.is_some() && known["target"].as_str() == target)
-        .or_else(|| plan::nearest(all))
-    else {
-        return Ok(json!({"map": "none", "noticed_beside": overview["noticed_beside"]}));
-    };
-    let target = chosen["target"].as_str().ok_or("a target has no name")?;
-    let mut view = asked(folder, &["map", "--target", target, "--json"])?;
-    view["targets"] = targets;
-    Ok(view)
+    let named = target.map(|target| format!("--target={target}"));
+    let args = ["_internal", "map"].into_iter().chain(named.as_deref());
+    held(folder, &args.collect::<Vec<_>>())
 }
 
 #[derive(Debug, Default, Deserialize)]

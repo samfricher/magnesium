@@ -106,6 +106,7 @@ fn internal() -> Command {
             Command::new("extract-pdf"),
             Command::new("index"),
             Command::new("message").arg(Arg::new("event").long("event").required(true)),
+            Command::new("map").arg(Arg::new("target").long("target")),
             Command::new("standing")
                 .arg(Arg::new("add").long("add").allow_hyphen_values(true))
                 .arg(Arg::new("end").long("end").conflicts_with("add"))
@@ -188,6 +189,7 @@ fn run_internal(name: &str, given: &ArgMatches) -> ExitCode {
         "message" => {
             record::by_hand(|workspace, _| record::message_by_hand(workspace, needed("event")))
         }
+        "map" => record::by_hand(|workspace, _| course_map::for_window(workspace, text("target"))),
         "standing" => record::by_hand(|workspace, now_ms| {
             record::standing_by_hand(
                 workspace,

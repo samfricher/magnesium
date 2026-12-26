@@ -107,7 +107,7 @@ fn papers(folder: &Path, target: &str, minutes: Option<u64>) -> Vec<Paper> {
     if pdfs.is_empty() {
         return Vec::new();
     }
-    let answered: BTreeSet<String> = runtime::marks(folder)
+    let answered: BTreeSet<String> = runtime::held_marks(folder)
         .into_iter()
         .flatten()
         .filter_map(|mark| mark.paper)

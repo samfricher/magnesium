@@ -277,6 +277,40 @@ fn a_course_opened_at_an_inner_folder_offers_its_papers_unsat_first_and_no_key()
 }
 
 #[test]
+fn what_the_record_said_is_kept_only_until_the_record_changes() {
+    let course = Course::new();
+    let control = course.folder.join(".magnesium");
+    fs::create_dir_all(control.join("index")).unwrap();
+    let plan_is = |title: &str| {
+        let plans = json!([{"target": "exam", "title": title, "days_left": 5}]);
+        course.says("digest", json!({"active": true, "plans": plans}));
+    };
+    let shown = || mg_core::plan::read(&course.folder).unwrap().title.unwrap();
+    plan_is("at first");
+    assert_eq!(shown(), "at first");
+    let mut last = "at first".to_owned();
+    for (n, file) in [
+        "record.sqlite",
+        "record.sqlite-wal",
+        "record.sqlite-wal",
+        "map.sqlite",
+        "index/source-search.sqlite",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let next = format!("after change {n}");
+        plan_is(&next);
+        fs::write(control.join("map.sqlite-wal"), "").unwrap();
+        assert_eq!(shown(), last, "nothing in the record changed");
+        fs::remove_file(control.join("map.sqlite-wal")).unwrap();
+        fs::write(control.join(file), "as long as before").unwrap();
+        assert_eq!(shown(), next, "{file} changed");
+        last = next;
+    }
+}
+
+#[test]
 fn the_window_sets_an_unreadable_state_aside() {
     let course = Course::new();
     let root = course.dir.path().join("window");
