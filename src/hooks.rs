@@ -26,6 +26,7 @@ struct Input {
 }
 
 const REPLIED: &str = "The learner has the reply.";
+const SEND_AGAIN: &str = "The learner has read this reply. A turn call before it was refused and is not recorded: send that record again, corrected and without say, and write nothing else.";
 const NOT_KEPT: &str = "Magnesium. This message could not be kept. If a lesson is active or it is about studying, call turn before you reply, with learner_text set to the learner's exact words.";
 
 #[derive(Deserialize)]
@@ -140,29 +141,27 @@ fn handle(input: &Input, workspace: &Workspace) -> Result<Option<Value>, String>
             prompt_id,
             tool_input: TurnCall { say },
         } => {
-            let over = turn_called(
+            return turn_called(
                 workspace,
                 &host,
                 transcript,
                 prompt_id,
                 say.as_deref(),
                 true,
-            )?;
-            return Ok(over.then(|| json!({"continue": false, "stopReason": REPLIED})));
+            );
         }
         Event::PostToolUseFailure {
             prompt_id,
             tool_input: TurnCall { say },
         } => {
-            turn_called(
+            return turn_called(
                 workspace,
                 &host,
                 transcript,
                 prompt_id,
                 say.as_deref(),
                 false,
-            )?;
-            return Ok(None);
+            );
         }
         Event::Stop {
             prompt_id,
@@ -170,12 +169,16 @@ fn handle(input: &Input, workspace: &Workspace) -> Result<Option<Value>, String>
         } => return stopped(workspace, &host, transcript, prompt_id, last.as_deref()).map(Some),
         Event::SessionEnd => return Ok(None),
     };
-    Ok(Some(json!({
+    Ok(Some(told(input.event.name(), &notice)))
+}
+
+fn told(event: &str, notice: &str) -> Value {
+    json!({
         "hookSpecificOutput": {
-            "hookEventName": input.event.name(),
+            "hookEventName": event,
             "additionalContext": notice,
         }
-    })))
+    })
 }
 
 fn prompted(
@@ -231,9 +234,9 @@ fn turn_called(
     prompt_id: &str,
     say: Option<&str>,
     recorded: bool,
-) -> Result<bool, String> {
+) -> Result<Option<Value>, String> {
     if !crate::mcp::catalog::window_surface() {
-        return Ok(false);
+        return Ok(None);
     }
     let context = host.context();
     let turn = host.stored_turn_id(prompt_id)?;
@@ -245,17 +248,17 @@ fn turn_called(
     }
     if !recorded {
         host::mark(workspace, lesson, host::REFUSED, &turn)?;
-        return Ok(false);
+        return Ok(None);
     }
     if first && host::marked_as(workspace, lesson, host::REFUSED, &turn) {
-        return Ok(false);
+        return Ok(Some(told("PostToolUse", SEND_AGAIN)));
     }
-    let Some(reply) = crate::record::link_reply(workspace, &context, &turn)? else {
-        return Ok(false);
-    };
     host::unmark(workspace, lesson, host::REFUSED)?;
+    let Some(reply) = crate::record::link_reply(workspace, &context, &turn)? else {
+        return Ok(None);
+    };
     keep_the_rest(workspace, &context, transcript, prompt_id, &turn, &[&reply])?;
-    Ok(true)
+    Ok(Some(json!({"continue": false, "stopReason": REPLIED})))
 }
 
 fn keep_the_rest(

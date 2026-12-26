@@ -49,6 +49,25 @@ fn a_reply_whose_turn_was_refused_is_kept_once_and_the_marks_are_still_asked_for
 }
 
 #[test]
+fn marks_that_were_refused_can_be_sent_again_before_the_reply_or_after_it() {
+    let l = asked();
+    l.says("2/5");
+    let (done, _) = l.calls_turn(json!({"answers": [marked("slope", "sideways")]}));
+    assert!(done.is_err());
+    let (_, over) = l.calls_turn(json!({"answers": [marked("slope", "wrong")]}));
+    assert!(!over);
+    let (_, over) = l.calls_turn(json!({"say": "Not quite.", "reply": task(&["slope"])}));
+    assert!(over);
+    l.says("2/3");
+    let (done, _) = l.calls_turn(json!({"answers": [marked("slope", "sideways")]}));
+    assert!(done.is_err());
+    let (_, over) = l.calls_turn(json!({"say": "Closer.", "reply": {"explained": []}}));
+    assert!(!over);
+    let (done, over) = l.calls_turn(json!({"answers": [marked("slope", "partly")]}));
+    assert!(done.is_ok() && over, "{done:?}");
+}
+
+#[test]
 fn a_reply_the_learner_stopped_is_kept_and_their_next_words_are_their_own() {
     let l = asked();
     l.says("why?");
