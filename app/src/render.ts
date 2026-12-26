@@ -14,7 +14,7 @@ const ENVIRONMENT = "equation\\*?|align\\*?|aligned|gather\\*?|gathered|cases|ar
 const OPENS = either(
   /\$(?=\$)/,
   new RegExp(`\\\\(?=[[(]|begin\\{(?:${ENVIRONMENT})\\})`),
-  /\$(?=\S[^]{0,198}(?![^]))(?=(?:\\[^]?|(?!\n\n)[^\\$])*(?![^]))/,
+  /\$(?=\S[^]{0,198}(?![^]))(?![^]*?[^\\](?:\$|\n\n))/,
 );
 const piecesWith = (...closed: RegExp[]) => new RegExp(
   either(
