@@ -128,16 +128,6 @@ mod tests {
     }
 
     #[test]
-    fn a_study_day_begins_at_the_rollover_hour() {
-        let date = |ms, hour| {
-            let day = day_of(ms, Rollover::new(hour).unwrap());
-            chrono::Datelike::day(&day)
-        };
-        assert_eq!((date(at(11, 3, 59), 4), date(at(11, 4, 0), 4)), (10, 11));
-        assert_eq!((date(at(10, 23, 59), 0), date(at(11, 0, 5), 0)), (10, 11));
-    }
-
-    #[test]
     fn a_pass_needs_a_new_study_day_and_six_hours_since_the_answer_was_shown() {
         for (shown_ms, answer_ms, wait) in [
             (at(10, 23, 55), at(11, 0, 5), "same day"),

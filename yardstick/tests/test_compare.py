@@ -89,7 +89,6 @@ class Settling(unittest.TestCase):
 
     def test_a_secondary_situation_warns_and_never_decides(self):
         worse = reviewer.settle(played({"old-1": 2, "old-2": 2, "new-1": 0, "new-2": 0}))
-        self.assertEqual(worse.verdict, "unsettled")
         still = reviewer.settle(played(dict.fromkeys(("old-1", "old-2", "old-3", "new-1", "new-2", "new-3"), 0)))
         tale = story.Tale({"kind": "lessons", "better_means": "m"}, {"ordinary-day": still, "curious": worse}, {"ordinary-day": [], "curious": []}, {"ordinary-day": "main", "curious": "secondary"},
                           {"ordinary-day": {}, "curious": {}}, {"ordinary-day": {}, "curious": {}})

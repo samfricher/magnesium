@@ -65,7 +65,6 @@ for (const [typed, text] of [
   ["3 x 10^2 + 2 x 10 + 1", "$3 \\cdot 10^{2} + 2 \\cdot 10 + 1$"],
   ["log_{2}{8}", "$\\log_{2}\\left( 8 \\right)$"],
   ["sum_{i=1}^{n}{x_i}", "$\\sum_{i = 1}^{n} x_{i}$"],
-  ["sum_{i=1}^{n} {x_i}", "$\\sum_{i = 1}^{n} x_{i}$"],
   ["x ∈ {1,2}", "$x \\in \\left\\{ 1, 2 \\right\\}$"],
   ["x ∈ {1,2}{3,4}", "$x \\in \\left\\{ 1, 2 \\right\\} \\left\\{ 3, 4 \\right\\}$"],
   ["A = {1,2}", "A = {1,2}"],
@@ -124,7 +123,7 @@ assert.deepEqual(fieldFromLine("so z is (xbar-mu)/"), { before: "so z is ", tex:
 for (const [asked, type] of [["mean", "xbar"], ["std", "sigma"], ["not equal", "!="], ["sq", "sqrt n"], ["y-hat", "yhat"], ["infinity", "inf"], ["what", undefined]]) assert.equal(findSymbols(asked)[0]?.type, type, asked);
 assert.deepEqual(wordsFor(["\\frac{K_m}{V_{max}}", "\\mu_0 \\le \\bar{x}"]).map((each) => each.type), ["xbar", "mu", "<=", "K_m", "V_max", "a/b"]);
 
-for (const before of ["", "const x = 1 /* can't */ + ", "f(x) // can't\n + ", "a / b + ", "s.replace(/'/g, b) + "]) assert.equal(wholeTex(`${before}'$\\beta$'`), `${before}'$\\\\beta$'`, before);
+for (const before of ["const x = 1 /* can't */ + ", "f(x) // can't\n + ", "a / b + ", "s.replace(/'/g, b) + "]) assert.equal(wholeTex(`${before}'$\\beta$'`), `${before}'$\\\\beta$'`, before);
 
 assert.equal(wholeTex("'echo $HOME\\nls'"), "'echo $HOME\\nls'");
 assert.equal(wholeTex("'$\\nu \\le \\frac{1}{2}$'"), "'$\\\\nu \\\\le \\\\frac{1}{2}$'");

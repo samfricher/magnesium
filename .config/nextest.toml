@@ -15,3 +15,7 @@ binary(it) & (
 )
 '''
 test-group = "sources"
+
+[[profile.default.overrides]]
+filter = 'test(/every_hook_ends_within_its_limit/) | test(/a_pdf_that_takes_too_long/) | test(/the_paper_build_withholds/)'
+priority = 100

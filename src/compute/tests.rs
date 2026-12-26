@@ -11,7 +11,7 @@ fn it_prints_exact_results_and_tells_each_right_typed_answer_from_a_wrong_one() 
     );
     assert_eq!(result["stdout"], "1/2 True False\n", "{result}");
     assert_eq!(result["ok"], true, "{result}");
-    for (typed, key, wrong) in [
+    let cases = [
         ("1/(1 + 1/x)", "x/(x + 1)", "x/(x - 1)"),
         (
             "Sum((x_i - xbar)**2, (i, 1, n))",
@@ -35,19 +35,25 @@ fn it_prints_exact_results_and_tells_each_right_typed_answer_from_a_wrong_one() 
             "sin(t)**2 + cos(t)**2 + 1",
         ),
         ("oo", "oo", "-oo"),
-    ] {
-        let result = ran(&format!(
-            "print(equiv({typed:?}, {key:?}), equiv({typed:?}, {wrong:?}))"
-        ));
-        assert_eq!(result["stdout"], "True False\n", "{typed}: {result}");
-    }
-    let result = ran("print(equiv(0.0228, 0.023, 0.001))");
-    assert_eq!(result["stdout"], "True\n", "{result}");
-    for not_a_value in ["Eq(x, 2)", "x == 2", "[1, 2]"] {
-        let result = ran(&format!("equiv({not_a_value:?}, {not_a_value:?})"));
-        let told = result["stderr"].as_str().unwrap();
-        assert!(told.contains("side by side"), "{result}");
-    }
+    ];
+    let asked = cases.map(|(typed, key, wrong)| {
+        format!(
+            "print({typed:?}, equiv({typed:?}, {key:?}), equiv({typed:?}, {wrong:?}), sep=' | ')\n"
+        )
+    });
+    let told = cases.map(|(typed, ..)| format!("{typed} | True | False\n"));
+    let result = ran(&asked.concat());
+    assert_eq!(result["stdout"], told.concat(), "{result}");
+    let result = ran("print(equiv(0.0228, 0.023, 0.001))\n\
+         for not_a_value in ['Eq(x, 2)', 'x == 2', '[1, 2]']:\n    \
+             try: print(equiv(not_a_value, not_a_value))\n    \
+             except TypeError as told: print('side by side' in str(told))\n\
+         equiv('[1, 2]', '[1, 2]')");
+    assert_eq!(result["stdout"], "True\nTrue\nTrue\nTrue\n", "{result}");
+    assert!(
+        result["stderr"].as_str().unwrap().contains("side by side"),
+        "{result}"
+    );
 }
 
 #[test]

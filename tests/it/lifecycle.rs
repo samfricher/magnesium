@@ -58,17 +58,15 @@ fn every_hook_ends_within_its_limit_while_every_store_of_the_folder_is_locked() 
         &std::fs::read(repo_root().join("claude-plugin/hooks/hooks.json")).unwrap(),
     )
     .unwrap();
-    let send = |turn: &str| {
-        for (event, mut input) in hooks_of_one_turn(turn) {
-            input["session_id"] = json!("lesson");
-            let started = Instant::now();
-            assert!(run_hook(&e, event, input).status.success());
-            let limit = plugin["hooks"][event][0]["hooks"][0]["timeout"]
-                .as_u64()
-                .unwrap();
-            let took = started.elapsed();
-            assert!(took < Duration::from_secs(limit), "{event} took {took:?}");
-        }
+    let send = |event: &str, mut input: Value| {
+        input["session_id"] = json!("lesson");
+        let started = Instant::now();
+        assert!(run_hook(&e, event, input).status.success());
+        let limit = plugin["hooks"][event][0]["hooks"][0]["timeout"]
+            .as_u64()
+            .unwrap();
+        let took = started.elapsed();
+        assert!(took < Duration::from_secs(limit), "{event} took {took:?}");
     };
     let locks = ["record.sqlite", "sittings.sqlite", "map.sqlite"].map(|name| {
         assert!(e.control(name).exists(), "{name}");
@@ -76,10 +74,18 @@ fn every_hook_ends_within_its_limit_while_every_store_of_the_folder_is_locked() 
         conn.execute_batch("BEGIN EXCLUSIVE").unwrap();
         conn
     });
-    send("one");
+    let [start, prompt, stop, end] = hooks_of_one_turn("one");
+    std::thread::scope(|scope| {
+        for (event, input) in [start, prompt, stop] {
+            scope.spawn(|| send(event, input));
+        }
+    });
+    send(end.0, end.1);
     drop(locks);
     assert_eq!(v2::count(&e, "messages"), 1);
-    send("two");
+    for (event, input) in hooks_of_one_turn("two") {
+        send(event, input);
+    }
     assert_eq!(v2::count(&e, "messages"), 3);
 }
 

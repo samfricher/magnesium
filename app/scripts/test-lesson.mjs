@@ -17,7 +17,7 @@ const stored = new Map();
 globalThis.localStorage = { getItem: (key) => stored.get(key) ?? null, setItem: (key, value) => stored.set(key, value) };
 globalThis.window = { localStorage, setTimeout: () => 0, clearTimeout() {}, addEventListener() {} };
 const { keptAmong, markedSince, marksSoFar, NO_DRAFT, together } = await import("../src/draft.ts");
-const { disputeWords, emptySession, fromMemory, linksOpenBeside, lookedAt, reduce, sentWords, sourceOf, splitAttached, splitQuote, turnMemory, unanswered } = await import("../src/lesson.ts");
+const { emptySession, fromMemory, linksOpenBeside, lookedAt, reduce, sentWords, sourceOf, splitAttached, splitQuote, turnMemory, unanswered } = await import("../src/lesson.ts");
 const { putOnLine, takeWords } = await import("../src/lineWords.ts");
 const { untriedGroups } = await import("../src/notTried.ts");
 const { openTaskOf } = await import("../src/openTask.ts");
@@ -49,7 +49,6 @@ const ended = { type: "turn_ended", ok: true, interrupted: false, error: null };
     [{ ...typed, role: "rest" }, "x = 2", undefined],
   ];
   for (const [given, text, signals] of cases) assert.deepEqual(sentWords(given), signals ? { text, signals } : { text }, `${given.role}: ${text}`);
-  assert.equal(disputeWords({ label: "variance" }), "I think this mark is wrong: variance.");
   assert.deepEqual(splitQuote(cases[7][1]), { quote: "the error", text: "why?" });
   assert.deepEqual(splitAttached(cases[6][1]), { text: "my work", files: photo, working: false });
   assert.deepEqual(splitAttached(cases[1][1]), { text: "", files: photo, working: true });
