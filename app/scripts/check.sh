@@ -18,7 +18,7 @@ if [ "$PART" != --pages ] && [ -z "${MAGNESIUM_TEST_BINARY:-}" ]; then
   (cd .. && cargo build --locked --bin magnesium) & PROGRAM=$!
   export MAGNESIUM_TEST_BINARY="$APP/../target/debug/magnesium"
 fi
-[ -d node_modules ] || npm ci
+[ -d node_modules ] || { [ "$PART" = --rust ] && [ -d dist ]; } || npm ci
 
 if wants --pages; then
   npx tsc --noEmit & TYPES=$!
