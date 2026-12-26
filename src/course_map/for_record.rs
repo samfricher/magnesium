@@ -12,7 +12,7 @@ use super::{A_GUESS_WITH_REPAIR, cuts_not_agreed, days_left, store};
 use crate::record::PlanEvidence;
 use crate::workspace::Workspace;
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct RecordView {
     pub(crate) items: BTreeMap<String, String>,
     pub(crate) kinds: BTreeMap<String, String>,
@@ -29,6 +29,7 @@ pub(crate) struct RecordView {
     pub(crate) takes: BTreeMap<String, f64>,
 }
 
+#[derive(Clone)]
 pub(crate) struct RecordTarget {
     pub(crate) slug: String,
     pub(crate) label: String,

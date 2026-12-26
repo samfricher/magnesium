@@ -317,6 +317,28 @@ fn a_folder_in_scope_brings_its_course_files_and_nothing_else() {
 }
 
 #[test]
+fn the_window_shows_the_map_of_the_nearest_test_ahead_or_of_the_one_asked_for() {
+    let study = Study::new();
+    for (target, at) in [
+        ("final", "2999-04-20"),
+        ("quiz", "2001-02-03"),
+        ("midterm", "2999-01-02"),
+    ] {
+        let facts = json!({"label": target, "at": at});
+        study.call(json!({"action": "write", "target": target, "facts": facts}));
+    }
+    let shown = |asked: &str| {
+        let map = study
+            .e
+            .json(&["_internal", "map", &format!("--target={asked}")]);
+        assert_eq!(map["targets"].as_array().unwrap().len(), 3, "{map}");
+        map["label"].clone()
+    };
+    assert_eq!(shown("none such"), "midterm");
+    assert_eq!(shown("quiz"), "quiz");
+}
+
+#[test]
 fn a_file_that_is_gone_stays_off_the_map_and_a_changed_one_is_read_again_by_its_code() {
     let _one = source_test_guard();
     let study = Study::new();

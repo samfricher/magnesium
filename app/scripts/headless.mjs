@@ -337,6 +337,19 @@ await check("a plan the tutor writes shows beside the lesson, and on the course 
   await said("Slope from two points");
 });
 
+await check("a press let go beside the link leaves no old answer for the next one", async () => {
+  await press(by("your-work"));
+  await by("your-work").hover();
+  await page.mouse.down();
+  await page.mouse.move(2, 2);
+  await page.mouse.up();
+  const change = { action: "write", items: [{ id: "task.two-points", title: "Slope from a graph" }] };
+  execFileSync(magnesium, ["adapter", "call", "course_map"], { cwd: course, env: { ...env, MAGNESIUM_SESSION: "on", CLAUDE_CODE_SESSION_ID: "beside" }, input: JSON.stringify(change) });
+  await sleep(300);
+  await press(by("your-work"));
+  await said("Slope from a graph");
+});
+
 await check("a setting is kept after the app starts again", async () => {
   await page.keyboard.press("Meta+Comma");
   await press(page.locator(".in-front").getByText("Dark", { exact: true }));

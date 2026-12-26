@@ -3,6 +3,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use serde::Serialize;
+use serde_json::Value;
 
 use crate::runtime::{self, text};
 use crate::{keys, plan};
@@ -64,23 +65,24 @@ pub fn home(folder: &Path) -> Home {
         message: Some(message),
         ..home
     };
-    let digest = match runtime::digest(folder) {
-        Ok(digest) => digest,
+    let told = match runtime::home(folder) {
+        Ok(told) => told,
         Err(error) => {
             let why = format!("Magnesium could not read this space: {error}.");
             return closed(home, HomeState::Unreadable, why);
         }
     };
-    if digest["active"] != true {
+    if told["active"] != true {
         let why = "This space isn’t set up for Magnesium yet. Setting it up adds a hidden folder for the record of your answers and leaves your own files as they are.";
         return closed(home, HomeState::NotSetUp, why.into());
     }
-    let plans = digest["plans"].as_array().cloned().unwrap_or_default();
-    home.checks = runtime::checks(folder);
-    if let Some(plan) = plan::nearest(&plans)
+    let plans = told["plans"].as_array().map_or(&[][..], Vec::as_slice);
+    home.checks = runtime::checks(&told["record"]["schedule"]);
+    if let Some(plan) = plan::nearest(plans)
         && let Some(target) = text(&plan["target"])
     {
-        home.papers = papers(folder, &target, plan["length_minutes"].as_u64());
+        let sat = &told["record"]["papers_sat"];
+        home.papers = papers(folder, &target, plan["length_minutes"].as_u64(), sat);
     }
     home
 }
@@ -92,7 +94,7 @@ fn plain(name: &str) -> String {
         .to_ascii_lowercase()
 }
 
-fn papers(folder: &Path, target: &str, minutes: Option<u64>) -> Vec<Paper> {
+fn papers(folder: &Path, target: &str, minutes: Option<u64>, sat: &Value) -> Vec<Paper> {
     let root = enclosing_root(folder);
     let place = format!("Study/{target}/papers");
     let files = fs::read_dir(root.join(&place)).into_iter().flatten();
@@ -104,14 +106,11 @@ fn papers(folder: &Path, target: &str, minutes: Option<u64>) -> Vec<Paper> {
                 && !keys::looks_like_a_key(path.strip_prefix(&root).unwrap_or(path))
         })
         .collect();
-    if pdfs.is_empty() {
-        return Vec::new();
-    }
-    let answered: BTreeSet<String> = runtime::marks(folder)
+    let sat: BTreeSet<String> = sat
+        .as_array()
         .into_iter()
         .flatten()
-        .filter_map(|mark| mark.paper)
-        .map(|paper| plain(&paper))
+        .filter_map(|paper| paper.as_str().map(plain))
         .collect();
     let mut papers: Vec<Paper> = pdfs
         .iter()
@@ -120,7 +119,7 @@ fn papers(folder: &Path, target: &str, minutes: Option<u64>) -> Vec<Paper> {
             Paper {
                 path: format!("{place}/{}", named(path)),
                 minutes,
-                sat: answered.contains(&plain(&name)),
+                sat: sat.contains(&plain(&name)),
                 name: name.into_owned(),
             }
         })
