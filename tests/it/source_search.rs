@@ -549,6 +549,20 @@ fn an_index_from_an_older_build_is_read_again_under_a_new_id() {
     course.close();
 }
 
+#[test]
+fn a_server_from_before_an_update_can_still_read_a_pdf() {
+    let environment = TestEnvironment::study();
+    write_source(&environment.workspace, "new.pdf", pdf(&["a late walrus"]));
+    let output = environment
+        .command()
+        .args(["_internal", "extract-pdf"])
+        .stdin(fs::File::open(environment.workspace.join("new.pdf")).unwrap())
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert!(String::from_utf8_lossy(&output.stdout).contains("a late walrus"));
+}
+
 #[cfg(unix)]
 #[test]
 fn only_a_pdfs_own_work_counts_against_its_limit() {

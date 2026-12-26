@@ -105,7 +105,7 @@ fn internal() -> Command {
             Command::new("mcp-server"),
             Command::new("extract-pdf").arg(
                 Arg::new("seconds")
-                    .required(true)
+                    .default_value("15")
                     .value_parser(clap::value_parser!(u32)),
             ),
             Command::new("index"),
@@ -188,7 +188,7 @@ fn run_internal(name: &str, given: &ArgMatches) -> ExitCode {
         "call" => adapter::run_cli_call(needed("operation")),
         "mcp-server" => mcp::run(),
         "extract-pdf" => {
-            retrieval::run_pdf_extractor(*given.get_one("seconds").expect("clap requires it"))
+            retrieval::run_pdf_extractor(*given.get_one("seconds").expect("clap fills it in"))
         }
         "index" => retrieval::run_index(),
         "message" => {
