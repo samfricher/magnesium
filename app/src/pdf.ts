@@ -6,8 +6,10 @@ export type Across = { left: number; right: number };
 const LETTER: PageSize = { width: 612, height: 792 };
 const INK_SCALE = 0.5;
 const INK_BELOW = 235;
+const SPARE_AFTER_MS = 1000;
 
 let reader: Promise<Reader> | null = null;
+let spare: InstanceType<Reader["PDFWorker"]> | null = null;
 
 async function load(): Promise<Reader> {
   const lib = await import("pdfjs-dist/legacy/build/pdf.mjs");
@@ -17,17 +19,26 @@ async function load(): Promise<Reader> {
 
 const pdfLib = () => (reader ??= load());
 
-export async function openPdf(bytes: ArrayBuffer): Promise<Pdf> {
+export async function openPdf(bytes: ArrayBuffer): Promise<{ pdf: Pdf; close: () => void }> {
   const lib = await pdfLib();
-  return lib.getDocument({ data: new Uint8Array(bytes) }).promise;
+  const worker = spare ?? new lib.PDFWorker();
+  spare = null;
+  window.setTimeout(() => (spare ??= new lib.PDFWorker()), SPARE_AFTER_MS);
+  const opening = lib.getDocument({ data: new Uint8Array(bytes), worker });
+  const close = () => void opening.destroy().finally(() => worker.destroy());
+  try {
+    return { pdf: await opening.promise, close };
+  } catch (problem) {
+    close();
+    throw problem;
+  }
 }
 
 export async function pageSizes(pdf: Pdf): Promise<PageSize[]> {
+  const pages = await Promise.all(Array.from({ length: pdf.numPages }, (_, at) => pdf.getPage(at + 1).catch(() => null)));
   const sizes: PageSize[] = [];
-  const pages = pdf.numPages;
-  for (let n = 1; n <= pages; n++) {
-    const page = await pdf.getPage(n).catch(() => null);
-    const { width, height } = page?.getViewport({ scale: 1 }) ?? sizes[n - 2] ?? LETTER;
+  for (const page of pages) {
+    const { width, height } = page?.getViewport({ scale: 1 }) ?? sizes[sizes.length - 1] ?? LETTER;
     sizes.push({ width, height });
   }
   return sizes;

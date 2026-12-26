@@ -246,6 +246,12 @@ await check("a citation opens its file beside the lesson, at the page it names",
       return ends.length > 0 && Math.max(...ends) <= sheet.parentElement.getBoundingClientRect().right;
     }),
   );
+  const across = () => page.locator('.in-front [data-page="3"]').evaluate((sheet) => sheet.getBoundingClientRect().width);
+  const left = await across();
+  await press(page.locator(".in-front .side-close"));
+  await press(page.locator(".in-front .tutor a.source").last());
+  await page.locator('.in-front [data-page="3"] canvas').waitFor();
+  assert.equal(await across(), left, "a PDF opened again is the size it was left at");
   await press(page.locator(".in-front .side-close"));
   await page.keyboard.press("Meta+P");
 });

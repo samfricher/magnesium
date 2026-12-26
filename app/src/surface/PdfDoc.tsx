@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { citedIn } from "../cite";
 import type { OpenDoc } from "../docs";
+import { keptUnder } from "../kept";
 import { inkAcross, pageSizes, paintPages, wordsOn, type Across, type PageSize, type Pdf } from "../pdf";
 import { useWidth } from "../stable";
 import { useTimer } from "../timer";
@@ -18,11 +19,15 @@ const SAVE_MS = 300;
 const between = (least: number, value: number, most: number) => Math.min(most, Math.max(least, value));
 
 const NO_INK: Across = { left: Infinity, right: -Infinity };
-const joined = (one: Across, other: Across | null): Across => (other ? { left: Math.min(one.left, other.left), right: Math.max(one.right, other.right) } : one);
+const widened = (ink: Across, seen: Across | null): Across =>
+  seen && (seen.left < ink.left - INK_MARGIN || seen.right > ink.right + INK_MARGIN) ? { left: Math.min(ink.left, seen.left), right: Math.max(ink.right, seen.right) } : ink;
+
+const widths = keptUnder<Across>("mg.pdf-widths", 200);
 
 function useMeasured(pdf: Pdf, opening: number) {
   const [sizes, setSizes] = useState<PageSize[] | null>(null);
-  const [ink, setInk] = useState(NO_INK);
+  const file = pdf.fingerprints.join();
+  const [ink, setInk] = useState<Across>(() => widths.get(file) ?? NO_INK);
   const asked = useRef(new Set<number>());
   const inkOn = async (n: number) => {
     if (asked.current.has(n)) return null;
@@ -31,16 +36,18 @@ function useMeasured(pdf: Pdf, opening: number) {
   };
   useEffect(() => {
     void (async () => {
-      const sizes = await pageSizes(pdf);
-      let first = NO_INK;
-      for (const n of [1, 2, 3, opening]) if (n <= pdf.numPages) first = joined(first, await inkOn(n));
-      setInk(first);
+      const near = [opening, opening + 1, opening - 1].filter((n) => n >= 1 && n <= pdf.numPages);
+      const [sizes, ...inks] = await Promise.all([pageSizes(pdf), ...near.map(inkOn)]);
+      setInk((ink) => inks.reduce<Across>(widened, ink));
       setSizes(sizes);
     })();
   }, [pdf]);
+  useEffect(() => {
+    if (ink !== NO_INK) widths.put(file, ink);
+  }, [ink]);
   const measure = async (n: number) => {
     const seen = await inkOn(n);
-    if (seen) setInk((ink) => (seen.left < ink.left - INK_MARGIN || seen.right > ink.right + INK_MARGIN ? joined(ink, seen) : ink));
+    setInk((ink) => widened(ink, seen));
   };
   const widest = Math.max(0, ...(sizes ?? []).map((size) => size.width));
   const across = ink.right - ink.left > NARROWEST_INK ? { left: Math.max(0, ink.left - INK_MARGIN), right: Math.min(widest, ink.right + INK_MARGIN) } : null;
