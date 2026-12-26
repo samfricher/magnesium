@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
@@ -21,7 +21,8 @@ pub(crate) fn said_before(transcript: &Path, prompt: &str, last: Option<&str>) -
             .position(|one| one == prompt)
             .is_some_and(|at| at > 0)
     })?;
-    said_to(&whole, prompt, last).map(|said| said.words)
+    let said = said_to(&whole, |one| one == prompt, last).pop()?;
+    Some(said.words)
 }
 
 pub(crate) fn said_to_earlier_prompts(transcript: &Path, now: Option<&str>) -> Vec<Said> {
@@ -30,11 +31,7 @@ pub(crate) fn said_to_earlier_prompts(transcript: &Path, now: Option<&str>) -> V
         earlier.last().is_some_and(|last| earlier[0] != *last)
     })
     .unwrap_or_default();
-    let earlier: BTreeSet<&str> = prompts(&whole).filter(|one| Some(*one) != now).collect();
-    earlier
-        .into_iter()
-        .filter_map(|prompt| said_to(&whole, prompt, None))
-        .collect()
+    said_to(&whole, |one| Some(one) != now, None)
 }
 
 fn prompts(entries: &[Value]) -> impl Iterator<Item = &str> {
@@ -48,7 +45,7 @@ fn read_back(transcript: &Path, enough: impl Fn(&[Value]) -> bool) -> Option<Vec
     let length = std::fs::metadata(transcript).ok()?.len();
     let mut read = FIRST_READ;
     loop {
-        let found = entries(&tail(transcript, length, read)?);
+        let found = entries(&String::from_utf8_lossy(&tail(transcript, length, read)?));
         if enough(&found) || read >= length.min(MOST_READ) {
             return Some(found);
         }
@@ -56,13 +53,13 @@ fn read_back(transcript: &Path, enough: impl Fn(&[Value]) -> bool) -> Option<Vec
     }
 }
 
-fn tail(transcript: &Path, length: u64, read: u64) -> Option<String> {
+fn tail(transcript: &Path, length: u64, read: u64) -> Option<Vec<u8>> {
     let mut file = File::open(transcript).ok()?;
     file.seek(SeekFrom::Start(length.saturating_sub(read)))
         .ok()?;
     let mut bytes = Vec::new();
     file.take(read).read_to_end(&mut bytes).ok()?;
-    Some(String::from_utf8_lossy(&bytes).into_owned())
+    Some(bytes)
 }
 
 fn entries(transcript: &str) -> Vec<Value> {
@@ -90,39 +87,45 @@ fn asked_in_a_box(part: &Value) -> Option<String> {
     (!lines.is_empty()).then(|| format!("[A question box]\n{}", lines.join("\n")))
 }
 
-fn said_to(entries: &[Value], prompt: &str, last: Option<&str>) -> Option<Said> {
+fn said_to(entries: &[Value], wanted: impl Fn(&str) -> bool, last: Option<&str>) -> Vec<Said> {
     let mut answering = None;
-    let mut at_ms = None;
-    let mut said: Vec<String> = Vec::new();
+    let mut found: BTreeMap<&str, (Vec<String>, Option<i64>)> = BTreeMap::new();
     for entry in entries.iter().filter(|entry| entry["isSidechain"] != true) {
         if entry["type"] == "user" {
             answering = entry["promptId"].as_str().or(answering);
             continue;
         }
-        if entry["type"] != "assistant" || answering != Some(prompt) {
+        if entry["type"] != "assistant" {
             continue;
         }
+        let Some(prompt) = answering.filter(|one| wanted(one)) else {
+            continue;
+        };
         for part in entry["message"]["content"].as_array().into_iter().flatten() {
             let words = match part["type"].as_str() {
                 Some("text") => part["text"].as_str().map(|text| text.trim().to_owned()),
                 _ => asked_in_a_box(part),
             };
             if let Some(words) = words.filter(|words| !words.is_empty()) {
+                let (said, at_ms) = found.entry(prompt).or_default();
                 said.push(words);
-                at_ms = entry["timestamp"].as_str().and_then(when).or(at_ms);
+                *at_ms = entry["timestamp"].as_str().and_then(when).or(*at_ms);
             }
         }
     }
-    if last.is_some() && said.last().map(String::as_str) == last.map(str::trim) {
-        said.pop();
-    }
-    let mut words = said.join("\n\n");
-    words.truncate(words.floor_char_boundary(MOST_KEPT));
-    (!words.is_empty()).then(|| Said {
-        prompt: prompt.to_owned(),
-        words,
-        at_ms,
-    })
+    let kept = found.into_iter().filter_map(|(prompt, (mut said, at_ms))| {
+        if last.is_some() && said.last().map(String::as_str) == last.map(str::trim) {
+            said.pop();
+        }
+        let mut words = said.join("\n\n");
+        words.truncate(words.floor_char_boundary(MOST_KEPT));
+        (!words.is_empty()).then(|| Said {
+            prompt: prompt.to_owned(),
+            words,
+            at_ms,
+        })
+    });
+    kept.collect()
 }
 
 fn when(timestamp: &str) -> Option<i64> {
