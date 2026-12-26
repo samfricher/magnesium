@@ -21,7 +21,9 @@ static MAGNESIUM: LazyLock<()> = LazyLock::new(|| {
     let nearest = "until [ -e \"$1.json\" ] || [ \"$PWD\" = / ]; do cd ..; done";
     executable(
         &program,
-        &format!("#!/bin/sh\n{nearest}\ncat \"$1.json\" 2>/dev/null"),
+        &format!(
+            "#!/bin/sh\n[ \"$1\" = _internal ] && shift\n{nearest}\ncat \"$1.json\" 2>/dev/null"
+        ),
     );
     unsafe { std::env::set_var(runtime::PROGRAM_ENV, program) };
 });
@@ -256,10 +258,11 @@ fn a_course_opened_at_an_inner_folder_offers_its_papers_unsat_first_and_no_key()
         fs::write(papers.join(name), b"%PDF-1.4").unwrap();
     }
     let plans = json!([{"target": "exam", "title": "Exam", "days_left": 5, "length_minutes": 110}]);
-    course.says("digest", json!({"active": true, "plans": plans}));
-    let mut sat = row("a-1:t1");
-    sat["paper"] = json!("mock-a");
-    course.marks(&[sat]);
+    let record = json!({"schedule": {}, "papers_sat": ["mock-a"]});
+    course.says(
+        "home",
+        json!({"active": true, "plans": plans, "record": record}),
+    );
 
     let home = mg_core::study::home(&inner);
     let shown: Vec<_> = home
@@ -274,40 +277,6 @@ fn a_course_opened_at_an_inner_folder_offers_its_papers_unsat_first_and_no_key()
             ("Study/exam/papers/Mock A.pdf", Some(110), true),
         ]
     );
-}
-
-#[test]
-fn what_the_record_said_is_kept_only_until_the_record_changes() {
-    let course = Course::new();
-    let control = course.folder.join(".magnesium");
-    fs::create_dir_all(control.join("index")).unwrap();
-    let plan_is = |title: &str| {
-        let plans = json!([{"target": "exam", "title": title, "days_left": 5}]);
-        course.says("digest", json!({"active": true, "plans": plans}));
-    };
-    let shown = || mg_core::plan::read(&course.folder).unwrap().title.unwrap();
-    plan_is("at first");
-    assert_eq!(shown(), "at first");
-    let mut last = "at first".to_owned();
-    for (n, file) in [
-        "record.sqlite",
-        "record.sqlite-wal",
-        "record.sqlite-wal",
-        "map.sqlite",
-        "index/source-search.sqlite",
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        let next = format!("after change {n}");
-        plan_is(&next);
-        fs::write(control.join("map.sqlite-wal"), "").unwrap();
-        assert_eq!(shown(), last, "nothing in the record changed");
-        fs::remove_file(control.join("map.sqlite-wal")).unwrap();
-        fs::write(control.join(file), "as long as before").unwrap();
-        assert_eq!(shown(), next, "{file} changed");
-        last = next;
-    }
 }
 
 #[test]

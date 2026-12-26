@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{Value, json};
 
@@ -25,6 +25,12 @@ fn mark_of(part: &Part) -> Mark {
 
 fn paper(answer: &Answer) -> Option<&String> {
     answer.test.as_ref().filter(|_| answer.is_test())
+}
+
+pub(super) fn papers_sat<'a>(book: &'a Book) -> BTreeSet<&'a String> {
+    book.marks()
+        .filter_map(|(answer, _)| paper(answer))
+        .collect()
 }
 
 fn row(view: &RecordView, answer: &Answer, part: &Part, task: Option<&Task>) -> Value {

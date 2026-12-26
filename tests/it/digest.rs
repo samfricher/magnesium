@@ -73,6 +73,11 @@ fn the_digest_tells_of_each_target_what_is_planned_today_and_what_is_due() {
         assert_eq!(plan[field], value, "{field}: {plan}");
     }
     assert!(plan["days_left"].as_i64().unwrap() > 300_000, "{plan}");
+    let home = e.json(&["_internal", "home"]);
+    for (field, value) in home["plans"][0].as_object().unwrap() {
+        assert_eq!(plan[field], *value, "{field}");
+    }
+    assert_eq!(home["record"]["schedule"], e.json(&["schedule", "--json"]));
     assert_eq!(plan["unreadable"].as_array().unwrap().len(), 2, "{plan}");
     for (row, session) in [(0, 5), (1, 6)] {
         assert_eq!(plan["unreadable"][row]["session"], sessions[session]);
@@ -92,6 +97,7 @@ fn the_digest_of_an_empty_folder_is_empty_and_of_any_other_folder_says_so() {
         e.json(&["digest"]),
         json!({"active": false, "reason": "workspace_not_initialized"})
     );
+    assert_eq!(e.json(&["_internal", "home"]), json!({"active": false}));
     assert!(!e.control("").exists());
     v2::init(&e);
     let digest = e.json(&["digest"]);

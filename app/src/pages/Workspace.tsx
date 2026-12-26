@@ -1,12 +1,12 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 
-import { readAheadTurns } from "../ahead";
+import { askAhead, homeOf, pageOf, planOf } from "../ahead";
 import { api } from "../bridge";
 import { fileStatus } from "../courseMap";
 import { fitPanelWidth, isPaper, tellLooked, withClosed } from "../docs";
 import { loadSide, useKit } from "../later";
 import { addMaterial, folderName, forgetFolder, goWorkspace, newSession, openSession, spacePanel } from "../shell";
-import { docsBeside, keepKnown, knownOf, onPanelWidth, openBeside, readAheadMap, readHome, readMap, readMaterials, readSessions, setDocsBeside, widenPanel } from "../space";
+import { askMapAhead, docsBeside, keepKnown, knownOf, onPanelWidth, openBeside, readHome, readMap, readMaterials, readSessions, setDocsBeside, widenPanel } from "../space";
 import { attempt, change, note, useShell } from "../state";
 import type { DocHandle } from "../surface/DocView";
 import { Line } from "../surface/Line";
@@ -35,6 +35,7 @@ function Sessions({ folder, blocked }: { folder: string; blocked: boolean }) {
             data-drive="new-session"
             disabled={blocked}
             onFocus={() => setChosen("new")}
+            onPointerDown={() => askAhead<unknown>(homeOf(folder), planOf(folder))}
             onClick={() => newSession(folder)}
           >
             <span className="place-name">New session</span>
@@ -46,16 +47,16 @@ function Sessions({ folder, blocked }: { folder: string; blocked: boolean }) {
         {shown.map(({ session, opened_ms, title }) => {
           const open = tabs.find((tab) => tab.kind === "session" && tab.folder === folder && tab.session === session);
           const live = open !== undefined && open.key === busy;
-          const readAhead = () => readAheadTurns(folder, session);
+          const ahead = () => askAhead(pageOf(folder, session));
           return (
             <div role="listitem" key={session}>
               <button
                 className={`place session-row${chosen === session ? " chosen" : ""}${open ? " is-open" : ""}`}
                 data-row=""
                 data-drive={`session-${session}`}
-                onFocus={() => (setChosen(session), readAhead())}
-                onPointerEnter={readAhead}
-                onPointerDown={readAhead}
+                onFocus={() => (setChosen(session), ahead())}
+                onPointerEnter={ahead}
+                onPointerDown={ahead}
                 onClick={() => openSession(folder, session, title)}
               >
                 {open && <span className={`open-dot${live ? " live" : ""}`} aria-hidden="true" />}
@@ -76,10 +77,8 @@ function Sessions({ folder, blocked }: { folder: string; blocked: boolean }) {
 
 function Work({ folder }: { folder: string }) {
   const { map, mapFailed } = knownOf(folder);
-  const [read, setRead] = useState(false);
-  useEffect(() => void readMap(folder).then(() => setRead(true)), [folder]);
-  if (read && map && !mapFailed && map.map !== "none") return <CourseMapParts folder={folder} map={map} />;
-  if (!read || (map === undefined && !mapFailed))
+  if (map && !mapFailed && map.map !== "none") return <CourseMapParts folder={folder} map={map} />;
+  if (map === undefined && !mapFailed)
     return (
       <Part head="Your work" className="mg-work">
         <p className="mg-cue">&nbsp;</p>
@@ -228,7 +227,6 @@ export function WorkspacePage({ folder, front, focus }: { folder: string; front:
     void readSessions(folder);
     void readHome(folder, visit);
     parts.forEach(readPart);
-    if (!parts.includes("work")) readAheadMap(folder);
   };
   useEffect(() => {
     if (front) read(true);
@@ -252,14 +250,14 @@ export function WorkspacePage({ folder, front, focus }: { folder: string; front:
     });
   const running = state.tabs.some((tab) => tab.kind === "session" && tab.folder === folder && state.lessons[tab.key]?.open);
 
-  const link = (part: string, label: string, drive: string, readAhead?: () => void) => {
+  const link = (part: string, label: string, drive: string, onPress?: () => void) => {
     const on = parts.includes(part);
     const toggle = () => {
       keepKnown(folder, { parts: on ? parts.filter((each) => each !== part) : [...parts, part] });
       readPart(part);
     };
     return (
-      <button className={`space-link${on ? " on" : ""}`} data-drive={drive} aria-expanded={on} onPointerEnter={readAhead} onClick={toggle}>
+      <button className={`space-link${on ? " on" : ""}`} data-drive={drive} aria-expanded={on} onPointerDown={onPress} onClick={toggle}>
         {label}
       </button>
     );
@@ -299,7 +297,7 @@ export function WorkspacePage({ folder, front, focus }: { folder: string; front:
           <Sessions folder={folder} blocked={blocked} />
           {sessions && (
             <nav className="space-links" aria-label="More about this space">
-              {link("work", "Your work", "your-work", () => readAheadMap(folder))}
+              {link("work", "Your work", "your-work", () => askMapAhead(folder))}
               {papers.length > 0 && link("papers", "Papers", "papers")}
               {link("material", "Material", "material-part")}
               {usable && link("requests", "Your requests", "requests-part")}

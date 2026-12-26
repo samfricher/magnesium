@@ -1,3 +1,4 @@
+import { askAhead, mapOf, take } from "./ahead";
 import { api } from "./bridge";
 import { docsOf, fitPanelWidth, keepDocs, withOpened, workspaceDocsKey, type Docs } from "./docs";
 import { keepPanelWidth } from "./prefs";
@@ -58,14 +59,12 @@ export function readMap(folder: string): Promise<void> {
   return once(`map:${folder}:${target}`, async () => {
     const mine = (mapReads.get(folder) ?? 0) + 1;
     mapReads.set(folder, mine);
-    const fresh = await api.courseMap(folder, target).then((map): Known => ({ map, mapFailed: false }), (): Known => ({ mapFailed: true }));
+    const fresh = await take(mapOf(folder, target)).then((map): Known => ({ map, mapFailed: false }), (): Known => ({ mapFailed: true }));
     if (mapReads.get(folder) === mine) keepKnown(folder, fresh);
   });
 }
 
-export function readAheadMap(folder: string): void {
-  void api.courseMap(folder, pickedTargets.get(folder) ?? null).catch(() => {});
-}
+export const askMapAhead = (folder: string) => askAhead(mapOf(folder, pickedTargets.get(folder) ?? null));
 
 export function pickTarget(folder: string, target: string): Promise<void> {
   pickedTargets.set(folder, target);

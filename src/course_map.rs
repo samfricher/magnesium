@@ -30,8 +30,8 @@ pub(crate) use find::{found_on_the_map, nearest_items};
 pub(crate) use for_record::{
     Plan, PlanFacts, RecordTarget, RecordView, cut_from_lesson, record_view,
 };
-pub(crate) use map::Map;
-use map::{ScopeRow, Target};
+use map::ScopeRow;
+pub(crate) use map::{Map, Target};
 pub(crate) use pages::{many, when};
 use plan::Standing;
 use request::MapAction;

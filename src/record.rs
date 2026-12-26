@@ -389,6 +389,16 @@ pub(crate) fn closing(workspace: &Workspace, now_ms: i64) -> Option<crate::closi
     read(workspace, now_ms, closing).ok()??
 }
 
+pub(crate) fn for_window(workspace: &Workspace, now_ms: i64) -> Done<Option<Value>> {
+    read(workspace, now_ms, |book| {
+        let target = current_target(book, None);
+        json!({
+            "schedule": Schedule::of(book, target.as_deref()).to_json(),
+            "papers_sat": attempts::papers_sat(book),
+        })
+    })
+}
+
 pub(crate) fn print_schedule(target: Option<&str>, as_json: bool) -> ExitCode {
     let found = || {
         let workspace = Workspace::needed_here()?;
