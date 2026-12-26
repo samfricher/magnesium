@@ -113,7 +113,6 @@ math .tml-tag { padding-left: 2em; }
 .turn.open .tutor { margin-bottom: 0; }
 
 .now > article.turn:not(.open, .last) > .tutor { margin-bottom: 0.85rem; }
-.now > article.turn > .tutor > .prose { contain-intrinsic-block-size: auto 300px; }
 .now > article.turn:not(.open, .last) > .tutor > .prose {
   margin: -0.25em 0 -0.25em calc(-1 * var(--hang));
   padding: 0.25em 0 0.25em var(--hang);

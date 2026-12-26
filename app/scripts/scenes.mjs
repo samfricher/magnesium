@@ -46,9 +46,15 @@ const plot = [
   turn("demo", ago(2), "I'm back. Let's continue.", `Last time ended at the rate equation. Take reciprocals of both sides and see what kind of line it gives.\n\n${FORM}`, FORM),
   turn("demo", ago(2, 1), "1/v = (K_m/V_max)(1/[S]) + 1/V_max", "Right, and that is the whole of the Lineweaver–Burk form: a straight line, slope $\\frac{K_m}{V_{max}}$, intercept $\\frac{1}{V_{max}}$.", null, true),
 ];
-const page = (turns) => {
+const page = (turns, from = 0) => {
   const { task } = turns.at(-1) ?? { task: null };
-  return { from: 0, turns, last_noted: { task } };
+  return { from, turns, last_noted: { task } };
+};
+const LONG = Array.from({ length: 60 }, (_, n) => turn("demo", ago(2, n), `Question ${n}`, Array(4 + (n % 5) * 3).fill(OPENING).join("\n\n"), null));
+const longPage = ({ before, limit }) => {
+  const end = before ? LONG.findIndex(({ ms }) => ms === before) : LONG.length;
+  const from = Math.max(0, end - limit);
+  return { ...page(LONG.slice(from, end), from), before_ms: LONG[from - 1]?.ms };
 };
 const markOf = ({ ms, session }, more = {}) => ({
   id: `${session}-${ms}`,
@@ -229,11 +235,43 @@ const refuses = () => {
   throw "Claude Code did not change the model: Model 'claude-opus-4-6' not found.";
 };
 
+const readsBack = async ({ page }) => {
+  await page.mouse.move(520, 360);
+  const { finger, text } = await page.evaluate(async () => {
+    const view = document.querySelector(".in-front .surface");
+    const drawn = () => new Promise((done) => requestAnimationFrame(() => setTimeout(done)));
+    const seen = () => [200, 300, 400, 500].map((y) => document.elementFromPoint(520, y)?.closest(".prose > *, .you")).find(Boolean);
+    let [finger, text] = [0, 0];
+    for (let n = 0; n < 200; n++) {
+      const held = seen();
+      const was = held?.getBoundingClientRect().top;
+      view.scrollBy(0, -120);
+      await drawn();
+      if (!held) continue;
+      finger += 120;
+      text += held.getBoundingClientRect().top - was;
+    }
+    return { finger, text };
+  });
+  if (Math.abs(text - finger) > 120) throw new Error(`the words moved ${Math.round(text)}px while the reader scrolled ${finger}px`);
+};
+const opensThePlan = async (on) => {
+  await on.page.evaluate(() => {
+    window.sized = new Set();
+    new MutationObserver((marks) => marks.forEach(({ target }) => window.sized.add(target))).observe(document.querySelector(".in-front .now"), { subtree: true, attributeFilter: ["data-sizing"] });
+  });
+  await menu("plan")(on);
+  await on.page.waitForTimeout(1500);
+  const sized = await on.page.evaluate(() => window.sized.size);
+  if (sized > 8) throw new Error(`opening the plan laid out ${sized} turns`);
+};
+
 const SCENES = {
   "s1-cold": atHome,
   "s1-cold-first": { ...atHome, workspaces: () => [] },
   "s2-start": lesson(),
   "s2-answer": answered(),
+  "long-lesson": { ...lesson(readsBack, opensThePlan), lesson_page: longPage },
   "s3-before": answered(writes("I skipped three days and the midterm moved, change the plan", CHANGED, { cut: 120 })),
   "s3-after": answered(changes),
   "s4-return": answered(changes, asksAside, writes("OK, back to the task", BACK, { task: BACK.slice(BACK.indexOf("The line")) })),
@@ -310,4 +348,4 @@ export const VIEWS = [
   ]),
   ...["s2-answer", "panel", "model-lesson"].map((scene) => ({ name: `${scene}-narrow`, scene, size: NARROW })),
 ];
-export const SMOKE = ["s1-cold", "s2-answer", "s2-answer-large", "s2-answer-narrow", "workspace", "new-session", "panel-large", "panel-narrow", "settings", "symbols"];
+export const SMOKE = ["s1-cold", "s2-answer", "s2-answer-large", "s2-answer-narrow", "workspace", "new-session", "panel-large", "panel-narrow", "long-lesson", "settings", "symbols"];
