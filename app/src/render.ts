@@ -25,7 +25,7 @@ export const PIECES = new RegExp(
     /\\\[(?<square>[^]*?)\\\]/,
     new RegExp(`(?<block>\\\\begin\\{(?<named>${ENVIRONMENT})\\}[^]*?\\\\end\\{\\k<named>\\})`),
     /\\\((?<round>[^]*?)\\\)/,
-    /\$(?!\s)(?<dollar>(?:\\[^]|(?!\n\n)[^\\$])+)(?<!\s)\$(?!\d)/,
+    /\$(?!\s)(?<dollar>(?:\\[^]|(?!\n\n)[^\\$])*(?:\\\S|[^\\$\s]))\$(?!\d)/,
     new RegExp(`(?<open>${OPENS})`),
   ),
   "gm",
