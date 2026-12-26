@@ -10,9 +10,9 @@ use super::pdf_layout::read_pdf;
 use super::process::{failed, run};
 use crate::request::OperationCancellation;
 
-const MAX_MESSAGE_BYTES: usize = 32 * 1024 * 1024;
+pub(super) const MAX_MESSAGE_BYTES: usize = 32 * 1024 * 1024;
 pub(super) const FIRST_TRY: u32 = 3;
-pub(super) const LAST_TRY: u32 = 30;
+pub(super) const LAST_TRY: u32 = 15;
 const WAIT_PER_SECOND_OF_WORK: Duration = Duration::from_secs(if cfg!(unix) { 10 } else { 1 });
 const MARKER: &str = "MAGNESIUM_PDF_V3 ";
 

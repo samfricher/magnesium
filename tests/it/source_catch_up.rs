@@ -117,6 +117,51 @@ fn a_running_server_keeps_up_with_the_folder_without_a_search() {
 
 #[cfg(unix)]
 #[test]
+fn a_pdf_whose_reading_is_cut_short_is_tried_again_and_again_after_a_restart() {
+    use std::process::Command;
+
+    use crate::support::sources::{paths, pdf_that_takes_minutes};
+
+    let mut course = Course::with_env(
+        &[
+            ("a slow.pdf", &pdf_that_takes_minutes()),
+            ("notes.md", b"walrus\n"),
+        ],
+        IN_BACKGROUND,
+    );
+    let stop_the_reader = |course: &Course, seconds: &str| {
+        let server = course.client.child.id().to_string();
+        let reader = format!("_internal extract-pdf {seconds}");
+        eventually("the PDF is being read", || {
+            Command::new("pkill")
+                .args(["-KILL", "-P", &server, "-f", &reader])
+                .status()
+                .unwrap()
+                .success()
+        });
+    };
+    let status = |course: &Course| -> String {
+        let sql = "SELECT index_status FROM source_manifest WHERE source_kind = 'pdf'";
+        course.index().query_row(sql, [], |row| row.get(0)).unwrap()
+    };
+    stop_the_reader(&course, "3");
+    let found = course.search(json!({"query": "walrus"}));
+    assert_eq!(paths(&found), ["notes.md"]);
+    assert!(found["still_reading"].is_string(), "{found}");
+    assert_eq!(status(&course), "pending");
+    stop_the_reader(&course, "15");
+    eventually("the PDF is given up", || status(&course) == "failed");
+    let found = course.search(json!({"query": "walrus"}));
+    assert!(found["still_reading"].is_null(), "{found}");
+    let mut again = McpClient::spawn(&course.environment, IN_BACKGROUND);
+    again.initialize();
+    std::mem::replace(&mut course.client, again).close_cleanly();
+    stop_the_reader(&course, "3");
+    course.close();
+}
+
+#[cfg(unix)]
+#[test]
 fn closing_the_server_stops_the_pdf_it_is_reading() {
     use std::process::{Command, Stdio};
     use std::time::{Duration, Instant};

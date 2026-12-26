@@ -24,7 +24,6 @@ const MAX_DIAGNOSTIC_CHARS: usize = 240;
 pub(crate) enum Reading {
     Done,
     Changing,
-    SetAside,
     Failed(SourceError),
 }
 
@@ -107,18 +106,21 @@ pub(crate) fn read_unchanged(
     Ok((scan.sha256 == sha256).then_some(scan.text))
 }
 
+#[derive(Eq, PartialEq)]
 pub(super) struct Waiting {
     pub(super) relative: PathBuf,
+    pub(super) size: i64,
+    pub(super) given_up: bool,
     manifest_id: i64,
-    read_before: Option<String>,
+    modified: i64,
     kind: SourceKind,
-    pub(super) set_aside: bool,
+    read_before: Option<String>,
 }
 
-pub(super) const WAITING_SQL: &str = "SELECT display_path, manifest_id, source_kind,
+pub(super) const WAITING_SQL: &str = "SELECT display_path, file_size, index_status = 'failed',
+        manifest_id, modified_unix_ns, source_kind,
         CASE WHEN EXISTS(SELECT 1 FROM source_candidates candidate
-             WHERE candidate.manifest_id = manifest.manifest_id) THEN content_sha256 END,
-        last_error IS NOT NULL
+             WHERE candidate.manifest_id = manifest.manifest_id) THEN content_sha256 END
     FROM source_manifest manifest";
 
 impl TryFrom<&rusqlite::Row<'_>> for Waiting {
@@ -127,24 +129,33 @@ impl TryFrom<&rusqlite::Row<'_>> for Waiting {
     fn try_from(row: &rusqlite::Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
             relative: PathBuf::from(row.get::<_, String>(0)?),
-            manifest_id: row.get(1)?,
-            kind: SourceKind::parse(&row.get::<_, String>(2)?),
-            read_before: row.get(3)?,
-            set_aside: row.get(4)?,
+            size: row.get(1)?,
+            given_up: row.get(2)?,
+            manifest_id: row.get(3)?,
+            modified: row.get(4)?,
+            kind: SourceKind::parse(&row.get::<_, String>(5)?),
+            read_before: row.get(6)?,
         })
     }
 }
 
 pub(super) struct ReadFile {
-    waiting: Waiting,
+    pub(super) waiting: Waiting,
     stamp: Option<Stamp>,
     sha256: Option<String>,
     outcome: Result<Outcome, SourceError>,
 }
 
+impl ReadFile {
+    pub(super) fn was_cut_short(&self) -> bool {
+        matches!(self.outcome, Err(SourceError::PdfTimeout))
+    }
+}
+
 pub(super) fn read(
     policy: &Policy,
     waiting: Waiting,
+    seconds: u32,
     cancellation: &OperationCancellation,
 ) -> Result<Option<ReadFile>, SourceError> {
     let relative = &waiting.relative;
@@ -162,7 +173,7 @@ pub(super) fn read(
         let scan = scan(&mut source, waiting.kind, cancellation)?;
         sha256 = Some(scan.sha256.clone());
         catch_unwind(AssertUnwindSafe(|| {
-            extract(&waiting, source.file, scan, cancellation)
+            extract(&waiting, source.file, scan, seconds, cancellation)
         }))
         .unwrap_or_else(|_| {
             Err(SourceError::Invalid(format!(
@@ -190,12 +201,15 @@ pub(super) fn store_read(
     read: ReadFile,
 ) -> Result<Reading, SourceError> {
     let manifest_id = read.waiting.manifest_id;
-    let status: Option<(String,)> = transaction.row(
-        "SELECT index_status FROM source_manifest WHERE manifest_id = ?1",
+    let still_waiting: Option<Waiting> = transaction.row(
+        &format!("{WAITING_SQL} WHERE manifest_id = ?1 AND index_status IN ('pending', 'failed')"),
         [manifest_id],
     )?;
-    if status.is_none_or(|(status,)| !matches!(status.as_str(), "pending" | "failed")) {
+    let Some(still_waiting) = still_waiting else {
         return Ok(Reading::Done);
+    };
+    if still_waiting != read.waiting {
+        return Ok(Reading::Changing);
     }
     let relative = &read.waiting.relative;
     let now = Stamp::at(&policy.root.join(relative));
@@ -206,13 +220,6 @@ pub(super) fn store_read(
         "UPDATE source_manifest SET file_size = ?2, modified_unix_ns = ?3 WHERE manifest_id = ?1",
         params![manifest_id, stamp.size, stamp.modified],
     )?;
-    if matches!(read.outcome, Err(SourceError::PdfTimeout)) && !read.waiting.set_aside {
-        transaction.execute(
-            "UPDATE source_manifest SET last_error = ?2 WHERE manifest_id = ?1",
-            params![manifest_id, SourceError::PdfTimeout.to_string()],
-        )?;
-        return Ok(Reading::SetAside);
-    }
     let path = shown_path(relative);
     let failure = publish(transaction, manifest_id, &path, read.sha256, read.outcome)?;
     Ok(failure.map_or(Reading::Done, Reading::Failed))
@@ -231,9 +238,12 @@ pub(super) fn read_file(
     let Some(waiting) = waiting else {
         return Ok(Reading::Done);
     };
-    let Some(read) = read(policy, waiting, cancellation)? else {
+    let Some(read) = read(policy, waiting, pdf::LAST_TRY, cancellation)? else {
         return Ok(Reading::Changing);
     };
+    if read.was_cut_short() {
+        return Err(SourceError::Cancelled);
+    }
     cancellation.check()?;
     let transaction = index.write()?;
     let reading = store_read(policy, &transaction, read)?;
@@ -245,6 +255,7 @@ fn extract(
     waiting: &Waiting,
     mut file: File,
     scan: Scan,
+    seconds: u32,
     cancellation: &OperationCancellation,
 ) -> Result<Outcome, SourceError> {
     if waiting.read_before.as_ref() == Some(&scan.sha256) {
@@ -265,11 +276,6 @@ fn extract(
         SourceKind::Pdf => {
             let io = |error| SourceError::io("read source", relative, error);
             file.seek(SeekFrom::Start(0)).map_err(io)?;
-            let seconds = if waiting.set_aside {
-                pdf::LAST_TRY
-            } else {
-                pdf::FIRST_TRY
-            };
             let drafts = page_chunks(pdf::extract(file, seconds, cancellation)?);
             if passages_have_secret(&drafts) {
                 return Ok(Outcome::Secret);

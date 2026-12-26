@@ -159,7 +159,7 @@ fn course_files_are_read(path: &Path) -> Result<bool, SourceError> {
     )?;
     let waiting: Vec<String> = index.values(
         "SELECT display_path FROM source_manifest
-         WHERE index_status = 'pending' AND last_error IS NULL",
+         WHERE index_status = 'pending'",
         [],
     )?;
     Ok(index.generation()? > 0 && waiting.iter().all(|path| page_code_folder(path).is_some()))

@@ -4,6 +4,8 @@ use std::path::{Path, PathBuf};
 
 use crate::request::OperationCancellation;
 
+pub(super) const GIVEN_UP: &str = "PDF extraction exceeded";
+
 #[derive(Debug)]
 pub(crate) enum SourceError {
     Io {
@@ -48,7 +50,7 @@ impl fmt::Display for SourceError {
             ),
             Self::Index(source) => write!(formatter, "the source index failed: {source}"),
             Self::Invalid(message) | Self::MalformedPdf(message) => formatter.write_str(message),
-            Self::PdfTimeout => formatter.write_str("reading this PDF takes too long"),
+            Self::PdfTimeout => write!(formatter, "{GIVEN_UP} its limit"),
             Self::NotStarted(why) => write!(formatter, "the PDF reader did not start: {why}"),
             Self::Cancelled => formatter.write_str(
                 "source_operation_cancelled: request cancelled; retry only if retrieval is still wanted",

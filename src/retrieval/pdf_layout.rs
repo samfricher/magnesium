@@ -6,7 +6,7 @@ use pdf_extract::{
     dictionary,
 };
 
-use super::pdf::Page;
+use super::pdf::{MAX_MESSAGE_BYTES, Page};
 use super::text::one_line;
 
 const TOP_SHARE: f64 = 0.34;
@@ -59,6 +59,9 @@ pub(super) fn read_pdf(bytes: &[u8]) -> Result<Vec<Page>, String> {
                 Ok(Ok(())) => break,
                 Ok(Err(error)) => last_failure = Some(error),
                 Err(_) => last_failure = Some("the PDF parser panicked on every page".to_owned()),
+            }
+            if reader.text_bytes > MAX_MESSAGE_BYTES {
+                return Err("its text is too long".to_owned());
             }
             reader.waiting.pop_front();
         }
@@ -258,6 +261,7 @@ struct Reader {
     pages: Vec<PageText>,
     waiting: VecDeque<usize>,
     finished_a_page: bool,
+    text_bytes: usize,
 }
 
 impl Reader {
@@ -281,6 +285,10 @@ impl OutputDev for Reader {
     }
 
     fn end_page(&mut self) -> Result<(), OutputError> {
+        self.text_bytes += self.page().text.len();
+        if self.text_bytes > MAX_MESSAGE_BYTES {
+            return Err(OutputError::FormatError(std::fmt::Error));
+        }
         self.waiting.pop_front();
         self.finished_a_page = true;
         Ok(())

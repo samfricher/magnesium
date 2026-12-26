@@ -11,7 +11,8 @@ use notify::{Config, Event, EventKindMask, RecommendedWatcher, RecursiveMode, Wa
 use super::SourceError;
 use super::index::Index;
 use super::policy::{Policy, is_excluded_directory, is_private_directory};
-use super::refresh::{read_all_pending, refresh_folder};
+use super::readers::read_all_waiting;
+use super::refresh::refresh_folder;
 use crate::request::OperationCancellation;
 use crate::workspace::{
     CONTROL_DIR, open_private_lock, reject_symlink_components, source_index_path,
@@ -36,11 +37,15 @@ fn index_lock(root: &Path) -> Option<fs::File> {
     Some(file)
 }
 
-fn catch_up(root: &Path, cancellation: &OperationCancellation) -> Result<bool, SourceError> {
+fn catch_up(
+    root: &Path,
+    first: bool,
+    cancellation: &OperationCancellation,
+) -> Result<bool, SourceError> {
     let policy = Policy::read(root)?;
     let index = Index::open(&source_index_path(&policy.root), cancellation)?;
     let walked = refresh_folder(&policy, &index, cancellation)?;
-    let settled = read_all_pending(&policy, &index, cancellation)?;
+    let settled = read_all_waiting(&policy, &index, first, cancellation)?;
     Ok(walked && settled)
 }
 
@@ -49,8 +54,8 @@ pub(crate) fn index_folder(root: &Path, limit: Duration) -> Result<&'static str,
         return Ok("already_running");
     };
     let cancellation = OperationCancellation::until(Instant::now() + limit);
-    for _ in 0..MOST_PASSES {
-        match catch_up(root, &cancellation) {
+    for pass in 0..MOST_PASSES {
+        match catch_up(root, pass == 0, &cancellation) {
             Ok(true) => return Ok("settled"),
             Ok(false) => thread::sleep(SETTLE_PAUSE),
             Err(SourceError::Cancelled) => break,
@@ -133,7 +138,8 @@ impl Shared {
         let mut retry = FIRST_RETRY;
         while self.wait_for_work() {
             let started = Instant::now();
-            let caught_up = index_lock(root).map(|_lock| catch_up(root, &cancellation));
+            let first = !self.been_through.load(Ordering::Relaxed);
+            let caught_up = index_lock(root).map(|_lock| catch_up(root, first, &cancellation));
             if matches!(caught_up, Some(Ok(_))) {
                 self.been_through.store(true, Ordering::Relaxed);
             }
