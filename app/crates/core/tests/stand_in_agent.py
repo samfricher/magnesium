@@ -13,6 +13,7 @@ LOG = os.environ["STAND_IN_LOG"]
 STATE = os.environ["STAND_IN_STATE"]
 SCRIPT = os.environ.get("STAND_IN_SCRIPT")
 OWN = "mcp__plugin_magnesium_magnesium__"
+GO_ON = "<study-window>Go on.</study-window>"
 EFFORTS = ["low", "medium", "high", "xhigh", "max"]
 MODELS = [
     {"value": "default", "resolvedModel": "claude-opus-5-5", "displayName": "Default (recommended)",
@@ -30,6 +31,8 @@ write_lock = threading.Lock()
 replies = {}
 reply_ready = threading.Condition()
 interrupted = threading.Event()
+after_tools = []
+paused = []
 
 
 def log(kind, value):
@@ -137,37 +140,42 @@ def say(text, slow=0):
     return True
 
 
-def write_input(name, tool_input, slow=0, only=None):
+def use_tool(name, tool_input, answer=None):
     tool_id = "toolu_" + uuid.uuid4().hex[:12]
     stream("message_start")
     stream("content_block_start", index=0, content_block={"type": "tool_use", "id": tool_id, "name": name, "input": {}})
-    for piece in re.findall(r"\S+\s*", json.dumps(tool_input))[:only]:
-        if interrupted.is_set():
-            return None
-        stream("content_block_delta", index=0, delta={"type": "input_json_delta", "partial_json": piece})
-        time.sleep(slow)
-    if only:
-        return stream("message_stop")
     stream("content_block_stop", index=0)
     message("assistant", [{"type": "tool_use", "id": tool_id, "name": name, "input": tool_input}])
-    return tool_id
+    if answer is not None:
+        if name in after_tools:
+            pause_if_told(name, tool_id)
+        message("user", [{"type": "tool_result", "tool_use_id": tool_id, "content": answer}])
+        if paused:
+            going_on = paused[0]
+            result("", terminal_reason="hook_stopped")
+            going_on.wait()
 
 
-def answer_tool(tool_id, answer):
-    message("user", [{"type": "tool_result", "tool_use_id": tool_id, "content": answer}])
-
-
-def use_tool(name, tool_input, answer=None):
-    tool_id = write_input(name, tool_input)
-    if tool_id and answer is not None:
-        answer_tool(tool_id, answer)
+def pause_if_told(name, tool_id):
+    told = control_request({"subtype": "hook_callback", "callback_id": "turn", "tool_use_id": tool_id,
+                            "input": {"hook_event_name": "PostToolUse", "tool_name": name}})
+    if told and told.get("continue") is False:
+        holds = os.path.join(STATE, "hold")
+        if os.path.exists(holds):
+            open(os.path.join(STATE, "held"), "w").close()
+        while os.path.exists(holds):
+            time.sleep(0.02)
+        paused.append(threading.Event())
 
 
 def ask(name, tool_input, suggestions=None):
     use_tool(name, tool_input)
-    request_id = "perm_" + uuid.uuid4().hex[:8]
-    emit({"type": "control_request", "request_id": request_id, "request": {
-        "subtype": "can_use_tool", "tool_name": name, "input": tool_input, "permission_suggestions": suggestions}})
+    return control_request({"subtype": "can_use_tool", "tool_name": name, "input": tool_input, "permission_suggestions": suggestions})
+
+
+def control_request(request):
+    request_id = "asked_" + uuid.uuid4().hex[:8]
+    emit({"type": "control_request", "request_id": request_id, "request": request})
     with reply_ready:
         while request_id not in replies and not interrupted.is_set():
             reply_ready.wait(0.05)
@@ -189,14 +197,10 @@ def own_error(said, code, status):
 
 def hook(event, **fields):
     told = {"session_id": session, "cwd": os.getcwd(), "hook_event_name": event, **fields}
-    done = subprocess.run(["magnesium", "_internal", "hook"], input=json.dumps(told), text=True, check=True, stdout=subprocess.PIPE)
-    return json.loads(done.stdout or "{}")
+    subprocess.run(["magnesium", "_internal", "hook"], input=json.dumps(told), text=True, check=True, stdout=subprocess.DEVNULL)
 
 
-def call(tool, arguments, slow=0):
-    tool_id = write_input(OWN + tool, arguments, slow)
-    if tool_id is None:
-        return
+def call(tool, arguments):
     asked = [
         {"id": 1, "method": "initialize", "params": {
             "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "stand-in", "version": "1"}}},
@@ -209,22 +213,7 @@ def call(tool, arguments, slow=0):
         env={**os.environ, "CLAUDE_CODE_SESSION_ID": session}, text=True, check=True, stdout=subprocess.PIPE)
     answer = json.loads(done.stdout.splitlines()[-1])["result"]["content"][0]["text"]
     log(tool, json.loads(answer))
-    answer_tool(tool_id, answer)
-
-
-def reply_in_turn(found, prompt_id):
-    calls = [*found.get("calls", [])]
-    kept = calls.pop()[1] if calls and calls[-1][0] == "turn" else {}
-    if "answers" in kept:
-        calls.append(["turn", {"answers": kept["answers"]}])
-    calls.append(["turn", {"say": found["say"], **{name: kept[name] for name in kept if name != "answers"}}])
-    for tool, arguments in calls:
-        call(tool, arguments, slow=found.get("pace", 0))
-        if interrupted.is_set():
-            return stopped()
-        if tool == "turn" and hook("PostToolUse", prompt_id=prompt_id, tool_input=arguments).get("continue") is False:
-            return result("", terminal_reason="hook_stopped")
-    sys.exit("the turn went on after its reply")
+    use_tool(OWN + tool, arguments, answer)
 
 
 def scripted(text, count):
@@ -235,9 +224,6 @@ def scripted(text, count):
     if count == 1:
         hook("SessionStart", source="startup")
     hook("UserPromptSubmit", prompt=text, prompt_id=f"prompt-{count}")
-    if not found.get("in_text"):
-        reply_in_turn(found, f"prompt-{count}")
-        return True
     for tool, arguments in found.get("calls", []):
         call(tool, arguments)
     if say(found["say"], slow=found.get("pace", 0)):
@@ -300,6 +286,14 @@ def turn(text):
         stream("content_block_delta", index=0, delta={"type": "text_delta", "text": "The first words of a reply"})
         time.sleep(0.3)
         os._exit(3)
+    if "CUT OFF" in text:
+        for half in ("The first ", "The first half of"):
+            stream("message_start")
+            stream("content_block_start", index=0, content_block={"type": "text", "text": ""})
+            stream("content_block_delta", index=0, delta={"type": "text_delta", "text": half})
+            stream("message_stop")
+        say("The whole reply.")
+        return result("The whole reply.")
     if "PLANNING" in text:
         use_tool("Bash" if "PRINTED" in text else OWN + "turn", {}, json.dumps({"planning": {"target": "midterm-2", "brief": "Plan it.", "by": "tutor"}}))
     elif "MARKED" in text:
@@ -320,11 +314,6 @@ def turn(text):
         return own_error("You've hit your weekly limit \u00b7 resets Dec 29 at 10am", "rate_limit", 429)
     if "HANGS" in text and once("hangs"):
         time.sleep(60)
-    if "CUT OFF" in text:
-        for pieces in (3, 5):
-            write_input(OWN + "turn", {"say": "The first half of"}, only=pieces)
-        use_tool(OWN + "turn", {"say": "The whole reply.", "answers": []}, "{}")
-        return result("", terminal_reason="hook_stopped")
     answer = None if interrupted.is_set() else reply_to(text, count)
     if answer is None or not say(answer, slow=0.15 if "SLOW" in text else 0):
         return stopped()
@@ -341,6 +330,7 @@ def turn_after(earlier, text):
 def control(request):
     subtype = request["subtype"]
     if subtype == "initialize":
+        after_tools.extend(each["matcher"] for each in (request.get("hooks") or {}).get("PostToolUse", []))
         return {"commands": [], "models": MODELS}
     if subtype == "interrupt":
         interrupted.set()
@@ -366,6 +356,12 @@ def main():
                 replies[told["response"]["request_id"]] = told["response"]["response"]
                 reply_ready.notify_all()
         elif told["type"] == "user":
+            if paused:
+                going_on = paused.pop()
+                if told["message"]["content"] == GO_ON:
+                    going_on.set()
+                    continue
+                worker = None
             earlier = worker if worker is not None and worker.is_alive() else None
             if earlier is None:
                 interrupted.clear()

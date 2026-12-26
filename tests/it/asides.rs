@@ -101,3 +101,44 @@ fn a_reply_given_while_the_session_was_off_is_not_kept_when_it_is_on_again() {
     assert!(on.status.success(), "{on:?}");
     assert_eq!(asides(&e), Vec::<String>::new());
 }
+
+#[test]
+fn a_reply_after_the_windows_pause_is_kept_as_the_reply_to_the_learners_message() {
+    const GO_ON: &str = "<study-window>Go on.</study-window>";
+    let e = TestEnvironment::study();
+    let sent = |id: &str, text: &str, lines: &[Value]| {
+        let output = run_hook(&e, "UserPromptSubmit", prompt(&e, id, text, lines));
+        assert!(output.status.success(), "{output:?}");
+        output.stdout.len()
+    };
+    let pause = |said: &mut Vec<Value>, id: &str| {
+        let mut recorded = words("Recorded.");
+        recorded["madeBy"] = json!("input");
+        let mut go_on = user(id);
+        go_on["message"]["content"] = json!(GO_ON);
+        said.extend([recorded, go_on]);
+        assert_eq!(sent(id, GO_ON, said), 0, "the tutor is told nothing more");
+    };
+    sent("p1", "/magnesium:learn price ceilings", &[]);
+    v2::tool(&e, THREAD, "turn", json!({"message": "talk"}));
+    let mut said = vec![user("p1")];
+    pause(&mut said, "w1");
+    said.extend([words("Because the first step"), user("p2")]);
+    sent("p2", "wait", &said);
+    assert_eq!(asides(&e), ["Because the first step"]);
+
+    v2::tool(&e, THREAD, "turn", json!({"message": "talk"}));
+    said.push(words("One moment."));
+    pause(&mut said, "w2");
+    said.extend([user("w2"), words("Look at who queues.")]);
+    let input = json!({"session_id": THREAD, "prompt_id": "w2", "stop_hook_active": false,
+        "last_assistant_message": "Look at who queues.", "transcript_path": written(&e, &said)});
+    assert!(run_hook(&e, "Stop", input).status.success());
+    said.push(user("p3"));
+    sent("p3", "ok", &said);
+    assert_eq!(asides(&e), ["Because the first step", "One moment."]);
+    let replied =
+        "SELECT l.text, r.text FROM turns t JOIN messages l ON l.event_id = t.learner_event
+                     JOIN messages r ON r.event_id = t.reply_event";
+    assert_eq!(v2::rows(&e, replied), [["wait", "Look at who queues."]]);
+}

@@ -583,3 +583,48 @@ fn a_reply_the_tutor_begins_again_after_a_drop_takes_the_place_of_the_first_half
     let turns = bench.manager.store().turns(&bench.folder, &bench.lesson());
     assert_eq!(turns[0].tutor, "The whole reply.");
 }
+
+#[test]
+fn a_message_or_a_stop_that_comes_while_the_tutor_is_paused_is_not_run_over() {
+    let mut bench = Bench::new("", HOUR);
+    bench.open(false);
+    let told = |bench: &Bench| -> Vec<Value> {
+        let all = bench.logged("received").into_iter();
+        let said = all.filter(|told| told["type"] == "assistant" || told["type"] == "user");
+        said.map(|told| match &told["message"]["content"] {
+            Value::Array(parts) => parts[0]["text"].clone(),
+            text => text.clone(),
+        })
+        .collect()
+    };
+    let at = bench.dir.path().canonicalize().unwrap();
+    let pause = |bench: &Bench, words: &str| {
+        fs::write(at.join("hold"), "").unwrap();
+        bench.manager.send(words, None).unwrap();
+        let started = Instant::now();
+        while !at.join("held").exists() {
+            assert!(started.elapsed() < Duration::from_secs(10));
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        fs::remove_file(at.join("held")).unwrap();
+    };
+    for seen in ["right", "wrong"] {
+        fs::write(bench.folder.join(format!("seen-{seen}")), "").unwrap();
+    }
+    let went_on = ["Recorded.", "<study-window>Go on.</study-window>"];
+    pause(&bench, "/one MARKED");
+    bench.manager.send("/two", None).unwrap();
+    fs::remove_file(at.join("hold")).unwrap();
+    assert_eq!(bench.reply(), "You said: /one MARKED");
+    assert_eq!(bench.reply(), "You said: /two");
+    let both = ["/one MARKED", went_on[0], went_on[1], "/two"];
+    assert_eq!(told(&bench)[..4], both);
+
+    let before = told(&bench).len();
+    pause(&bench, "/three MARKED");
+    bench.manager.interrupt().unwrap();
+    fs::remove_file(at.join("hold")).unwrap();
+    assert_eq!(bench.reply(), "");
+    assert_eq!(told(&bench)[before..], ["/three MARKED"]);
+    assert_eq!(bench.say("/four"), "You said: /four");
+}

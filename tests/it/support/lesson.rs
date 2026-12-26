@@ -209,16 +209,6 @@ impl Lesson {
         self.try_turn(request).unwrap_err()
     }
 
-    pub fn calls_turn(&self, request: Value) -> (Result<Value, String>, bool) {
-        let done = self.try_turn(request.clone());
-        let event = match done {
-            Ok(_) => "PostToolUse",
-            Err(_) => "PostToolUseFailure",
-        };
-        let after = self.hook(event, json!({"tool_input": request}));
-        (done, after["continue"] == false)
-    }
-
     pub fn teaches(&self, reply: Value) -> Value {
         self.turn(json!({"message": "talk", "reply": reply}))
     }

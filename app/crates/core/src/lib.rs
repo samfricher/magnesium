@@ -15,7 +15,6 @@ pub mod models;
 pub mod paths;
 pub mod plan;
 pub mod runtime;
-mod say;
 pub mod store;
 pub mod study;
 pub mod visual;

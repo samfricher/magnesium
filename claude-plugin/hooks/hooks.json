@@ -10,18 +10,6 @@
     "UserPromptSubmit": [
       { "hooks": [{ "type": "command", "command": "magnesium _internal hook", "timeout": 10 }] }
     ],
-    "PostToolUse": [
-      {
-        "matcher": "mcp__plugin_magnesium_magnesium__turn",
-        "hooks": [{ "type": "command", "command": "magnesium _internal hook", "timeout": 10 }]
-      }
-    ],
-    "PostToolUseFailure": [
-      {
-        "matcher": "mcp__plugin_magnesium_magnesium__turn",
-        "hooks": [{ "type": "command", "command": "magnesium _internal hook", "timeout": 10 }]
-      }
-    ],
     "Stop": [
       { "hooks": [{ "type": "command", "command": "magnesium _internal hook", "timeout": 10 }] }
     ],

@@ -52,7 +52,7 @@ fn a_new_conversation_is_handed_the_open_task_its_key_and_what_was_said_and_only
     in_order(
         &handed,
         &[
-            "A lesson is active",
+            "call turn once",
             GOES_ON,
             "The open task is Q1 (outline.d1)",
             "set yesterday",
@@ -203,7 +203,7 @@ fn the_largest_lesson_is_handed_over_whole_enough_and_within_what_claude_code_ta
         in_order(
             &handed,
             &[
-                "A lesson is active",
+                "call turn once",
                 GOES_ON,
                 "The open task is Paper",
                 "KEY-0 ",

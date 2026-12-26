@@ -40,9 +40,7 @@ use crate::workspace::Workspace;
 
 pub(crate) use adapt::PlanEvidence;
 pub(crate) use evidence::{Evidence as RecordEvidence, ItemEvidence};
-pub(crate) use log::{
-    CutShort, keep_aside, keep_cut_reply, keep_replies_cut_short, keep_reply, link_reply,
-};
+pub(crate) use log::{CutShort, keep_aside, keep_replies_cut_short, keep_reply};
 pub(crate) use search::RecordRequest;
 use store::path;
 pub(crate) use turn::{Dispute, SourceState, TurnRequest, day_in, thread_key};

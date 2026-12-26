@@ -79,15 +79,10 @@ struct WindowBlock<'a> {
     words: &'a str,
     said: WindowSaid,
     intent: Option<String>,
-    cut_off: Option<String>,
 }
 
 pub(crate) fn said(text: &str) -> Option<WindowSaid> {
     window_block(text).map(|block| block.said)
-}
-
-pub(crate) fn reply_cut_off(text: &str) -> Option<String> {
-    window_block(text)?.cut_off
 }
 
 fn window_block(text: &str) -> Option<WindowBlock<'_>> {
@@ -100,13 +95,11 @@ fn window_block(text: &str) -> Option<WindowBlock<'_>> {
     let (words, block) = text.split_at(begins);
     let mut said = WindowSaid::default();
     let mut intent = None;
-    let mut cut_off = None;
     for line in block[last.len()..].lines().map(str::trim) {
         let (name, value) = line.split_once(": ").unwrap_or((line, ""));
         match (name, value.trim()) {
             ("", _) | ("Picture", _) | ("Sent from", "the line") => {}
             ("Source", word) => said.source = Some(serde_json::from_value(word.into()).ok()?),
-            ("Reply cut off", words) => cut_off = Some(serde_json::from_str(words).ok()?),
             ("Sent as", "answer") => intent = Some("answer".to_owned()),
             ("Mark disputed", mark) => {
                 let (answer, item) = mark.split_once(':')?;
@@ -124,7 +117,6 @@ fn window_block(text: &str) -> Option<WindowBlock<'_>> {
         words: words.trim_end(),
         said,
         intent,
-        cut_off,
     })
 }
 

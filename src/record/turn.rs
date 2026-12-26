@@ -117,10 +117,6 @@ stored_as_its_name!(
 #[derive(Clone, Debug, Default, Deserialize, JsonSchema, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub(crate) struct TurnRequest {
-    #[schemars(
-        description = "Your whole reply to the learner, in Markdown: they read it as you write it. Always the first field of its call."
-    )]
-    pub(crate) say: Option<String>,
     #[schemars(description = "Study/<target> slug; omit to keep current.")]
     pub(crate) target: Option<String>,
     #[schemars(
