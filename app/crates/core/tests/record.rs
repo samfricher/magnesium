@@ -18,12 +18,15 @@ use serde_json::{Value, json};
 static MAGNESIUM: LazyLock<()> = LazyLock::new(|| {
     let name = format!("magnesium-record-{}", std::process::id());
     let program = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
-    let nearest = "until [ -e \"$1.json\" ] || [ \"$PWD\" = / ]; do cd ..; done";
     executable(
         &program,
-        &format!(
-            "#!/bin/sh\n[ \"$1\" = _internal ] && shift\n{nearest}\ncat \"$1.json\" 2>/dev/null"
-        ),
+        r#"#!/bin/sh
+[ "$1" = _internal ] && shift
+until [ -d .magnesium ] || [ "$PWD" = / ]; do cd ..; done
+echo "$1" >> asked
+cd .magnesium
+if [ "$1" = reply ]; then cat attempts.json lesson.json 2>/dev/null | sed 's/}{/,/'
+else cat "$1.json" 2>/dev/null; fi"#,
     );
     unsafe { std::env::set_var(runtime::PROGRAM_ENV, program) };
 });
@@ -54,10 +57,14 @@ impl Course {
         course
     }
 
+    fn kept(&self, command: &str) -> PathBuf {
+        self.folder.join(format!(".magnesium/{command}.json"))
+    }
+
     fn says(&self, command: &str, value: Value) {
         let temp = self.dir.path().join("said.tmp");
         fs::write(&temp, value.to_string()).unwrap();
-        fs::rename(temp, self.dir.path().join(format!("{command}.json"))).unwrap();
+        fs::rename(temp, self.kept(command)).unwrap();
     }
 
     fn marks(&self, rows: &[Value]) {
@@ -178,12 +185,28 @@ fn every_turn_keeps_its_own_marks_and_task_through_a_torn_file_and_a_restart() {
 fn a_mark_is_shown_though_the_marks_could_not_be_read_when_the_message_was_sent() {
     let course = Course::new();
     let (manager, events) = course.manager();
-    fs::remove_file(course.dir.path().join("attempts.json")).unwrap();
+    fs::remove_file(course.kept("attempts")).unwrap();
     manager.send("first", None).unwrap();
     let mut new = row("a-2");
     new["answered_at"] = json!("2999-01-01 09:00");
     course.marks(&[row("a-1"), new]);
     assert_eq!(events.marked(), ["a-2"]);
+}
+
+#[test]
+fn an_unchanged_record_is_read_once_and_a_mark_saved_after_the_reply_is_shown() {
+    let course = Course::new();
+    course.says("home", json!({"active": true, "plans": []}));
+    let (manager, events) = course.manager();
+    manager.send("first", None).unwrap();
+    std::thread::sleep(Duration::from_millis(1_500));
+    let asked = course.folder.join("asked");
+    fs::remove_file(&asked).unwrap();
+    manager.send("second", None).unwrap();
+    std::thread::sleep(Duration::from_millis(1_500));
+    assert_eq!(fs::read_to_string(asked).unwrap(), "reply\n");
+    course.marks(&[row("a-1")]);
+    events.until("mark", |event| matches!(event, AgentEvent::Marked { .. }));
 }
 
 #[test]

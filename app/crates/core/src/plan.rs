@@ -22,8 +22,13 @@ pub struct Plan {
 
 pub fn read(folder: &Path) -> Result<Plan, String> {
     let told = runtime::home(folder)?;
+    let plans = told["plans"].as_array();
+    Ok(of(folder, plans.map_or(&[], Vec::as_slice)))
+}
+
+pub fn of(folder: &Path, plans: &[Value]) -> Plan {
     let mut plan = Plan::default();
-    if let Some(chosen) = told["plans"].as_array().and_then(|all| nearest(all)) {
+    if let Some(chosen) = nearest(plans) {
         let target = runtime::text(&chosen["target"]);
         plan.text = target
             .as_deref()
@@ -32,7 +37,7 @@ pub fn read(folder: &Path) -> Result<Plan, String> {
         plan.title = runtime::text(&chosen["title"]).or(target);
         plan.exam_date = runtime::text(&chosen["date"]);
     }
-    Ok(plan)
+    plan
 }
 
 pub fn nearest(plans: &[Value]) -> Option<&Value> {

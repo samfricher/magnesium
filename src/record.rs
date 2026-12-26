@@ -264,6 +264,15 @@ pub(crate) fn lesson_value(
     Ok(read(workspace, now_ms(), |book| lesson_in(book, thread))?.flatten())
 }
 
+pub(crate) fn after_a_reply(workspace: &Workspace, thread: &str, now_ms: i64) -> Done<Value> {
+    let found = read(
+        workspace,
+        now_ms,
+        |book| json!({"attempts": attempts::rows(book), "lesson": lesson_in(book, Some(thread))}),
+    );
+    Ok(found?.unwrap_or_else(|| json!({"attempts": []})))
+}
+
 fn lesson_in(book: &Book, thread: Option<&str>) -> Option<Value> {
     let conn = book.conn;
     let last_message = || {

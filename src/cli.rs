@@ -110,6 +110,7 @@ fn internal() -> Command {
             Command::new("index"),
             Command::new("message").arg(Arg::new("event").long("event").required(true)),
             Command::new("home"),
+            Command::new("reply").arg(Arg::new("lesson").long("lesson").required(true)),
             Command::new("map").arg(Arg::new("target").long("target")),
             Command::new("standing")
                 .arg(Arg::new("add").long("add").allow_hyphen_values(true))
@@ -194,6 +195,9 @@ fn run_internal(name: &str, given: &ArgMatches) -> ExitCode {
             record::by_hand(|workspace, _| record::message_by_hand(workspace, needed("event")))
         }
         "home" => digest::print_for_window(),
+        "reply" => {
+            record::by_hand(|workspace, _| digest::after_a_reply(workspace, needed("lesson")))
+        }
         "map" => record::by_hand(|workspace, _| course_map::for_window(workspace, text("target"))),
         "standing" => record::by_hand(|workspace, now_ms| {
             record::standing_by_hand(
