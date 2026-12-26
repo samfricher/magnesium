@@ -2,7 +2,9 @@ use serde_json::{Value, json};
 
 use crate::support::TestEnvironment;
 use crate::support::mcp::McpClient;
-use crate::support::sources::{Course, eventually, open_index, source_test_guard, write_source};
+use crate::support::sources::{
+    Course, PdfLine, eventually, open_index, pdf_with, source_test_guard, write_source,
+};
 
 const LESSONS: usize = 200;
 const IN_BACKGROUND: &[(&str, &str)] = &[("MAGNESIUM_NO_BACKGROUND_INDEX", "0")];
@@ -46,6 +48,26 @@ fn one_search_leads_to_a_fully_indexed_folder() {
     assert!(readable > LESSONS as u64, "{then}");
     assert_eq!(then["files"]["indexed"], readable, "{then}");
     course.close();
+}
+
+#[test]
+fn a_search_during_the_first_read_waits_and_finds_the_file_that_answers_it() {
+    let _one = source_test_guard();
+    let environment = TestEnvironment::study();
+    let line = |at: i64| PdfLine {
+        size: 10,
+        y: 760 - at % 720,
+        text: "the walrus theorem",
+    };
+    let pages = (0..10).map(|_| (0..2_000).map(line).collect());
+    let book = pdf_with(&pages.collect::<Vec<_>>(), &[]);
+    write_source(&environment.workspace, "book.pdf", book);
+    let mut client = McpClient::spawn(&environment, IN_BACKGROUND);
+    client.initialize();
+    let found = client.call_value(2, "search_sources", json!({"query": "walrus theorem"}));
+    assert_eq!(found["hits"][0]["path"], "book.pdf", "{found}");
+    assert_eq!(found["files"]["waiting"], 0, "{found}");
+    client.close_cleanly();
 }
 
 #[test]

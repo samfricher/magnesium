@@ -1,5 +1,10 @@
 use std::fs;
+#[cfg(unix)]
+use std::io::Write;
+#[cfg(unix)]
+use std::process::{Command, Stdio};
 use std::sync::Barrier;
+#[cfg(unix)]
 use std::time::{Duration, Instant};
 
 use pdf_extract::{Document, Object, content::Operation, dictionary};
@@ -544,27 +549,77 @@ fn an_index_from_an_older_build_is_read_again_under_a_new_id() {
     course.close();
 }
 
+#[cfg(unix)]
 #[test]
-fn a_pdf_that_takes_too_long_is_given_up_and_the_rest_is_read() {
-    let mut course = Course::new(&[
-        ("a slow.pdf", &pdf_that_takes_minutes()),
-        ("notes.md", b"walrus\n"),
-    ]);
+fn a_pdf_that_takes_too_long_waits_for_the_rest_and_gets_one_more_try() {
+    let mut course = Course::with_env(
+        &[
+            ("a slow.pdf", &pdf_that_takes_minutes()),
+            ("notes.md", b"walrus\n"),
+        ],
+        &[("MAGNESIUM_NO_BACKGROUND_INDEX", "0")],
+    );
+    let server = course.client.child.id().to_string();
+    let stop_the_reader = |seconds: &str| {
+        let reader = format!("_internal extract-pdf {seconds}");
+        eventually("the PDF is being read", || {
+            Command::new("pkill")
+                .args(["-KILL", "-P", &server, "-f", &reader])
+                .status()
+                .unwrap()
+                .success()
+        });
+    };
+    let state = |course: &Course| -> (String, Option<String>) {
+        let sql = "SELECT index_status, last_error FROM source_manifest WHERE source_kind = 'pdf'";
+        let row = |row: &rusqlite::Row| Ok((row.get(0)?, row.get(1)?));
+        course.index().query_row(sql, [], row).unwrap()
+    };
+    stop_the_reader("3");
+    eventually("the PDF is set aside", || state(&course).1.is_some());
+    assert_eq!(state(&course).0, "pending");
     let asked = Instant::now();
-    course.search(json!({"query": "walrus"}));
+    let found = course.search(json!({"query": "walrus"}));
     assert!(asked.elapsed() < Duration::from_secs(2));
-    course.read_everything();
-    assert_eq!(course.found("walrus"), ["notes.md"]);
-    let why: String = course
-        .index()
-        .query_row(
-            "SELECT last_error FROM source_manifest WHERE index_status = 'failed'",
-            [],
-            |row| row.get(0),
-        )
-        .unwrap();
-    assert_eq!(why, "PDF extraction exceeded the 5-second deadline");
+    assert_eq!(paths(&found), ["notes.md"]);
+    assert!(found["still_reading"].is_string(), "{found}");
+    stop_the_reader("30");
+    eventually("the PDF is given up", || state(&course).0 == "failed");
+    let found = course.search_when_read(json!({"query": "walrus"}));
+    assert!(found["still_reading"].is_null(), "{found}");
     course.close();
+}
+
+#[cfg(unix)]
+#[test]
+fn only_a_pdfs_own_work_counts_against_its_limit() {
+    use std::os::unix::process::ExitStatusExt;
+    let environment = TestEnvironment::study();
+    let mut reader =
+        crate::support::piped(
+            environment
+                .command()
+                .args(["_internal", "extract-pdf", "1"]),
+        );
+    std::thread::sleep(Duration::from_millis(1_500));
+    let mut input = reader.stdin.take().unwrap();
+    input.write_all(&pdf(&["an unhurried walrus"])).unwrap();
+    drop(input);
+    let output = reader.wait_with_output().unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert!(String::from_utf8_lossy(&output.stdout).contains("an unhurried walrus"));
+
+    write_source(&environment.workspace, "slow.pdf", pdf_that_takes_minutes());
+    let slow = fs::File::open(environment.workspace.join("slow.pdf")).unwrap();
+    let status = environment
+        .command()
+        .args(["_internal", "extract-pdf", "1"])
+        .stdin(slow)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .unwrap();
+    assert!(status.signal().is_some(), "{status}");
 }
 
 #[test]

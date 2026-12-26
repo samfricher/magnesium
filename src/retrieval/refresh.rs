@@ -1,19 +1,25 @@
 use std::collections::HashMap;
 use std::fs::{self, Metadata};
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError, mpsc};
+use std::thread;
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use rusqlite::{Connection, params};
 
 use super::SourceError;
+use super::facts::page_code_folder;
 use super::index::Index;
 use super::policy::{ExclusionReason, Policy, SourceKind, kind_to_read};
-use super::read::{Reading, read_file};
+use super::read::{Reading, WAITING_SQL, Waiting, read, read_file, store_read};
 use crate::request::OperationCancellation;
 use crate::sql::Sql;
 use crate::workspace::{shown_path, source_index_path};
 
 const SECOND_TRY_LIMIT: Duration = Duration::from_millis(150);
+const ONE_FILE_LIMIT: Duration = Duration::from_secs(5);
+const MOST_READERS: usize = 5;
+const LONGEST_WRITE: Duration = Duration::from_millis(100);
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub(super) struct Stamp {
@@ -279,8 +285,8 @@ pub(super) fn refresh_file(
 
 fn pending(index: &Index, wanted: &[PathBuf]) -> Result<Vec<PathBuf>, SourceError> {
     let paths: Vec<String> = index.values(
-        "SELECT display_path FROM source_manifest WHERE index_status = 'pending'
-         ORDER BY display_path",
+        "SELECT display_path FROM source_manifest
+         WHERE index_status = 'pending' AND last_error IS NULL ORDER BY display_path",
         [],
     )?;
     let mut paths = paths.into_iter().map(PathBuf::from).collect::<Vec<_>>();
@@ -303,10 +309,61 @@ pub(super) fn read_pending(
         cancellation.check()?;
         settled &= !matches!(
             read_file(policy, index, relative, cancellation)?,
-            Reading::Changing
+            Reading::Changing | Reading::SetAside
         );
     }
     Ok(settled)
+}
+
+pub(super) fn read_all_pending(
+    policy: &Policy,
+    index: &Index,
+    cancellation: &OperationCancellation,
+) -> Result<bool, SourceError> {
+    let mut waiting: Vec<Waiting> = index.rows(
+        &format!("{WAITING_SQL} WHERE index_status = 'pending' ORDER BY file_size DESC"),
+        [],
+    )?;
+    waiting.sort_by_key(|file| {
+        let is_page_code = page_code_folder(&file.relative.to_string_lossy()).is_some();
+        (file.set_aside, is_page_code)
+    });
+    let cores = thread::available_parallelism().map_or(1, usize::from);
+    let readers = (cores / 2).clamp(1, MOST_READERS).min(waiting.len());
+    let queue = Mutex::new(waiting.into_iter());
+    let next = || queue.lock().unwrap_or_else(PoisonError::into_inner).next();
+    let (sender, receiver) = mpsc::sync_channel(readers);
+    thread::scope(|scope| {
+        let receiver = receiver;
+        for _ in 0..readers {
+            let (sender, next) = (sender.clone(), &next);
+            scope.spawn(move || {
+                while let Some(file) = next()
+                    && sender.send(read(policy, file, cancellation)).is_ok()
+                {}
+            });
+        }
+        drop(sender);
+        let mut settled = true;
+        while let Ok(first) = receiver.recv() {
+            let transaction = index.write()?;
+            let ends = Instant::now() + LONGEST_WRITE;
+            let mut ready = Some(first);
+            while let Some(read) = ready {
+                settled &= match read? {
+                    None => false,
+                    Some(read) => !matches!(
+                        store_read(policy, &transaction, read)?,
+                        Reading::Changing | Reading::SetAside
+                    ),
+                };
+                let more = Instant::now() < ends;
+                ready = more.then(|| receiver.try_recv().ok()).flatten();
+            }
+            transaction.commit()?;
+        }
+        Ok(settled)
+    })
 }
 
 pub(crate) fn read_now(root: &Path, relative: &Path) -> Result<(Index, &'static str), SourceError> {
@@ -319,14 +376,16 @@ pub(crate) fn read_now(root: &Path, relative: &Path) -> Result<(Index, &'static 
              WHERE display_path = ?1 AND index_status = 'failed')",
         [shown_path(relative)],
     )?;
-    let within = if failed_before {
-        OperationCancellation::until(Instant::now() + SECOND_TRY_LIMIT)
+    let limit = if failed_before {
+        SECOND_TRY_LIMIT
     } else {
-        caller.clone()
+        ONE_FILE_LIMIT
     };
+    let within = OperationCancellation::until(Instant::now() + limit);
     let preparation = match read_file(&policy, &index, relative, &within) {
         Ok(Reading::Done) => "complete",
         Ok(Reading::Changing) => "deferred_concurrent_update",
+        Ok(Reading::SetAside) => "deferred_budget",
         Ok(Reading::Failed(SourceError::MalformedPdf(_))) => "pdf_content_failure",
         Ok(Reading::Failed(error)) => return Err(error),
         Err(SourceError::Cancelled) if !caller.is_cancelled() => "deferred_budget",

@@ -11,7 +11,9 @@ use super::process::{failed, run};
 use crate::request::OperationCancellation;
 
 const MAX_MESSAGE_BYTES: usize = 32 * 1024 * 1024;
-pub(super) const DEADLINE: Duration = Duration::from_secs(5);
+pub(super) const FIRST_TRY: u32 = 3;
+pub(super) const LAST_TRY: u32 = 30;
+const WAIT_PER_SECOND_OF_WORK: Duration = Duration::from_secs(if cfg!(unix) { 10 } else { 1 });
 const MARKER: &str = "MAGNESIUM_PDF_V3 ";
 
 #[derive(Deserialize, Serialize)]
@@ -28,11 +30,23 @@ enum Reply {
     Failed(String),
 }
 
-pub(crate) fn run_pdf_extractor() -> ExitCode {
-    std::thread::spawn(|| {
-        std::thread::sleep(2 * DEADLINE);
+pub(crate) fn run_pdf_extractor(seconds: u32) -> ExitCode {
+    std::thread::spawn(move || {
+        std::thread::sleep(2 * seconds * WAIT_PER_SECOND_OF_WORK);
         std::process::exit(1);
     });
+    #[cfg(unix)]
+    {
+        use rustix::process::{Resource, Rlimit, setrlimit};
+        let limit = Some(u64::from(seconds));
+        let _ = setrlimit(
+            Resource::Cpu,
+            Rlimit {
+                current: limit,
+                maximum: limit,
+            },
+        );
+    }
     let reply = serde_json::to_string(&read_input()).expect("a reply is plain JSON");
     match write!(io::stdout().lock(), "{MARKER}{reply}") {
         Ok(()) => ExitCode::SUCCESS,
@@ -54,14 +68,21 @@ fn read_input() -> Reply {
 
 pub(super) fn extract(
     file: File,
+    seconds: u32,
     cancellation: &OperationCancellation,
 ) -> Result<Vec<Page>, SourceError> {
-    let executable = std::env::current_exe().map_err(failed)?;
+    let executable =
+        std::env::current_exe().map_err(|error| SourceError::NotStarted(error.to_string()))?;
     let mut command = Command::new(executable);
     command
-        .args(["_internal", "extract-pdf"])
+        .args(["_internal", "extract-pdf", &seconds.to_string()])
         .stdin(Stdio::from(file));
-    let output = run(command, MAX_MESSAGE_BYTES, DEADLINE, cancellation)?;
+    let output = run(
+        command,
+        MAX_MESSAGE_BYTES,
+        seconds * WAIT_PER_SECOND_OF_WORK,
+        cancellation,
+    )?;
     let start = output
         .windows(MARKER.len())
         .position(|window| window == MARKER.as_bytes())

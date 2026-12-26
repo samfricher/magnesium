@@ -4,11 +4,12 @@ use std::time::{Duration, Instant};
 
 use rusqlite::{Connection, ErrorCode, params};
 
-use super::SourceError;
+use super::facts::page_code_folder;
 use super::index::Index;
 use super::policy::Policy;
 use super::ranking::{operator_words, plain_letters};
 use super::refresh::{Stamp, read_pending, refresh_folder};
+use super::{SourceError, worker};
 use crate::request::OperationCancellation;
 use crate::sql::Sql;
 use crate::workspace::{shown_path, source_index_path};
@@ -19,6 +20,8 @@ const SHORTEST_PREFIX: usize = 3;
 pub(crate) const MAX_RESULTS: usize = 64;
 const DEFINITIONS_FIRST: usize = 3;
 
+const FIRST_READ_LIMIT: Duration = Duration::from_secs(5);
+const FIRST_READ_TICK: Duration = Duration::from_millis(20);
 const WALK_LIMIT: Duration = Duration::from_millis(100);
 const PREPARE_LIMIT: Duration = Duration::from_millis(150);
 const QUERY_LIMIT: Duration = Duration::from_secs(1);
@@ -106,8 +109,9 @@ pub(crate) fn search_sources(
     let plan = check_request(request)?;
     let policy = Policy::read(root)?;
     let path = source_index_path(&policy.root);
-    let prepared = prepare(&policy, &path, &wanted_paths(&policy.root, request))?;
     let caller = OperationCancellation::none();
+    wait_for_the_first_read(&path, &caller);
+    let prepared = prepare(&policy, &path, &wanted_paths(&policy.root, request))?;
     let within = OperationCancellation::until(Instant::now() + QUERY_LIMIT);
     let answered = Index::open(&path, &within).and_then(|index| {
         let _snapshot = index.unchecked_transaction()?;
@@ -134,6 +138,41 @@ pub(crate) fn search_sources(
     }
 }
 
+fn wait_for_the_first_read(path: &Path, caller: &OperationCancellation) {
+    let ends = Instant::now() + FIRST_READ_LIMIT;
+    while worker::is_on_its_first_way_through()
+        && match course_files_are_read(path) {
+            Ok(read) => !read,
+            Err(error) => is_busy(&error),
+        }
+        && Instant::now() < ends
+        && !caller.is_cancelled()
+    {
+        std::thread::sleep(FIRST_READ_TICK);
+    }
+}
+
+fn course_files_are_read(path: &Path) -> Result<bool, SourceError> {
+    let index = Index::open(
+        path,
+        &OperationCancellation::until(Instant::now() + WALK_LIMIT),
+    )?;
+    let waiting: Vec<String> = index.values(
+        "SELECT display_path FROM source_manifest
+         WHERE index_status = 'pending' AND last_error IS NULL",
+        [],
+    )?;
+    Ok(index.generation()? > 0 && waiting.iter().all(|path| page_code_folder(path).is_some()))
+}
+
+fn is_busy(error: &SourceError) -> bool {
+    match error {
+        SourceError::Cancelled => true,
+        SourceError::Index(error) => error.sqlite_error_code() == Some(ErrorCode::DatabaseBusy),
+        _ => false,
+    }
+}
+
 #[derive(Default)]
 struct Prepared {
     walked: bool,
@@ -155,11 +194,7 @@ fn prepare(policy: &Policy, path: &Path, wanted: &[PathBuf]) -> Result<Prepared,
     prepared.deferred = match done {
         Ok(()) if prepared.walked => None,
         Ok(()) | Err(SourceError::Cancelled) => Some("deferred_budget"),
-        Err(SourceError::Index(error))
-            if error.sqlite_error_code() == Some(ErrorCode::DatabaseBusy) =>
-        {
-            Some("deferred_concurrent_update")
-        }
+        Err(error) if is_busy(&error) => Some("deferred_concurrent_update"),
         Err(error) => return Err(error),
     };
     Ok(prepared)

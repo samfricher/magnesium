@@ -10,7 +10,7 @@ use crate::request::OperationCancellation;
 use crate::sql::Sql;
 use crate::workspace::{apply_sync_policy, private_database};
 
-const CURRENT: (i64, i64) = (0x4d47_5358, 14);
+const CURRENT: (i64, i64) = (0x4d47_5358, 15);
 const LOCK_WAIT: Duration = Duration::from_secs(2);
 const LOCK_TICK: Duration = Duration::from_millis(10);
 

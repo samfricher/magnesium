@@ -11,7 +11,7 @@ use notify::{Config, Event, EventKindMask, RecommendedWatcher, RecursiveMode, Wa
 use super::SourceError;
 use super::index::Index;
 use super::policy::{Policy, is_excluded_directory, is_private_directory};
-use super::refresh::{read_pending, refresh_folder};
+use super::refresh::{read_all_pending, refresh_folder};
 use crate::request::OperationCancellation;
 use crate::workspace::{
     CONTROL_DIR, open_private_lock, reject_symlink_components, source_index_path,
@@ -40,7 +40,7 @@ fn catch_up(root: &Path, cancellation: &OperationCancellation) -> Result<bool, S
     let policy = Policy::read(root)?;
     let index = Index::open(&source_index_path(&policy.root), cancellation)?;
     let walked = refresh_folder(&policy, &index, cancellation)?;
-    let settled = read_pending(&policy, &index, &[], cancellation, |_| true)?;
+    let settled = read_all_pending(&policy, &index, cancellation)?;
     Ok(walked && settled)
 }
 
@@ -70,6 +70,7 @@ struct Shared {
     state: Mutex<State>,
     wake: Condvar,
     stopped: Arc<AtomicBool>,
+    been_through: AtomicBool,
 }
 
 impl Shared {
@@ -82,6 +83,7 @@ impl Shared {
             }),
             wake: Condvar::new(),
             stopped: Arc::default(),
+            been_through: AtomicBool::new(false),
         }
     }
 
@@ -132,6 +134,9 @@ impl Shared {
         while self.wait_for_work() {
             let started = Instant::now();
             let caught_up = index_lock(root).map(|_lock| catch_up(root, &cancellation));
+            if matches!(caught_up, Some(Ok(_))) {
+                self.been_through.store(true, Ordering::Relaxed);
+            }
             let now = Instant::now();
             let mut state = self.state();
             state.rest_until = now + started.elapsed().min(QUIET) * REST_PER_WALK;
@@ -187,6 +192,12 @@ fn with_worker(root: &Path, use_it: impl FnOnce(&mut Worker)) {
     if let Some(worker) = &mut server.worker {
         use_it(worker);
     }
+}
+
+pub(super) fn is_on_its_first_way_through() -> bool {
+    let server = SERVER.lock().unwrap_or_else(PoisonError::into_inner);
+    let worker = server.worker.as_ref();
+    worker.is_some_and(|worker| !worker.shared.been_through.load(Ordering::Relaxed))
 }
 
 pub(crate) fn start(root: &Path) {

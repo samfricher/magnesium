@@ -113,6 +113,10 @@ impl<'a> Lookup<'a> {
             let detail = format!("source is excluded ({reason}) and authorizes no bytes");
             return Ok(Some(self.state(Some(row), "excluded", Some(&detail))));
         }
+        if row.index_status == "pending" && preparation == "deferred_budget" {
+            let detail = "this file is still being read; ask again in a few seconds, or Read its pages directly";
+            return Ok(Some(self.state(Some(row), "partial", Some(detail))));
+        }
         let current_hash = row.content_sha256.as_deref().unwrap_or_default();
         if self
             .expected_hash

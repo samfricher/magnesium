@@ -38,9 +38,9 @@ pub(crate) fn handle_search(cwd: &Path, request: &SearchRequest) -> Result<Value
             })
         })
         .collect::<Vec<_>>();
-    let files = folder_files(&crate::workspace::source_index_path(root))
-        .ok()
-        .map(|files| files_view(&files, !report.walked && files.first_scan_done));
+    let files = folder_files(&crate::workspace::source_index_path(root)).ok();
+    let unread = files.as_ref().and_then(still_reading);
+    let files = files.map(|files| files_view(&files, !report.walked && files.first_scan_done));
     let on_the_map = crate::course_map::found_on_the_map(
         &workspace,
         &request.query,
@@ -52,10 +52,29 @@ pub(crate) fn handle_search(cwd: &Path, request: &SearchRequest) -> Result<Value
         "hits": hits,
         "files": files,
     });
+    if let Some(unread) = unread {
+        found["still_reading"] = json!(unread);
+    }
     if !on_the_map.is_empty() {
         found["on_the_map"] = json!(on_the_map);
     }
     Ok(found)
+}
+
+fn still_reading(files: &FolderFiles) -> Option<String> {
+    let unread = if !files.first_scan_done {
+        "This folder's files are being read for search for the first time".to_owned()
+    } else if files.waiting > 0 {
+        format!(
+            "{} of this folder's {} files are not read for search yet",
+            files.waiting, files.readable
+        )
+    } else {
+        return None;
+    };
+    Some(format!(
+        "{unread}, so the best passage may be missing here. Search again in a few seconds before you rely on this or say something is not in the course."
+    ))
 }
 
 fn kind_words(kind: &str) -> &'static str {
