@@ -81,7 +81,7 @@ export function readingSpot(view: () => HTMLElement | null, section: () => HTMLE
       const el = anchorNow(page, anchor);
       if (el && el.getClientRects().length > 0) {
         const by = Math.round(el.getBoundingClientRect().top - (anchor.y - scrolledBy));
-        if (by !== 0) shown.scrollTop += by;
+        if (by !== 0) shown.scrollBy(0, by);
       }
     }
     look(shown, page);

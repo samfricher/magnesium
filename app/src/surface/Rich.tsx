@@ -242,6 +242,8 @@ function sayPartial(root: HTMLElement, cut: boolean) {
   });
 }
 
+const REM_PER_CHARACTER = 0.035;
+
 export const Rich = memo(function Rich({ folder, text, final, onNote, linksOpen = true, opensNow, onSource, stopped = false, task, caret = false, place = "" }: Props) {
   const whole = final && !stopped;
   const held = useMemo(() => (whole ? { text, wait: false } : holdBack(text)), [text, whole]);
@@ -305,7 +307,7 @@ export const Rich = memo(function Rich({ folder, text, final, onNote, linksOpen 
 
   return (
     <>
-      <div className="prose" ref={ref} onClick={onClick} />
+      <div className="prose" ref={ref} style={{ containIntrinsicBlockSize: `auto ${(text.length * REM_PER_CHARACTER).toFixed(1)}rem` }} onClick={onClick} />
       {held.wait && !final && <div className="math-wait" aria-hidden="true" />}
       {spots.map((spot, n) =>
         createPortal(

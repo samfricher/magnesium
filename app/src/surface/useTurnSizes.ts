@@ -3,37 +3,22 @@ import { useEffect, useLayoutEffect, useRef, type RefObject } from "react";
 import { useLatest, useStable } from "../stable";
 
 const SLICE_MS = 6;
+const SCREENS_AHEAD = 2;
 
 const frame = () => new Promise((done) => requestAnimationFrame(done));
-const turnsIn = (section: HTMLElement) => Array.from(section.querySelectorAll<HTMLElement>(":scope > article.turn"));
+const turnsIn = (section: HTMLElement) => (Array.from(section.children) as HTMLElement[]).filter((child) => child.matches("article.turn"));
+const looksOf = (section: HTMLElement) => `${section.clientWidth} ${getComputedStyle(section).fontSize} ${document.documentElement.style.cssText}`;
 
-function heightOf(turn: HTMLElement): number {
-  turn.dataset.sizing = "";
-  return turn.offsetHeight;
-}
-
-const letGo = (turns: HTMLElement[]) => turns.forEach((turn) => delete turn.dataset.sizing);
-
-async function sizeAbove(turns: HTMLElement[], room: number): Promise<void> {
-  const sized: HTMLElement[] = [];
-  for (let height = 0; turns.length > 0 && height < room; ) {
-    const turn = turns.pop()!;
-    height += heightOf(turn);
-    sized.push(turn);
-  }
-  await frame();
-  await frame();
-  letGo(sized);
-}
-
-function outOfView(section: HTMLElement, view: HTMLElement): HTMLElement[] {
+function nearIn(section: HTMLElement, view: HTMLElement): HTMLElement[] {
   const seen = view.getBoundingClientRect();
-  const turns = turnsIn(section).map((turn, n) => ({ turn, n, box: turn.getBoundingClientRect() }));
-  const reading = Math.max(0, turns.findIndex(({ box }) => box.bottom > seen.top));
-  return turns
-    .filter(({ box }) => box.bottom <= seen.top || box.top >= seen.bottom)
-    .sort((a, b) => Math.abs(a.n - reading) - Math.abs(b.n - reading))
-    .map(({ turn }) => turn);
+  const reach = seen.height * SCREENS_AHEAD;
+  const near = [];
+  for (const turn of turnsIn(section).reverse()) {
+    const box = turn.getBoundingClientRect();
+    if (box.bottom < seen.top - reach) break;
+    if (box.top < seen.bottom + reach) near.push({ turn, away: Math.max(0, seen.top - box.bottom, box.top - seen.bottom) });
+  }
+  return near.sort((a, b) => a.away - b.away).map(({ turn }) => turn);
 }
 
 type Shown = { inLesson: boolean; active: boolean; folded: boolean; drawn: boolean };
@@ -41,6 +26,19 @@ type Shown = { inLesson: boolean; active: boolean; folded: boolean; drawn: boole
 export function useTurnSizes(view: RefObject<HTMLElement>, section: RefObject<HTMLElement>, shown: Shown): void {
   const { inLesson, active, folded, drawn } = shown;
   const now = useLatest(shown);
+
+  const known = useRef(new WeakSet<HTMLElement>());
+  const heightOf = (turn: HTMLElement): number => {
+    known.current.add(turn);
+    turn.dataset.sizing = "";
+    void frame()
+      .then(frame)
+      .then(() => delete turn.dataset.sizing);
+    return turn.offsetHeight;
+  };
+  const sizeAbove = (turns: HTMLElement[], room: number) => {
+    for (let height = 0; turns.length > 0 && height < room; ) height += heightOf(turns.pop()!);
+  };
 
   const firstMs = useRef<string | null>(null);
   const wasFolded = useRef(false);
@@ -54,65 +52,54 @@ export function useTurnSizes(view: RefObject<HTMLElement>, section: RefObject<HT
     const grewAbove = was !== null && was !== firstMs.current && inLesson && active && !folded;
     if (!grewAbove && !unfolded) return;
     const room = view.current.clientHeight * 1.5;
-    if (unfolded) void sizeAbove(turns, room);
-    else if (view.current.scrollTop <= room) void sizeAbove(turns.slice(0, Math.max(0, turns.findIndex((turn) => turn.dataset.ms === was))), room);
+    if (unfolded) sizeAbove(turns, room);
+    else if (view.current.scrollTop <= room) sizeAbove(turns.slice(0, Math.max(0, turns.findIndex((turn) => turn.dataset.ms === was))), room);
   });
 
   const sizedFor = useRef("");
-  const newest = useRef(0);
-  const size = useStable(async () => {
+  const pending = useRef(0);
+  const sizeSoon = () => (pending.current ||= requestAnimationFrame(sizeNear));
+  const sizeNear = useStable(() => {
+    pending.current = 0;
     const page = section.current;
-    if (!page || !view.current || !drawn) return;
-    const first = !("measured" in page.dataset);
-    if (folded) return void (page.dataset.measured = "");
-    if (!active && !first) return;
-    const looks = `${page.clientWidth} ${getComputedStyle(page).fontSize} ${document.documentElement.style.cssText}`;
-    if (looks === sizedFor.current) return;
+    if (!page || !view.current || !("measured" in page.dataset) || !now.current.active || now.current.folded) return;
+    const looks = looksOf(page);
+    if (looks !== sizedFor.current) known.current = new WeakSet();
     sizedFor.current = looks;
-    const run = ++newest.current;
-    const stopped = () => {
-      if (run !== newest.current) return true;
-      const away = now.current.folded || (!first && !now.current.active);
-      if (away) sizedFor.current = "";
-      return away;
-    };
-    if (first) {
-      await frame();
-      await frame();
-      if (!stopped()) page.dataset.measured = "";
-      return;
-    }
-    const waiting = outOfView(page, view.current);
-    for (let slice: HTMLElement[] = []; waiting.length + slice.length > 0; ) {
-      await frame();
-      letGo(slice);
-      slice = [];
-      if (stopped()) return;
-      const until = performance.now() + SLICE_MS;
-      while (waiting.length > 0 && (slice.length === 0 || performance.now() < until)) {
-        const turn = waiting.shift()!;
-        heightOf(turn);
-        slice.push(turn);
-      }
+    const near = nearIn(page, view.current);
+    const until = performance.now() + SLICE_MS;
+    for (const turn of near) {
+      if (known.current.has(turn)) continue;
+      if ("sizing" in turn.dataset || performance.now() >= until) return void sizeSoon();
+      heightOf(turn);
     }
   });
 
   useEffect(() => {
     const page = section.current;
-    if (!page) return;
+    const el = view.current;
+    if (!page || !el) return;
     delete page.dataset.measured;
-    sizedFor.current = "";
     if (!drawn) return;
-    void size();
-    const sized = new ResizeObserver(size);
+    let first = requestAnimationFrame(() => {
+      first = requestAnimationFrame(() => {
+        page.dataset.measured = "";
+        if (now.current.folded) return;
+        sizedFor.current = looksOf(page);
+        known.current = new WeakSet(turnsIn(page));
+      });
+    });
+    const sized = new ResizeObserver(sizeSoon);
     sized.observe(page);
-    const styled = new MutationObserver(size);
+    const styled = new MutationObserver(sizeSoon);
     styled.observe(document.documentElement, { attributes: true, attributeFilter: ["style", "class"] });
+    el.addEventListener("scroll", sizeSoon, { passive: true });
     return () => {
-      newest.current += 1;
+      cancelAnimationFrame(first);
       sized.disconnect();
       styled.disconnect();
+      el.removeEventListener("scroll", sizeSoon);
     };
   }, [drawn]);
-  useEffect(() => void size(), [active, folded]);
+  useEffect(() => void sizeSoon(), [active, folded]);
 }
