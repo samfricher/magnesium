@@ -102,7 +102,7 @@ export const SessionRecord = memo(function SessionRecord({ turns, asked, busy, o
           {marks.map((mark) => (
             <MarkLine key={mark.id} mark={mark} asked={asked?.id === mark.id} busy={busy} onDispute={onDispute} />
           ))}
-          {change && <PlanChange change={change} />}
+          {change && change.changes.length > 0 && <PlanChange change={change} />}
           {closing && (
             <div className="record closing" data-role="closing">
               {closing.map((line) => (

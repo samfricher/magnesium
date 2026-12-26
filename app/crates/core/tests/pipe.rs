@@ -21,6 +21,7 @@ case "$1" in
 init) pwd >> "$0-prepared" && exit ;;
 adapter) [ ! -e slow ] || sleep 2; echo '{"text":"Teach by asking."}' && exit ;;
 attempts) cat marks.json 2>/dev/null && exit ;;
+digest) cat plan.json 2>/dev/null && exit ;;
 esac
 exit 2
 "#;
@@ -424,6 +425,24 @@ fn only_the_turn_tool_starts_a_planning_run() {
     std::thread::sleep(Duration::from_secs(1));
     assert_eq!(bench.say("next"), "You said: next");
     assert_eq!(bench.starts().len(), 1);
+}
+
+#[test]
+fn a_plan_is_shown_when_the_tutor_or_the_planner_saves_it_and_not_again_when_they_finish() {
+    let mut bench = Bench::new("STAND_IN_PLANNER_WAITS=1", HOUR);
+    fs::write(bench.folder.join("plan.json"), "{}").unwrap();
+    bench.open(false);
+    bench.say("PLANNING");
+    let plan_changed = |event: &AgentEvent| matches!(event, AgentEvent::PlanChanged);
+    bench.manager.send("MAPPED", None).unwrap();
+    bench.until("plan from the tutor", plan_changed);
+    fs::write(bench.folder.join("planner-saves"), "").unwrap();
+    bench.until("plan from the planner", plan_changed);
+    fs::write(bench.folder.join("seen-plan"), "").unwrap();
+    bench.reply();
+    fs::write(bench.dir.path().join("planner-goes"), "").unwrap();
+    assert!(bench.reply().contains("Plan built."));
+    assert!(!bench.seen.iter().any(plan_changed));
 }
 
 #[test]

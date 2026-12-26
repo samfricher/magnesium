@@ -220,6 +220,7 @@ impl ClaudeCode {
             root,
             folder: options.folder.clone(),
             payment: options.payment,
+            sink: Arc::clone(&sink),
             pick: Arc::new(Mutex::new(Picked {
                 model: options.model,
                 effort: options.effort.clone(),
@@ -299,6 +300,7 @@ struct State {
     ready: bool,
     unopened: bool,
     turn_calls: HashSet<String>,
+    map_writes: MapWrites,
     pending: HashMap<String, Pending>,
     carried: HashSet<String>,
     granted: HashSet<String>,
@@ -307,6 +309,24 @@ struct State {
     model: Option<String>,
     effort: Option<String>,
     failed_code: Option<String>,
+}
+
+#[derive(Default)]
+pub(crate) struct MapWrites(HashSet<String>);
+
+impl MapWrites {
+    pub(crate) fn landed(&mut self, line: &Value) -> bool {
+        let mut landed = false;
+        for part in line["message"]["content"].as_array().into_iter().flatten() {
+            let tool = part["name"].as_str().unwrap_or_default();
+            if tool.ends_with("__course_map") && part["input"]["action"] == "write" {
+                self.0.extend(part["id"].as_str().map(str::to_owned));
+            }
+            let answered = part["tool_use_id"].as_str();
+            landed |= answered.is_some_and(|id| self.0.remove(id));
+        }
+        landed
+    }
 }
 
 type Reply = Box<dyn FnOnce(Result<Value, String>) + Send>;
@@ -468,6 +488,9 @@ impl Shared {
 
     fn handle(self: &Arc<Self>, value: &Value) {
         let own = value["parent_tool_use_id"].is_null();
+        if own && self.state().map_writes.landed(value) {
+            self.emit(AgentEvent::MapWritten);
+        }
         match value["type"].as_str().unwrap_or_default() {
             "system" => match value["subtype"].as_str().unwrap_or_default() {
                 "init" => self.on_init(value),

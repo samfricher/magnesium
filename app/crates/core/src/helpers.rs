@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
-use crate::agent::{Payment, clip, lock};
+use crate::agent::{AgentEvent, EventSink, Payment, clip, lock};
 use crate::{claude, paths, runtime};
 
 const PLANNER: &str = include_str!("../../../../claude-plugin/agents/planner.md");
@@ -97,6 +97,7 @@ pub(crate) struct Helpers {
     pub folder: PathBuf,
     pub root: PathBuf,
     pub payment: Payment,
+    pub sink: EventSink,
     pub pick: Arc<Mutex<Picked>>,
     pub course: Arc<Planning>,
 }
@@ -194,13 +195,18 @@ fn run(
     };
     tell(&planner_prompt(target, brief, time));
     let (found, results) = channel();
+    let sink = Arc::clone(&helpers.sink);
     thread::spawn(move || {
+        let mut map_writes = claude::MapWrites::default();
         for line in BufReader::new(stdout).split(b'\n').map_while(Result::ok) {
-            match serde_json::from_slice::<Value>(&line) {
-                Ok(value) if value["type"] == "result" => {
-                    let _ = found.send(value);
-                }
-                _ => {}
+            let Ok(value) = serde_json::from_slice::<Value>(&line) else {
+                continue;
+            };
+            if map_writes.landed(&value) {
+                sink(AgentEvent::MapWritten);
+            }
+            if value["type"] == "result" {
+                let _ = found.send(value);
             }
         }
     });
@@ -376,6 +382,7 @@ exec sleep 60
             folder: folder.join("stats"),
             root: folder.into(),
             payment: Payment::Plan,
+            sink: Arc::new(|_| {}),
             pick: Arc::default(),
             course: Arc::default(),
         }
