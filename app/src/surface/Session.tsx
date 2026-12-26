@@ -5,7 +5,7 @@ import { api } from "../bridge";
 import { fitPanelWidth, isPaper } from "../docs";
 import { keptAmong, markedSince, marksSoFar, NO_DRAFT, type Draft, type Sent } from "../draft";
 import { answerLabel } from "../formats";
-import { busy as isReplying, disputeWords, emptySession, joinDiffs, pickedWords, reduce, unanswered, withMark, type LessonTurn, type Said, type SessionState } from "../lesson";
+import { busy as isReplying, disputeWords, emptySession, pickedWords, reduce, unanswered, withMark, type LessonTurn, type Said, type SessionState } from "../lesson";
 import { openTaskOf, type OpenTask } from "../openTask";
 import { actionOf, keepChange, keepPlace, keyFor, movePlace, placeKey, placeOf } from "../prefs";
 import { AT_FOOT, fromFootOf, readingSpot } from "../reading";
@@ -19,7 +19,7 @@ import { askInShort, askOf, parkedAsk } from "../taskLine";
 import { liftTask, setDown } from "../taskRule";
 import type { AgentEvent, Home, Mark, Plan, Signals } from "../types";
 import { visualNews, type News } from "../visual/store";
-import { displayName, firstWords, markWords, passDaySpoken, passWords, planDiff, withoutPaths, type PlanDiff } from "../words";
+import { displayName, firstWords, markWords, passDaySpoken, passWords, planDiff, withoutPaths } from "../words";
 import { wordsBatch } from "../wordsBatch";
 import { tabId } from "../pages/Tabs";
 import { AnswerCard } from "./AnswerCard";
@@ -77,7 +77,7 @@ export function Session({ tab }: { tab: SessionTab }) {
   const [plan, setPlan] = useState<Plan | null>(null);
   const [session, dispatch] = useReducer(reduce, emptySession);
   const [notes, setNotes] = useState<string[]>([]);
-  const [changed, setChanged] = useState<PlanDiff | null>(null);
+  const [planFrom, setPlanFrom] = useState<Plan | null>(null);
   const [markSaid, setMarkSaid] = useState("");
   const [askedMark, setAskedMark] = useState<AskedMark | null>(null);
   const [settling, setSettling] = useState(false);
@@ -125,7 +125,7 @@ export function Session({ tab }: { tab: SessionTab }) {
 
   const page: AnswerPage = inLesson && task !== null && !replying && !asking ? (onlyTask ? "folded" : "open") : null;
   const folded = page === "folded";
-  const now = useLatest({ phase, session, plan, place, id: tab.session, raised, atEnd });
+  const now = useLatest({ phase, session, plan, place, raised, atEnd });
 
   const note = useStable((said: string) => {
     const text = withoutPaths(said.replace(/^Error: /, ""));
@@ -178,11 +178,20 @@ export function Session({ tab }: { tab: SessionTab }) {
   useTurnSizes(view, section, { inLesson, active, folded, drawn: turns.length > 0 });
 
   const refreshHome = () => api.home(folder).then(setHome, (problem) => note(String(problem)));
-  const refreshPlan = async (): Promise<Plan | null> => {
+  const plansAsked = useRef(0);
+  const refreshPlan = async () => {
+    const ask = ++plansAsked.current;
     const fresh = await api.plan(folder).catch(() => null);
-    if (fresh) setPlan(fresh);
-    return fresh;
+    if (!fresh || ask !== plansAsked.current) return;
+    const { plan: was } = now.current;
+    setPlan(fresh);
+    setPlanFrom((from) => from ?? fresh);
+    if (was) dispatch({ type: "planned", from: was, to: fresh });
   };
+  const changed = useMemo(() => plan && planDiff(planFrom, plan), [planFrom, plan]);
+  useEffect(() => {
+    if (!replying && live?.change && tab.session) keepChange(tab.session, live.learner, live.tutor, live.change);
+  }, [replying, live?.change, tab.session]);
 
   const setRaised = (up: boolean) => {
     now.current.raised = up;
@@ -370,18 +379,6 @@ export function Session({ tab }: { tab: SessionTab }) {
     };
   }, []);
 
-  const planChanged = async () => {
-    const was = plan;
-    const fresh = await refreshPlan();
-    if (!fresh) return;
-    const change = planDiff(was, fresh);
-    if (change.changes.length === 0) return;
-    dispatch({ type: "planned", change });
-    setChanged((old) => joinDiffs(old, change));
-    const { id, session: latest } = now.current;
-    if (latest.live && id) keepChange(id, latest.live.learner, latest.live.tutor, joinDiffs(latest.live.change, change));
-  };
-
   const onEvent = useStable((event: AgentEvent) => {
     dispatch({ type: "event", event });
     switch (event.type) {
@@ -427,7 +424,7 @@ export function Session({ tab }: { tab: SessionTab }) {
       case "unmarked":
         return kept.setMarks((known) => known && known.filter((mark) => mark.id !== event.id));
       case "plan_changed":
-        void planChanged();
+        void refreshPlan();
     }
   });
 
@@ -439,7 +436,7 @@ export function Session({ tab }: { tab: SessionTab }) {
       return false;
     }
     setNotes([]);
-    setChanged(null);
+    setPlanFrom(plan);
     onTitle(tab.key, name);
     spot.follow();
     setPhase("lesson");
