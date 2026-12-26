@@ -16,6 +16,7 @@ export const fromFootOf = (view: HTMLElement) => view.scrollHeight - view.client
 const sizeOf = (view: HTMLElement) => `${view.clientWidth} ${view.clientHeight}`;
 
 const proseOf = (turn: Element) => turn.querySelector<HTMLElement>(":scope > .tutor > .prose");
+const isDrawn = (el: Element | null) => el?.checkVisibility({ contentVisibilityAuto: true }) ?? true;
 
 function anchorAt(view: HTMLElement, section: HTMLElement): Anchor | null {
   const line = view.getBoundingClientRect().top;
@@ -30,11 +31,11 @@ function anchorAt(view: HTMLElement, section: HTMLElement): Anchor | null {
       if (piece.getBoundingClientRect().bottom <= line) continue;
       const prose = piece.classList.contains("tutor") ? proseOf(part) : null;
       if (!prose) return held(piece, -1);
+      if (!isDrawn(prose.firstElementChild)) continue;
       const blocks = Array.from(prose.children);
       const at = blocks.findIndex((block) => block.getBoundingClientRect().bottom > line);
       return at >= 0 ? held(blocks[at], at) : held(piece, -1);
     }
-    return held(part, -1);
   }
   return null;
 }
@@ -58,15 +59,15 @@ export function readingSpot(view: () => HTMLElement | null, section: () => HTMLE
   let seenSize = "";
   let anchor: Anchor | null = null;
 
-  const look = (shown: HTMLElement, page: HTMLElement) => {
+  const look = (shown: HTMLElement, page: HTMLElement, keep = false) => {
     seenTop = shown.scrollTop;
     seenMost = shown.scrollHeight - shown.clientHeight;
     seenSize = sizeOf(shown);
-    anchor = anchorAt(shown, page);
+    if (!keep) anchor = anchorAt(shown, page);
   };
   const apply = (shown: HTMLElement, page: HTMLElement) => {
     const most = shown.scrollHeight - shown.clientHeight;
-    const cutShort = most < seenMost - MOVED && most < seenTop;
+    const cutShort = !following && most < seenMost - MOVED && most < seenTop;
     const scrolledBy = cutShort ? 0 : shown.scrollTop - seenTop;
     const moved = Math.abs(scrolledBy) > MOVED;
     const resized = sizeOf(shown) !== seenSize;
@@ -77,6 +78,7 @@ export function readingSpot(view: () => HTMLElement | null, section: () => HTMLE
       if (scrolledBy < 0) following = fromFoot <= MOVED || (following && (resized || (resting && near)));
       else if (!following && near) following = resting = true;
     }
+    let notDrawnYet = false;
     if (following) {
       if (!resting) shown.scrollTop = shown.scrollHeight;
     } else if (anchor) {
@@ -84,10 +86,11 @@ export function readingSpot(view: () => HTMLElement | null, section: () => HTMLE
       if (el && el.getClientRects().length > 0) {
         const by = Math.round(el.getBoundingClientRect().top - (anchor.y - scrolledBy));
         if (by !== 0) shown.scrollBy(0, by);
+        notDrawnYet = !moved && !isDrawn(el);
       }
       if (cutShort && fromFootOf(shown) < AT_FOOT) following = resting = true;
     }
-    look(shown, page);
+    look(shown, page, notDrawnYet);
   };
   const both = (): [HTMLElement, HTMLElement] | null => {
     const shown = view();

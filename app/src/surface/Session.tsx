@@ -35,8 +35,8 @@ import { SidePanel } from "./SidePanel";
 import { useAttaching } from "./useAttaching";
 import { useBeside } from "./useBeside";
 import { useBoxes } from "./useBoxes";
+import { useFirstDraw } from "./useFirstDraw";
 import { useKeptTurns } from "./useKeptTurns";
-import { useTurnSizes } from "./useTurnSizes";
 
 export type SessionTab = { key: string; kind: "session"; folder: string; session: string | null; title: string };
 
@@ -175,7 +175,7 @@ export function Session({ tab }: { tab: SessionTab }) {
   });
   const picker = useModelPicker({ at: { folder, session: tab.session, live: hasTutor }, onClose: toWords });
   const togglePicker = useStable(() => picker.toggle());
-  useTurnSizes(view, section, { inLesson, active, folded, drawn: turns.length > 0 });
+  useFirstDraw(section, turns.length > 0);
 
   const refreshHome = (home = api.home(folder)) => home.then(setHome, (problem) => note(String(problem)));
   const refreshPlan = async (plan = api.plan(folder)): Promise<Plan | null> => {
@@ -258,12 +258,17 @@ export function Session({ tab }: { tab: SessionTab }) {
     keepLineInView();
   });
   useEffect(() => {
-    if (!view.current || !section.current || !inLesson) return;
+    const page = section.current;
+    if (!view.current || !page || !inLesson) return;
     const watch = new ResizeObserver(settle);
-    watch.observe(section.current);
+    watch.observe(page);
     watch.observe(view.current);
+    page.addEventListener("contentvisibilityautostatechange", settle, true);
     settle();
-    return () => watch.disconnect();
+    return () => {
+      watch.disconnect();
+      page.removeEventListener("contentvisibilityautostatechange", settle, true);
+    };
   }, [phase]);
   const [lifted, setLifted] = useState(false);
   const footWas = useRef("");

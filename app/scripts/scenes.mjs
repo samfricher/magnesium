@@ -172,6 +172,7 @@ const sessionTab = (session, title) => ({ key: session, kind: "session", folder:
 const atHome = windowOf(homeTab());
 const inCourse = windowOf(homeTab(FOLDER));
 const inLesson = windowOf(homeTab(), sessionTab("demo", "Reading $V_{max}$ and $K_m$ from a Lineweaver–Burk plot"));
+const ofThree = windowOf(homeTab(), sessionTab("demo-0", "Taking reciprocals of the rate equation"), sessionTab("demo", "Reading $V_{max}$ and $K_m$ from a Lineweaver–Burk plot"));
 const inEarlier = windowOf(homeTab(), sessionTab("demo-0", "Taking reciprocals of the rate equation"));
 
 const COURSE = {
@@ -242,54 +243,50 @@ const readsBack = async ({ page }) => {
     const drawn = () => new Promise((done) => requestAnimationFrame(() => setTimeout(done)));
     const seen = () => [200, 300, 400, 500].map((y) => document.elementFromPoint(520, y)?.closest(".prose > *, .you")).find(Boolean);
     let [finger, text] = [0, 0];
-    for (let n = 0; n < 200; n++) {
+    for (let n = 0; n < 205; n++) {
+      const by = n < 200 ? 120 : 0;
       const held = seen();
       const was = held?.getBoundingClientRect().top;
-      view.scrollBy(0, -120);
+      view.scrollBy(0, -by);
       await drawn();
       if (!held) continue;
-      finger += 120;
+      finger += by;
       text += held.getBoundingClientRect().top - was;
     }
     return { finger, text };
   });
   if (Math.abs(text - finger) > 120) throw new Error(`the words moved ${Math.round(text)}px while the reader scrolled ${finger}px`);
 };
-const opensThePlan = async (on) => {
-  await on.page.evaluate(() => {
-    const lesson = document.querySelector(".in-front .now");
-    window.lengths = new Set();
-    new ResizeObserver(() => window.lengths.add(lesson.offsetHeight)).observe(lesson);
-  });
-  await menu("plan")(on);
-  await on.page.waitForTimeout(2500);
-  const { steps, length, whole } = await on.page.evaluate(() => {
-    const lesson = document.querySelector(".in-front .now");
-    const [steps, length] = [window.lengths.size, lesson.offsetHeight];
-    const show = (how) => lesson.querySelectorAll(".tutor > .prose").forEach((reply) => (reply.style.contentVisibility = how));
-    show("visible");
-    const whole = lesson.offsetHeight;
-    show("");
-    return { steps, length, whole };
-  });
-  if (steps > 8) throw new Error(`the page changed length ${steps} times as the plan opened`);
-  if (Math.abs(length - whole) > 2) throw new Error(`the page is ${length}px long, and its turns come to ${whole}px`);
-};
-const closesThePlan = async (on) => {
+const keepsThePlace = async (on) => {
   await on.page.evaluate(() => {
     const view = document.querySelector(".in-front .surface");
-    view.scrollTop = view.scrollHeight - view.clientHeight - 600;
+    view.scrollTop = view.scrollHeight - view.clientHeight - 6000;
   });
   await on.page.waitForTimeout(500);
   const top = await on.page.evaluateHandle(() => {
     const line = document.querySelector(".in-front .surface").getBoundingClientRect().top;
-    const held = [...document.querySelectorAll(".in-front .prose > *")].find((piece) => piece.getBoundingClientRect().bottom > line);
-    return { held, was: held.getBoundingClientRect().top };
+    const drawn = [...document.querySelectorAll(".in-front .prose > *")].filter((piece) => piece.checkVisibility({ contentVisibilityAuto: true }));
+    const held = drawn.find((piece) => piece.getBoundingClientRect().bottom > line);
+    const lesson = document.querySelector(".in-front .now");
+    const lengths = new Set();
+    new ResizeObserver(() => lengths.add(lesson.offsetHeight)).observe(lesson);
+    return { held, was: held.getBoundingClientRect().top, lengths };
   });
+  const stayed = async (when) => {
+    await on.page.waitForTimeout(1000);
+    const moved = await top.evaluate(({ held, was }) => held.getBoundingClientRect().top - was);
+    if (Math.abs(moved) > 2) throw new Error(`the words moved ${Math.round(moved)}px ${when}`);
+  };
   await menu("plan")(on);
-  await on.page.waitForTimeout(1000);
-  const moved = await top.evaluate(({ held, was }) => held.getBoundingClientRect().top - was);
-  if (Math.abs(moved) > 2) throw new Error(`the words moved ${Math.round(moved)}px as the plan closed`);
+  await stayed("as the plan opened");
+  const steps = await top.evaluate(({ lengths }) => lengths.size);
+  if (steps > 8) throw new Error(`the page changed length ${steps} times as the plan opened`);
+  const tab = (n) => on.page.locator(`[data-drive="tab-${n}"]`).click();
+  await tab(2);
+  await on.page.evaluate(() => document.documentElement.style.setProperty("--size", "20px"));
+  await on.page.waitForTimeout(300);
+  await tab(3);
+  await stayed("as the text got larger under another tab");
 };
 
 const SCENES = {
@@ -297,7 +294,7 @@ const SCENES = {
   "s1-cold-first": { ...atHome, workspaces: () => [] },
   "s2-start": lesson(),
   "s2-answer": answered(),
-  "long-lesson": { ...lesson(readsBack, opensThePlan, closesThePlan), lesson_page: longPage },
+  "long-lesson": { ...lesson(readsBack, keepsThePlace), ...ofThree, lesson_page: longPage },
   "s3-before": answered(writes("I skipped three days and the midterm moved, change the plan", CHANGED, { cut: 120 })),
   "s3-after": answered(changes),
   "s4-return": answered(changes, asksAside, writes("OK, back to the task", BACK, { task: BACK.slice(BACK.indexOf("The line")) })),

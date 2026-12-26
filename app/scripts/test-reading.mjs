@@ -75,4 +75,11 @@ const lesson = () => {
   assert.equal(view.at, view.foot(), "a window made wider keeps a reader at the foot there");
 }
 
+{
+  const { view, scroll } = lesson();
+  view.scrollHeight -= 0.6;
+  scroll(-60);
+  assert.equal(view.at, 440, "a reader who leaves the foot as the page gets a hair shorter is not pulled back");
+}
+
 console.log("the reader's place while writing: every case passed");
