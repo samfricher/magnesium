@@ -3,8 +3,8 @@ use std::env;
 use std::ffi::OsStr;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin, Command, ExitStatus, Stdio};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command, ExitStatus, Stdio};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{RecvTimeoutError, channel};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread;
@@ -50,6 +50,7 @@ const TURN: &str = "turn";
 const PAUSED: &str = "The study window shows the marks, then goes on.";
 const RECORDED: &str = "Recorded.";
 const GO_ON: &str = "<study-window>Go on.</study-window>";
+const TIME_TO_OBJECT: Duration = Duration::from_millis(250);
 
 const ASK_LIMIT: Duration = Duration::from_secs(8);
 const LIST_LIMIT: Duration = Duration::from_secs(20);
@@ -172,10 +173,72 @@ fn lesson_args(options: &StartOptions, guidance: Option<&str>) -> Vec<String> {
     args
 }
 
-#[derive(Default)]
+struct Launch {
+    program: PathBuf,
+    options: StartOptions,
+    guidance: Option<String>,
+}
+
+struct Started {
+    child: Child,
+    stdin: ChildStdin,
+    stdout: ChildStdout,
+    stderr: ChildStderr,
+}
+
+impl Launch {
+    fn start(&self) -> Result<Started, String> {
+        let options = &self.options;
+        let mut command = paths::command(&self.program);
+        apply_payment(&mut command, options.payment);
+        command
+            .current_dir(&options.folder)
+            .env("PWD", &options.folder)
+            .env(SURFACE_ENV, SURFACE)
+            .env(runtime::SESSION_ON_ENV, runtime::SESSION_ON)
+            .env(CONNECTORS_ENV, "false")
+            .env_remove(LESSON_ENV)
+            .envs(options.lesson.as_ref().map(|lesson| (LESSON_ENV, lesson)))
+            .env_remove(GUIDANCE_ENV)
+            .envs(
+                self.guidance
+                    .as_ref()
+                    .map(|_| (GUIDANCE_ENV, IN_THE_SYSTEM_PROMPT)),
+            )
+            .args(lesson_args(options, self.guidance.as_deref()))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let mut child = command
+            .spawn()
+            .map_err(|e| format!("The window could not start Claude Code: {e}."))?;
+        let pipes = (child.stdin.take(), child.stdout.take(), child.stderr.take());
+        let (Some(stdin), Some(stdout), Some(stderr)) = pipes else {
+            return Err("Claude Code gave no output pipe.".to_owned());
+        };
+        Ok(Started {
+            child,
+            stdin,
+            stdout,
+            stderr,
+        })
+    }
+}
+
 pub struct ClaudeCode {
     program: Option<PathBuf>,
     planning: Mutex<HashMap<PathBuf, Arc<Planning>>>,
+    pauses: Arc<AtomicBool>,
+}
+
+impl Default for ClaudeCode {
+    fn default() -> Self {
+        Self {
+            program: None,
+            planning: Mutex::default(),
+            pauses: Arc::new(AtomicBool::new(true)),
+        }
+    }
 }
 
 impl ClaudeCode {
@@ -203,33 +266,12 @@ impl ClaudeCode {
         let guidance = runtime
             .as_ref()
             .and_then(|runtime| runtime::teaching(runtime, &options.folder));
-        let mut command = paths::command(&program);
-        apply_payment(&mut command, options.payment);
-        command
-            .current_dir(&options.folder)
-            .env("PWD", &options.folder)
-            .env(SURFACE_ENV, SURFACE)
-            .env(runtime::SESSION_ON_ENV, runtime::SESSION_ON)
-            .env(CONNECTORS_ENV, "false")
-            .env_remove(LESSON_ENV)
-            .envs(options.lesson.as_ref().map(|lesson| (LESSON_ENV, lesson)))
-            .env_remove(GUIDANCE_ENV)
-            .envs(
-                guidance
-                    .as_ref()
-                    .map(|_| (GUIDANCE_ENV, IN_THE_SYSTEM_PROMPT)),
-            )
-            .args(lesson_args(&options, guidance.as_deref()))
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        let mut child = command
-            .spawn()
-            .map_err(|e| format!("The window could not start Claude Code: {e}."))?;
-        let stdin = child.stdin.take();
-        let (Some(stdout), Some(stderr)) = (child.stdout.take(), child.stderr.take()) else {
-            return Err("Claude Code gave no output pipe.".to_owned());
+        let launch = Launch {
+            program: program.clone(),
+            options: options.clone(),
+            guidance,
         };
+        let started = launch.start()?;
         let root = enclosing_root(&options.folder);
         let helpers = runtime.map(|runtime| Helpers {
             claude: program,
@@ -248,8 +290,10 @@ impl ClaudeCode {
             folder: options.folder,
             payment: options.payment,
             helpers,
-            stdin: Mutex::new(stdin),
-            child: Mutex::new(Some(child)),
+            launch,
+            pauses: Arc::clone(&self.pauses),
+            stdin: Mutex::default(),
+            child: Mutex::default(),
             complaints: Mutex::default(),
             asked: Mutex::default(),
             requests: AtomicU64::new(0),
@@ -261,16 +305,10 @@ impl ClaudeCode {
                 ..State::default()
             }),
         });
-        let listener = Arc::clone(&shared);
-        thread::spawn(move || listener.keep_complaints(stderr));
+        let stdout = shared.attend(started);
         let reader = Arc::clone(&shared);
         thread::spawn(move || reader.read(stdout));
-        let listed = Arc::clone(&shared);
-        shared.request(initialize(after_each_turn_call()), move |reply| {
-            let models = reply.ok().and_then(|reply| models::parse(&reply));
-            listed.state().models = models.clone().unwrap_or_default();
-            listed.emit(AgentEvent::Models { models });
-        })?;
+        shared.greet()?;
         Ok(Conversation { shared })
     }
 
@@ -316,19 +354,33 @@ enum Said {
     Whole,
 }
 
+#[derive(Clone, Copy, Default, PartialEq)]
+enum Pause {
+    #[default]
+    No,
+    Asked,
+    Closed,
+    ToldToGoOn(Instant),
+    GoingOn,
+}
+
 #[derive(Default)]
 struct State {
     turn: Turn,
     said: Said,
     overtaken: bool,
-    paused: bool,
+    pause: Pause,
+    pause_works: bool,
+    started_over: bool,
+    conversation: Option<String>,
     waiting: Vec<String>,
     interrupting: bool,
     interrupts: u64,
     closing: bool,
     ready: bool,
     unopened: bool,
-    turn_calls: HashSet<String>,
+    calls: HashMap<String, bool>,
+    writing: bool,
     pending: HashMap<String, Pending>,
     carried: HashSet<String>,
     granted: HashSet<String>,
@@ -339,6 +391,12 @@ struct State {
     failed_code: Option<String>,
 }
 
+impl State {
+    fn pause_is_due(&self) -> bool {
+        self.pause == Pause::Asked && !self.writing && self.calls.is_empty()
+    }
+}
+
 type Reply = Box<dyn FnOnce(Result<Value, String>) + Send>;
 
 struct Shared {
@@ -346,6 +404,8 @@ struct Shared {
     folder: PathBuf,
     payment: Payment,
     helpers: Option<Helpers>,
+    launch: Launch,
+    pauses: Arc<AtomicBool>,
     stdin: Mutex<Option<ChildStdin>>,
     child: Mutex<Option<Child>>,
     complaints: Mutex<Vec<String>>,
@@ -389,7 +449,7 @@ impl Shared {
     fn say(&self, text: &str) -> Result<(), String> {
         {
             let mut state = self.state();
-            if state.paused {
+            if state.pause != Pause::No {
                 state.waiting.push(text.to_owned());
                 return Ok(());
             }
@@ -468,16 +528,85 @@ impl Shared {
         }
     }
 
-    fn read(self: &Arc<Self>, stdout: impl Read) {
-        for line in BufReader::new(stdout).split(b'\n').map_while(Result::ok) {
-            if let Ok(value) = serde_json::from_slice(&line) {
-                self.handle(&value);
+    fn attend(self: &Arc<Self>, started: Started) -> ChildStdout {
+        *lock(&self.stdin) = Some(started.stdin);
+        *lock(&self.child) = Some(started.child);
+        let listener = Arc::clone(self);
+        thread::spawn(move || listener.keep_complaints(started.stderr));
+        started.stdout
+    }
+
+    fn greet(self: &Arc<Self>) -> Result<(), String> {
+        let hooks = match self.pauses.load(Ordering::SeqCst) {
+            true => after_each_turn_call(),
+            false => Value::Null,
+        };
+        let asked_to_pause = !hooks.is_null();
+        let shared = Arc::clone(self);
+        self.request(initialize(hooks), move |reply| {
+            if reply.is_err() && asked_to_pause {
+                shared.pause_no_more();
+                let _ = shared.greet();
+                return;
             }
+            let models = reply.ok().and_then(|reply| models::parse(&reply));
+            shared.state().models = models.clone().unwrap_or_default();
+            shared.emit(AgentEvent::Models { models });
+        })
+    }
+
+    fn start_over(self: &Arc<Self>) -> Option<ChildStdout> {
+        let (options, interrupted) = {
+            let mut state = self.state();
+            let owed = state.pause != Pause::No && !state.closing && !state.started_over;
+            let resume = state.conversation.clone().filter(|_| owed)?;
+            state.started_over = true;
+            state.pause = Pause::ToldToGoOn(Instant::now());
+            let granted = std::mem::take(&mut state.granted);
+            state.carried.extend(granted);
+            let options = StartOptions {
+                resume: Some(resume),
+                model: state.model.clone(),
+                effort: state.effort.clone(),
+                permissions: state.permissions,
+                ..self.launch.options.clone()
+            };
+            (options, state.interrupting)
+        };
+        self.pause_no_more();
+        let launch = Launch {
+            program: self.launch.program.clone(),
+            options,
+            guidance: self.launch.guidance.clone(),
+        };
+        let stdout = self.attend(launch.start().ok()?);
+        lock(&self.complaints).clear();
+        let _ = self.greet();
+        if interrupted {
+            self.stopped_in_the_pause();
+        } else {
+            let _ = self.write(&user_message(GO_ON));
         }
-        let child = lock(&self.child).take();
-        let status = child.and_then(|mut child| wait_or_kill(&mut child, Duration::from_secs(12)));
-        *lock(&self.stdin) = None;
-        lock(&self.asked).clear();
+        Some(stdout)
+    }
+
+    fn read(self: &Arc<Self>, mut stdout: ChildStdout) {
+        let status = loop {
+            for line in BufReader::new(stdout).split(b'\n').map_while(Result::ok) {
+                if let Ok(value) = serde_json::from_slice(&line) {
+                    self.handle(&value);
+                }
+            }
+            let child = lock(&self.child).take();
+            let status =
+                child.and_then(|mut child| wait_or_kill(&mut child, Duration::from_secs(12)));
+            *lock(&self.stdin) = None;
+            lock(&self.asked).clear();
+            match self.start_over() {
+                Some(again) => stdout = again,
+                None => break status,
+            }
+        };
         let (expected, interrupted, turn) = {
             let mut state = self.state();
             state.pending.clear();
@@ -530,7 +659,8 @@ impl Shared {
         }
     }
 
-    fn on_init(&self, init: &Value) {
+    fn on_init(self: &Arc<Self>, init: &Value) {
+        self.on_prompt_taken();
         let model = init["model"].as_str().map(str::to_owned);
         let permissions = {
             let mut state = self.state();
@@ -538,6 +668,7 @@ impl Shared {
                 return;
             }
             state.model.clone_from(&model);
+            state.conversation = init["session_id"].as_str().map(str::to_owned);
             state.permissions
         };
         if let Some(text) = payment_notice(self.payment, init) {
@@ -618,18 +749,25 @@ impl Shared {
         );
     }
 
-    fn on_stream(&self, event: &Value) {
+    fn on_stream(self: &Arc<Self>, event: &Value) {
         match event["type"].as_str().unwrap_or_default() {
             "message_start" => {
+                self.on_prompt_taken();
                 let before = {
                     let mut state = self.state();
-                    state.paused = false;
+                    state.pause_works |= state.pause == Pause::GoingOn;
+                    state.pause = Pause::No;
+                    state.writing = true;
                     std::mem::replace(&mut state.turn, Turn::Running)
                 };
                 if before != Turn::Running {
                     self.emit(AgentEvent::TurnStarted);
                 }
                 self.send_what_waited();
+            }
+            "message_stop" => {
+                self.state().writing = false;
+                self.watch_the_pause();
             }
             "content_block_start" => {
                 let block = &event["content_block"];
@@ -666,7 +804,7 @@ impl Shared {
             match block["type"].as_str().unwrap_or_default() {
                 "text" => {
                     let text = block["text"].as_str().unwrap_or_default().to_owned();
-                    if !text.trim().is_empty() {
+                    if !matches!(text.trim(), "" | RECORDED) {
                         self.state().said = Said::Whole;
                         self.emit(AgentEvent::TextDone { text });
                     }
@@ -675,13 +813,11 @@ impl Shared {
                     let own = block["name"]
                         .as_str()
                         .and_then(|name| name.strip_prefix(OWN_TOOL));
-                    if matches!(own, Some(TURN | "context")) {
+                    {
                         let mut state = self.state();
-                        state.unopened = false;
-                        if own == Some(TURN)
-                            && let Some(id) = block["id"].as_str()
-                        {
-                            state.turn_calls.insert(id.to_owned());
+                        state.unopened &= !matches!(own, Some(TURN | "context"));
+                        if let Some(id) = block["id"].as_str() {
+                            state.calls.insert(id.to_owned(), own == Some(TURN));
                         }
                     }
                     self.working(doing(block, &self.folder));
@@ -694,17 +830,19 @@ impl Shared {
     fn on_tool_results(self: &Arc<Self>, value: &Value) {
         let parts = value["message"]["content"].as_array().into_iter().flatten();
         let results: Vec<Value> = {
-            let calls = &mut self.state().turn_calls;
+            let calls = &mut self.state().calls;
             parts
                 .filter(|part| part["type"] == "tool_result")
                 .filter(|part| {
                     part["tool_use_id"]
                         .as_str()
-                        .is_some_and(|id| calls.remove(id))
+                        .and_then(|id| calls.remove(id))
+                        .unwrap_or_default()
                 })
                 .flat_map(|part| tool_values(&part["content"]))
                 .collect()
         };
+        self.watch_the_pause();
         if !results.is_empty() {
             let any = |said: fn(&Value) -> bool| results.iter().any(said);
             self.emit(AgentEvent::RecordWritten {
@@ -728,23 +866,107 @@ impl Shared {
         }
     }
 
+    fn pause_no_more(&self) {
+        self.pauses.store(false, Ordering::SeqCst);
+    }
+
     fn pause_before_the_reply(&self) -> Value {
         let mut state = self.state();
-        state.paused |= state.said == Said::Nothing && !state.overtaken && !state.interrupting;
-        if state.paused {
+        let fits = state.said == Said::Nothing && !state.overtaken && !state.interrupting;
+        if state.pause == Pause::No && fits && self.pauses.load(Ordering::SeqCst) {
+            state.pause = Pause::Asked;
+        }
+        if state.pause == Pause::Asked {
             json!({"continue": false, "stopReason": PAUSED})
         } else {
             json!({})
         }
     }
 
-    fn go_on_to_the_reply(&self) -> bool {
-        let paused = {
+    fn later(self: &Arc<Self>, wait: Duration, then: impl FnOnce(&Arc<Self>) + Send + 'static) {
+        let shared = Arc::clone(self);
+        thread::spawn(move || {
+            thread::sleep(wait);
+            then(&shared);
+        });
+    }
+
+    fn watch_the_pause(self: &Arc<Self>) {
+        if self.state().pause_is_due() {
+            self.later(ASK_LIMIT, |shared| {
+                if shared.state().pause_is_due() {
+                    shared.signal("KILL");
+                }
+            });
+        }
+    }
+
+    fn goes_on_after(self: &Arc<Self>) -> bool {
+        let mut state = self.state();
+        match state.pause {
+            Pause::Asked if !state.interrupting => {
+                state.pause = Pause::Closed;
+                let works = state.pause_works;
+                drop(state);
+                let _ = self.write(&tutor_message(RECORDED));
+                if works {
+                    self.go_on();
+                } else {
+                    self.later(TIME_TO_OBJECT, |shared| shared.go_on());
+                }
+            }
+            Pause::Closed | Pause::ToldToGoOn(_) if !state.started_over => {
+                drop(state);
+                self.pause_no_more();
+                self.go_on();
+            }
+            _ => return false,
+        }
+        true
+    }
+
+    fn go_on(self: &Arc<Self>) {
+        let told = Pause::ToldToGoOn(Instant::now());
+        let mut state = self.state();
+        if state.pause != Pause::Closed {
+            return;
+        }
+        if state.interrupting {
+            drop(state);
+            return self.stopped_in_the_pause();
+        }
+        state.pause = told;
+        drop(state);
+        let _ = self.write(&user_message(GO_ON));
+        self.later(ASK_LIMIT, move |shared| {
+            if shared.state().pause == told {
+                shared.signal("KILL");
+            }
+        });
+    }
+
+    fn on_prompt_taken(&self) {
+        let (paused, interrupting) = {
             let mut state = self.state();
-            std::mem::take(&mut state.paused) && !state.interrupting
+            let paused = state.pause;
+            state.pause = match paused {
+                Pause::Closed => Pause::No,
+                Pause::ToldToGoOn(_) => Pause::GoingOn,
+                other => other,
+            };
+            (paused, state.interrupting)
         };
-        let next = [tutor_message(RECORDED), user_message(GO_ON)];
-        paused && next.iter().all(|message| self.write(message).is_ok())
+        if paused == Pause::Closed {
+            self.pause_no_more();
+        }
+        if interrupting && matches!(paused, Pause::Closed | Pause::ToldToGoOn(_)) {
+            let _ = self.interrupt();
+        }
+    }
+
+    fn stopped_in_the_pause(self: &Arc<Self>) {
+        self.state().pause = Pause::No;
+        self.on_result(&json!({"subtype": "success"}));
     }
 
     fn send_what_waited(&self) {
@@ -754,18 +976,19 @@ impl Shared {
         }
     }
 
-    fn on_result(&self, result: &Value) {
-        let failed = result["is_error"] == true || result["subtype"] != "success";
-        if !failed && self.go_on_to_the_reply() {
+    fn on_result(self: &Arc<Self>, result: &Value) {
+        if self.goes_on_after() {
             return;
         }
-        let (interrupted, trouble, unopened) = {
+        let failed = result["is_error"] == true || result["subtype"] != "success";
+        let (interrupted, trouble, unopened, untried) = {
             let mut state = self.state();
+            let untried = state.pause == Pause::GoingOn && !state.pause_works;
             state.turn = Turn::Idle;
             state.said = Said::Nothing;
             state.overtaken = false;
-            state.paused = false;
-            state.turn_calls.clear();
+            state.pause = Pause::No;
+            state.calls.clear();
             state.pending.clear();
             let code = state.failed_code.take().unwrap_or_default();
             let interrupted = std::mem::take(&mut state.interrupting);
@@ -774,9 +997,11 @@ impl Shared {
                 interrupted,
                 failed.then(|| trouble(result, &code, &state.models)),
                 unopened.then(|| unopened_notice(&state)),
+                untried,
             )
         };
         let ok = trouble.is_none() || interrupted;
+        let spoiled = untried && !ok && matches!(trouble, Some(Trouble::Error(_)));
         let error = match trouble.filter(|_| !interrupted) {
             Some(Trouble::Notice(kind, text)) => {
                 self.notice(kind, text);
@@ -792,6 +1017,10 @@ impl Shared {
         });
         if let Some((kind, text)) = unopened {
             self.notice(kind, text);
+        }
+        if spoiled {
+            self.pause_no_more();
+            self.emit(AgentEvent::ConversationSpoiled);
         }
         self.send_what_waited();
         if ok && !interrupted {
@@ -1129,16 +1358,17 @@ impl Conversation {
     }
 
     pub fn interrupt(&self) -> Result<(), String> {
-        let mine = {
+        let (mine, pause) = {
             let mut state = self.shared.state();
             if state.turn == Turn::Idle {
                 return Ok(());
             }
             state.interrupting = true;
             state.interrupts += 1;
-            state.interrupts
+            (state.interrupts, state.pause)
         };
-        if let Err(why) = self.shared.interrupt() {
+        let between = matches!(pause, Pause::Closed | Pause::ToldToGoOn(_));
+        if !between && let Err(why) = self.shared.interrupt() {
             self.shared.state().interrupting = false;
             return Err(why);
         }

@@ -12,6 +12,7 @@ import uuid
 LOG = os.environ["STAND_IN_LOG"]
 STATE = os.environ["STAND_IN_STATE"]
 SCRIPT = os.environ.get("STAND_IN_SCRIPT")
+OBJECTS = os.environ.get("STAND_IN_OBJECTS")
 OWN = "mcp__plugin_magnesium_magnesium__"
 GO_ON = "<study-window>Go on.</study-window>"
 EFFORTS = ["low", "medium", "high", "xhigh", "max"]
@@ -152,7 +153,9 @@ def use_tool(name, tool_input, answer=None):
         message("user", [{"type": "tool_result", "tool_use_id": tool_id, "content": answer}])
         if paused:
             going_on = paused[0]
-            result("", terminal_reason="hook_stopped")
+            stream("message_stop")
+            if OBJECTS != "goes-silent":
+                result("", terminal_reason="hook_stopped")
             going_on.wait()
 
 
@@ -271,6 +274,7 @@ def reply_to(text, count):
 
 def turn(text):
     global opened_record
+    opened_before = bool(os.environ.get("MAGNESIUM_LESSON"))
     send_init()
     count = remember(text)
     if SCRIPT and scripted(text, count):
@@ -307,6 +311,8 @@ def turn(text):
     elif not opened_record and "UNOPENED" not in text:
         opened_record = True
         use_tool(OWN + "turn", {"message": text}, "{}")
+    if OBJECTS == "breaks" and not opened_before:
+        return own_error("API Error: 400 messages: unexpected", "invalid_request", 400)
     if "LIMIT" in text:
         emit({"type": "rate_limit_event", "rate_limit_info": {"status": "rejected", "resetsAt": 1794300000, "rateLimitType": "five_hour"}})
         return result("You've hit your limit \u00b7 resets 3pm", error="error_during_execution")
@@ -343,6 +349,17 @@ def control(request):
     return {}
 
 
+def object_to_the_line():
+    if OBJECTS == "exits":
+        sys.exit("Error: Expected message type 'user' or 'control', got 'assistant'")
+    if OBJECTS == "complains":
+        result("", error="error_during_execution", errors=["Expected message type 'user'"])
+    if OBJECTS == "answers":
+        send_init()
+        time.sleep(0.5)
+        paused.pop().set()
+
+
 def main():
     worker = None
     for line in sys.stdin:
@@ -355,10 +372,13 @@ def main():
             with reply_ready:
                 replies[told["response"]["request_id"]] = told["response"]["response"]
                 reply_ready.notify_all()
+        elif told["type"] == "assistant" and OBJECTS and paused:
+            object_to_the_line()
         elif told["type"] == "user":
             if paused:
                 going_on = paused.pop()
                 if told["message"]["content"] == GO_ON:
+                    send_init()
                     going_on.set()
                     continue
                 worker = None

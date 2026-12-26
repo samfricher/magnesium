@@ -236,6 +236,14 @@ impl Desk {
                 });
                 told = missing.map(|m| self.not_offered(m)).into_iter().collect();
             }
+            AgentEvent::ConversationSpoiled => {
+                buffer.ended = true;
+                if let (Some(lesson), Some(conversation)) = (&buffer.session, &buffer.conversation)
+                {
+                    self.store.conversation_over(folder, lesson, conversation);
+                }
+                return;
+            }
             AgentEvent::TextDelta { text } => buffer.writing.push_str(text),
             AgentEvent::TextDropped => buffer.writing.clear(),
             AgentEvent::TextDone { text } => {

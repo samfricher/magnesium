@@ -628,3 +628,65 @@ fn a_message_or_a_stop_that_comes_while_the_tutor_is_paused_is_not_run_over() {
     assert_eq!(told(&bench)[before..], ["/three MARKED"]);
     assert_eq!(bench.say("/four"), "You said: /four");
 }
+
+#[test]
+fn a_stop_between_the_windows_two_lines_ends_the_turn_and_nothing_more_is_said() {
+    let mut bench = Bench::new("", HOUR);
+    bench.open(false);
+    bench.manager.send("/first", None).unwrap();
+    let lines = |bench: &Bench| {
+        bench
+            .logged("received")
+            .iter()
+            .map(Value::to_string)
+            .collect::<String>()
+    };
+    bench.until("the turn", |e| matches!(e, AgentEvent::TurnStarted));
+    let started = Instant::now();
+    while !lines(&bench).contains("Recorded.") {
+        assert!(started.elapsed() < Duration::from_secs(10));
+    }
+    bench.manager.interrupt().unwrap();
+    assert_eq!(bench.reply(), "");
+    assert_eq!(bench.say("/second"), "You said: /second");
+    assert!(!lines(&bench).contains("Go on."));
+}
+
+#[test]
+fn a_claude_code_that_will_not_pause_as_asked_still_gives_every_reply_once() {
+    let again = "You said: <study-window>Go on.</study-window>";
+    let first = "You said: /first";
+    for (objects, reply, lines, starts) in [
+        ("exits", again, "user assistant user user", 2),
+        ("goes-silent", again, "user user user", 2),
+        ("complains", first, "user assistant user user", 1),
+        ("answers", first, "user assistant user", 1),
+    ] {
+        let mut bench = Bench::new(&format!("STAND_IN_OBJECTS={objects}"), HOUR);
+        bench.open(false);
+        assert_eq!(bench.say("/first"), reply);
+        assert_eq!(bench.say("/second"), "You said: /second");
+        let told = bench.logged("received").into_iter();
+        let told: Vec<_> = told
+            .filter_map(|told| told["type"].as_str().map(str::to_owned))
+            .filter(|kind| !kind.starts_with("control"))
+            .collect();
+        assert_eq!(told.join(" "), lines, "{objects}");
+        assert_eq!(bench.starts().len(), starts, "{objects}");
+        assert_eq!(bench.notices(), []);
+        let turns = bench.manager.store().turns(&bench.folder, &bench.lesson());
+        assert_eq!(turns.len(), 2, "{objects}");
+    }
+}
+
+#[test]
+fn a_conversation_the_windows_line_broke_is_left_and_the_lesson_goes_on() {
+    let mut bench = Bench::new("STAND_IN_OBJECTS=breaks", HOUR);
+    bench.open(false);
+    assert_eq!(bench.say("/first"), "");
+    let lesson = bench.lesson();
+    assert_eq!(bench.say("/again"), "You said: /again");
+    let start = &bench.starts()[1];
+    assert_eq!(resumed(start), None);
+    assert_eq!(start["MAGNESIUM_LESSON"], lesson.as_str());
+}

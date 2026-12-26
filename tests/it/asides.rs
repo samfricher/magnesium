@@ -112,11 +112,9 @@ fn a_reply_after_the_windows_pause_is_kept_as_the_reply_to_the_learners_message(
         output.stdout.len()
     };
     let pause = |said: &mut Vec<Value>, id: &str| {
-        let mut recorded = words("Recorded.");
-        recorded["madeBy"] = json!("input");
         let mut go_on = user(id);
         go_on["message"]["content"] = json!(GO_ON);
-        said.extend([recorded, go_on]);
+        said.extend([words("Recorded."), go_on]);
         assert_eq!(sent(id, GO_ON, said), 0, "the tutor is told nothing more");
     };
     sent("p1", "/magnesium:learn price ceilings", &[]);

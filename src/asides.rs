@@ -8,6 +8,7 @@ use serde_json::Value;
 const FIRST_READ: u64 = 8 * 1024 * 1024;
 const MOST_READ: u64 = 512 * 1024 * 1024;
 const MOST_KEPT: usize = 60_000;
+const RECORDED: &str = "Recorded.";
 const GO_ON: &str = "<study-window>Go on.</study-window>";
 const SENT_AS: &str = "sentAs";
 
@@ -23,7 +24,8 @@ pub(crate) struct Reply {
 }
 
 pub(crate) fn goes_on(prompt: &str) -> bool {
-    prompt.trim() == GO_ON
+    let prompt = prompt.trim();
+    prompt == GO_ON || (prompt == RECORDED && crate::mcp::catalog::guided_by_the_window())
 }
 
 pub(crate) fn reply(transcript: &Path, prompt: &str, last: Option<&str>) -> Option<Reply> {
@@ -138,8 +140,7 @@ fn said_to(entries: &[Value], prompt: &str, last: Option<&str>) -> Option<Said> 
             answering = entry["promptId"].as_str().or(answering);
             continue;
         }
-        let by_the_tutor = entry["type"] == "assistant" && entry["madeBy"] != "input";
-        if !by_the_tutor || answering != Some(prompt) {
+        if entry["type"] != "assistant" || answering != Some(prompt) {
             continue;
         }
         for part in entry["message"]["content"].as_array().into_iter().flatten() {
@@ -147,7 +148,7 @@ fn said_to(entries: &[Value], prompt: &str, last: Option<&str>) -> Option<Said> 
                 Some("text") => part["text"].as_str().map(|text| text.trim().to_owned()),
                 _ => asked_in_a_box(part),
             };
-            if let Some(words) = words.filter(|words| !words.is_empty()) {
+            if let Some(words) = words.filter(|words| !matches!(words.as_str(), "" | RECORDED)) {
                 said.push(words);
                 at_ms = entry["timestamp"].as_str().and_then(when).or(at_ms);
             }

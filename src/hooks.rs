@@ -125,7 +125,10 @@ fn handle(input: &Input, workspace: &Workspace) -> Result<Option<Value>, String>
         Event::Stop {
             prompt_id,
             last_assistant_message: last,
-        } => return stopped(workspace, &host, transcript, prompt_id, last.as_deref()).map(Some),
+        } => {
+            let last = last.as_deref().filter(|last| !last.trim().is_empty());
+            return stopped(workspace, &host, transcript, prompt_id, last).map(Some);
+        }
         Event::SessionEnd => return Ok(None),
     };
     Ok(Some(json!({
