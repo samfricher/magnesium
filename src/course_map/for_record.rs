@@ -6,7 +6,6 @@ use serde_json::json;
 use super::evidence::Evidence;
 use super::map::{Block, Links, Map, Target};
 use super::plan::{Standing, TaskState, words};
-use super::request::CourseMapRequest;
 use super::scope::{Scoped, Slot};
 use super::{A_GUESS_WITH_REPAIR, cuts_not_agreed, days_left, store};
 use crate::record::PlanEvidence;
@@ -276,11 +275,10 @@ pub(crate) fn cut_from_lesson(
     item: &str,
     reason: &str,
 ) -> Result<(), String> {
-    let request: CourseMapRequest = serde_json::from_value(json!({
+    let request = json!({
         "action": "write",
         "target": target,
         "scope": [{"ref": item, "state": "cut", "reason": reason, "confirmed": true}],
-    }))
-    .map_err(|e| e.to_string())?;
+    });
     super::handle(workspace.root(), request).map(|_| ())
 }

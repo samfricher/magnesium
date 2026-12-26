@@ -63,7 +63,7 @@ pub(crate) fn gate(workspace: Option<&Workspace>, operation: &str) -> Result<Hos
     Ok(host.unwrap_or_else(without_a_conversation))
 }
 
-fn read<T: DeserializeOwned>(request: Value, shape: &str) -> Result<T, String> {
+pub(crate) fn read<T: DeserializeOwned>(request: Value, shape: &str) -> Result<T, String> {
     serde_json::from_value(request).map_err(|error| format!("{error}{shape}"))
 }
 
@@ -88,13 +88,7 @@ pub(crate) fn dispatch(
         }
         "search_sources" => handle_search(cwd, &read(request, "")?),
         "sources" => handle_sources(cwd, &read(request, "")?),
-        "course_map" => crate::course_map::handle(
-            cwd,
-            read(
-                request,
-                r#". course_map takes {"action": "inventory" | "add_files" | "write" | "read", ...}"#,
-            )?,
-        ),
+        "course_map" => crate::course_map::handle(cwd, request),
         "turn" => crate::record::handle_turn(
             cwd,
             host,

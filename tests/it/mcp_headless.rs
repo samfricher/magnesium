@@ -1,4 +1,4 @@
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::support::TestEnvironment;
 use crate::support::mcp::McpClient;
@@ -34,4 +34,82 @@ fn the_server_offers_its_seven_tools_and_each_stage_of_guidance_and_nothing_else
         assert_eq!(sum["stdout"], "True\n", "{sum}");
     }
     c.close_cleanly();
+}
+
+#[test]
+fn a_refused_batch_is_saved_whole_once_only_what_was_wrong_is_sent() {
+    let batch = |lists: &str, marks: Value, date: &str| {
+        let idea = |name: &str| json!({"kind": "idea", "parent": "outline.lists", "ref": name, "title": name, "note": "n".repeat(600)});
+        let fold = format!("{lists}.fold");
+        json!({"action": "write", "target": "m",
+            "items": [
+                {"kind": "section", "ref": "lists", "title": "Lists"}, idea("map"), idea("fold"),
+                {"kind": "form", "parent": fold, "ref": "right", "title": "Fold from the right"},
+                {"kind": "task", "ref": "d1", "title": "Sum a list", "marks": marks},
+                {"kind": "task", "ref": "d2", "title": "Reverse a list"}],
+            "links": [
+                {"item": "task.d1", "uses": [format!("{fold}.right")]},
+                {"item": "task.d2", "uses": [fold]}],
+            "scope": [{"ref": "outline.lists", "state": "in"}],
+            "blocks": [{"title": "Lists", "tasks": ["task.d1", "task.d2"], "done": date}]})
+    };
+    let studies = [TestEnvironment::study(), TestEnvironment::study()];
+    let [mut c, mut whole] = studies.each_ref().map(client);
+    let mut ask = |request: Value| c.try_call(2, "course_map", request);
+    let fix = |id: &str, mut changes: Value| {
+        changes["batch"] = json!(id);
+        json!({"action": "write", "fix": changes})
+    };
+    let kept = |said: &str| said.split("\"batch\":\"").nth(1).expect(said)[..6].to_owned();
+    let bad = batch("outline", json!(5), "Friday");
+    let day = json!({"done": "2026-01-02"});
+
+    let said = ask(bad.clone()).unwrap_err();
+    for named in [
+        "items[3] and 1 more: no item \"outline.fold\" on the map; is it \"outline.lists.fold\"?",
+        "links[0]: no item \"outline.fold.right\" on the map; is it \"outline.lists.fold.right\"?",
+        "items[4] \"Sum a list\": marks are for a question",
+        "blocks[0] \"Lists\": done \"Friday\" must be a date",
+    ] {
+        assert!(said.contains(named), "{named}: {said}");
+    }
+    assert_eq!(ask(json!({"action": "read"})).unwrap()["items"], 0);
+    for (request, why) in [
+        (fix("ffffff", json!({"blocks[0]": day})), "no batch"),
+        (
+            fix(&kept(&said), json!({"items[5]": {"marks": null}})),
+            "was not wrong",
+        ),
+    ] {
+        assert!(ask(request).unwrap_err().contains(why), "{why}");
+    }
+    let mut with_more = fix(&kept(&said), json!({"blocks[0]": day}));
+    with_more["items"] = json!([{"kind": "idea", "title": "Left behind"}]);
+    assert!(ask(with_more).unwrap_err().contains("leave out items"));
+
+    let facts = json!({"action": "write", "target": "m", "facts": {"goal": "an A"}});
+    ask(facts.clone()).unwrap();
+    let all = json!({"items[4]": {"marks": null}, "blocks[0]": day});
+    let since = ask(fix(&kept(&said), all)).unwrap_err();
+    assert!(since.contains("the map is at revision 1, not 0"), "{since}");
+
+    let again = ask(bad).unwrap_err();
+    let half = ask(fix(&kept(&again), json!({"items[4]": {"marks": null}}))).unwrap_err();
+    assert!(
+        half.starts_with("Magnesium could not invoke course_map: blocks[0] \"Lists\": done"),
+        "{half}"
+    );
+    ask(fix(&kept(&half), json!({"blocks[0]": day}))).unwrap();
+
+    whole.call_value(2, "course_map", facts);
+    let right = batch("outline.lists", Value::Null, "2026-01-02");
+    whole.call_value(2, "course_map", right);
+    for read in [json!({"target": "m"}), json!({"item": "task.d1"})] {
+        let mut read = read;
+        read["action"] = json!("read");
+        let expected = whole.call_value(2, "course_map", read.clone());
+        assert_eq!(ask(read).unwrap(), expected);
+    }
+    c.close_cleanly();
+    whole.close_cleanly();
 }
