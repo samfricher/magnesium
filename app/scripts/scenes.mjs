@@ -257,13 +257,20 @@ const readsBack = async ({ page }) => {
 };
 const opensThePlan = async (on) => {
   await on.page.evaluate(() => {
-    window.sized = new Set();
-    new MutationObserver((marks) => marks.forEach(({ target }) => window.sized.add(target))).observe(document.querySelector(".in-front .now"), { subtree: true, attributeFilter: ["data-sizing"] });
+    const lesson = document.querySelector(".in-front .now");
+    window.lengths = new Set();
+    new ResizeObserver(() => window.lengths.add(lesson.offsetHeight)).observe(lesson);
   });
   await menu("plan")(on);
-  await on.page.waitForTimeout(1500);
-  const sized = await on.page.evaluate(() => window.sized.size);
-  if (sized > 8) throw new Error(`opening the plan laid out ${sized} turns`);
+  await on.page.waitForTimeout(2500);
+  const { steps, length, whole } = await on.page.evaluate(() => {
+    const lesson = document.querySelector(".in-front .now");
+    const [steps, length] = [window.lengths.size, lesson.offsetHeight];
+    for (const reply of lesson.querySelectorAll(".tutor > .prose")) reply.style.contentVisibility = "visible";
+    return { steps, length, whole: lesson.offsetHeight };
+  });
+  if (steps > 8) throw new Error(`the page changed length ${steps} times as the plan opened`);
+  if (Math.abs(length - whole) > 2) throw new Error(`the page is ${length}px long, and its turns come to ${whole}px`);
 };
 
 const SCENES = {
