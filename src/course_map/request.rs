@@ -84,6 +84,8 @@ pub(crate) struct CourseMapRequest {
     pub(crate) traces: Vec<TraceWrite>,
     #[schemars(description = "write: the paper to expect (replaces existing).")]
     pub(crate) forecast: Option<ForecastWrite>,
+    #[schemars(description = "write: corrections to a refused batch, as its refusal says.")]
+    pub(crate) fix: Option<BTreeMap<String, serde_json::Value>>,
     #[schemars(description = "read: file path or code.")]
     pub(crate) file: Option<String>,
     #[schemars(description = "read: single item id.")]
