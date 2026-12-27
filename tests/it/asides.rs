@@ -132,6 +132,8 @@ fn a_reply_after_the_windows_pause_is_kept_as_the_reply_to_the_learners_message(
     refused["isApiErrorMessage"] = json!(true);
     said.push(refused);
     pause(&mut said, "w3");
+    sent("w3", "and the sellers?", &said);
+    v2::tool(&e, THREAD, "turn", json!({"message": "question"}));
     said.extend([user("w3"), words("Look at who queues.")]);
     let input = json!({"session_id": THREAD, "prompt_id": "w3", "stop_hook_active": false,
         "last_assistant_message": "Look at who queues.", "transcript_path": written(&e, &said)});
@@ -142,5 +144,6 @@ fn a_reply_after_the_windows_pause_is_kept_as_the_reply_to_the_learners_message(
     let replied =
         "SELECT l.text, r.text FROM turns t JOIN messages l ON l.event_id = t.learner_event
                      JOIN messages r ON r.event_id = t.reply_event";
-    assert_eq!(v2::rows(&e, replied), [["wait", "Look at who queues."]]);
+    let both = ["wait", "and the sellers?"].map(|words| [words, "Look at who queues."]);
+    assert_eq!(v2::rows(&e, replied), both);
 }

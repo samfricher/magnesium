@@ -146,9 +146,10 @@ fn prompted(
     prompt: &str,
     prompt_id: Option<&str>,
 ) -> Result<String, String> {
-    if let Some(transcript) = transcript {
-        keep_replies_cut_short(workspace, host, transcript, prompt_id)?;
-    }
+    let prompt_id = match transcript {
+        Some(transcript) => keep_replies_cut_short(workspace, host, transcript, prompt_id)?,
+        None => prompt_id.map(str::to_owned),
+    };
     if from_claude_code(prompt) {
         return Ok(FROM_CLAUDE_CODE.to_owned());
     }
@@ -156,7 +157,7 @@ fn prompted(
         crate::record::open_lesson(workspace, &host.context())?;
     }
     let turn = match prompt_id {
-        Some(id) => host.stored_turn_id(id)?,
+        Some(id) => host.stored_turn_id(&id)?,
         None => crate::ids::new_id("prompt")?,
     };
     notices::prompt(workspace, host, &turn, prompt)
@@ -167,8 +168,9 @@ fn keep_replies_cut_short(
     host: &HostIdentity,
     transcript: &Path,
     prompt_id: Option<&str>,
-) -> Result<(), String> {
-    let unkept = crate::asides::said_to_earlier_prompts(transcript, prompt_id)
+) -> Result<Option<String>, String> {
+    let (prompt, said) = crate::asides::said_to_earlier_prompts(transcript, prompt_id);
+    let unkept = said
         .into_iter()
         .map(|said| {
             let turn = host.stored_turn_id(&said.prompt)?;
@@ -179,7 +181,8 @@ fn keep_replies_cut_short(
             })
         })
         .collect::<Result<_, String>>()?;
-    crate::record::keep_replies_cut_short(workspace, &host.context(), unkept)
+    crate::record::keep_replies_cut_short(workspace, &host.context(), unkept)?;
+    Ok(prompt)
 }
 
 fn stopped(

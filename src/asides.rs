@@ -44,17 +44,23 @@ pub(crate) fn reply(transcript: &Path, prompt: &str, last: Option<&str>) -> Opti
     Some(Reply { prompt, earlier })
 }
 
-pub(crate) fn said_to_earlier_prompts(transcript: &Path, now: Option<&str>) -> Vec<Said> {
+pub(crate) fn said_to_earlier_prompts(
+    transcript: &Path,
+    now: Option<&str>,
+) -> (Option<String>, Vec<Said>) {
     let whole = read_back(transcript, |entries| {
+        let now = now.map(|now| learners(entries, now));
         let earlier: Vec<&str> = prompts(entries).filter(|one| Some(*one) != now).collect();
         earlier.last().is_some_and(|last| earlier[0] != *last)
     })
     .unwrap_or_default();
+    let now = now.map(|now| learners(&whole, now));
     let earlier: BTreeSet<&str> = prompts(&whole).filter(|one| Some(*one) != now).collect();
-    earlier
+    let said = earlier
         .into_iter()
         .filter_map(|prompt| said_to(&whole, prompt, None))
-        .collect()
+        .collect();
+    (now.map(str::to_owned), said)
 }
 
 fn is_prompt(entry: &Value) -> bool {
