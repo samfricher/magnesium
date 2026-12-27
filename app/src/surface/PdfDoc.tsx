@@ -15,7 +15,6 @@ const INK_MARGIN = 10;
 const NARROWEST_INK = 40;
 const SETTLE_MS = 180;
 const SAVE_MS = 300;
-const BESIDE_MS = 40;
 
 const between = (least: number, value: number, most: number) => Math.min(most, Math.max(least, value));
 
@@ -37,9 +36,8 @@ function useMeasured(pdf: Pdf, opening: number) {
   };
   useEffect(() => {
     void (async () => {
-      const [sizes] = await Promise.all([pageSizes(pdf), measure(opening)]);
-      const beside = [opening + 1, opening - 1].filter((n) => n >= 1 && n <= pdf.numPages).map(measure);
-      await Promise.race([Promise.all(beside), new Promise((late) => window.setTimeout(late, BESIDE_MS))]);
+      const first = ink === NO_INK ? [1, 2, 3, opening] : [opening];
+      const [sizes] = await Promise.all([pageSizes(pdf), ...first.filter((n) => n <= pdf.numPages).map(measure)]);
       setSizes(sizes);
     })();
   }, [pdf]);
