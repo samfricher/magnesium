@@ -208,6 +208,7 @@ fn a_lesson_starts_with_the_tutors_instructions_and_cannot_touch_the_record() {
     assert_eq!(settings["sandbox"]["allowUnsandboxedCommands"], false);
     assert_eq!(settings["sandbox"]["autoAllowBashIfSandboxed"], false);
     assert_eq!(settings["enableAllProjectMcpServers"], false);
+    assert_eq!(settings["autoCompactWindow"], 600_000);
     let folder = bench.folder.display();
     let denied = settings["permissions"]["deny"].to_string();
     for tool in ["Edit", "Write"] {

@@ -119,6 +119,7 @@ fn lesson_settings(folder: &Path) -> Value {
         },
         "permissions": {"deny": closed},
         "enableAllProjectMcpServers": false,
+        "autoCompactWindow": 600_000,
     })
 }
 
