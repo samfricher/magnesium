@@ -106,6 +106,11 @@ const ended = { type: "turn_ended", ok: true, interrupted: false, error: null };
   assert.deepEqual([late.earlier[0].marks.length, late.live.marks], [3, undefined], "one that comes before the tutor has begun on a message belongs to the turn before");
   assert.deepEqual(heard(talking, { type: "unmarked", id: "a1:b" }).earlier[0].marks.map((each) => each.id), ["a2:c"], "a mark that was no answer leaves its turn");
   assert.equal(marked("a0:z", {}, true).live.marks, undefined, "a change that only follows from another answer is not a new mark");
+
+  const plan = (...titles) => ({ title: "Midterm", exam_date: null, text: null, items: titles.map((title) => ({ id: title, title, status: "todo" })) });
+  const saved = reduce(talking, { type: "planned", from: plan(), to: plan("Lines", "Mock") });
+  const savedAgain = reduce(saved, { type: "planned", from: plan(), to: plan("Lines", "Paper") });
+  assert.deepEqual(savedAgain.live.change.changes.map((each) => each.what), ["Lines", "Paper"], "a plan saved twice in one turn is told as it now stands");
 }
 
 {

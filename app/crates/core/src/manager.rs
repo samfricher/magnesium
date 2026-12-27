@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
@@ -101,6 +101,8 @@ struct Desk {
     current: Mutex<u64>,
     watch: Mutex<Watch>,
     seen: Mutex<Option<(PathBuf, Plan)>>,
+    looking: Mutex<()>,
+    look_waits: AtomicBool,
 }
 
 pub struct Manager {
@@ -261,6 +263,14 @@ impl Desk {
                     });
                 }
             }
+            AgentEvent::MapWritten => {
+                if !self.look_waits.swap(true, Ordering::SeqCst) {
+                    let desk = Arc::clone(self);
+                    let folder = folder.to_path_buf();
+                    std::thread::spawn(move || desk.look_at_the_plan(&folder, generation, false));
+                }
+                return;
+            }
             AgentEvent::RecordWritten {
                 marks,
                 sitting_ended,
@@ -286,6 +296,39 @@ impl Desk {
         told.into_iter().for_each(|event| (self.out)(event));
         if let Some(settling) = settling {
             std::thread::spawn(move || settling.run());
+        }
+    }
+
+    fn look_at_the_plan(&self, folder: &Path, generation: u64, reply_over: bool) {
+        let _one_at_a_time = lock(&self.looking);
+        self.look_waits.store(false, Ordering::SeqCst);
+        let Ok(mut plan) = plan::read(folder) else {
+            return;
+        };
+        let still_being_made = plan.items.is_empty() && !reply_over;
+        if still_being_made || !self.hears_of(folder, generation) {
+            return;
+        }
+        let mut seen = lock(&self.seen);
+        let before = seen.take().filter(|(seen, _)| seen == folder);
+        if let Some((_, before)) = &before
+            && !reply_over
+        {
+            plan.text.clone_from(&before.text);
+        }
+        let changed = before.is_some_and(|(_, before)| before != plan);
+        *seen = Some((folder.to_path_buf(), plan));
+        drop(seen);
+        if changed {
+            (self.out)(AgentEvent::PlanChanged);
+        }
+    }
+
+    fn hears_of(&self, folder: &Path, generation: u64) -> bool {
+        let live = *lock(&self.current) == generation;
+        live || {
+            let inner = lock(&self.inner);
+            inner.going().is_ok() && inner.folder.as_deref() == Some(folder)
         }
     }
 
@@ -421,7 +464,8 @@ struct Settling {
 
 impl Settling {
     fn run(mut self) {
-        self.look_at_the_plan();
+        self.desk
+            .look_at_the_plan(&self.folder, self.generation, true);
         self.look_at_the_lesson();
         self.look_at_the_closing();
         if self.look_for_marks() {
@@ -454,16 +498,6 @@ impl Settling {
     fn keep(&self, found: serde_json::Value) {
         if let (Some(session), Some(ms)) = (&self.session, self.turn_ms) {
             self.desk.store.note_turn(&self.folder, session, ms, found);
-        }
-    }
-
-    fn look_at_the_plan(&self) {
-        let Ok(plan) = plan::read(&self.folder) else {
-            return;
-        };
-        let before = lock(&self.desk.seen).replace((self.folder.clone(), plan.clone()));
-        if before.is_some_and(|(folder, before)| folder == self.folder && before != plan) {
-            self.say(AgentEvent::PlanChanged);
         }
     }
 
@@ -557,6 +591,8 @@ impl Manager {
                 current: Mutex::default(),
                 watch: Mutex::default(),
                 seen: Mutex::default(),
+                looking: Mutex::default(),
+                look_waits: AtomicBool::default(),
             }),
             harness,
             started: AtomicU64::new(0),
