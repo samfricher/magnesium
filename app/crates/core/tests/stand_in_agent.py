@@ -150,7 +150,7 @@ def use_tool(name, tool_input, answer=None):
     if answer is not None:
         if name in after_tools:
             pause_if_told(name, tool_id)
-        message("user", [{"type": "tool_result", "tool_use_id": tool_id, "content": answer}])
+        message("user", [{"type": "tool_result", "tool_use_id": tool_id, "content": answer}], uuid="tool-result")
         if paused:
             going_on = paused[0]
             stream("message_stop")
@@ -274,7 +274,6 @@ def reply_to(text, count):
 
 def turn(text):
     global opened_record
-    opened_before = bool(os.environ.get("MAGNESIUM_LESSON"))
     send_init()
     count = remember(text)
     if SCRIPT and scripted(text, count):
@@ -311,7 +310,7 @@ def turn(text):
     elif not opened_record and "UNOPENED" not in text:
         opened_record = True
         use_tool(OWN + "turn", {"message": text}, "{}")
-    if OBJECTS == "breaks" and not opened_before:
+    if OBJECTS == "is-refused" and "--resume-session-at=tool-result" not in args:
         return own_error("API Error: 400 messages: unexpected", "invalid_request", 400)
     if "LIMIT" in text:
         emit({"type": "rate_limit_event", "rate_limit_info": {"status": "rejected", "resetsAt": 1794300000, "rateLimitType": "five_hour"}})

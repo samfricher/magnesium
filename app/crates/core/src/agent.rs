@@ -24,7 +24,6 @@ pub enum AgentEvent {
         text: String,
     },
     TextDropped,
-    ConversationSpoiled,
     Working {
         doing: Option<String>,
     },

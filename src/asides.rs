@@ -140,7 +140,8 @@ fn said_to(entries: &[Value], prompt: &str, last: Option<&str>) -> Option<Said> 
             answering = entry["promptId"].as_str().or(answering);
             continue;
         }
-        if entry["type"] != "assistant" || answering != Some(prompt) {
+        let by_the_tutor = entry["type"] == "assistant" && entry["isApiErrorMessage"] != true;
+        if !by_the_tutor || answering != Some(prompt) {
             continue;
         }
         for part in entry["message"]["content"].as_array().into_iter().flatten() {

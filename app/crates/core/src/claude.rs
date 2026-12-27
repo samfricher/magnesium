@@ -3,7 +3,7 @@ use std::env;
 use std::ffi::OsStr;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command, ExitStatus, Stdio};
+use std::process::{Child, ChildStdin, ChildStdout, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{RecvTimeoutError, channel};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -179,16 +179,8 @@ struct Launch {
     guidance: Option<String>,
 }
 
-struct Started {
-    child: Child,
-    stdin: ChildStdin,
-    stdout: ChildStdout,
-    stderr: ChildStderr,
-}
-
 impl Launch {
-    fn start(&self) -> Result<Started, String> {
-        let options = &self.options;
+    fn start(&self, options: &StartOptions, up_to: Option<String>) -> Result<Child, String> {
         let mut command = paths::command(&self.program);
         apply_payment(&mut command, options.payment);
         command
@@ -206,39 +198,21 @@ impl Launch {
                     .map(|_| (GUIDANCE_ENV, IN_THE_SYSTEM_PROMPT)),
             )
             .args(lesson_args(options, self.guidance.as_deref()))
+            .args(up_to.map(|message| format!("--resume-session-at={message}")))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        let mut child = command
+        command
             .spawn()
-            .map_err(|e| format!("The window could not start Claude Code: {e}."))?;
-        let pipes = (child.stdin.take(), child.stdout.take(), child.stderr.take());
-        let (Some(stdin), Some(stdout), Some(stderr)) = pipes else {
-            return Err("Claude Code gave no output pipe.".to_owned());
-        };
-        Ok(Started {
-            child,
-            stdin,
-            stdout,
-            stderr,
-        })
+            .map_err(|e| format!("The window could not start Claude Code: {e}."))
     }
 }
 
+#[derive(Default)]
 pub struct ClaudeCode {
     program: Option<PathBuf>,
     planning: Mutex<HashMap<PathBuf, Arc<Planning>>>,
-    pauses: Arc<AtomicBool>,
-}
-
-impl Default for ClaudeCode {
-    fn default() -> Self {
-        Self {
-            program: None,
-            planning: Mutex::default(),
-            pauses: Arc::new(AtomicBool::new(true)),
-        }
-    }
+    no_pauses: Arc<AtomicBool>,
 }
 
 impl ClaudeCode {
@@ -271,7 +245,7 @@ impl ClaudeCode {
             options: options.clone(),
             guidance,
         };
-        let started = launch.start()?;
+        let child = launch.start(&options, None)?;
         let root = enclosing_root(&options.folder);
         let helpers = runtime.map(|runtime| Helpers {
             claude: program,
@@ -291,7 +265,7 @@ impl ClaudeCode {
             payment: options.payment,
             helpers,
             launch,
-            pauses: Arc::clone(&self.pauses),
+            no_pauses: Arc::clone(&self.no_pauses),
             stdin: Mutex::default(),
             child: Mutex::default(),
             complaints: Mutex::default(),
@@ -305,10 +279,17 @@ impl ClaudeCode {
                 ..State::default()
             }),
         });
-        let stdout = shared.attend(started);
+        let stdout = shared
+            .attend(child)
+            .ok_or("Claude Code gave no output pipe.")?;
         let reader = Arc::clone(&shared);
         thread::spawn(move || reader.read(stdout));
-        shared.greet()?;
+        let listed = Arc::clone(&shared);
+        shared.request(initialize(after_each_turn_call()), move |reply| {
+            let models = reply.ok().and_then(|reply| models::parse(&reply));
+            listed.state().models = models.clone().unwrap_or_default();
+            listed.emit(AgentEvent::Models { models });
+        })?;
         Ok(Conversation { shared })
     }
 
@@ -373,6 +354,7 @@ struct State {
     pause_works: bool,
     started_over: bool,
     conversation: Option<String>,
+    before_the_line: Option<String>,
     waiting: Vec<String>,
     interrupting: bool,
     interrupts: u64,
@@ -405,7 +387,7 @@ struct Shared {
     payment: Payment,
     helpers: Option<Helpers>,
     launch: Launch,
-    pauses: Arc<AtomicBool>,
+    no_pauses: Arc<AtomicBool>,
     stdin: Mutex<Option<ChildStdin>>,
     child: Mutex<Option<Child>>,
     complaints: Mutex<Vec<String>>,
@@ -528,42 +510,27 @@ impl Shared {
         }
     }
 
-    fn attend(self: &Arc<Self>, started: Started) -> ChildStdout {
-        *lock(&self.stdin) = Some(started.stdin);
-        *lock(&self.child) = Some(started.child);
+    fn attend(self: &Arc<Self>, mut child: Child) -> Option<ChildStdout> {
+        let stderr = child.stderr.take()?;
         let listener = Arc::clone(self);
-        thread::spawn(move || listener.keep_complaints(started.stderr));
-        started.stdout
-    }
-
-    fn greet(self: &Arc<Self>) -> Result<(), String> {
-        let hooks = match self.pauses.load(Ordering::SeqCst) {
-            true => after_each_turn_call(),
-            false => Value::Null,
-        };
-        let asked_to_pause = !hooks.is_null();
-        let shared = Arc::clone(self);
-        self.request(initialize(hooks), move |reply| {
-            if reply.is_err() && asked_to_pause {
-                shared.pause_no_more();
-                let _ = shared.greet();
-                return;
-            }
-            let models = reply.ok().and_then(|reply| models::parse(&reply));
-            shared.state().models = models.clone().unwrap_or_default();
-            shared.emit(AgentEvent::Models { models });
-        })
+        thread::spawn(move || listener.keep_complaints(stderr));
+        let stdout = child.stdout.take();
+        *lock(&self.stdin) = child.stdin.take();
+        *lock(&self.child) = Some(child);
+        stdout
     }
 
     fn start_over(self: &Arc<Self>) -> Option<ChildStdout> {
-        let (options, interrupted) = {
+        let (options, up_to, interrupted) = {
             let mut state = self.state();
             let owed = state.pause != Pause::No && !state.closing && !state.started_over;
             let resume = state.conversation.clone().filter(|_| owed)?;
+            let up_to = state
+                .before_the_line
+                .take()
+                .filter(|_| state.pause == Pause::GoingOn);
             state.started_over = true;
             state.pause = Pause::ToldToGoOn(Instant::now());
-            let granted = std::mem::take(&mut state.granted);
-            state.carried.extend(granted);
             let options = StartOptions {
                 resume: Some(resume),
                 model: state.model.clone(),
@@ -571,23 +538,18 @@ impl Shared {
                 permissions: state.permissions,
                 ..self.launch.options.clone()
             };
-            (options, state.interrupting)
+            (options, up_to, state.interrupting)
         };
         self.pause_no_more();
-        let launch = Launch {
-            program: self.launch.program.clone(),
-            options,
-            guidance: self.launch.guidance.clone(),
-        };
-        let stdout = self.attend(launch.start().ok()?);
         lock(&self.complaints).clear();
-        let _ = self.greet();
+        let stdout = self.attend(self.launch.start(&options, up_to).ok()?);
+        let _ = self.request(initialize(Value::Null), |_| {});
         if interrupted {
             self.stopped_in_the_pause();
         } else {
             let _ = self.write(&user_message(GO_ON));
         }
-        Some(stdout)
+        stdout
     }
 
     fn read(self: &Arc<Self>, mut stdout: ChildStdout) {
@@ -830,7 +792,9 @@ impl Shared {
     fn on_tool_results(self: &Arc<Self>, value: &Value) {
         let parts = value["message"]["content"].as_array().into_iter().flatten();
         let results: Vec<Value> = {
-            let calls = &mut self.state().calls;
+            let mut state = self.state();
+            state.before_the_line = value["uuid"].as_str().map(str::to_owned);
+            let calls = &mut state.calls;
             parts
                 .filter(|part| part["type"] == "tool_result")
                 .filter(|part| {
@@ -867,13 +831,13 @@ impl Shared {
     }
 
     fn pause_no_more(&self) {
-        self.pauses.store(false, Ordering::SeqCst);
+        self.no_pauses.store(true, Ordering::SeqCst);
     }
 
     fn pause_before_the_reply(&self) -> Value {
         let mut state = self.state();
-        let fits = state.said == Said::Nothing && !state.overtaken && !state.interrupting;
-        if state.pause == Pause::No && fits && self.pauses.load(Ordering::SeqCst) {
+        let fits = state.said == Said::Nothing && !state.overtaken;
+        if state.pause == Pause::No && fits && !self.no_pauses.load(Ordering::SeqCst) {
             state.pause = Pause::Asked;
         }
         if state.pause == Pause::Asked {
@@ -901,7 +865,7 @@ impl Shared {
         }
     }
 
-    fn goes_on_after(self: &Arc<Self>) -> bool {
+    fn goes_on_after(self: &Arc<Self>, result: &Value) -> bool {
         let mut state = self.state();
         match state.pause {
             Pause::Asked if !state.interrupting => {
@@ -919,6 +883,10 @@ impl Shared {
                 drop(state);
                 self.pause_no_more();
                 self.go_on();
+            }
+            Pause::GoingOn if result["api_error_status"] == 400 && !state.started_over => {
+                drop(state);
+                self.signal("KILL");
             }
             _ => return false,
         }
@@ -977,13 +945,12 @@ impl Shared {
     }
 
     fn on_result(self: &Arc<Self>, result: &Value) {
-        if self.goes_on_after() {
+        if self.goes_on_after(result) {
             return;
         }
         let failed = result["is_error"] == true || result["subtype"] != "success";
-        let (interrupted, trouble, unopened, untried) = {
+        let (interrupted, trouble, unopened) = {
             let mut state = self.state();
-            let untried = state.pause == Pause::GoingOn && !state.pause_works;
             state.turn = Turn::Idle;
             state.said = Said::Nothing;
             state.overtaken = false;
@@ -997,11 +964,9 @@ impl Shared {
                 interrupted,
                 failed.then(|| trouble(result, &code, &state.models)),
                 unopened.then(|| unopened_notice(&state)),
-                untried,
             )
         };
         let ok = trouble.is_none() || interrupted;
-        let spoiled = untried && !ok && matches!(trouble, Some(Trouble::Error(_)));
         let error = match trouble.filter(|_| !interrupted) {
             Some(Trouble::Notice(kind, text)) => {
                 self.notice(kind, text);
@@ -1017,10 +982,6 @@ impl Shared {
         });
         if let Some((kind, text)) = unopened {
             self.notice(kind, text);
-        }
-        if spoiled {
-            self.pause_no_more();
-            self.emit(AgentEvent::ConversationSpoiled);
         }
         self.send_what_waited();
         if ok && !interrupted {

@@ -659,6 +659,7 @@ fn a_claude_code_that_will_not_pause_as_asked_still_gives_every_reply_once() {
     for (objects, reply, lines, starts) in [
         ("exits", again, "user assistant user user", 2),
         ("goes-silent", again, "user user user", 2),
+        ("is-refused", again, "user assistant user user user", 2),
         ("complains", first, "user assistant user user", 1),
         ("answers", first, "user assistant user", 1),
     ] {
@@ -677,16 +678,4 @@ fn a_claude_code_that_will_not_pause_as_asked_still_gives_every_reply_once() {
         let turns = bench.manager.store().turns(&bench.folder, &bench.lesson());
         assert_eq!(turns.len(), 2, "{objects}");
     }
-}
-
-#[test]
-fn a_conversation_the_windows_line_broke_is_left_and_the_lesson_goes_on() {
-    let mut bench = Bench::new("STAND_IN_OBJECTS=breaks", HOUR);
-    bench.open(false);
-    assert_eq!(bench.say("/first"), "");
-    let lesson = bench.lesson();
-    assert_eq!(bench.say("/again"), "You said: /again");
-    let start = &bench.starts()[1];
-    assert_eq!(resumed(start), None);
-    assert_eq!(start["MAGNESIUM_LESSON"], lesson.as_str());
 }

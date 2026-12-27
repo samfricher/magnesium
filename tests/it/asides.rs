@@ -128,8 +128,12 @@ fn a_reply_after_the_windows_pause_is_kept_as_the_reply_to_the_learners_message(
     v2::tool(&e, THREAD, "turn", json!({"message": "talk"}));
     said.push(words("One moment."));
     pause(&mut said, "w2");
-    said.extend([user("w2"), words("Look at who queues.")]);
-    let input = json!({"session_id": THREAD, "prompt_id": "w2", "stop_hook_active": false,
+    let mut refused = words("API Error: 400");
+    refused["isApiErrorMessage"] = json!(true);
+    said.push(refused);
+    pause(&mut said, "w3");
+    said.extend([user("w3"), words("Look at who queues.")]);
+    let input = json!({"session_id": THREAD, "prompt_id": "w3", "stop_hook_active": false,
         "last_assistant_message": "Look at who queues.", "transcript_path": written(&e, &said)});
     assert!(run_hook(&e, "Stop", input).status.success());
     said.push(user("p3"));
