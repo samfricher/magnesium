@@ -113,8 +113,9 @@ pub(crate) fn search_sources(
         let _snapshot = index.unchecked_transaction()?;
         let (hits, all_current) = answer(&policy, &index, request, &plan)?;
         let unread: bool = index.value(
-            "SELECT EXISTS(SELECT 1 FROM source_manifest
-                 WHERE index_status IN ('pending', 'failed'))",
+            "SELECT generation = 0 OR EXISTS(SELECT 1 FROM source_manifest
+                 WHERE index_status IN ('pending', 'failed'))
+             FROM source_index_metadata",
             [],
         )?;
         Ok(SourceSearchReport {

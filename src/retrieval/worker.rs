@@ -38,7 +38,9 @@ fn index_lock(root: &Path) -> Option<fs::File> {
 
 fn catch_up(root: &Path, cancellation: &OperationCancellation) -> Result<bool, SourceError> {
     let policy = Policy::read(root)?;
-    let index = Index::open(&source_index_path(&policy.root), cancellation)?;
+    let path = source_index_path(&policy.root);
+    Index::check_once(&path, cancellation)?;
+    let index = Index::open(&path, cancellation)?;
     let walked = refresh_folder(&policy, &index, cancellation)?;
     let settled = read_pending(&policy, &index, &[], cancellation, |_| true)?;
     Ok(walked && settled)
