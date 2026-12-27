@@ -1,6 +1,6 @@
 import type { Memory } from "./prefs";
-import type { AgentEvent, Answer, Mark, NoticeKind, Signals } from "./types";
-import type { PlanDiff } from "./words";
+import type { AgentEvent, Answer, Mark, NoticeKind, Plan, Signals } from "./types";
+import { planDiff, type PlanDiff } from "./words";
 
 export type Card = Extract<AgentEvent, { type: "permission" | "question" }>;
 
@@ -27,6 +27,7 @@ export type Live = LessonTurn & {
   doing: string | null;
   done: string[];
   streaming: string;
+  planFrom?: Plan;
 };
 
 export type Notice = { kind: NoticeKind; text: string };
@@ -54,7 +55,7 @@ export type Action =
   | { type: "released" }
   | { type: "sent"; turn: Pick<LessonTurn, "ms" | "learner" | "said" | "question" | "signals"> }
   | { type: "picked"; learner: string; ms: number }
-  | { type: "planned"; change: PlanDiff }
+  | { type: "planned"; from: Plan; to: Plan }
   | { type: "event"; event: AgentEvent }
   | { type: "note"; notice: Notice }
   | { type: "dismiss"; text: string }
@@ -101,11 +102,6 @@ function addNotice(notices: Notice[], notice: Notice): Notice[] {
 
 export function withMark(marks: Mark[], mark: Mark): Mark[] {
   return marks.map((held) => (held.id === mark.id ? mark : held));
-}
-
-export function joinDiffs(old: PlanDiff | null | undefined, more: PlanDiff): PlanDiff {
-  if (!old) return more;
-  return { changes: [...old.changes, ...more.changes], moved: { ...old.moved, ...more.moved }, examFrom: old.examFrom ?? more.examFrom };
 }
 
 const onLive = (state: SessionState, part: Partial<Live>): SessionState => (state.live ? { ...state, live: { ...state.live, ...part } } : state);
@@ -205,8 +201,11 @@ export function reduce(state: SessionState, action: Action): SessionState {
       return { ...begun(state, action.turn), cards: [], notices: state.notices.filter((notice) => !aboutTheTurn(notice)) };
     case "picked":
       return begun(state, { ms: action.ms, learner: action.learner, pick: true });
-    case "planned":
-      return onLive(state, { change: joinDiffs(state.live?.change, action.change) });
+    case "planned": {
+      const planFrom = state.live?.planFrom ?? action.from;
+      const change = planDiff(planFrom, action.to);
+      return onLive(state, { planFrom, ...(state.live?.change || change.changes.length > 0 ? { change } : {}) });
+    }
     case "event":
       return onEvent(state, action.event);
     case "note":

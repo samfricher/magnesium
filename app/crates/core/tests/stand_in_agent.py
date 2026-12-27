@@ -74,12 +74,6 @@ if args[:2] == ["auth", "status"]:
 if args[:2] == ["auth", "login"]:
     os.remove(signed_out)
     sys.exit(0)
-if "--agent" in args:
-    sys.stdin.readline()
-    while os.environ.get("STAND_IN_PLANNER_WAITS") and not os.path.exists(os.path.join(STATE, "planner-goes")):
-        time.sleep(0.05)
-    emit({"type": "result", "subtype": "success", "is_error": False, "result": "Plan built."})
-    sys.exit(0)
 
 session = next((arg.split("=", 1)[1] for arg in args if arg.startswith("--resume=")), None)
 if session and not os.path.exists(os.path.join(STATE, session + ".json")):
@@ -145,6 +139,28 @@ def use_tool(name, tool_input, answer=None):
     message("assistant", [{"type": "tool_use", "id": tool_id, "name": name, "input": tool_input}])
     if answer is not None:
         message("user", [{"type": "tool_result", "tool_use_id": tool_id, "content": answer}])
+
+
+def wait_for(path):
+    while not os.path.exists(path):
+        time.sleep(0.05)
+
+
+def save_plan(tool, *blocks):
+    with open("plan.json", "w", encoding="utf-8") as handle:
+        json.dump({"plans": [{"target": "midterm-2", "days_left": 5, "blocks": [{"title": title} for title in blocks]}]}, handle)
+    use_tool(tool, {"action": "write"}, "{}")
+
+
+if "--agent" in args:
+    sys.stdin.readline()
+    if os.path.exists("plan.json"):
+        wait_for("planner-saves")
+        save_plan("mcp__magnesium__course_map", "Lines")
+    if os.environ.get("STAND_IN_PLANNER_WAITS"):
+        wait_for(os.path.join(STATE, "planner-goes"))
+    emit({"type": "result", "subtype": "success", "is_error": False, "result": "Plan built."})
+    sys.exit(0)
 
 
 def ask(name, tool_input, suggestions=None):
@@ -264,14 +280,16 @@ def turn(text):
         os._exit(3)
     if "PLANNING" in text:
         use_tool("Bash" if "PRINTED" in text else OWN + "turn", {}, json.dumps({"planning": {"target": "midterm-2", "brief": "Plan it.", "by": "tutor"}}))
+    elif "MAPPED" in text:
+        save_plan(OWN + "course_map", "Lines", "Practice")
+        wait_for("seen-plan")
     elif "MARKED" in text:
         for said, mark in (("recorded", "wrong"), ("corrected", "right")):
             with open("marks.json", "w", encoding="utf-8") as handle:
                 json.dump({"attempts": [{"attempt_id": "a:1", "answered_at": "2099-12-01 10:00", "label": "Bayes",
                                          "mark": mark, "help": "none", "cold": True, "corrected": said == "corrected"}]}, handle)
             use_tool(OWN + "turn", {}, json.dumps({said: [f"bayes {mark}"]}))
-            while not os.path.exists(f"seen-{mark}"):
-                time.sleep(0.05)
+            wait_for(f"seen-{mark}")
     elif not opened_record and "UNOPENED" not in text:
         opened_record = True
         use_tool(OWN + "turn", {"message": text}, "{}")

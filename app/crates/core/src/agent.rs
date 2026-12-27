@@ -76,6 +76,7 @@ pub enum AgentEvent {
         marks: bool,
         sitting_ended: bool,
     },
+    MapWritten,
     Settled,
     Models {
         models: Option<Vec<ModelOption>>,

@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
@@ -103,6 +103,8 @@ struct Desk {
     current: Mutex<u64>,
     watch: Mutex<Watch>,
     seen: Mutex<Option<(PathBuf, Plan)>>,
+    looking: Mutex<()>,
+    look_waits: AtomicBool,
     marked: Mutex<Option<Marked>>,
 }
 
@@ -270,6 +272,14 @@ impl Desk {
                     });
                 }
             }
+            AgentEvent::MapWritten => {
+                if !self.look_waits.swap(true, Ordering::SeqCst) {
+                    let desk = Arc::clone(self);
+                    let folder = folder.to_path_buf();
+                    std::thread::spawn(move || desk.look_at_the_plan(&folder, generation));
+                }
+                return;
+            }
             AgentEvent::RecordWritten {
                 marks,
                 sitting_ended,
@@ -298,6 +308,58 @@ impl Desk {
         }
     }
 
+    fn look_at_the_plan(&self, folder: &Path, generation: u64) {
+        let _one_at_a_time = lock(&self.looking);
+        self.look_waits.store(false, Ordering::SeqCst);
+        if let Ok(plan) = plan::read(folder) {
+            self.tell_the_plan(folder, generation, plan, false);
+        }
+    }
+
+    fn tell_the_plan(&self, folder: &Path, generation: u64, mut plan: Plan, reply_over: bool) {
+        let still_being_made = plan.items.is_empty() && !reply_over;
+        if still_being_made || !self.hears_of(folder, generation) {
+            return;
+        }
+        let mut seen = lock(&self.seen);
+        let before = seen.take().filter(|(seen, _)| seen == folder);
+        if let Some((_, before)) = &before
+            && !reply_over
+        {
+            plan.text.clone_from(&before.text);
+        }
+        let changed = before.is_some_and(|(_, before)| before != plan);
+        *seen = Some((folder.to_path_buf(), plan));
+        drop(seen);
+        if changed {
+            (self.out)(AgentEvent::PlanChanged);
+        }
+    }
+
+    fn hears_of(&self, folder: &Path, generation: u64) -> bool {
+        let live = *lock(&self.current) == generation;
+        live || {
+            let inner = lock(&self.inner);
+            inner.going().is_ok() && inner.folder.as_deref() == Some(folder)
+        }
+    }
+
+    fn settling(self: &Arc<Self>, folder: &Path, generation: u64) -> Settling {
+        let watch = lock(&self.watch);
+        Settling {
+            desk: Arc::clone(self),
+            folder: folder.to_path_buf(),
+            generation,
+            marks: Arc::clone(&watch.marks),
+            sent_ms: watch.sent_ms,
+            all_written: watch.record_written,
+            session: None,
+            turn_ms: None,
+            told: None,
+            closed: Vec::new(),
+        }
+    }
+
     fn marks(&self, folder: &Path) -> Option<Vec<Mark>> {
         let stamp = runtime::stamp(folder);
         if let Some(held) = &*lock(&self.marked)
@@ -317,22 +379,6 @@ impl Desk {
             stamp,
             rows: rows.to_vec(),
         });
-    }
-
-    fn settling(self: &Arc<Self>, folder: &Path, generation: u64) -> Settling {
-        let watch = lock(&self.watch);
-        Settling {
-            desk: Arc::clone(self),
-            folder: folder.to_path_buf(),
-            generation,
-            marks: Arc::clone(&watch.marks),
-            sent_ms: watch.sent_ms,
-            all_written: watch.record_written,
-            session: None,
-            turn_ms: None,
-            told: None,
-            closed: Vec::new(),
-        }
     }
 
     fn began(
@@ -451,15 +497,20 @@ struct Settling {
 
 impl Settling {
     fn run(mut self) {
+        let one_at_a_time = lock(&self.desk.looking);
         let stamp = runtime::stamp(&self.folder);
         let session = self.session.as_deref();
         if let Some(found) = session.and_then(|lesson| runtime::after_reply(&self.folder, lesson)) {
             self.desk.hold(&self.folder, stamp, &found.marks);
             if let Some(plans) = found.plans {
-                self.tell_the_plan(plan::of(&self.folder, &plans));
+                let plan = plan::of(&self.folder, &plans);
+                self.desk
+                    .tell_the_plan(&self.folder, self.generation, plan, true);
             }
+            drop(one_at_a_time);
             self.tell_the_lesson(found.lesson);
         } else {
+            drop(one_at_a_time);
             self.look_at_the_lesson();
         }
         self.look_at_the_closing();
@@ -493,13 +544,6 @@ impl Settling {
     fn keep(&self, found: serde_json::Value) {
         if let (Some(session), Some(ms)) = (&self.session, self.turn_ms) {
             self.desk.store.note_turn(&self.folder, session, ms, found);
-        }
-    }
-
-    fn tell_the_plan(&self, plan: Plan) {
-        let before = lock(&self.desk.seen).replace((self.folder.clone(), plan.clone()));
-        if before.is_some_and(|(folder, before)| folder == self.folder && before != plan) {
-            self.say(AgentEvent::PlanChanged);
         }
     }
 
@@ -597,6 +641,8 @@ impl Manager {
                 current: Mutex::default(),
                 watch: Mutex::default(),
                 seen: Mutex::default(),
+                looking: Mutex::default(),
+                look_waits: AtomicBool::default(),
                 marked: Mutex::default(),
             }),
             harness,
