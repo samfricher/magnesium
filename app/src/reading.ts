@@ -20,10 +20,10 @@ const MOVED = 0.5;
 
 const AT_TOP: Reader = { fromFoot: Infinity, words: null };
 
-export function foundIn({ turns, from }: Pick<LessonPage, "turns" | "from">, { fromFoot, words }: Reader): Reader {
+export function foundIn({ turns, before_ms }: Pick<LessonPage, "turns" | "before_ms">, { fromFoot, words }: Reader): Reader {
   const turn = words && turns.find(({ ms }) => ms >= Number(words.ms));
   if (!turn || fromFoot < AT_FOOT) return { fromFoot, words: null };
-  return from > 0 && turn === turns[0] && turn.ms > Number(words.ms) ? AT_TOP : { fromFoot, words: { ...words, ms: String(turn.ms) } };
+  return before_ms !== undefined && Number(words.ms) <= before_ms ? AT_TOP : { fromFoot, words: { ...words, ms: String(turn.ms) } };
 }
 
 export const fromFootOf = (view: HTMLElement) => view.scrollHeight - view.clientHeight - view.scrollTop;
