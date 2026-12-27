@@ -19,8 +19,8 @@ const SAVE_MS = 300;
 const between = (least: number, value: number, most: number) => Math.min(most, Math.max(least, value));
 
 const NO_INK: Across = { left: Infinity, right: -Infinity };
-const widened = (ink: Across, seen: Across | null): Across =>
-  seen && (seen.left < ink.left - INK_MARGIN || seen.right > ink.right + INK_MARGIN) ? { left: Math.min(ink.left, seen.left), right: Math.max(ink.right, seen.right) } : ink;
+const joined = (ink: Across, seen: Across | null): Across => (seen ? { left: Math.min(ink.left, seen.left), right: Math.max(ink.right, seen.right) } : ink);
+const widened = (ink: Across, seen: Across | null): Across => (seen && (seen.left < ink.left - INK_MARGIN || seen.right > ink.right + INK_MARGIN) ? joined(ink, seen) : ink);
 
 const widths = keptUnder<Across>("mg.pdf-widths", 200);
 
@@ -36,8 +36,9 @@ function useMeasured(pdf: Pdf, opening: number) {
   };
   useEffect(() => {
     void (async () => {
-      const first = ink === NO_INK ? [1, 2, 3, opening] : [opening];
-      const [sizes] = await Promise.all([pageSizes(pdf), ...first.filter((n) => n <= pdf.numPages).map(measure)]);
+      const [first, grown] = ink === NO_INK ? [[1, 2, 3, opening], joined] : [[opening], widened];
+      const [sizes, ...seen] = await Promise.all([pageSizes(pdf), ...first.filter((n) => n <= pdf.numPages).map(inkOn)]);
+      setInk((ink) => seen.reduce(grown, ink));
       setSizes(sizes);
     })();
   }, [pdf]);
