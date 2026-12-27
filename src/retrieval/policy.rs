@@ -25,6 +25,7 @@ const EXCLUDED_DIRECTORIES: &[&str] = &[
     "__pycache__",
     ".venv",
     "venv",
+    "site-packages",
     ".tox",
     ".mypy_cache",
     ".pytest_cache",
