@@ -105,6 +105,18 @@ fn the_learners_own_source_reaches_the_mark_and_pasted_lines_do_not() {
 }
 
 #[test]
+fn the_windows_go_on_is_not_kept_as_the_learners_words() {
+    let l = Lesson::in_the_window();
+    l.says("/magnesium:learn limits");
+    l.turn(json!({"message": "talk"}));
+    let go_on = json!({"message": "talk", "learner_text": "Go on."});
+    l.turn(go_on.clone());
+    l.turn(with(go_on, json!({"reply": task(&["a"])})));
+    assert_eq!(words(&l), ["limits"]);
+    assert_eq!(l.rows("SELECT 1 FROM turns").len(), 1);
+}
+
+#[test]
 fn a_remark_in_a_message_that_only_agrees_shows_no_understanding_but_a_gap_still_counts() {
     for (said, kept) in [("ok thanks", 1), ("ok so it is the limit of the sums", 2)] {
         let l = Lesson::new();

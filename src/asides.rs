@@ -23,6 +23,10 @@ pub(crate) struct Reply {
     pub(crate) earlier: Option<String>,
 }
 
+pub(crate) fn only_goes_on(words: &str) -> bool {
+    [GO_ON, "Go on."].contains(&words.trim())
+}
+
 pub(crate) fn goes_on(prompt: &str) -> bool {
     let prompt = prompt.trim();
     prompt == GO_ON || (prompt == RECORDED && crate::mcp::catalog::guided_by_the_window())

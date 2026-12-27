@@ -13,6 +13,7 @@ use super::store::{self, Done};
 use super::turn::*;
 use super::{adapt, facts, log, noticed, openings, standing};
 use crate::adapter::{host as hosts, native_capture};
+use crate::asides::only_goes_on;
 use crate::course_map::{RecordView, record_view};
 use crate::mcp::catalog::{guided_by_the_window, window_surface};
 use crate::message::{HostContext, MESSAGE, NewMessage, Origin, Speaker};
@@ -767,6 +768,8 @@ fn record(
     now_ms: i64,
 ) -> Done<Value> {
     check_shape(&request)?;
+    let from_the_window = |words: &mut String| window_surface() && only_goes_on(words);
+    request.learner_text.take_if(from_the_window);
     if plan_only(&request) {
         let conn = store::open_read(workspace).ok().flatten();
         return Ok(json!({"planning": planning(conn.as_ref(), &request)}));
