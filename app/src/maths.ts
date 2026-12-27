@@ -841,24 +841,29 @@ export function inSpan(before: string): boolean {
   return ["$", "`"].some((mark) => line.split(mark).length % 2 === 0);
 }
 
+function inLastWord(text: string, pattern: RegExp): RegExpExecArray | null {
+  pattern.lastIndex = text.lastIndexOf(" ") + 1;
+  return pattern.exec(text);
+}
+
 function buildStep(before: string): string | null {
   const held = before.slice(0, -1);
   const last = before[held.length];
-  if (inSpan(before) || inSpan(held)) return null;
+  const quoted = () => inSpan(before) || inSpan(held);
   const sign = TYPED[before.slice(-2)];
-  if (sign) return MAYBE_FACTORIAL.test(before.slice(-3)) ? null : before.slice(0, -2) + sign;
+  if (sign) return MAYBE_FACTORIAL.test(before.slice(-3)) || quoted() ? null : before.slice(0, -2) + sign;
   if (/[\d=_^(]/.test(last) && !/[$`\\]/.test(before) && /(?:^|\s)sum \S*$/.test(before)) return before.replace(/sum (?=\S*$)/, "∑");
   if (/[A-Za-z]/.test(last)) return null;
-  const word = /(?<![A-Za-z\\$`])[A-Za-z]+$/.exec(held);
+  const word = inLastWord(held, /(?<![A-Za-z\\$`])[A-Za-z]+$/g);
   const shown = word && builtWord(word[0]);
-  if (shown) {
+  if (shown && !quoted()) {
     const start = held.lastIndexOf("\n") + 1;
     const from = word.index - start;
     const maths = readLine(held.slice(start), true).parts.some((part) => part.tex !== null && part.from <= from && part.from + part.src.length === held.length - start);
     if (maths && !/[$`\\]/.test(held.slice(start, word.index))) return held.slice(0, word.index) + shown + (last === " " && /[√∏∫]/.test(shown) ? "" : last);
   }
-  const script = /[\w(.]/.test(last) ? null : /(?:\^(-?\d+|n)|_(-?\d+|[a-z]))$/.exec(held);
-  if (!script) return null;
+  const script = /[\w(.]/.test(last) ? null : inLastWord(held, /(?:\^(-?\d+|n)|_(-?\d+|[a-z]))$/g);
+  if (!script || quoted()) return null;
   const chars = Array.from(script[1] ?? script[2], (char) => (script[1] ? UP : DOWN)[char]);
   return chars.every(Boolean) ? held.slice(0, script.index) + chars.join("") + last : null;
 }
