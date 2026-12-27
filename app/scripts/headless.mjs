@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { createWriteStream, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { createWriteStream, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -292,7 +292,8 @@ await check("a picture pasted into the line reaches the tutor with the words", a
   await page.keyboard.press("Enter");
   await said("You said: my page");
   const [path] = /\S+\.(png|jpg)/.exec(heard().at(-1));
-  assert.ok(statSync(join(course, path)).size > 0);
+  const kept = readFileSync(join(course, path));
+  assert.ok(path.endsWith("jpg") ? kept.readUInt16BE() === 0xffd8 : kept.equals(photo));
 });
 
 await check("a picture still being saved goes with the message sent meanwhile", async () => {

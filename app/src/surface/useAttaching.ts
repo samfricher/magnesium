@@ -24,7 +24,7 @@ export function useAttaching({ folder, boxInFront, toWorking, onNote }: Given) {
     }
     return saved;
   });
-  const onPasteImage = useStable((name: string, bytes: Uint8Array, working: boolean) => api.attachBytes(name, bytes, groupOf(working), folder));
+  const onPasteImage = useStable((name: string, picture: Blob, working: boolean) => api.attachBytes(name, picture, groupOf(working), folder));
 
   const drop = (paths: string[]) => {
     const own = paths.filter((path) => KINDS.test(path));
