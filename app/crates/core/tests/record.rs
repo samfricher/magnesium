@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 use common::{executable, until};
 use mg_core::agent::AgentEvent;
 use mg_core::claude::ClaudeCode;
+use mg_core::workspace::workspaces;
 use mg_core::{Manager, Store, runtime};
 use serde_json::{Value, json};
 
@@ -179,6 +180,35 @@ fn every_turn_keeps_its_own_marks_and_task_through_a_torn_file_and_a_restart() {
             ("fourth", marks("a-4"), Some("What is 3 + 3?")),
         ]
     );
+}
+
+#[test]
+fn the_last_turn_is_found_behind_a_very_long_one_and_a_torn_one() {
+    let course = Course::new();
+    let store = course.store();
+    store.opened(&course.folder);
+    let said = |session: &str, ms: i64, learner: &str| {
+        let turn = json!({"session": session, "ms": ms, "learner": learner});
+        store.append(&course.folder, &turn).unwrap();
+    };
+    let last = |session: &str| store.last_turn_ms(&course.folder, session);
+    let latest = || workspaces(&store)[0].latest.clone().unwrap().session;
+    said("older", 1, "a");
+    said("newer", 2, &("\u{e9}".repeat(300_000) + "older"));
+    let file = store.transcript_file(&course.folder);
+    let torn = format!(
+        "{{\"session\":\"older\",\"ms\":3,\"learner\":\"{}",
+        "b".repeat(20_000)
+    );
+    fs::write(&file, [&fs::read(&file).unwrap(), torn.as_bytes()].concat()).unwrap();
+    assert_eq!(
+        ["older", "newer", "neither"].map(last),
+        [Some(1), Some(2), None]
+    );
+    assert_eq!(latest(), "newer");
+    said("older", 4, "c");
+    said("older", 5, "d");
+    assert_eq!((last("older"), latest().as_str()), (Some(5), "older"));
 }
 
 #[test]

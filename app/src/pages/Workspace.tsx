@@ -246,7 +246,7 @@ export function WorkspacePage({ folder, front, focus }: { folder: string; front:
   const addFiles = () =>
     act(async () => {
       const picked = await api.pickMaterial();
-      if (picked.length > 0) await addMaterial(() => api.addMaterial(picked, folder));
+      if (picked.length > 0) await addMaterial(folder, () => api.addMaterial(picked, folder));
     });
   const running = state.tabs.some((tab) => tab.kind === "session" && tab.folder === folder && state.lessons[tab.key]?.open);
 

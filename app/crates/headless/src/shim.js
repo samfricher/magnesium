@@ -22,10 +22,11 @@
     if (cmd === "plugin:event|unlisten") return null;
     await opened;
     const id = `${performance.timeOrigin}/${Math.random()}`;
+    const given = args instanceof ArrayBuffer ? [...new Uint8Array(args)] : args;
     const { value, bytes, error } = await new Promise((done) => {
       waiting.set(id, done);
       const lost = () => done({ error: "the headless host closed" });
-      fetch("/__headless/ask", { method: "POST", body: JSON.stringify({ id, cmd, args }) }).catch(lost);
+      fetch("/__headless/ask", { method: "POST", body: JSON.stringify({ id, cmd, args: given }) }).catch(lost);
     });
     waiting.delete(id);
     if (error !== undefined) throw error;

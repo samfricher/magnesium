@@ -8,7 +8,7 @@ import { answerLabel } from "../formats";
 import { busy as isReplying, disputeWords, emptySession, pickedWords, reduce, unanswered, withMark, type LessonTurn, type Said, type SessionState } from "../lesson";
 import { openTaskOf, type OpenTask } from "../openTask";
 import { actionOf, keepChange, keepPlace, keyFor, movePlace, placeKey, placeOf } from "../prefs";
-import { AT_FOOT, fromFootOf, readingSpot } from "../reading";
+import { AT_FOOT, foundIn, fromFootOf, readingSpot, type Reader } from "../reading";
 import { hasTask, liftMath, poses } from "../render";
 import { onCopyMaths, quotable, selectedWords } from "../selection";
 import { claim, folderName, handles, onBusy, onSession, onTitle, setupWait, signIn, tabTitle, tellLesson } from "../shell";
@@ -26,6 +26,7 @@ import { AnswerCard } from "./AnswerCard";
 import { keepKeys } from "./AnswerRow";
 import { Composer, type Sending } from "./Composer";
 import { Cards, Notices, Turn, Working } from "./Conversation";
+import { addMathsFonts } from "./mathsFonts";
 import { useModelPicker } from "./ModelPicker";
 import { PlanPanel } from "./PlanPanel";
 import { markArrived, SessionRecord, type AskedMark } from "./Record";
@@ -35,8 +36,8 @@ import { SidePanel } from "./SidePanel";
 import { useAttaching } from "./useAttaching";
 import { useBeside } from "./useBeside";
 import { useBoxes } from "./useBoxes";
+import { useDrawnAhead } from "./useDrawnAhead";
 import { useKeptTurns } from "./useKeptTurns";
-import { useTurnSizes } from "./useTurnSizes";
 
 export type SessionTab = { key: string; kind: "session"; folder: string; session: string | null; title: string };
 
@@ -45,6 +46,7 @@ export type AnswerPage = "folded" | "open" | null;
 export type SessionHandle = {
   event: (event: AgentEvent) => void;
   command: (command: string) => void;
+  note: (said: string) => void;
   escape: () => boolean;
   drop: (paths: string[]) => void;
   close: () => Promise<void>;
@@ -56,6 +58,7 @@ type Saying = { said?: Said; question?: string; signals?: Signals; sent?: Sent }
 
 const CARD_SEEN = 64;
 const MARKS_WAIT_MS = 2000;
+const FONTS_AFTER_MS = 1000;
 const NO_MATHS: string[] = [];
 
 const turnsOf = ({ earlier, live }: SessionState): LessonTurn[] => (live ? [...earlier, live] : earlier);
@@ -169,13 +172,13 @@ export function Session({ tab }: { tab: SessionTab }) {
   const kept = useKeptTurns({ folder, session: tab.session, turns, view, reads: inLesson && active && !folded, panel, dispatch });
   const attaching = useAttaching({
     folder,
+    tab: tab.key,
     boxInFront: boxes.front,
     toWorking: boxes.onCard,
     onNote: note,
   });
   const picker = useModelPicker({ at: { folder, session: tab.session, live: hasTutor }, onClose: toWords });
   const togglePicker = useStable(() => picker.toggle());
-  useTurnSizes(view, section, { inLesson, active, folded, drawn: turns.length > 0 });
 
   const refreshHome = (home = api.home(folder)) => home.then(setHome, (problem) => note(String(problem)));
   const plansAsked = useRef(0);
@@ -235,20 +238,18 @@ export function Session({ tab }: { tab: SessionTab }) {
     if (measureEnd() === false && boxes.front()?.holds() && lineHasKeys()) raise();
   };
   const placeSeen = () => {
-    const el = view.current;
-    if (!el || !inLesson) return;
-    keepPlace(place, { fromFoot: Math.round(Math.max(0, fromFootOf(el))) });
+    if (view.current && inLesson) keepPlace(place, spot.reader());
   };
   const onScroll = () => {
     if (!active || !inLesson) return;
-    placeSeen();
     kept.olderIfNear();
     spot.scrolled();
+    placeSeen();
     if (now.current.raised && cardUp && view.current && fromFootOf(view.current) < AT_FOOT) setRaised(false);
     if (measureEnd() === false && !now.current.raised && !boxes.front()?.holds() && lineHasKeys()) (document.activeElement as HTMLElement).blur();
   };
 
-  const restoring = useRef<number | null>(null);
+  const restoring = useRef<Reader | null>(null);
   useLayoutEffect(() => {
     const at = document.activeElement;
     if (!active && at instanceof HTMLElement && box.current?.contains(at)) at.blur();
@@ -274,6 +275,7 @@ export function Session({ tab }: { tab: SessionTab }) {
     settle();
     return () => watch.disconnect();
   }, [phase]);
+  useDrawnAhead(view, section, turns.length, settle);
   const [lifted, setLifted] = useState(false);
   const footWas = useRef("");
   useLayoutEffect(() => {
@@ -306,6 +308,12 @@ export function Session({ tab }: { tab: SessionTab }) {
     lift.current = { prose, task: cardTask.text, html: reply.tutor, done };
     setLifted(done);
   });
+
+  useEffect(() => {
+    if (!settled || !section.current?.querySelector(".formula")) return;
+    const quiet = window.setTimeout(addMathsFonts, FONTS_AFTER_MS);
+    return () => window.clearTimeout(quiet);
+  }, [settled, turns.length]);
 
   const { open } = session;
   const begun = live !== null;
@@ -347,7 +355,7 @@ export function Session({ tab }: { tab: SessionTab }) {
 
   useEffect(() => {
     let alive = true;
-    const { sent, fromFoot } = placeOf(place);
+    const { sent, fromFoot, words } = placeOf(place);
     const openKept = async (id: string) => {
       const marking = api.marks(folder).catch(() => null);
       void refreshHome();
@@ -355,7 +363,7 @@ export function Session({ tab }: { tab: SessionTab }) {
       const first = await take(pageOf(folder, id));
       if (!alive) return;
       kept.open(id, first);
-      restoring.current = fromFoot;
+      restoring.current = foundIn(first, { fromFoot, words });
       setPhase("lesson");
       const marks = await marking;
       if (alive && sent) {
@@ -602,6 +610,7 @@ export function Session({ tab }: { tab: SessionTab }) {
     handles[tab.key] = {
       event: hear,
       command,
+      note,
       escape,
       drop: attaching.drop,
       close,

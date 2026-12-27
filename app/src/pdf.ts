@@ -8,6 +8,7 @@ const INK_SCALE = 0.5;
 const INK_BELOW = 235;
 
 let reader: Promise<Reader> | null = null;
+let apart: Document | null = null;
 
 async function load(): Promise<Reader> {
   const lib = await import("pdfjs-dist/legacy/build/pdf.mjs");
@@ -17,17 +18,28 @@ async function load(): Promise<Reader> {
 
 const pdfLib = () => (reader ??= load());
 
+function fontsApart(): Document {
+  if (apart) return apart;
+  const frame = document.createElement("iframe");
+  frame.style.cssText = "position:fixed;width:0;height:0;border:0;visibility:hidden";
+  document.body.append(frame);
+  return (apart = frame.contentDocument!);
+}
+
 export async function openPdf(bytes: ArrayBuffer): Promise<Pdf> {
   const lib = await pdfLib();
-  return lib.getDocument({ data: new Uint8Array(bytes) }).promise;
+  const opening = lib.getDocument({ data: new Uint8Array(bytes), ownerDocument: fontsApart() });
+  return opening.promise.catch((problem) => {
+    void opening.destroy();
+    throw problem;
+  });
 }
 
 export async function pageSizes(pdf: Pdf): Promise<PageSize[]> {
+  const pages = await Promise.all(Array.from({ length: pdf.numPages }, (_, at) => pdf.getPage(at + 1).catch(() => null)));
   const sizes: PageSize[] = [];
-  const pages = pdf.numPages;
-  for (let n = 1; n <= pages; n++) {
-    const page = await pdf.getPage(n).catch(() => null);
-    const { width, height } = page?.getViewport({ scale: 1 }) ?? sizes[n - 2] ?? LETTER;
+  for (const page of pages) {
+    const { width, height } = page?.getViewport({ scale: 1 }) ?? sizes[sizes.length - 1] ?? LETTER;
     sizes.push({ width, height });
   }
   return sizes;
@@ -41,7 +53,7 @@ export async function wordsOn(pdf: Pdf, n: number): Promise<string[]> {
 export async function inkAcross(pdf: Pdf, n: number): Promise<Across | null> {
   const page = await pdf.getPage(n);
   const viewport = page.getViewport({ scale: INK_SCALE });
-  const canvas = document.createElement("canvas");
+  const canvas = fontsApart().createElement("canvas");
   const width = (canvas.width = Math.max(1, Math.ceil(viewport.width)));
   const height = (canvas.height = Math.max(1, Math.ceil(viewport.height)));
   const canvasContext = canvas.getContext("2d", { willReadFrequently: true })!;
@@ -88,7 +100,7 @@ export function paintPages(root: HTMLElement, pdf: Pdf, scale: number, onPainted
       if (gone()) return;
       const ratio = Math.min(window.devicePixelRatio || 1, 3);
       const viewport = source.getViewport({ scale: mine.scale });
-      const canvas = document.createElement("canvas");
+      const canvas = fontsApart().createElement("canvas");
       canvas.width = Math.floor(viewport.width * ratio);
       canvas.height = Math.floor(viewport.height * ratio);
       const picture = source.render({ canvasContext: canvas.getContext("2d")!, viewport: source.getViewport({ scale: mine.scale * ratio }) });

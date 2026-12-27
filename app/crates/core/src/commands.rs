@@ -39,16 +39,29 @@ pub fn arg<'a, T: Deserialize<'a>>(
 
 #[macro_export]
 macro_rules! commands {
-    ($host:ident; $($name:ident($($arg:ident: $kind:ty),*) => $reply:expr;)*) => {
-        &[$((stringify!($name), |$host, args| {
-            let _ = ($host, args);
-            $(let $arg: $kind = $crate::commands::arg(args, stringify!($name), stringify!($arg))?;)*
+    ($host:ident, $args:ident; $($name:ident($($arg:ident: $kind:ty),*) => $reply:expr;)*) => {
+        &[$((stringify!($name), |$host, $args| {
+            let _ = ($host, $args);
+            $(let $arg: $kind = $crate::commands::arg($args, stringify!($name), stringify!($arg))?;)*
             $reply
         }),)*]
     };
 }
 
-pub static SHARED: &[(&str, Handler)] = commands![manager;
+pub fn attach_bytes(manager: &Manager, sent: &[u8]) -> Reply {
+    let mut parts = sent.splitn(2, |byte| *byte == b'\n');
+    let mut part = || parts.next().unwrap_or_default();
+    let (folder, group, name): (PathBuf, String, String) =
+        serde_json::from_slice(part()).map_err(|error| error.to_string())?;
+    json(files::hand_in_bytes(
+        &manager.at(&folder)?,
+        &group,
+        &name,
+        part(),
+    )?)
+}
+
+pub static SHARED: &[(&str, Handler)] = commands![manager, args;
     forget_folder(path: PathBuf) => {
         manager.forget_folder(&path);
         json(())
@@ -127,12 +140,14 @@ pub static SHARED: &[(&str, Handler)] = commands![manager;
     plan(folder: PathBuf) => json(plan::read(&manager.at(&folder)?)?);
     attach(folder: PathBuf, path: PathBuf, group: String) =>
         json(files::hand_in(&manager.at(&folder)?, &group, &path)?);
-    attach_bytes(folder: PathBuf, name: String, bytes: Vec<u8>, group: String) =>
-        json(files::hand_in_bytes(&manager.at(&folder)?, &group, &name, &bytes)?);
+    attach_bytes() =>
+        attach_bytes(manager, &Vec::deserialize(args).map_err(|error| error.to_string())?);
     add_material(folder: PathBuf, paths: Vec<PathBuf>) =>
         json(material::add(&root(manager, &folder)?, &paths));
     add_pasted_text(folder: PathBuf, text: String) =>
         json(material::add_text(&root(manager, &folder)?, &text)?);
+    search_says(folder: PathBuf, paths: Vec<String>) =>
+        json(material::search_says(&root(manager, &folder)?, &paths));
     marks(folder: PathBuf) => json(runtime::marks(&manager.at(&folder)?));
     course_map(folder: PathBuf, target: Option<String>) =>
         json(runtime::course_map(&manager.at(&folder)?, target.as_deref())?);

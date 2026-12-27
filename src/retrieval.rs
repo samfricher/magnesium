@@ -13,6 +13,7 @@ mod process;
 mod ranking;
 mod read;
 mod readable;
+mod readers;
 mod refresh;
 mod search;
 mod secrets;

@@ -40,6 +40,8 @@ if (process.platform !== "darwin") {
 const DRAWN = [
   ["So $x_{max} = 5$, `$y$`, $5 and $6.", "<p>So [x_{\\text{max}} = 5], <code>$y$</code>, $5 and $6.</p>"],
   ["It is\n\n$$\nx^2\n$$\n\nand \\(a\\) \\[b\\]", '<p>It is</p>\n<span class="formula-display">[x^2]</span>\n<p>and [a] </p>\n<span class="formula-display">[b]</span>\n'],
+  ["The set $\\{1, 2\\}$ and \\(x", "<p>The set [\\{1, 2\\}] and (x</p>"],
+  [`Of $5, \\(${"\\,".repeat(30)}x\\)\n\nis`, `<p>Of $5, [${"\\,".repeat(30)}x]</p>\n<p>is</p>`],
   ["$\\badcommand{x}$", "<p>[undrawn \\badcommand{x}]</p>"],
   ["One.\n\n**Task:** Find $x$.\n\n- a", '<p>One.</p>\n<div class="task"><p class="task"><strong>Task</strong> Find [x].</p>\n<ul>\n<li>a</li>\n</ul>\n</div>'],
   ["```steps\nGiven $a$.\n1. One.\n2. $b = $ ?\n```", '<div class="fmt fmt-steps" data-format="steps"><p>Given [a].</p>\n<ol class="fmt-list"><li class="fmt-step" data-step="1"><p>One.</p>\n</li><li class="fmt-step fmt-blank" data-step="2">[b =] <span class="fmt-blank-words">Your step</span></li></ol></div>'],

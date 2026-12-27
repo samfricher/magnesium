@@ -3,6 +3,7 @@ import { createElement, forwardRef, useEffect, useImperativeHandle, useRef, useS
 
 import { fieldShortcuts } from "../maths";
 import { useLatest } from "../stable";
+import { addMathsFonts } from "./mathsFonts";
 
 export type MathsFieldHandle = {
   focus: () => void;
@@ -15,7 +16,7 @@ let loading: Promise<void> | null = null;
 let loaded = false;
 
 const loadMathsField = () =>
-  (loading ??= Promise.all([import("mathlive"), import("mathlive/fonts.css")]).then(([lib]) => {
+  (loading ??= Promise.all([import("mathlive"), addMathsFonts()]).then(([lib]) => {
     lib.MathfieldElement.fontsDirectory = null;
     lib.MathfieldElement.soundsDirectory = null;
     loaded = true;

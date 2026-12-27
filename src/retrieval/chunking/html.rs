@@ -36,6 +36,7 @@ pub(crate) fn without_tags(html: &str) -> String {
 pub(super) fn headings(text: &str, lines: &[LineRange]) -> Vec<Heading> {
     let mut headings = vec![None; lines.len()];
     let lower = text.to_ascii_lowercase();
+    let mut never_closed = [false; 7];
     let mut at = 0;
     while let Some(found) = lower[at..].find('<') {
         let open = at + found;
@@ -74,7 +75,12 @@ pub(super) fn headings(text: &str, lines: &[LineRange]) -> Vec<Heading> {
             break;
         };
         let close = format!("</h{level}");
-        let Some(body_end) = lower[body_start..].find(&close).map(|end| body_start + end) else {
+        let Some(body_end) = (!never_closed[level])
+            .then(|| lower[body_start..].find(&close))
+            .flatten()
+            .map(|end| body_start + end)
+        else {
+            never_closed[level] = true;
             at = body_start;
             continue;
         };

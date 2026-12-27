@@ -56,7 +56,7 @@ type Props = {
   onQueue?: (waiting: boolean) => void;
   onNote: (text: string) => void;
   onAttach: (paths: string[], working: boolean) => Promise<string[]>;
-  onPasteImage: (name: string, bytes: Uint8Array, working: boolean) => Promise<string>;
+  onPasteImage: (name: string, picture: Blob, working: boolean) => Promise<string>;
   onPick: () => Promise<string[]>;
   onStop?: () => void;
   onWrite?: () => void;
@@ -247,8 +247,7 @@ export const Composer = memo(
         const saved: string[] = [];
         for (const file of images) {
           try {
-            const bytes = new Uint8Array(await file.arrayBuffer());
-            saved.push(await props.onPasteImage(pastedName(file), bytes, card));
+            saved.push(await props.onPasteImage(pastedName(file), file, card));
           } catch (error) {
             props.onNote(String(error));
           }
