@@ -1,3 +1,5 @@
+import type { LessonPage } from "./types";
+
 type Anchor = { el: HTMLElement; ms: string | null; at: number; y: number };
 
 type Held = { ms: string; at: number; y: number };
@@ -15,6 +17,14 @@ export type Spot = {
 
 export const AT_FOOT = 6;
 const MOVED = 0.5;
+
+const AT_TOP: Reader = { fromFoot: Infinity, words: null };
+
+export function foundIn({ turns, from }: Pick<LessonPage, "turns" | "from">, { fromFoot, words }: Reader): Reader {
+  const turn = words && turns.find(({ ms }) => ms >= Number(words.ms));
+  if (!turn || fromFoot < AT_FOOT) return { fromFoot, words: null };
+  return from > 0 && turn === turns[0] && turn.ms > Number(words.ms) ? AT_TOP : { fromFoot, words: { ...words, ms: String(turn.ms) } };
+}
 
 export const fromFootOf = (view: HTMLElement) => view.scrollHeight - view.clientHeight - view.scrollTop;
 
@@ -138,7 +148,7 @@ export function readingSpot(view: () => HTMLElement | null, section: () => HTMLE
       following = fromFoot < AT_FOOT;
       resting = false;
       shown.scrollTop = shown.scrollHeight;
-      if (!following) shown.scrollTop -= fromFoot;
+      if (!following) shown.scrollTop = Math.max(0, shown.scrollTop - fromFoot);
       const el = words && !following && wordsAt(page, words.ms, words.at);
       if (el) shown.scrollTop += topOf(el) - topOf(shown) - words.y;
       look(shown, page);

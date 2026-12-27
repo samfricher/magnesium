@@ -8,7 +8,7 @@ import { answerLabel } from "../formats";
 import { busy as isReplying, disputeWords, emptySession, joinDiffs, pickedWords, reduce, unanswered, withMark, type LessonTurn, type Said, type SessionState } from "../lesson";
 import { openTaskOf, type OpenTask } from "../openTask";
 import { actionOf, keepChange, keepPlace, keyFor, movePlace, placeKey, placeOf } from "../prefs";
-import { AT_FOOT, fromFootOf, readingSpot, type Reader } from "../reading";
+import { AT_FOOT, foundIn, fromFootOf, readingSpot, type Reader } from "../reading";
 import { hasTask, liftMath, poses } from "../render";
 import { onCopyMaths, quotable, selectedWords } from "../selection";
 import { claim, folderName, handles, onBusy, onSession, onTitle, setupWait, signIn, tabTitle, tellLesson } from "../shell";
@@ -344,7 +344,7 @@ export function Session({ tab }: { tab: SessionTab }) {
       const first = await take(pageOf(folder, id));
       if (!alive) return;
       kept.open(id, first);
-      restoring.current = { fromFoot, words };
+      restoring.current = foundIn(first, { fromFoot, words });
       setPhase("lesson");
       const marks = await marking;
       if (alive && sent) {

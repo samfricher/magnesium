@@ -244,10 +244,11 @@ const readsBack = (steps) => async ({ page }) => {
     const seen = () => [200, 300, 400, 500].map((y) => document.elementFromPoint(520, y)?.closest(".prose > *, .you")).find(Boolean);
     let [finger, text, worst] = [0, 0, 0];
     for (let n = 0; n < steps + 5; n++) {
-      const by = n < steps ? 120 : 0;
+      const from = view.scrollTop;
       const held = seen();
       const was = held?.getBoundingClientRect().top;
-      view.scrollBy(0, -by);
+      if (n < steps) view.scrollBy(0, -120);
+      const by = from - view.scrollTop;
       await drawn();
       if (!held) continue;
       finger += by;
