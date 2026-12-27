@@ -19,15 +19,18 @@ const pdfLib = () => (reader ??= load());
 
 export async function openPdf(bytes: ArrayBuffer): Promise<Pdf> {
   const lib = await pdfLib();
-  return lib.getDocument({ data: new Uint8Array(bytes) }).promise;
+  const opening = lib.getDocument({ data: new Uint8Array(bytes) });
+  return opening.promise.catch((problem) => {
+    void opening.destroy();
+    throw problem;
+  });
 }
 
 export async function pageSizes(pdf: Pdf): Promise<PageSize[]> {
+  const pages = await Promise.all(Array.from({ length: pdf.numPages }, (_, at) => pdf.getPage(at + 1).catch(() => null)));
   const sizes: PageSize[] = [];
-  const pages = pdf.numPages;
-  for (let n = 1; n <= pages; n++) {
-    const page = await pdf.getPage(n).catch(() => null);
-    const { width, height } = page?.getViewport({ scale: 1 }) ?? sizes[n - 2] ?? LETTER;
+  for (const page of pages) {
+    const { width, height } = page?.getViewport({ scale: 1 }) ?? sizes[sizes.length - 1] ?? LETTER;
     sizes.push({ width, height });
   }
   return sizes;

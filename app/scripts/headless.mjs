@@ -36,7 +36,7 @@ const work = mkdtempSync(join(tmpdir(), "mg-headless-"));
 const { course, magnesium, env } = scratchCourse(work, program, LESSON);
 const photo = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
 const solutions = "%PDF-1.4\nthe slope is 2\n";
-writeFileSync(join(course, "slides.pdf"), pdf([..."abcdefghijk"].map((part) => (part === "j" ? "A line that runs much further across than any before it" : `Part ${part}`))));
+writeFileSync(join(course, "slides.pdf"), pdf([..."abcdefghijk"].map((part) => ({ a: "A title that runs across", j: "A line that runs much further across than any before it" })[part] ?? `Part ${part}`)));
 env.MAGNESIUM_HEADLESS_PICK = join(work, "my work.pdf");
 writeFileSync(env.MAGNESIUM_HEADLESS_PICK, solutions);
 const log = createWriteStream(join(work, "host.log"));
@@ -238,6 +238,12 @@ await check("a citation opens its file beside the lesson, at the page it names",
       return Math.abs(cited.getBoundingClientRect().top - top) < height / 2;
     }),
   );
+  const across = () => page.locator('.in-front [data-page="3"]').evaluate((sheet) => sheet.getBoundingClientRect().width);
+  const opened = await across();
+  await page.locator('.in-front [data-page="1"]').evaluate((sheet) => sheet.scrollIntoView());
+  await page.locator('.in-front [data-page="1"] canvas').waitFor();
+  await page.waitForTimeout(300);
+  assert.equal(await across(), opened, "a PDF keeps its size when its first page comes into view");
   const wide = page.locator('.in-front [data-page="10"]');
   await wide.evaluate((sheet) => sheet.scrollIntoView());
   await until("a page wider than the ones before it is shown whole", () =>
@@ -246,6 +252,11 @@ await check("a citation opens its file beside the lesson, at the page it names",
       return ends.length > 0 && Math.max(...ends) <= sheet.parentElement.getBoundingClientRect().right;
     }),
   );
+  const left = await across();
+  await press(page.locator(".in-front .side-close"));
+  await press(page.locator(".in-front .tutor a.source").last());
+  await page.locator('.in-front [data-page="3"] canvas').waitFor();
+  assert.equal(await across(), left, "a PDF opened again is the size it was left at");
   await press(page.locator(".in-front .side-close"));
   await page.keyboard.press("Meta+P");
 });
