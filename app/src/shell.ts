@@ -2,15 +2,16 @@ import { api } from "./bridge";
 import { putOnLine } from "./lineWords";
 import { applyPrefs, panelWidthKept, placeKey, savePrefs, type Prefs } from "./prefs";
 import { widenPanel } from "./space";
-import { attempt, change, note, state, type HomeTab, type LessonNow, type Tab } from "./state";
+import { attempt, change, note, state, type Checking, type HomeTab, type LessonNow, type Tab } from "./state";
 import type { SessionHandle, SessionTab } from "./surface/Session";
-import type { Account, AgentEvent, MenuChoice, Payment, Permissions, Setup, Workspace } from "./types";
+import type { Account, Added, AgentEvent, MenuChoice, Payment, Permissions, Setup, Workspace } from "./types";
 import { displayName } from "./words";
 
 const NEW_TITLE = "New session";
 const PAGES_QUIET_MS = 1500;
 const SITTING_GAP_MS = 3 * 60 * 60 * 1000;
 const SIGN_IN_MS = 15 * 60 * 1000;
+const LINES_IN_A_LESSON = 2;
 
 export const handles: Record<string, SessionHandle> = {};
 export const spacePanel: { run: ((command: string) => boolean) | null } = { run: null };
@@ -212,11 +213,32 @@ export const forgetFolder = (folder: string) =>
     goWorkspace(null);
   });
 
-export const addMaterial = (adding: () => Promise<string[]>) =>
-  attempt(async () => {
-    (await adding()).forEach(note);
+const noteIn = (lesson?: string) => (lesson && handles[lesson]?.note) || note;
+
+let lastSearch: Promise<Added | null> = Promise.resolve(null);
+
+async function hearFromSearch(added: Checking): Promise<void> {
+  const { folder, lesson, said, problems, to_search } = added;
+  change({ checking: [...state.checking, added] });
+  lastSearch = lastSearch.then(() => api.searchSays(to_search, folder)).catch(() => null);
+  const search = await lastSearch;
+  change({ checking: state.checking.filter((each) => each !== added) });
+  if (!search || search.said.length + search.problems.length === 0) return;
+  [...said, ...search.said, ...search.problems, ...problems].forEach(noteIn(lesson));
+  const front = frontTab();
+  if (isSession(front) && front.folder === folder && front.key !== lesson) search.problems.slice(-LINES_IN_A_LESSON).forEach(noteIn(front.key));
+}
+
+export async function addMaterial(folder: string, adding: () => Promise<Added>, lesson?: string): Promise<void> {
+  try {
+    const added = await adding();
+    [...added.said, ...added.problems].forEach(noteIn(lesson));
     change({ readAgain: state.readAgain + 1 });
-  });
+    if (added.to_search.length > 0) void hearFromSearch({ ...added, folder, lesson });
+  } catch (problem) {
+    noteIn(lesson)(String(problem));
+  }
+}
 
 const resize = (size: number) => prefer({ size: Math.max(12, Math.min(28, size)) });
 
@@ -335,10 +357,10 @@ function dropped(paths: string[]): void {
   if (isSession(tab)) return handles[tab.key]?.drop(paths);
   const folder = isHome(tab) && tab.folder;
   if (!folder) note("Open a space, then drop its files on its page.");
-  else void addMaterial(() => api.addMaterial(paths, folder));
+  else void addMaterial(folder, () => api.addMaterial(paths, folder));
 }
 
-type Saved = { tabs: Tab[]; active: number; panel: boolean; seen_ms: number };
+type Saved = { tabs: Tab[]; active: number; panel: boolean; checking?: Checking[]; seen_ms: number };
 
 const SAVED_AGAIN_MS = 5 * 60 * 1000;
 let savedAs = "";
@@ -346,8 +368,8 @@ let savedMs = 0;
 let leaving = false;
 
 export function saveOpen(): void {
-  const { tabs } = state;
-  const open = { tabs, active: tabs.findIndex((tab) => tab.key === state.active), panel: state.panel };
+  const { tabs, panel, checking } = state;
+  const open = { tabs, active: tabs.findIndex((tab) => tab.key === state.active), panel, checking };
   const as = JSON.stringify(open);
   const seen_ms = Date.now();
   if (leaving || (as === savedAs && seen_ms - savedMs < SAVED_AGAIN_MS)) return;
@@ -358,7 +380,7 @@ export function saveOpen(): void {
 
 async function closeWindow(): Promise<void> {
   leaving = true;
-  await api.setWindowState({ tabs: [], active: 0, panel: state.panel, seen_ms: Date.now() }).catch(() => {});
+  await api.setWindowState({ tabs: [], active: 0, panel: state.panel, checking: state.checking, seen_ms: Date.now() }).catch(() => {});
   await api.closeWindow().catch(() => (leaving = false));
 }
 
@@ -399,6 +421,7 @@ export async function start(): Promise<void> {
   ]);
   change({ spaces, panelWidth: panelWidthKept() });
   restore(saved ?? { tabs: [], active: 0, panel: false, seen_ms: 0 }, asked);
+  saved?.checking?.forEach(hearFromSearch);
   if (asked) void api.visitFolder(asked).then(loadSpaces, () => {});
   void setupWait.then((setup) => change({ setup }));
 }

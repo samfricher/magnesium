@@ -56,8 +56,9 @@ export const api = {
   attach: (path: string, group: string, folder: string) => invoke<string>("attach", { path, group, folder }),
   attachBytes: async (name: string, picture: Blob, group: string, folder: string) =>
     invoke<string>("attach_bytes", await new Blob([JSON.stringify([folder, group, name]), "\n", picture]).arrayBuffer()),
-  addMaterial: (paths: string[], folder: string) => invoke<string[]>("add_material", { paths, folder }),
-  addPastedText: (text: string, folder: string) => invoke<string[]>("add_pasted_text", { text, folder }),
+  addMaterial: (paths: string[], folder: string) => invoke<T.Added>("add_material", { paths, folder }),
+  addPastedText: (text: string, folder: string) => invoke<T.Added>("add_pasted_text", { text, folder }),
+  searchSays: (paths: string[], folder: string) => invoke<T.Added>("search_says", { paths, folder }),
   materialList: (folder: string) => invoke<T.Materials>("material_list", { folder }),
   marks: (folder: string) => invoke<T.Mark[] | null>("marks", { folder }),
   courseMap: (folder: string, target: string | null = null) => invoke<T.CourseMap>("course_map", { folder, target }),

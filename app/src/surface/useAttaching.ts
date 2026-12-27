@@ -1,4 +1,5 @@
 import { api } from "../bridge";
+import { addMaterial } from "../shell";
 import { useStable } from "../stable";
 import type { ComposerHandle } from "./Composer";
 
@@ -7,12 +8,13 @@ const groupOf = (working: boolean) => (working ? "working" : "attached");
 
 type Given = {
   folder: string;
+  tab: string;
   boxInFront: () => ComposerHandle | null;
   toWorking: () => boolean;
   onNote: (text: string) => void;
 };
 
-export function useAttaching({ folder, boxInFront, toWorking, onNote }: Given) {
+export function useAttaching({ folder, tab, boxInFront, toWorking, onNote }: Given) {
   const onAttach = useStable(async (paths: string[], working: boolean) => {
     const saved: string[] = [];
     for (const path of paths) {
@@ -35,12 +37,7 @@ export function useAttaching({ folder, boxInFront, toWorking, onNote }: Given) {
       if (box) box.expect(saving, own.length);
       else void saving.then((saved) => boxInFront()?.add(saved));
     }
-    if (material.length > 0) {
-      void api.addMaterial(material, folder).then(
-        (lines) => lines.forEach(onNote),
-        (problem) => onNote(String(problem)),
-      );
-    }
+    if (material.length > 0) void addMaterial(folder, () => api.addMaterial(material, folder), tab);
   };
 
   return { drop, tools: { onPick: api.pickFiles, onAttach, onPasteImage } };

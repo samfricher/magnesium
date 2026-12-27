@@ -67,12 +67,16 @@ fn what_is_dropped_on_a_course_is_found_by_the_tutors_search_or_said_not_to_be()
         fs::write(source, "The posterior is proportional to the prior.").unwrap();
     }
     let added = material::add(&folder, &sources);
-
     assert_eq!(
-        added,
+        added.said,
         [
             "Added 3 files to Study/materials.",
             "1 file looks like an answer key. It is added, and this window keeps it closed.",
+        ]
+    );
+    assert_eq!(
+        material::search_says(&folder, &added.to_search).problems,
+        [
             "Search leaves out \"api tokens.md\" because its name has the word \"tokens\". Rename it and add it again.",
             "Search does not read .pptx files, so \"Week 4 deck.pptx\" cannot be searched. A PDF of it can be.",
         ]

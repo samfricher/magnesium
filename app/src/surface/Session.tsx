@@ -46,6 +46,7 @@ export type AnswerPage = "folded" | "open" | null;
 export type SessionHandle = {
   event: (event: AgentEvent) => void;
   command: (command: string) => void;
+  note: (said: string) => void;
   escape: () => boolean;
   drop: (paths: string[]) => void;
   close: () => Promise<void>;
@@ -171,6 +172,7 @@ export function Session({ tab }: { tab: SessionTab }) {
   const kept = useKeptTurns({ folder, session: tab.session, turns, view, reads: inLesson && active && !folded, panel, dispatch });
   const attaching = useAttaching({
     folder,
+    tab: tab.key,
     boxInFront: boxes.front,
     toWorking: boxes.onCard,
     onNote: note,
@@ -612,6 +614,7 @@ export function Session({ tab }: { tab: SessionTab }) {
     handles[tab.key] = {
       event: hear,
       command,
+      note,
       escape,
       drop: attaching.drop,
       close,
