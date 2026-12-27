@@ -89,14 +89,14 @@ export function DocView({ doc, folder, goTo, find, onPlace, onNote, onState, onR
 
   useEffect(() => {
     let left = false;
-    let opened: Awaited<ReturnType<typeof openPdf>> | undefined;
+    let opened: Pdf | undefined;
     void (async () => {
       try {
         const source = await api.source(doc.path, folder);
         if (!left && source.kind === "pdf") opened = await openPdf(await api.sourcePdf(doc.path, folder));
-        if (left) return opened?.close();
+        if (left) return void opened?.destroy();
         if (!opened) onState({ zoom: null, refused: false });
-        setShown({ source, pdf: opened?.pdf });
+        setShown({ source, pdf: opened });
       } catch (problem) {
         if (left) return;
         const failed = String(problem).replace(/^Error: /, "");
@@ -106,7 +106,7 @@ export function DocView({ doc, folder, goTo, find, onPlace, onNote, onState, onR
     })();
     return () => {
       left = true;
-      opened?.close();
+      void opened?.destroy();
     };
   }, []);
 
