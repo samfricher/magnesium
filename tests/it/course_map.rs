@@ -802,6 +802,21 @@ fn time_goes_where_the_instructor_puts_the_marks_and_no_section_gets_none() {
 }
 
 #[test]
+fn a_question_on_a_bridge_gives_its_marks_to_each_idea_the_bridge_joins() {
+    let study = Study::estimators(40, &["task.d1"]);
+    study.write(json!({
+        "items": [
+            {"kind": "bridge", "title": "Bias and variance together", "ref": "both"},
+            {"kind": "question", "title": "Last year's question 1", "ref": "q1", "marks": 6}],
+        "links": [
+            {"item": "bridge.both", "uses": ["outline.bias", "outline.variance"]},
+            {"item": "outline.q1", "uses": ["bridge.both"]}]}));
+    let read = study.read();
+    let marks = [0, 1, 2].map(|at| read["sections"][at]["paper_marks"].as_f64().unwrap());
+    assert_eq!(marks, [3.0, 3.0, 0.0], "{read}");
+}
+
+#[test]
 fn parts_set_from_a_question_stand_on_its_page_and_add_nothing_to_its_sections_share() {
     let _one = source_test_guard();
     let study = Study::estimators(40, &["task.d1"]);
