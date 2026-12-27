@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import "./resolve-ts.mjs";
 
-const { readingSpot } = await import("../src/reading.ts");
+const { foundIn, readingSpot } = await import("../src/reading.ts");
 
 let frames = [];
 globalThis.requestAnimationFrame = (run) => frames.push(run);
@@ -73,6 +73,24 @@ const lesson = () => {
   view.scrollHeight += 14;
   spot.scrolled();
   assert.equal(view.at, view.foot(), "a window made wider keeps a reader at the foot there");
+}
+
+{
+  const { view, scroll } = lesson();
+  view.scrollHeight -= 0.6;
+  scroll(-60);
+  assert.equal(view.at, 440, "a reader who leaves the foot as the page gets a hair shorter is not pulled back");
+}
+
+{
+  const at = (ms, fromFoot = 900) => ({ fromFoot, words: { ms: String(ms), at: 3, y: -40 } });
+  const turns = [{ ms: 100 }, { ms: 205 }, { ms: 300 }];
+  assert.deepEqual(foundIn({ turns }, at(200)), at(205), "a turn is found again by the time the record gave it, a little after it was sent");
+  assert.deepEqual(foundIn({ turns }, at(95)), at(100), "the first turn of a lesson too");
+  assert.deepEqual(foundIn({ turns, before_ms: 90 }, at(95)), at(100), "and the first of those loaded, when it was written this sitting");
+  assert.equal(foundIn({ turns, before_ms: 90 }, at(60)).fromFoot, Infinity, "a reader among turns not loaded yet comes back at the top of those that are");
+  assert.deepEqual(foundIn({ turns, before_ms: 90 }, at(60, 0)), { fromFoot: 0, words: null }, "one at the foot comes back there");
+  assert.deepEqual(foundIn({ turns }, at(400)), { fromFoot: 900, words: null }, "a turn the record never got leaves the distance from the foot");
 }
 
 console.log("the reader's place while writing: every case passed");

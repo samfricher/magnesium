@@ -1,18 +1,16 @@
-import { PIECES } from "./render";
+import { replacePieces } from "./render";
 
 export const texKey = (tex: string): string => tex.replace(/\\text\{([^{}]*)\}/g, "$1").replace(/[\s{}]+/g, "");
 
 export function taskPlain(markdown: string): string {
   const kept: string[] = [];
   const keep = (text: string) => `\u0000${kept.push(text) - 1}\u0000`;
-  const text = markdown
-    .replace(PIECES, (whole, ...found) => {
-      const { dollars, square, block, round, dollar } = found.at(-1);
-      const tex = dollars ?? square ?? block ?? round ?? dollar;
-      if (tex !== undefined) return keep(texKey(tex));
-      const code = /(`+)(?!`)([^]*[^`])\1/.exec(whole)?.[2];
-      return code ? keep(code) : whole;
-    })
+  const text = replacePieces(markdown, (whole, { dollars, square, block, round, dollar }) => {
+    const tex = dollars ?? square ?? block ?? round ?? dollar;
+    if (tex !== undefined) return keep(texKey(tex));
+    const code = /(`+)(?!`)([^]*[^`])\1/.exec(whole)?.[2];
+    return code ? keep(code) : whole;
+  })
     .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
     .replace(/(\*\*|__)(?=\S)([\s\S]*?\S)\1/g, "$2")
     .replace(/(?<![\p{L}\p{N}*])\*(?=\S)([\s\S]*?\S)\*(?![\p{L}\p{N}*])/gu, "$1")
@@ -26,7 +24,7 @@ export function taskPlain(markdown: string): string {
 export const ASK_LABEL = /^(?:task|check|quick check|question|your (?:turn|task|step|go)|try (?:it|this|one)|redo|paper redo|now you|still open|one more|next (?:one|task|question|problem))\b/i;
 export const asksUnder = (lead: string, paragraph: string) => /^\p{L}{3}/u.test(lead.trim()) && paragraph.includes("?");
 const LABELLED = /^ {0,3}(?:\*\*|__)([^*_\n]{1,60})(?:\*\*|__)/;
-const HEADING = /^ {0,3}#{1,6}[ \t]+(.*?)[ \t]*#*[ \t]*$/;
+const HEADING = /^ {0,3}#{1,6}[ \t]+(.*?)(?:[ \t]*#+)?[ \t]*$/;
 const RULED_OFF = /^ {0,3}(?:-{3,}|\*{3,}|_{3,})[ \t]*$/;
 const FENCE = /^ {0,3}(`{3,}|~{3,})/;
 const BLOCK_START = /^[ \t]{0,3}(?:```|~~~|#{1,6}[ \t]|[-*+][ \t]|\d+[.)][ \t]|\||>|\$\$|\\\[)/m;

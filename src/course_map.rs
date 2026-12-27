@@ -8,6 +8,7 @@ mod history;
 mod map;
 mod pages;
 mod plan;
+mod repair;
 mod request;
 mod scope;
 mod store;
@@ -132,7 +133,10 @@ impl<'a> Open<'a> {
     }
 }
 
-pub(crate) fn handle(cwd: &Path, mut request: CourseMapRequest) -> Result<Value, String> {
+pub(crate) fn handle(cwd: &Path, mut asked: Value) -> Result<Value, String> {
+    let shape =
+        r#". course_map takes {"action": "inventory" | "add_files" | "write" | "read", ...}"#;
+    let mut request: CourseMapRequest = crate::adapter::read(asked.clone(), shape)?;
     let workspace = Workspace::needed_at(cwd)?;
     let noted = crate::problems::note(
         &workspace,
@@ -140,22 +144,28 @@ pub(crate) fn handle(cwd: &Path, mut request: CourseMapRequest) -> Result<Value,
         request.problem.take().as_deref(),
         now_ms(),
     );
+    if let Some(fix) = request.fix.take()
+        && request.action == MapAction::Write
+    {
+        asked = repair::corrected(&asked, fix)?;
+        request = crate::adapter::read(asked.clone(), shape)?;
+    }
     request.target = request.target.as_deref().map(target_slug).transpose()?;
-    let mut value = act(&workspace, &request)?;
+    let mut value = act(&workspace, &request, &asked)?;
     if let Err(why) = noted {
         value["problem_not_kept"] = json!(why);
     }
     Ok(value)
 }
 
-fn act(workspace: &Workspace, request: &CourseMapRequest) -> Result<Value, String> {
+fn act(workspace: &Workspace, request: &CourseMapRequest, asked: &Value) -> Result<Value, String> {
     let slug = request.target.as_deref();
     match request.action {
         MapAction::Inventory => folder::inventory(workspace, request.path_prefix.as_deref()),
         MapAction::AddFiles if request.files.is_empty() => {
             Err("add_files needs files: [{\"path\": \"...\"}]".into())
         }
-        MapAction::AddFiles | MapAction::Write => write(workspace, request),
+        MapAction::AddFiles | MapAction::Write => write(workspace, request, asked),
         MapAction::Read => {
             let Some(open) = Open::existing(workspace)? else {
                 return Ok(
@@ -170,14 +180,18 @@ fn act(workspace: &Workspace, request: &CourseMapRequest) -> Result<Value, Strin
                 return views::file_view(evidence, &open.index, file);
             }
             Ok(match slug {
-                Some(slug) => views::target_view(&open, evidence, slug, false),
+                Some(slug) => views::target_answer(&open, evidence, slug),
                 None => views::overview(evidence),
             })
         }
     }
 }
 
-fn write(workspace: &Workspace, request: &CourseMapRequest) -> Result<Value, String> {
+fn write(
+    workspace: &Workspace,
+    request: &CourseMapRequest,
+    asked: &Value,
+) -> Result<Value, String> {
     let mut conn = store::open(workspace)?;
     let now_ms = now_ms();
     let marks = crate::record::plan_evidence(workspace)?.unwrap_or_default();
@@ -190,8 +204,13 @@ fn write(workspace: &Workspace, request: &CourseMapRequest) -> Result<Value, Str
         marks: &marks,
         now_ms,
         report: Report::default(),
+        at: String::new(),
+        faults: Vec::new(),
     };
     writing.apply(request)?;
+    if !writing.faults.is_empty() {
+        return Err(repair::refused(asked, writing.map.revision, writing.faults));
+    }
     let Writing {
         mut map, report, ..
     } = writing;
@@ -314,7 +333,12 @@ fn told(workspace: &Workspace, target: Option<&str>, as_of: Option<&str>) -> Res
     }
     let evidence = &open.evidence(slug.as_deref())?;
     if let Some(slug) = slug {
-        return Ok(views::target_view(&open, evidence, &slug, true));
+        return Ok(views::target_view(
+            &open,
+            evidence,
+            &slug,
+            views::EVERYTHING,
+        ));
     }
     let mut value = views::overview(evidence);
     if open.map.targets.is_empty() {
@@ -336,7 +360,7 @@ pub(crate) fn for_window(workspace: &Workspace, wanted: Option<&str>) -> Result<
         return Ok(json!({"map": "none", "noticed_beside": found["noticed_beside"]}));
     };
     let evidence = open.evidence(Some(&target.slug))?;
-    let mut view = views::target_view(open, &evidence, &target.slug, true);
+    let mut view = views::target_view(open, &evidence, &target.slug, views::EVERYTHING);
     view["targets"] = targets
         .map(|target| json!({"target": target.slug, "label": target.label}))
         .collect();

@@ -221,6 +221,37 @@ fn a_changed_file_keeps_the_id_of_every_heading_it_still_has() {
 }
 
 #[test]
+fn a_large_map_is_read_in_one_look_and_says_what_it_leaves_out() {
+    let _one = source_test_guard();
+    let study = Study::new();
+    let empty = (0..200).map(|n| format!("## Slide title {n}\n\nWords.\n\n"));
+    let text = empty.collect::<String>() + "## The topic asked\n\nWords.\n";
+    study.file("Materials/notes.md", &text);
+    study.call(json!({"action": "add_files", "target": "m", "files": [{"path": "Materials/notes.md", "code": "notes"}]}));
+    let found = study.on_file("Materials/notes.md");
+    let topic = id_of(&found, "The topic asked");
+    let long = "a way of asking it that takes a long line to tell from the others ".repeat(2);
+    let forms = (0..150).map(|n| json!({"parent": format!("{topic}.idea"), "ref": format!("f{n}"), "kind": "form", "title": format!("{n} {long}")}));
+    let idea = json!({"parent": topic, "ref": "idea", "kind": "idea", "title": "The idea"});
+    study.write(json!({"items": [idea], "facts": {"label": "Midterm", "at": "2999-01-02 09:00"}}));
+    study.write(
+        json!({"items": forms.collect::<Vec<_>>(), "scope": [{"ref": "notes", "state": "in"}]}),
+    );
+
+    let read = study.read();
+    let size = read.to_string().len();
+    assert!(size < 50_000, "{size} characters go to a file");
+    assert_eq!(each(&read["sections"], "id"), [topic]);
+    assert_eq!(read["sections_nothing_asked"]["count"], 200);
+    assert_eq!(read["coverage"]["never_asked"], 150);
+    let asked_as = read["forms"]["ideas"][0]["asked_as"].as_array().unwrap();
+    assert_eq!(asked_as.len(), 150);
+    let listed = read["never_asked"].as_array().unwrap().len();
+    let note = read["note"].as_str().unwrap();
+    assert!(note.contains(&format!("first {listed},")), "{note}");
+}
+
+#[test]
 fn a_file_the_learner_keeps_out_never_reaches_the_map_or_its_search() {
     let _one = source_test_guard();
     let study = Study::new();
@@ -768,6 +799,21 @@ fn time_goes_where_the_instructor_puts_the_marks_and_no_section_gets_none() {
     assert!(shares[3] > shares[0] && shares[2] > 8.3, "{shares:?}");
     let covers = "That covers 10 of the paper's 20 marks.";
     assert!(study.page("plan.md").contains(covers));
+}
+
+#[test]
+fn a_question_on_a_bridge_gives_its_marks_to_each_idea_the_bridge_joins() {
+    let study = Study::estimators(40, &["task.d1"]);
+    study.write(json!({
+        "items": [
+            {"kind": "bridge", "title": "Bias and variance together", "ref": "both"},
+            {"kind": "question", "title": "Last year's question 1", "ref": "q1", "marks": 6}],
+        "links": [
+            {"item": "bridge.both", "uses": ["outline.bias", "outline.variance"]},
+            {"item": "outline.q1", "uses": ["bridge.both"]}]}));
+    let read = study.read();
+    let marks = [0, 1, 2].map(|at| read["sections"][at]["paper_marks"].as_f64().unwrap());
+    assert_eq!(marks, [3.0, 3.0, 0.0], "{read}");
 }
 
 #[test]

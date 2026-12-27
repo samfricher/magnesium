@@ -4,19 +4,21 @@ use std::path::Path;
 use serde::Serialize;
 use serde_json::{Value, json};
 
-use super::evidence::{Counts, Evidence};
+use super::evidence::{Counts, Evidence, NEVER_ASKED};
 use super::folder::beside_the_scope;
 use super::map::{Block, Item, LeftOut, Map, ScopeRow, Target};
 use super::plan::{Standing, words};
-use super::scope::{Scoped, share_basis};
+use super::scope::{Scoped, Weight, share_basis};
 use super::{
     A_GUESS_WITH_REPAIR, Open, cuts_not_agreed, days_left, in_group, tenth, today, unconfirmed,
     without_nulls,
 };
 use crate::record::schedule::{HELP_AFTER, HOURS_AT_MOST, NO_PACE_MINUTES};
 
-const LISTED: usize = 40;
-const SECTIONS_LISTED: usize = 60;
+pub(crate) const EVERYTHING: usize = usize::MAX;
+const LISTED: [usize; 3] = [40, 20, 10];
+const REASON_SHOWN: usize = 120;
+const KEPT_IN_THE_LESSON: usize = 48_000;
 const BRIDGES: &str = "bridges";
 
 pub(crate) fn overview(evidence: &Evidence<'_>) -> Value {
@@ -173,8 +175,12 @@ fn forms_value(standing: &Standing<'_>, full: bool) -> Value {
     let of_kind = |kind: &str| forms.all.keys().filter(|id| map.kind(id) == kind).count();
     let missing = forms.missing();
     let way = |id: &&str| {
-        let title = (full || missing.contains(id)).then(|| map.title(id));
-        without_nulls(json!({"id": id, "state": forms.all[id].state(), "title": title}))
+        let state = forms.all[id].state();
+        match missing.contains(id) {
+            _ if full => json!({"id": id, "state": state, "title": map.title(id)}),
+            true => json!(format!("{id}: {state} ({})", map.title(id))),
+            false => json!(format!("{id}: {state}")),
+        }
     };
     let idea = |(idea, ids): &(&str, Vec<&str>)| {
         json!({
@@ -196,9 +202,9 @@ fn forms_value(standing: &Standing<'_>, full: bool) -> Value {
     }))
 }
 
-fn cut_values(scoped: &Scoped<'_>, full: bool) -> Vec<Value> {
+fn cut_values(scoped: &Scoped<'_>, shown: usize) -> Vec<Value> {
     let map = scoped.map;
-    if full {
+    if shown == EVERYTHING {
         let title = |cut: &ScopeRow| {
             let item = map.item(&cut.r#ref).map(|item| &item.title);
             item.or_else(|| map.file(&cut.r#ref).map(|file| &file.path))
@@ -212,11 +218,12 @@ fn cut_values(scoped: &Scoped<'_>, full: bool) -> Vec<Value> {
         in_group(&mut groups, (reason, cut.confirmed)).push(&cut.r#ref);
     }
     let group = |((reason, agreed), refs): ((&str, bool), Vec<&str>)| {
+        let start = reason.chars().take(REASON_SHOWN).collect::<String>();
         json!({
-            "reason": reason,
+            "reason": if agreed && start != reason { format!("{start}…") } else { reason.to_owned() },
             "agreed": agreed,
             "cuts": refs.len(),
-            "refs": refs.iter().take(LISTED).collect::<Vec<_>>(),
+            "refs": refs.iter().take(shown).collect::<Vec<_>>(),
         })
     };
     groups.into_iter().map(group).collect()
@@ -234,23 +241,29 @@ fn item_line(evidence: &Evidence<'_>, id: &str) -> Option<Value> {
     })))
 }
 
-fn section_values(standing: &Standing<'_>, full: bool) -> (Vec<Value>, String) {
+fn section_values(standing: &Standing<'_>, shown: usize) -> Value {
     let map = standing.map;
     let weights = standing.scoped.weights();
-    let shown = if full { usize::MAX } else { SECTIONS_LISTED };
-    let rows = weights.iter().take(shown).map(|weight| {
-        let asked = |id: &&str| map.counted(id) || map.used_by(id).any(|by| map.counted(by));
+    let asked = |weight: &Weight<'_>| {
+        let mut inside = weight.inside.iter();
+        inside.any(|id| map.counted(id) || map.used_by(id).any(|by| map.counted(by)))
+    };
+    let title = |weight: &Weight<'_>| map.item(weight.id).map(|item| &item.title);
+    let (told, empty): (Vec<_>, Vec<_>) = weights
+        .iter()
+        .partition(|weight| shown == EVERYTHING || weight.share > 0.0 || asked(weight));
+    let rows = told.into_iter().map(|weight| {
         let linked = |id: &&str| map.uses.contains_key(*id);
         let flag = |on: bool| on.then_some(true);
         without_nulls(json!({
             "id": weight.id,
-            "title": map.item(weight.id).map(|item| &item.title),
+            "title": title(weight),
             weight.unit: weight.material,
             "listed_exercises": weight.listed,
             "paper_marks": weight.paper_marks,
             "share_percent": weight.share,
             "expected_marks": Some(weight.expected).filter(|marks| *marks > 0.0),
-            "nothing_asked": flag(!weight.inside.iter().any(asked)),
+            "nothing_asked": flag(!asked(weight)),
             "no_use_links": flag(!weight.inside.iter().any(linked)),
         }))
     });
@@ -258,7 +271,22 @@ fn section_values(standing: &Standing<'_>, full: bool) -> (Vec<Value>, String) {
         "A section's share of the test: a third of the time is a floor that every section in scope shares equally, so no section falls to zero. The rest follows the instructor's emphasis, here from {}. Emphasis comes from the listed exercises that sit in a section or use it, and from paper_marks: the marks that questions of the instructor's past papers gave it, each question's marks split over the sections it uses or was traced to. Slides or pages count only when the map has neither. Where there is a forecast, expected_marks gives each section its part of the slots' marks, and the share follows that as far as the forecast is sure. no_use_links marks a section that neither it nor anything inside it links to what it uses. A section is a place in a file and is never counted as an item; nothing_asked marks one with no idea, form or problem in it or using it, so whatever it teaches is in no count.",
         share_basis(&weights)
     );
-    (rows.collect(), note)
+    let only_headings = (!empty.is_empty()).then(|| {
+        let line = |weight: &&Weight<'_>| {
+            let title = title(weight).map_or("", String::as_str);
+            format!("{} {title} ({} {})", weight.id, weight.material, weight.unit)
+        };
+        json!({
+            "count": empty.len(),
+            "sections": empty.iter().take(shown).map(line).collect::<Vec<_>>(),
+            "note": "Sections with no share of the test, as nothing_asked is true of each. Weight of each section in plan.md has them all.",
+        })
+    });
+    without_nulls(json!({
+        "sections": rows.collect::<Vec<_>>(),
+        "sections_note": note,
+        "sections_nothing_asked": only_headings,
+    }))
 }
 
 fn time_check(standing: &Standing<'_>, assumed: Option<i64>) -> Value {
@@ -324,11 +352,22 @@ fn listed_exercises(standing: &Standing<'_>, shown: usize) -> Value {
     })
 }
 
+pub(crate) fn target_answer(open: &Open<'_>, evidence: &Evidence<'_>, slug: &str) -> Value {
+    let mut answer = Value::Null;
+    for shown in LISTED {
+        answer = target_view(open, evidence, slug, shown);
+        if answer.to_string().len() <= KEPT_IN_THE_LESSON {
+            break;
+        }
+    }
+    answer
+}
+
 pub(crate) fn target_view(
     open: &Open<'_>,
     evidence: &Evidence<'_>,
     slug: &str,
-    full: bool,
+    shown: usize,
 ) -> Value {
     let map = &open.map;
     let Some(target) = map.target(slug) else {
@@ -336,7 +375,7 @@ pub(crate) fn target_view(
     };
     let standing = &Standing::new(evidence, target);
     let scoped = &standing.scoped;
-    let shown = if full { usize::MAX } else { LISTED };
+    let full = shown == EVERYTHING;
     let days = days_left(target.at.as_deref(), today());
 
     let (asking, silent): (Vec<_>, Vec<_>) = coverage_by_top(standing)
@@ -384,16 +423,22 @@ pub(crate) fn target_view(
     });
     let assumed = days.filter(|days| *days > 0 && target.hours.is_none());
     let assumed = assumed.map(|days| days.min(HOURS_AT_MOST));
-    let (sections, sections_note) = section_values(standing, full);
     let lines = |ids: &[&str]| {
-        let ids = ids.iter().take(shown);
-        ids.filter_map(|id| item_line(evidence, id))
-            .collect::<Vec<_>>()
+        let lines = ids.iter().take(shown);
+        let mut lines = lines
+            .filter_map(|id| item_line(evidence, id))
+            .collect::<Vec<_>>();
+        for line in lines
+            .iter_mut()
+            .filter(|line| !full && line["record"] == NEVER_ASKED)
+        {
+            line.as_object_mut().map(|line| line.remove("record"));
+        }
+        lines
     };
     let never = standing.counted().filter(|id| !evidence.tried(id));
     let never = never.collect::<Vec<_>>();
     let no_task = standing.with_no_task();
-    let cut_short = !full && (never.len() > LISTED || no_task.len() > LISTED);
     let indexed = crate::retrieval::indexed_files(&open.index).ok();
     let beside = beside_the_scope(standing, indexed.as_deref().unwrap_or_default(), shown);
     let mut value = json!({
@@ -407,10 +452,8 @@ pub(crate) fn target_view(
         "coverage": target_counts(standing),
         "files": files.collect::<Vec<_>>(),
         "schedule": schedule.collect::<Vec<_>>(),
-        "cuts": cut_values(scoped, full),
+        "cuts": cut_values(scoped, shown),
         "pages": [format!("Study/{slug}/map.md"), format!("Study/{slug}/plan.md")],
-        "sections": sections,
-        "sections_note": sections_note,
         "pace": match evidence.pace() {
             Some((minutes, answers)) => json!({"minutes_per_answer": minutes, "from_gaps": answers, "note": "the median time between this learner's marked answers, from the record"}),
             None => json!({"minutes_per_answer": null, "note": "too few marked answers in the record to know this learner's pace yet"}),
@@ -421,13 +464,14 @@ pub(crate) fn target_view(
     if full {
         add(&mut value, everything(open, standing));
     }
+    add(&mut value, section_values(standing, shown));
     add(&mut value, without_nulls(beside));
     add(
         &mut value,
         without_nulls(json!({
             "files_with_only_headings": silent.map(|files| json!({
                 "count": files.len(),
-                "files": files.iter().take(LISTED).collect::<Vec<_>>(),
+                "files": files.iter().take(shown).collect::<Vec<_>>(),
             })),
             "forms": forms_value(standing, full),
             "left_out": left_out(standing, &[]),
@@ -440,7 +484,7 @@ pub(crate) fn target_view(
                 "note": "No hours from the learner, so plan for these: one hour a day from today to the day before the test, at most twelve. Leave hours unwritten and ask the learner for theirs; time_check holds the plan to these until they answer.",
             })),
             "listed_exercises": listed_exercises(standing, shown),
-            "note": cut_short.then(|| format!("Lists show the first {LISTED} in the instructor's order; map.md has every item.")),
+            "note": (!full).then(|| format!("Lists show at most the first {shown}, in the instructor's order. A line with no record was never asked. A reason that ends in … goes on. map.md has every item and every reason.")),
         })),
     );
     if !target.blocks.is_empty() {

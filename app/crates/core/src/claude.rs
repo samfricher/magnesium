@@ -30,6 +30,8 @@ pub(crate) const SURFACE: &str = "window";
 pub(crate) const CONNECTORS_ENV: &str = "ENABLE_CLAUDEAI_MCP_SERVERS";
 const LESSON_ENV: &str = "MAGNESIUM_LESSON";
 const GUIDANCE_ENV: &str = "MAGNESIUM_GUIDANCE";
+const SHELL_SETUP_ENV: &str = "ZDOTDIR";
+const NO_SHELL_SETUP: &str = "/var/empty";
 const IN_THE_SYSTEM_PROMPT: &str = "system";
 const DRAWS: &str = include_str!("draws.txt");
 
@@ -193,6 +195,7 @@ impl ClaudeCode {
             .env(SURFACE_ENV, SURFACE)
             .env(runtime::SESSION_ON_ENV, runtime::SESSION_ON)
             .env(CONNECTORS_ENV, "false")
+            .env(SHELL_SETUP_ENV, NO_SHELL_SETUP)
             .env_remove(LESSON_ENV)
             .envs(options.lesson.as_ref().map(|lesson| (LESSON_ENV, lesson)))
             .env_remove(GUIDANCE_ENV)

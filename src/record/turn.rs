@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 pub(crate) use crate::course_map::word as wire;
 use crate::message::HostContext;
 
-pub(crate) const PLANNER_BRIEF_BYTES: usize = 4000;
+pub(crate) const PLANNER_BRIEF_BYTES: usize = 8000;
 pub(super) const IF_FROM_MEMORY: &str = "Right. It counts as a pass if you did it from memory.";
 
 #[derive(Clone, Copy, Debug, Deserialize, JsonSchema, PartialEq, Eq, Serialize)]

@@ -14,32 +14,48 @@ const ENVIRONMENT = "equation\\*?|align\\*?|aligned|gather\\*?|gathered|cases|ar
 const OPENS = either(
   /\$(?=\$)/,
   new RegExp(`\\\\(?=[[(]|begin\\{(?:${ENVIRONMENT})\\})`),
-  /\$(?=\S[^]{0,198}(?![^]))(?=(?:\\[^]?|(?!\n\n)[^\\$])*(?![^]))/,
+  /\$(?=\S[^]{0,198}(?![^]))(?![^]*?[^\\](?:\$|\n\n))/,
 );
-export const PIECES = new RegExp(
+const piecesWith = (...closed: RegExp[]) => new RegExp(
   either(
     FENCED,
     /(?<ticks>`+)(?:[^]*?\k<ticks>)?/,
     /\\\$/,
     /\$\$(?<dollars>[^]*?)\$\$/,
-    /\\\[(?<square>[^]*?)\\\]/,
     new RegExp(`(?<block>\\\\begin\\{(?<named>${ENVIRONMENT})\\}[^]*?\\\\end\\{\\k<named>\\})`),
-    /\\\((?<round>[^]*?)\\\)/,
-    /\$(?!\s)(?<dollar>(?:\\[^]|(?!\n\n)[^\\$])+)(?<!\s)\$(?!\d)/,
+    ...closed,
+    /\$(?!\s)(?<dollar>(?:\\[^]|(?!\n\n)[^\\$])*(?:\\\S|[^\\$\s]))\$(?!\d)/,
     new RegExp(`(?<open>${OPENS})`),
   ),
   "gm",
 );
+const SQUARE = /\\\[(?<square>[^]*?)\\\]/;
+const ROUND = /\\\((?<round>[^]*?)\\\)/;
+const PIECES = [piecesWith(), piecesWith(SQUARE), piecesWith(ROUND), piecesWith(SQUARE, ROUND)];
 const LINK = /!?\[([^\]]*\](?:\([^)]*\)|(?=[^(])))?/g;
 const HOLD_LIMIT = 400;
 
 const token = (index: number) => `MGMATH${index}ENDMG`;
 const TOKEN = /MGMATH(\d+)ENDMG/g;
 
+export function replacePieces(src: string, put: (whole: string, found: Record<string, string | undefined>, at: number) => string): string {
+  const square = src.lastIndexOf("\\]");
+  const round = src.lastIndexOf("\\)");
+  let text = "";
+  let at = 0;
+  for (;;) {
+    const pieces = PIECES[(at < square ? 1 : 0) + (at < round ? 2 : 0)];
+    pieces.lastIndex = at;
+    const found = pieces.exec(src);
+    if (!found) return text + src.slice(at);
+    text += src.slice(at, found.index) + put(found[0], found.groups!, found.index);
+    at = pieces.lastIndex;
+  }
+}
+
 export function liftMath(src: string): { text: string; math: Formula[] } {
   const math: Formula[] = [];
-  const text = src.replace(PIECES, (whole, ...found) => {
-    const { dollars, square, block, round, dollar } = found.at(-1);
+  const text = replacePieces(src, (whole, { dollars, square, block, round, dollar }) => {
     const display = dollars ?? square ?? block;
     const tex = display ?? round ?? dollar;
     if (tex === undefined) return whole;
@@ -51,8 +67,8 @@ export function liftMath(src: string): { text: string; math: Formula[] } {
 
 function unfinished(src: string): { open: number; hold: number } {
   let open = src.length;
-  const words = src.replace(PIECES, (whole, ...found) => {
-    if (found.at(-1).open) open = Math.min(open, found.at(-3));
+  const words = replacePieces(src, (whole, found, at) => {
+    if (found.open) open = Math.min(open, at);
     return "x".repeat(whole.length);
   });
   const from = words.lastIndexOf("\n\n") + 1;
@@ -106,12 +122,13 @@ function inPieces(drawn: string): string {
 const TEX_AT_MOST = 20_000;
 const REACH_EM = 50;
 const EM_PER: Record<string, number> = { em: 1, rem: 1, ex: 0.5, ch: 0.5, mu: 1 / 18, px: 1 / 16, pt: 1 / 12, bp: 1 / 12, pc: 1, in: 6, cm: 6 / 2.54, mm: 0.6 / 2.54, q: 0.15 / 2.54 };
-const LENGTH = /(\d+\.?\d*(?:e[+-]?\d+)?|\.\d+(?:e[+-]?\d+)?)(em|rem|ex|ch|mu|px|pt|bp|pc|in|cm|mm|q)(?![a-z])(?=[^<>]*>)/gi;
+const LENGTH = /(\d+(?:\.\d*)?(?:e[+-]?\d+)?|\.\d+(?:e[+-]?\d+)?)(em|rem|ex|ch|mu|px|pt|bp|pc|in|cm|mm|q)(?![a-z])(?=[^<>]*>)|\d\d+/gi;
 
 function drawFormula(tex: string, display: boolean): string {
   if (tex.length > TEX_AT_MOST) throw new Error("too long");
   const drawn = closeScripts(temml.renderToString(tex, { displayMode: display, wrap: display ? "none" : "tex", throwOnError: true, trust: false }));
-  return drawn.replace(LENGTH, (length, size: string, unit: string) => {
+  return drawn.replace(LENGTH, (length, size?: string, unit?: string) => {
+    if (!unit) return length;
     const most = REACH_EM / EM_PER[unit.toLowerCase()];
     return Number(size) > most ? `${Number(most.toFixed(4))}${unit}` : length;
   });

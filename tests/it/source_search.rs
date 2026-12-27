@@ -1,6 +1,11 @@
 use std::fs;
+#[cfg(unix)]
+use std::io::Write;
+#[cfg(unix)]
+use std::process::Stdio;
 use std::sync::Barrier;
-use std::time::{Duration, Instant};
+#[cfg(unix)]
+use std::time::Duration;
 
 use pdf_extract::{Document, Object, content::Operation, dictionary};
 use serde_json::{Value, json};
@@ -59,6 +64,9 @@ fn course_files_are_read_and_private_generated_and_foreign_ones_are_left_out() {
         ("wide.txt", &utf16),
         ("data/table.zzz", marker),
         ("deep/kept/again.md", marker),
+        ("my python/pyvenv.cfg", marker),
+        ("my python/answers.md", marker),
+        ("my python/lib/helpers.py", marker),
     ];
     let left_out: &[(&str, &[u8], Option<&str>)] = &[
         (".env", marker, Some("sensitive")),
@@ -70,6 +78,11 @@ fn course_files_are_read_and_private_generated_and_foreign_ones_are_left_out() {
         (".ssh/readme.md", marker, None),
         ("node_modules/a/readme.md", marker, None),
         ("Build/readme.md", marker, None),
+        (
+            "my python/lib/python3.12/site-packages/a/readme.md",
+            marker,
+            None,
+        ),
         ("other course/.git/HEAD", marker, None),
         ("other course/notes.md", marker, None),
         ("study folder/.magnesium/workspace.json", marker, None),
@@ -545,26 +558,49 @@ fn an_index_from_an_older_build_is_read_again_under_a_new_id() {
 }
 
 #[test]
-fn a_pdf_that_takes_too_long_is_given_up_and_the_rest_is_read() {
-    let mut course = Course::new(&[
-        ("a slow.pdf", &pdf_that_takes_minutes()),
-        ("notes.md", b"walrus\n"),
-    ]);
-    let asked = Instant::now();
-    course.search(json!({"query": "walrus"}));
-    assert!(asked.elapsed() < Duration::from_secs(2));
-    course.read_everything();
-    assert_eq!(course.found("walrus"), ["notes.md"]);
-    let why: String = course
-        .index()
-        .query_row(
-            "SELECT last_error FROM source_manifest WHERE index_status = 'failed'",
-            [],
-            |row| row.get(0),
-        )
+fn a_server_from_before_an_update_can_still_read_a_pdf() {
+    let environment = TestEnvironment::study();
+    write_source(&environment.workspace, "new.pdf", pdf(&["a late walrus"]));
+    let output = environment
+        .command()
+        .args(["_internal", "extract-pdf"])
+        .stdin(fs::File::open(environment.workspace.join("new.pdf")).unwrap())
+        .output()
         .unwrap();
-    assert_eq!(why, "PDF extraction exceeded the 5-second deadline");
-    course.close();
+    assert!(output.status.success(), "{output:?}");
+    assert!(String::from_utf8_lossy(&output.stdout).contains("a late walrus"));
+}
+
+#[cfg(unix)]
+#[test]
+fn only_a_pdfs_own_work_counts_against_its_limit() {
+    use std::os::unix::process::ExitStatusExt;
+    let environment = TestEnvironment::study();
+    let mut reader =
+        crate::support::piped(
+            environment
+                .command()
+                .args(["_internal", "extract-pdf", "1"]),
+        );
+    std::thread::sleep(Duration::from_millis(1_500));
+    let mut input = reader.stdin.take().unwrap();
+    input.write_all(&pdf(&["an unhurried walrus"])).unwrap();
+    drop(input);
+    let output = reader.wait_with_output().unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert!(String::from_utf8_lossy(&output.stdout).contains("an unhurried walrus"));
+
+    write_source(&environment.workspace, "slow.pdf", pdf_that_takes_minutes());
+    let slow = fs::File::open(environment.workspace.join("slow.pdf")).unwrap();
+    let status = environment
+        .command()
+        .args(["_internal", "extract-pdf", "1"])
+        .stdin(slow)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .unwrap();
+    assert!(status.signal().is_some(), "{status}");
 }
 
 #[test]

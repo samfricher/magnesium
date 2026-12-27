@@ -4,6 +4,7 @@ import { createWriteStream, mkdtempSync, readFileSync, rmSync, writeFileSync } f
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
 
 import { openPage, scratchCourse, until } from "./headless-host.mjs";
 import { pdf } from "./scenes.mjs";
@@ -17,7 +18,7 @@ const LESSON = [
   { when: "Mark my Mock A", say: "Handed in: one page." },
   { when: "^/magnesium:learn", say: "A line is $y = mx + b$.\n\n**Task.** What is the slope of $y = \\frac{6}{2}x + 1$?", calls: [["turn", { message: "talk", ...setting("t1", "as_source") }]] },
   { when: "^\\$\\\\frac\\{6\\}", say: "Right, the slope is $3$.\n\n**Task.** What is the slope from $(0, 0)$ to $(2, 5)$?", calls: [["turn", answered("right", "t2")]] },
-  { when: "^\\$\\\\frac\\{2\\}", say: "Not quite: that is run over rise.\n\n**Task.** What is the slope from $(0, 0)$ to $(4, 8)$?", calls: [["turn", answered("wrong", "t3")]] },
+  { when: "^\\$\\\\frac25", say: "Not quite: that is run over rise.\n\n**Task.** What is the slope from $(0, 0)$ to $(4, 8)$?", calls: [["turn", answered("wrong", "t3")]] },
   {
     when: "^Plan the midterm",
     say: "The plan is ready.",
@@ -36,7 +37,8 @@ const work = mkdtempSync(join(tmpdir(), "mg-headless-"));
 const { course, magnesium, env } = scratchCourse(work, program, LESSON);
 const photo = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
 const solutions = "%PDF-1.4\nthe slope is 2\n";
-writeFileSync(join(course, "slides.pdf"), pdf([..."abcdefghijk"].map((part) => (part === "j" ? "A line that runs much further across than any before it" : `Part ${part}`))));
+const squares = readFileSync(fileURLToPath(import.meta.resolve("pdfjs-dist/standard_fonts/FoxitDingbats.pfb")));
+writeFileSync(join(course, "slides.pdf"), pdf([..."abcdefghijk"].map((part) => ({ a: "A title that runs across", j: "A line that runs much further across than any before it" })[part] ?? `Part ${part}`), squares));
 env.MAGNESIUM_HEADLESS_PICK = join(work, "my work.pdf");
 writeFileSync(env.MAGNESIUM_HEADLESS_PICK, solutions);
 const log = createWriteStream(join(work, "host.log"));
@@ -107,6 +109,7 @@ async function check(name, run) {
 
 await check("a lesson starts, and its formula and its question are drawn", async () => {
   await launch();
+  await page.route("**/KaTeX_*", () => {});
   await press(by("new-session"));
   await send("STA237 week 3/4, the slope of a line");
   await said("What is the slope of");
@@ -127,8 +130,12 @@ await check("an answer reaches the tutor as typed, and the mark in the record is
   assert.deepEqual([kept.mark, kept.help], ["right", "none"]);
 });
 
-await check("a wrong answer is marked wrong in the record", async () => {
-  await send("2/5", "answer");
+await check("the maths field opens though its fonts never come, and a wrong answer from it is marked wrong in the record", async () => {
+  await press(page.locator('.in-front .for-answer [data-drive="more"]'));
+  await press(page.locator('.in-front button[data-drive="maths-field"]'));
+  await page.locator(".in-front math-field").waitFor();
+  await page.keyboard.type("2/5");
+  await page.keyboard.press("Enter");
   await said("Not quite");
   assert.deepEqual(attempts().map((each) => each.mark).sort(), ["right", "wrong"]);
 });
@@ -238,6 +245,14 @@ await check("a citation opens its file beside the lesson, at the page it names",
       return Math.abs(cited.getBoundingClientRect().top - top) < height / 2;
     }),
   );
+  const inSquare = await page.locator('.in-front [data-page="3"] canvas').evaluate((canvas) => [...canvas.getContext("2d").getImageData((98 / 612) * canvas.width, (257 / 792) * canvas.height, 1, 1).data]);
+  assert.deepEqual(inSquare, [0, 0, 0, 255], "a PDF is drawn in its own letters: the n of its font is a black square");
+  const across = () => page.locator('.in-front [data-page="3"]').evaluate((sheet) => sheet.getBoundingClientRect().width);
+  const opened = await across();
+  await page.locator('.in-front [data-page="1"]').evaluate((sheet) => sheet.scrollIntoView());
+  await page.locator('.in-front [data-page="1"] canvas').waitFor();
+  await page.waitForTimeout(300);
+  assert.equal(await across(), opened, "a PDF keeps its size when its first page comes into view");
   const wide = page.locator('.in-front [data-page="10"]');
   await wide.evaluate((sheet) => sheet.scrollIntoView());
   await until("a page wider than the ones before it is shown whole", () =>
@@ -246,6 +261,11 @@ await check("a citation opens its file beside the lesson, at the page it names",
       return ends.length > 0 && Math.max(...ends) <= sheet.parentElement.getBoundingClientRect().right;
     }),
   );
+  const left = await across();
+  await press(page.locator(".in-front .side-close"));
+  await press(page.locator(".in-front .tutor a.source").last());
+  await page.locator('.in-front [data-page="3"] canvas').waitFor();
+  assert.equal(await across(), left, "a PDF opened again is the size it was left at");
   await press(page.locator(".in-front .side-close"));
   await page.keyboard.press("Meta+P");
 });
@@ -303,6 +323,19 @@ await check("messages sent from both boxes while a reply is written go after it,
   await said("goes when the tutor finishes");
   await said("You said: and then this");
   assert.deepEqual(heard().slice(-3).map((each) => each.split("\n")[0]), ["Count slowly", "my answer", "and then this"]);
+});
+
+await check("a reply that ends leaves the keys in the open menu", async () => {
+  await send("Count slowly");
+  await page.locator(".live-dot").first().waitFor({ state: "attached" });
+  await page.keyboard.press("Meta+Shift+O");
+  await page.keyboard.type("sli");
+  await until("the reply is over", async () => (await page.locator(".live-dot").count()) === 0);
+  await page.keyboard.type("des");
+  assert.equal(await page.locator('[data-drive="layer"]').inputValue(), "slides");
+  await page.keyboard.press("Escape");
+  await page.locator(".layer").waitFor({ state: "detached" });
+  await page.keyboard.press("Meta+P");
 });
 
 await check("a message the tutor could not take comes back to the line, and can go again", async () => {
