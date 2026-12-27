@@ -122,12 +122,13 @@ function inPieces(drawn: string): string {
 const TEX_AT_MOST = 20_000;
 const REACH_EM = 50;
 const EM_PER: Record<string, number> = { em: 1, rem: 1, ex: 0.5, ch: 0.5, mu: 1 / 18, px: 1 / 16, pt: 1 / 12, bp: 1 / 12, pc: 1, in: 6, cm: 6 / 2.54, mm: 0.6 / 2.54, q: 0.15 / 2.54 };
-const LENGTH = /(\d+\.?\d*(?:e[+-]?\d+)?|\.\d+(?:e[+-]?\d+)?)(em|rem|ex|ch|mu|px|pt|bp|pc|in|cm|mm|q)(?![a-z])(?=[^<>]*>)/gi;
+const LENGTH = /(\d+(?:\.\d*)?(?:e[+-]?\d+)?|\.\d+(?:e[+-]?\d+)?)(em|rem|ex|ch|mu|px|pt|bp|pc|in|cm|mm|q)(?![a-z])(?=[^<>]*>)|\d\d+/gi;
 
 function drawFormula(tex: string, display: boolean): string {
   if (tex.length > TEX_AT_MOST) throw new Error("too long");
   const drawn = closeScripts(temml.renderToString(tex, { displayMode: display, wrap: display ? "none" : "tex", throwOnError: true, trust: false }));
-  return drawn.replace(LENGTH, (length, size: string, unit: string) => {
+  return drawn.replace(LENGTH, (length, size?: string, unit?: string) => {
+    if (!unit) return length;
     const most = REACH_EM / EM_PER[unit.toLowerCase()];
     return Number(size) > most ? `${Number(most.toFixed(4))}${unit}` : length;
   });
