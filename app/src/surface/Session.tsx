@@ -418,7 +418,6 @@ export function Session({ tab }: { tab: SessionTab }) {
         going.current = null;
         if (!ended || session.task === undefined) setSettling(false);
         onBusy(tab.key, false);
-        if (ended) void refreshHome();
         return;
       }
       case "marked": {

@@ -17,11 +17,13 @@ use crate::files;
 use crate::install::{self, RuntimeSetup};
 use crate::models::{self, ModelOption, Pick};
 use crate::plan::{self, Plan};
-use crate::runtime::{self, Mark, OpenTask};
+use crate::runtime::{self, Lesson, Mark, OpenTask, Stamp};
 use crate::store::{FolderState, NotedTask, SessionNote, Store, Turn};
 use crate::study::{self, Home};
 
-const MARK_LOOKS_MS: [u64; 6] = [0, 1_000, 2_500, 5_000, 10_000, 20_000];
+const MARK_LOOKS_MS: [u64; 13] = [
+    0, 50, 100, 1_000, 1_100, 2_500, 2_600, 5_000, 5_100, 10_000, 10_100, 20_000, 20_100,
+];
 const QUIET: Duration = Duration::from_secs(60 * 60);
 const NOT_RUNNING: &str = "The tutor is not running. Send your message again to start it.";
 
@@ -103,6 +105,13 @@ struct Desk {
     seen: Mutex<Option<(PathBuf, Plan)>>,
     looking: Mutex<()>,
     look_waits: AtomicBool,
+    marked: Mutex<Option<Marked>>,
+}
+
+struct Marked {
+    folder: PathBuf,
+    stamp: Stamp,
+    rows: Vec<Mark>,
 }
 
 pub struct Manager {
@@ -267,7 +276,7 @@ impl Desk {
                 if !self.look_waits.swap(true, Ordering::SeqCst) {
                     let desk = Arc::clone(self);
                     let folder = folder.to_path_buf();
-                    std::thread::spawn(move || desk.look_at_the_plan(&folder, generation, false));
+                    std::thread::spawn(move || desk.look_at_the_plan(&folder, generation));
                 }
                 return;
             }
@@ -299,12 +308,15 @@ impl Desk {
         }
     }
 
-    fn look_at_the_plan(&self, folder: &Path, generation: u64, reply_over: bool) {
+    fn look_at_the_plan(&self, folder: &Path, generation: u64) {
         let _one_at_a_time = lock(&self.looking);
         self.look_waits.store(false, Ordering::SeqCst);
-        let Ok(mut plan) = plan::read(folder) else {
-            return;
-        };
+        if let Ok(plan) = plan::read(folder) {
+            self.tell_the_plan(folder, generation, plan, false);
+        }
+    }
+
+    fn tell_the_plan(&self, folder: &Path, generation: u64, mut plan: Plan, reply_over: bool) {
         let still_being_made = plan.items.is_empty() && !reply_over;
         if still_being_made || !self.hears_of(folder, generation) {
             return;
@@ -346,6 +358,27 @@ impl Desk {
             told: None,
             closed: Vec::new(),
         }
+    }
+
+    fn marks(&self, folder: &Path) -> Option<Vec<Mark>> {
+        let stamp = runtime::stamp(folder);
+        if let Some(held) = &*lock(&self.marked)
+            && held.folder == folder
+            && stamp.as_ref() == Some(&held.stamp)
+        {
+            return Some(held.rows.clone());
+        }
+        let rows = runtime::marks(folder)?;
+        self.hold(folder, stamp, &rows);
+        Some(rows)
+    }
+
+    fn hold(&self, folder: &Path, stamp: Option<Stamp>, rows: &[Mark]) {
+        *lock(&self.marked) = stamp.map(|stamp| Marked {
+            folder: folder.to_path_buf(),
+            stamp,
+            rows: rows.to_vec(),
+        });
     }
 
     fn began(
@@ -464,9 +497,22 @@ struct Settling {
 
 impl Settling {
     fn run(mut self) {
-        self.desk
-            .look_at_the_plan(&self.folder, self.generation, true);
-        self.look_at_the_lesson();
+        let one_at_a_time = lock(&self.desk.looking);
+        let stamp = runtime::stamp(&self.folder);
+        let session = self.session.as_deref();
+        if let Some(found) = session.and_then(|lesson| runtime::after_reply(&self.folder, lesson)) {
+            self.desk.hold(&self.folder, stamp, &found.marks);
+            if let Some(plans) = found.plans {
+                let plan = plan::of(&self.folder, &plans);
+                self.desk
+                    .tell_the_plan(&self.folder, self.generation, plan, true);
+            }
+            drop(one_at_a_time);
+            self.tell_the_lesson(found.lesson);
+        } else {
+            drop(one_at_a_time);
+            self.look_at_the_lesson();
+        }
         self.look_at_the_closing();
         if self.look_for_marks() {
             self.look_at_the_lesson();
@@ -506,6 +552,10 @@ impl Settling {
             return;
         };
         let lesson = runtime::lesson(&self.folder, session);
+        self.tell_the_lesson(lesson);
+    }
+
+    fn tell_the_lesson(&mut self, lesson: Option<Lesson>) {
         let Some(lesson) = lesson.filter(|_| self.is_latest()) else {
             return;
         };
@@ -557,7 +607,7 @@ impl Settling {
 
     fn look_at_the_marks(&self) -> bool {
         let mut marks = lock(&self.marks);
-        let Some(rows) = runtime::marks(&self.folder) else {
+        let Some(rows) = self.desk.marks(&self.folder) else {
             return false;
         };
         let Marks { known, given } = &mut *marks;
@@ -593,6 +643,7 @@ impl Manager {
                 seen: Mutex::default(),
                 looking: Mutex::default(),
                 look_waits: AtomicBool::default(),
+                marked: Mutex::default(),
             }),
             harness,
             started: AtomicU64::new(0),
@@ -1099,7 +1150,7 @@ impl Manager {
     }
 
     fn look_before(&self, folder: &Path) -> Option<HashMap<String, Mark>> {
-        let rows = runtime::marks(folder);
+        let rows = self.desk.marks(folder);
         let mut seen = lock(&self.desk.seen);
         if seen.as_ref().is_none_or(|(seen, _)| seen != folder) {
             *seen = plan::read(folder)

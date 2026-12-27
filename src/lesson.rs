@@ -5,15 +5,15 @@ use serde_json::{Value, json};
 use crate::adapter::host::HostIdentity;
 use crate::workspace::Workspace;
 
+pub(crate) fn thread_of(conversation: &str) -> Result<String, String> {
+    HostIdentity::new(conversation)
+        .map(|host| crate::record::thread_key(&host.context()))
+        .map_err(|error| format!("not a conversation id: {error}"))
+}
+
 fn lesson_here(conversation: Option<&str>) -> Result<Value, String> {
     let workspace = Workspace::needed_here()?;
-    let thread = conversation
-        .map(|native| {
-            HostIdentity::new(native)
-                .map(|host| crate::record::thread_key(&host.context()))
-                .map_err(|error| format!("not a conversation id: {error}"))
-        })
-        .transpose()?;
+    let thread = conversation.map(thread_of).transpose()?;
     crate::record::lesson_value(&workspace, thread.as_deref())
         .map(|lesson| json!({"lesson": lesson}))
 }

@@ -21,7 +21,10 @@ case "$1" in
 init) pwd >> "$0-prepared" && exit ;;
 adapter) [ ! -e slow ] || sleep 2; echo '{"text":"Teach by asking."}' && exit ;;
 attempts) cat marks.json 2>/dev/null && exit ;;
-_internal) [ "$2" = home ] && cat plan.json 2>/dev/null && exit ;;
+_internal)
+  plan=$(cat plan.json 2>/dev/null) || exit 2
+  [ "$2" = home ] && printf '%s' "$plan" && exit
+  [ "$2" = reply ] && printf '%s' "{\"attempts\":[],${plan#?}" && exit ;;
 esac
 exit 2
 "#;
@@ -430,7 +433,7 @@ fn only_the_turn_tool_starts_a_planning_run() {
 #[test]
 fn a_plan_is_shown_when_the_tutor_or_the_planner_saves_it_and_not_again_when_they_finish() {
     let mut bench = Bench::new("STAND_IN_PLANNER_WAITS=1", HOUR);
-    fs::write(bench.folder.join("plan.json"), "{}").unwrap();
+    fs::write(bench.folder.join("plan.json"), r#"{"plans":[]}"#).unwrap();
     bench.open(false);
     bench.say("PLANNING");
     let plan_changed = |event: &AgentEvent| matches!(event, AgentEvent::PlanChanged);

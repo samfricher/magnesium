@@ -1,5 +1,8 @@
+use std::collections::BTreeMap;
 use std::env;
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
+use std::fs;
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
@@ -7,7 +10,7 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::paths;
+use crate::{paths, study};
 
 pub const PROGRAM_ENV: &str = "MAGNESIUM_APP_RUNTIME";
 pub const TOOL_SERVER: [&str; 2] = ["_internal", "mcp-server"];
@@ -198,6 +201,37 @@ pub fn lesson(folder: &Path, conversation: &str) -> Option<Lesson> {
     let args = ["lesson", "--json", "--conversation", conversation];
     let mut printed = asked(folder, &args).ok()?;
     serde_json::from_value(printed["lesson"].take()).ok()
+}
+
+#[derive(Deserialize)]
+pub struct AfterReply {
+    pub plans: Option<Vec<Value>>,
+    #[serde(rename = "attempts")]
+    pub marks: Vec<Mark>,
+    pub lesson: Option<Lesson>,
+}
+
+pub fn after_reply(folder: &Path, lesson: &str) -> Option<AfterReply> {
+    let told = by_hand(folder, "reply", [format!("--lesson={lesson}")]).ok()?;
+    serde_json::from_value(told).ok()
+}
+
+pub type Stamp = BTreeMap<OsString, (u64, u64, i64, i64)>;
+
+pub fn stamp(folder: &Path) -> Option<Stamp> {
+    let kept = fs::read_dir(study::enclosing_root(folder).join(".magnesium")).ok()?;
+    let files = kept.map(|entry| {
+        let entry = entry.ok()?;
+        let of = entry.metadata().ok()?;
+        let changed = (of.ino(), of.size(), of.ctime(), of.ctime_nsec());
+        Some((entry.file_name(), changed))
+    });
+    let mut stamp = files.collect::<Option<Stamp>>()?;
+    stamp.retain(|name, (_, size, ..)| {
+        let only_open = *size == 0 || name.as_encoded_bytes().ends_with(b"-shm");
+        !only_open
+    });
+    Some(stamp)
 }
 
 pub fn init(folder: &Path) -> Result<(), String> {
