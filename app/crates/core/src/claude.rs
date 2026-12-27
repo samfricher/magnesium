@@ -11,6 +11,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
+use uuid::Uuid;
 
 use crate::account::payment_notice;
 use crate::agent::{
@@ -349,7 +350,7 @@ enum Pause {
 struct State {
     turn: Turn,
     said: Said,
-    overtaken: bool,
+    untaken: HashSet<String>,
     pause: Pause,
     pause_works: bool,
     started_over: bool,
@@ -429,15 +430,18 @@ impl Shared {
     }
 
     fn say(&self, text: &str) -> Result<(), String> {
+        let id = Uuid::new_v4().to_string();
+        let mut message = user_message(text);
+        message["uuid"] = json!(id);
         {
             let mut state = self.state();
             if state.pause != Pause::No {
                 state.waiting.push(text.to_owned());
                 return Ok(());
             }
-            state.overtaken |= state.turn != Turn::Idle;
+            state.untaken.insert(id);
         }
-        self.write(&user_message(text))?;
+        self.write(&message)?;
         let mut state = self.state();
         if state.turn == Turn::Idle {
             state.turn = Turn::Awaited;
@@ -608,6 +612,10 @@ impl Shared {
             "assistant" if own => self.on_assistant(value),
             "user" if own => self.on_tool_results(value),
             "result" => self.on_result(value),
+            "command_lifecycle" if value["state"] != "queued" => {
+                let id = value["command_uuid"].as_str().unwrap_or_default();
+                self.state().untaken.remove(id);
+            }
             "rate_limit_event" => self.on_rate_limit(&value["rate_limit_info"]),
             "control_request" => self.on_control_request(value),
             "control_response" => self.on_control_response(&value["response"]),
@@ -836,7 +844,7 @@ impl Shared {
 
     fn pause_before_the_reply(&self) -> Value {
         let mut state = self.state();
-        let fits = state.said == Said::Nothing && !state.overtaken;
+        let fits = state.said == Said::Nothing && state.untaken.is_empty();
         if state.pause == Pause::No && fits && !self.no_pauses.load(Ordering::SeqCst) {
             state.pause = Pause::Asked;
         }
@@ -870,6 +878,7 @@ impl Shared {
         match state.pause {
             Pause::Asked if !state.interrupting => {
                 state.pause = Pause::Closed;
+                state.said = Said::Whole;
                 let works = state.pause_works;
                 drop(state);
                 let _ = self.write(&tutor_message(RECORDED));
@@ -953,7 +962,6 @@ impl Shared {
             let mut state = self.state();
             state.turn = Turn::Idle;
             state.said = Said::Nothing;
-            state.overtaken = false;
             state.pause = Pause::No;
             state.calls.clear();
             state.pending.clear();

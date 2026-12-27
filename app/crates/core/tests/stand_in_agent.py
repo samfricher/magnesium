@@ -34,6 +34,8 @@ reply_ready = threading.Condition()
 interrupted = threading.Event()
 after_tools = []
 paused = []
+waiting = []
+folded = []
 
 
 def log(kind, value):
@@ -45,6 +47,17 @@ def emit(value):
     with write_lock:
         sys.stdout.write(json.dumps(value) + "\n")
         sys.stdout.flush()
+
+
+def fate(told, state):
+    if "uuid" in told:
+        emit({"type": "command_lifecycle", "command_uuid": told["uuid"], "state": state})
+
+
+def take_up(told):
+    waiting.remove(told)
+    fate(told, "started")
+    return told["message"]["content"]
 
 
 def option(flag, otherwise=None):
@@ -156,7 +169,12 @@ def use_tool(name, tool_input, answer=None):
             stream("message_stop")
             if OBJECTS != "goes-silent":
                 result("", terminal_reason="hook_stopped")
+            if waiting:
+                paused.clear()
+                sys.exit()
             going_on.wait()
+        elif not SCRIPT:
+            folded.extend(take_up(told) for told in list(waiting))
 
 
 def pause_if_told(name, tool_id):
@@ -274,6 +292,7 @@ def reply_to(text, count):
 
 def turn(text):
     global opened_record
+    folded.clear()
     send_init()
     count = remember(text)
     if SCRIPT and scripted(text, count):
@@ -319,17 +338,19 @@ def turn(text):
         return own_error("You've hit your weekly limit \u00b7 resets Dec 29 at 10am", "rate_limit", 429)
     if "HANGS" in text and once("hangs"):
         time.sleep(60)
-    answer = None if interrupted.is_set() else reply_to(text, count)
+    answer = None if interrupted.is_set() else reply_to("\n".join([text, *folded]), count)
     if answer is None or not say(answer, slow=0.15 if "SLOW" in text else 0):
         return stopped()
     result(answer)
 
 
-def turn_after(earlier, text):
+def turn_after(earlier, told):
     if earlier is not None:
         earlier.join()
         interrupted.clear()
-    turn(text)
+    if told in waiting:
+        turn(take_up(told))
+        fate(told, "completed")
 
 
 def control(request):
@@ -384,7 +405,9 @@ def main():
             earlier = worker if worker is not None and worker.is_alive() else None
             if earlier is None:
                 interrupted.clear()
-            worker = threading.Thread(target=turn_after, args=(earlier, told["message"]["content"]), daemon=True)
+            waiting.append(told)
+            fate(told, "queued")
+            worker = threading.Thread(target=turn_after, args=(earlier, told), daemon=True)
             worker.start()
     if worker is not None:
         worker.join(timeout=5)

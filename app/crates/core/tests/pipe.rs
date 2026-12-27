@@ -128,6 +128,38 @@ impl Bench {
         self.reply()
     }
 
+    fn pause(&self, words: &str) {
+        let at = self.dir.path();
+        fs::write(at.join("hold"), "").unwrap();
+        self.manager.send(words, None).unwrap();
+        let started = Instant::now();
+        while !at.join("held").exists() {
+            assert!(started.elapsed() < Duration::from_secs(10));
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        fs::remove_file(at.join("held")).unwrap();
+    }
+
+    fn let_go(&self) {
+        fs::remove_file(self.dir.path().join("hold")).unwrap();
+    }
+
+    fn marks_are_seen(&self) {
+        for seen in ["right", "wrong"] {
+            fs::write(self.folder.join(format!("seen-{seen}")), "").unwrap();
+        }
+    }
+
+    fn told(&self) -> Vec<Value> {
+        let all = self.logged("received").into_iter();
+        let said = all.filter(|told| told["type"] == "assistant" || told["type"] == "user");
+        said.map(|told| match &told["message"]["content"] {
+            Value::Array(parts) => parts[0]["text"].clone(),
+            text => text.clone(),
+        })
+        .collect()
+    }
+
     fn lesson(&self) -> String {
         self.manager
             .store()
@@ -177,6 +209,7 @@ fn resumed(start: &Value) -> Option<&str> {
 
 const HOUR: Duration = Duration::from_secs(60 * 60);
 const NONE: Duration = Duration::ZERO;
+const WENT_ON: [&str; 2] = ["Recorded.", "<study-window>Go on.</study-window>"];
 
 #[test]
 fn a_lesson_starts_with_the_tutors_instructions_and_cannot_touch_the_record() {
@@ -588,45 +621,38 @@ fn a_reply_the_tutor_begins_again_after_a_drop_takes_the_place_of_the_first_half
 fn a_message_or_a_stop_that_comes_while_the_tutor_is_paused_is_not_run_over() {
     let mut bench = Bench::new("", HOUR);
     bench.open(false);
-    let told = |bench: &Bench| -> Vec<Value> {
-        let all = bench.logged("received").into_iter();
-        let said = all.filter(|told| told["type"] == "assistant" || told["type"] == "user");
-        said.map(|told| match &told["message"]["content"] {
-            Value::Array(parts) => parts[0]["text"].clone(),
-            text => text.clone(),
-        })
-        .collect()
-    };
-    let at = bench.dir.path().canonicalize().unwrap();
-    let pause = |bench: &Bench, words: &str| {
-        fs::write(at.join("hold"), "").unwrap();
-        bench.manager.send(words, None).unwrap();
-        let started = Instant::now();
-        while !at.join("held").exists() {
-            assert!(started.elapsed() < Duration::from_secs(10));
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        fs::remove_file(at.join("held")).unwrap();
-    };
-    for seen in ["right", "wrong"] {
-        fs::write(bench.folder.join(format!("seen-{seen}")), "").unwrap();
-    }
-    let went_on = ["Recorded.", "<study-window>Go on.</study-window>"];
-    pause(&bench, "/one MARKED");
+    bench.marks_are_seen();
+    bench.pause("/one");
     bench.manager.send("/two", None).unwrap();
-    fs::remove_file(at.join("hold")).unwrap();
-    assert_eq!(bench.reply(), "You said: /one MARKED");
+    bench.let_go();
+    assert_eq!(bench.reply(), "You said: /one");
     assert_eq!(bench.reply(), "You said: /two");
-    let both = ["/one MARKED", went_on[0], went_on[1], "/two"];
-    assert_eq!(told(&bench)[..4], both);
+    assert_eq!(bench.told(), ["/one", WENT_ON[0], WENT_ON[1], "/two"]);
 
-    let before = told(&bench).len();
-    pause(&bench, "/three MARKED");
+    bench.pause("/three MARKED");
     bench.manager.interrupt().unwrap();
-    fs::remove_file(at.join("hold")).unwrap();
+    bench.let_go();
     assert_eq!(bench.reply(), "");
-    assert_eq!(told(&bench)[before..], ["/three MARKED"]);
+    assert_eq!(bench.told()[4..], ["/three MARKED"]);
     assert_eq!(bench.say("/four"), "You said: /four");
+}
+
+#[test]
+fn a_message_claude_code_still_holds_shares_one_reply_and_the_next_message_is_paused_once() {
+    let mut bench = Bench::hearing("", HOUR, Duration::from_millis(500));
+    bench.open(false);
+    bench.marks_are_seen();
+    bench.pause("/one");
+    bench.manager.send("/two MARKED", None).unwrap();
+    bench.let_go();
+    assert_eq!(bench.reply(), "You said: /one");
+    bench.manager.send("/three", None).unwrap();
+    assert_eq!(bench.reply(), "You said: /two MARKED\n/three");
+
+    let before = bench.told().len();
+    assert_eq!(bench.say("/four MARKED"), "You said: /four MARKED");
+    let once = ["/four MARKED", WENT_ON[0], WENT_ON[1]];
+    assert_eq!(bench.told()[before..], once);
 }
 
 #[test]
