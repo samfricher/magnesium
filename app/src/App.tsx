@@ -51,31 +51,35 @@ export function App() {
     <div className="app" data-active={front.kind} data-panel={panel ? "shown" : "hidden"}>
       <Tabs docs={docsInFront()} />
       <div className="views" aria-hidden={covered || undefined}>
-        {tabs.map((tab) => {
-          const here = tab.key === active;
-          if (tab.kind === "session" || !(here || state.drawn)) return null;
-          return (
-            <TabPage key={tab.key} tab={tab.key} front={here}>
-              {tab.kind === "settings" ? (
-                settings && <settings.SettingsPage />
-              ) : tab.folder ? (
-                <WorkspacePage key={tab.folder} folder={tab.folder} front={here} focus={here && !covered} />
-              ) : (
-                <HomePage focus={here && !covered} />
-              )}
-              <PageNotes />
-            </TabPage>
-          );
-        })}
-        {lesson && tabs.map((tab) => tab.kind === "session" && <lesson.Session key={tab.key} tab={tab} />)}
+        <div>
+          {tabs.map((tab) => {
+            const here = tab.key === active;
+            if (tab.kind === "session" || !(here || state.drawn)) return null;
+            return (
+              <TabPage key={tab.key} tab={tab.key} front={here}>
+                {tab.kind === "settings" ? (
+                  settings && <settings.SettingsPage />
+                ) : tab.folder ? (
+                  <WorkspacePage key={tab.folder} folder={tab.folder} front={here} focus={here && !covered} />
+                ) : (
+                  <HomePage focus={here && !covered} />
+                )}
+                <PageNotes />
+              </TabPage>
+            );
+          })}
+        </div>
+        <div>{lesson && tabs.map((tab) => tab.kind === "session" && <lesson.Session key={tab.key} tab={tab} />)}</div>
       </div>
       {state.dragging && folder && (
         <div className="veil" aria-hidden="true">
           <p>{front.kind === "session" ? "Drop to send with your next message" : `Drop to add to ${shell.folderName(folder)}'s material`}</p>
         </div>
       )}
-      {overlay?.kind === "commands" && <Commands />}
-      {overlay?.kind === "paste" && <PasteSheet folder={overlay.folder} />}
+      <div id="over">
+        {overlay?.kind === "commands" && <Commands />}
+        {overlay?.kind === "paste" && <PasteSheet folder={overlay.folder} />}
+      </div>
     </div>
   );
 }

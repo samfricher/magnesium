@@ -320,6 +320,19 @@ await check("messages sent from both boxes while a reply is written go after it,
   assert.deepEqual(heard().slice(-3).map((each) => each.split("\n")[0]), ["Count slowly", "my answer", "and then this"]);
 });
 
+await check("a reply that ends leaves the keys in the open menu", async () => {
+  await send("Count slowly");
+  await page.locator(".live-dot").first().waitFor({ state: "attached" });
+  await page.keyboard.press("Meta+Shift+O");
+  await page.keyboard.type("sli");
+  await until("the reply is over", async () => (await page.locator(".live-dot").count()) === 0);
+  await page.keyboard.type("des");
+  assert.equal(await page.locator('[data-drive="layer"]').inputValue(), "slides");
+  await page.keyboard.press("Escape");
+  await page.locator(".layer").waitFor({ state: "detached" });
+  await page.keyboard.press("Meta+P");
+});
+
 await check("a message the tutor could not take comes back to the line, and can go again", async () => {
   await send("DROPPED words");
   await until("the words come back", async () => (await by("composer").innerText()) === "DROPPED words");
