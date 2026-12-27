@@ -25,14 +25,17 @@ impl<'a> Scoped<'a> {
             cut: Vec::new(),
             placed: BTreeSet::new(),
         };
+        let codes = map.files.iter().map(|file| (&*file.code, Vec::new()));
+        let mut files: BTreeMap<&str, Vec<&str>> = codes.collect();
+        for item in &map.items {
+            if let Some(inside) = item.file.as_deref().and_then(|code| files.get_mut(code)) {
+                inside.push(&item.id);
+            }
+        }
         let mut seen = BTreeSet::new();
         for row in target.scope.iter().filter(|row| row.state == "in") {
-            let ids = if map.file(&row.r#ref).is_some() {
-                map.in_file(&row.r#ref).map(|item| &*item.id).collect()
-            } else {
-                map.under(&row.r#ref)
-            };
-            for id in ids {
+            let inside = files.get(&*row.r#ref).cloned();
+            for id in inside.unwrap_or_else(|| map.under(&row.r#ref)) {
                 if map.kind(id) == "task" || !seen.insert(id) {
                     continue;
                 }
@@ -151,9 +154,18 @@ impl<'a> Scoped<'a> {
         let mut rows = tops
             .map(|id| Weight::new(map, id))
             .collect::<Vec<Weight<'_>>>();
-        let hit = |rows: &[Weight<'_>], id: &str| {
-            let hit = (0..rows.len()).filter(|at| rows[*at].touched_by(map, id));
-            hit.collect::<Vec<_>>()
+        let mut holders: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
+        for (at, row) in rows.iter().enumerate() {
+            for id in &row.inside {
+                holders.entry(id).or_default().push(at);
+            }
+        }
+        let hit = |id: &str| {
+            let bridges = map.uses(id).filter(|used| map.kind(used) == "bridge");
+            let behind = bridges.flat_map(|bridge| map.ideas_behind(bridge));
+            let touched = std::iter::once(id).chain(map.uses(id)).chain(behind);
+            let hit = touched.filter_map(|id| holders.get(id)).flatten().copied();
+            hit.collect::<BTreeSet<_>>()
         };
 
         let others = map
@@ -173,7 +185,7 @@ impl<'a> Scoped<'a> {
             let listed = self.holds(&item.id)
                 || (!self.leaves_out(&item.id)
                     && !map.uses(&item.id).any(|used| elsewhere.contains(used)));
-            for at in hit(&rows, &item.id).into_iter().filter(|_| listed) {
+            for at in hit(&item.id).into_iter().filter(|_| listed) {
                 rows[at].listed += 1;
             }
         }
@@ -186,15 +198,13 @@ impl<'a> Scoped<'a> {
             let traces = map.traces.iter();
             let traced = traces.filter(|trace| trace.question == question.id);
             let from = std::iter::once(&question.id).chain(traced.map(|trace| &trace.source));
-            let hit = from
-                .flat_map(|id| hit(&rows, id))
-                .collect::<BTreeSet<usize>>();
+            let hit = from.flat_map(|id| hit(id)).collect::<BTreeSet<_>>();
             for at in &hit {
                 rows[*at].paper_marks += question.marks.unwrap_or(0.0) / hit.len() as f64;
             }
         }
         for LiveSlot { slot, asks } in self.live_slots() {
-            let hits = asks.iter().map(|(id, _)| hit(&rows, id));
+            let hits = asks.iter().map(|(id, _)| hit(id));
             let hits = hits.filter(|hit| !hit.is_empty()).collect::<Vec<_>>();
             for hit in &hits {
                 for at in hit {
@@ -280,18 +290,6 @@ impl<'a> Weight<'a> {
             share: 0.0,
             beyond: 0.0,
         }
-    }
-
-    fn touched_by(&self, map: &Map, id: &str) -> bool {
-        self.inside.contains(id)
-            || map.uses(id).any(|used| {
-                self.inside.contains(used)
-                    || (map.kind(used) == "bridge"
-                        && map
-                            .ideas_behind(used)
-                            .iter()
-                            .any(|idea| self.inside.contains(idea)))
-            })
     }
 }
 
