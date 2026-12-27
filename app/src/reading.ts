@@ -1,6 +1,8 @@
 type Anchor = { el: HTMLElement; ms: string | null; at: number; y: number };
 
-export type Reader = { fromFoot: number; turn: { ms: string; y: number } | null };
+type Held = { ms: string; at: number; y: number };
+
+export type Reader = { fromFoot: number; words: Held | null };
 
 export type Spot = {
   follow: () => void;
@@ -31,26 +33,31 @@ function anchorAt(view: HTMLElement, section: HTMLElement): Anchor | null {
     const ms = turn ? (part.dataset.ms ?? null) : null;
     const held = (el: Element, at: number): Anchor => ({ el: el as HTMLElement, ms, at, y: el.getBoundingClientRect().top });
     if (ms === null) return held(part, -1);
-    for (const piece of Array.from(part.children)) {
+    const pieces = Array.from(part.children);
+    for (const [at, piece] of pieces.entries()) {
       if (piece.getBoundingClientRect().bottom <= line) continue;
+      const fromEnd = at - pieces.length;
       const prose = piece.classList.contains("tutor") ? proseOf(part) : null;
-      if (!prose) return held(piece, -1);
+      if (!prose) return held(piece, fromEnd);
       if (!isDrawn(prose.firstElementChild)) continue;
       const blocks = Array.from(prose.children);
-      const at = blocks.findIndex((block) => block.getBoundingClientRect().bottom > line);
-      return at >= 0 ? held(blocks[at], at) : held(piece, -1);
+      const block = blocks.findIndex((one) => one.getBoundingClientRect().bottom > line);
+      return block >= 0 ? held(blocks[block], block) : held(piece, fromEnd);
     }
   }
   return null;
 }
 
+function wordsAt(section: HTMLElement, ms: string, at: number): HTMLElement | null {
+  const turn = section.querySelector(`:scope > article.turn[data-ms="${ms}"]`);
+  const found = turn && (at < 0 ? turn.children[turn.children.length + at] : proseOf(turn)?.children[at]);
+  return found instanceof HTMLElement ? found : null;
+}
+
 function anchorNow(section: HTMLElement, anchor: Anchor): HTMLElement | null {
   if (anchor.ms !== null && section.classList.contains("folded")) return null;
   if (anchor.el.isConnected) return anchor.el;
-  if (anchor.ms === null || anchor.at < 0) return null;
-  const turn = section.querySelector(`:scope > article.turn[data-ms="${anchor.ms}"]`);
-  const found = turn ? proseOf(turn)?.children[anchor.at] : null;
-  return found instanceof HTMLElement ? found : null;
+  return anchor.ms === null || anchor.at < 0 ? null : wordsAt(section, anchor.ms, anchor.at);
 }
 
 export function readingSpot(view: () => HTMLElement | null, section: () => HTMLElement | null): Spot {
@@ -118,13 +125,13 @@ export function readingSpot(view: () => HTMLElement | null, section: () => HTMLE
     },
     reader: () => {
       const shown = view()!;
-      const turn = anchor?.el.closest<HTMLElement>("article.turn");
+      const el = anchor && anchorNow(section()!, anchor);
       return {
         fromFoot: Math.round(Math.max(0, fromFootOf(shown))),
-        turn: turn?.dataset.ms ? { ms: turn.dataset.ms, y: Math.round(topOf(turn) - topOf(shown)) } : null,
+        words: el && anchor?.ms ? { ms: anchor.ms, at: anchor.at, y: Math.round(topOf(el) - topOf(shown)) } : null,
       };
     },
-    restore: ({ fromFoot, turn }) => {
+    restore: ({ fromFoot, words }) => {
       const shown = view();
       const page = section();
       if (!shown || !page) return;
@@ -132,8 +139,8 @@ export function readingSpot(view: () => HTMLElement | null, section: () => HTMLE
       resting = false;
       shown.scrollTop = shown.scrollHeight;
       if (!following) shown.scrollTop -= fromFoot;
-      const el = turn && !following && page.querySelector(`:scope > article.turn[data-ms="${turn.ms}"]`);
-      if (el) shown.scrollTop += topOf(el) - topOf(shown) - turn.y;
+      const el = words && !following && wordsAt(page, words.ms, words.at);
+      if (el) shown.scrollTop += topOf(el) - topOf(shown) - words.y;
       look(shown, page);
     },
     settle: () => {

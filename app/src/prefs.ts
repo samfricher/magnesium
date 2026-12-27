@@ -95,7 +95,7 @@ export type Place = Reader & {
   memory: Memory | null;
 };
 
-const BLANK: Place = { line: NO_DRAFT, answer: NO_DRAFT, sent: null, fromFoot: 0, turn: null, memory: null };
+const BLANK: Place = { line: NO_DRAFT, answer: NO_DRAFT, sent: null, fromFoot: 0, words: null, memory: null };
 
 const places = keptUnder<Place>("mg.place", 200);
 

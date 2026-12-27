@@ -336,7 +336,7 @@ export function Session({ tab }: { tab: SessionTab }) {
 
   useEffect(() => {
     let alive = true;
-    const { sent, fromFoot, turn } = placeOf(place);
+    const { sent, fromFoot, words } = placeOf(place);
     const openKept = async (id: string) => {
       const marking = api.marks(folder).catch(() => null);
       void refreshHome();
@@ -344,7 +344,7 @@ export function Session({ tab }: { tab: SessionTab }) {
       const first = await take(pageOf(folder, id));
       if (!alive) return;
       kept.open(id, first);
-      restoring.current = { fromFoot, turn };
+      restoring.current = { fromFoot, words };
       setPhase("lesson");
       const marks = await marking;
       if (alive && sent) {
