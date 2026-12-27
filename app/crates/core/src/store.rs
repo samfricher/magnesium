@@ -367,12 +367,37 @@ impl Store {
             .collect()
     }
 
+    pub fn latest_heads(
+        &self,
+        folder: &Path,
+        session: Option<&str>,
+    ) -> std::io::Result<Vec<TurnHead>> {
+        let mut file = fs::File::open(self.transcript_file(folder))?;
+        let size = file.metadata()?.len();
+        let mut tail = 16 * 1024;
+        loop {
+            let from = size.saturating_sub(tail);
+            file.seek(SeekFrom::Start(from))?;
+            let mut saved = Vec::new();
+            file.read_to_end(&mut saved)?;
+            let saved = String::from_utf8_lossy(&saved);
+            let heads: Vec<TurnHead> = saved
+                .lines()
+                .skip(usize::from(from > 0))
+                .filter(|line| session.is_none_or(|id| line.contains(id)))
+                .filter_map(|line| serde_json::from_str(line).ok())
+                .filter(|turn: &TurnHead| session.is_none_or(|id| turn.session == id))
+                .collect();
+            if from == 0 || !heads.is_empty() {
+                return Ok(heads);
+            }
+            tail *= 8;
+        }
+    }
+
     pub fn last_turn_ms(&self, folder: &Path, session: &str) -> Option<i64> {
-        self.turn_heads(folder)
-            .iter()
-            .filter(|turn| turn.session == session)
-            .map(|turn| turn.ms)
-            .max()
+        let heads = self.latest_heads(folder, Some(session)).ok()?;
+        heads.iter().map(|turn| turn.ms).max()
     }
 
     pub fn turns(&self, folder: &Path, session: &str) -> Vec<Turn> {
