@@ -9,6 +9,8 @@ use super::{day, now_ms, tenth};
 use crate::record::{ItemEvidence, PlanEvidence, RecordEvidence, asks_what_it_uses};
 use crate::workspace::Workspace;
 
+pub(crate) const NEVER_ASKED: &str = "never asked";
+
 pub(crate) struct Evidence<'a> {
     pub(crate) map: &'a Map,
     pub(crate) marks: Cow<'a, PlanEvidence>,
@@ -108,7 +110,7 @@ impl<'a> Evidence<'a> {
             Some(detail) if detail.due => "; due",
             _ => "",
         };
-        format!("{}{due}", facts.unwrap_or("never asked"))
+        format!("{}{due}", facts.unwrap_or(NEVER_ASKED))
     }
 
     pub(crate) fn detail_json(&self, id: &str) -> Value {
