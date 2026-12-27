@@ -54,8 +54,8 @@ export const api = {
   stop: () => invoke<void>("stop"),
   plan: (folder: string) => invoke<T.Plan>("plan", { folder }),
   attach: (path: string, group: string, folder: string) => invoke<string>("attach", { path, group, folder }),
-  attachBytes: (name: string, bytes: Uint8Array, group: string, folder: string) =>
-    invoke<string>("attach_bytes", { name, bytes: Array.from(bytes), group, folder }),
+  attachBytes: async (name: string, picture: Blob, group: string, folder: string) =>
+    invoke<string>("attach_bytes", await new Blob([JSON.stringify([folder, group, name]), "\n", picture]).arrayBuffer()),
   addMaterial: (paths: string[], folder: string) => invoke<T.Added>("add_material", { paths, folder }),
   addPastedText: (text: string, folder: string) => invoke<T.Added>("add_pasted_text", { text, folder }),
   searchSays: (paths: string[], folder: string) => invoke<T.Added>("search_says", { paths, folder }),
