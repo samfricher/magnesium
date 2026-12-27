@@ -104,7 +104,7 @@ for (const [keys, line] of [
   ["x!=5", "x≠5"],
   ["1/2 != 2/3", "1/2 ≠ 2/3"],
   ["$a <= b$ and b != c", "$a <= b$ and b ≠ c"],
-  ["$$\nx <= 2", "$$\nx <= 2"],
+  ["$$\nmu <= 2", "$$\nmu <= 2"],
 ]) assert.equal(typedOut(keys), line, keys);
 
 for (const [latex, line] of [
