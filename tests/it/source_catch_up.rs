@@ -1,3 +1,6 @@
+use std::fs;
+
+use rusqlite::Connection;
 use serde_json::{Value, json};
 
 use crate::support::TestEnvironment;
@@ -87,6 +90,35 @@ fn init_indexes_the_folder_before_any_search() {
 }
 
 #[test]
+fn a_damaged_index_is_built_again_after_init() {
+    let _one = source_test_guard();
+    let environment = TestEnvironment::study();
+    write_lessons(&environment);
+    environment.json(&["_internal", "index"]);
+    let path = environment.control("index/source-search.sqlite");
+    let index = Connection::open(&path).unwrap();
+    let (page, size): (u32, u32) = index
+        .query_row(
+            "SELECT rootpage, page_size FROM sqlite_schema, pragma_page_size
+             WHERE name = 'source_candidates'",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+    drop(index);
+    let mut bytes = fs::read(&path).unwrap();
+    bytes[((page - 1) * size) as usize..(page * size) as usize].fill(0);
+    fs::write(&path, bytes).unwrap();
+    environment.run(&["init"]);
+    environment.json(&["_internal", "index"]);
+    let found: String = open_index(&environment)
+        .query_row("PRAGMA quick_check(1)", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(found, "ok");
+    assert_eq!(indexed(&environment, "notes/lesson-%"), LESSONS);
+}
+
+#[test]
 fn a_running_server_keeps_up_with_the_folder_without_a_search() {
     let course = Course::with_env(&[("notes/early.md", b"early\n")], IN_BACKGROUND);
     eventually("the first file is indexed", || {
@@ -108,7 +140,7 @@ fn a_running_server_keeps_up_with_the_folder_without_a_search() {
             .unwrap();
         body == "edited afterwards\n"
     });
-    std::fs::remove_file(course.folder().join("notes/early.md")).unwrap();
+    fs::remove_file(course.folder().join("notes/early.md")).unwrap();
     eventually("the deleted file is gone", || {
         indexed(&course.environment, "notes/early.md") == 0
     });

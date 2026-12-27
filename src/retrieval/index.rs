@@ -1,3 +1,4 @@
+use std::fs::{self, File};
 use std::ops::Deref;
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -11,6 +12,7 @@ use crate::sql::Sql;
 use crate::workspace::{apply_sync_policy, private_database};
 
 const CURRENT: (i64, i64) = (0x4d47_5358, 14);
+const CHECKED: &str = "checked";
 const LOCK_WAIT: Duration = Duration::from_secs(2);
 const LOCK_TICK: Duration = Duration::from_millis(10);
 
@@ -126,23 +128,51 @@ impl Index {
     }
 
     pub(crate) fn initialize(path: &Path) -> Result<(), SourceError> {
-        let none = OperationCancellation::none();
-        let checked = Self::open(path, &none).and_then(|index| {
-            let found: String = index.value("PRAGMA quick_check(1)", [])?;
-            Ok(found == "ok")
-        });
-        match checked {
-            Ok(true) => return Ok(()),
+        let checked = path.with_file_name(CHECKED);
+        let removed =
+            fs::remove_file(&checked).map_err(|error| SourceError::io("remove", &checked, error));
+        if let Err(error) = removed
+            && !error.is_missing_file()
+        {
+            return Err(error);
+        }
+        match Self::open(path, &OperationCancellation::none()) {
+            Err(SourceError::Index(error)) if is_damaged(&error) => Self::start_over(path),
+            opened => opened.map(drop),
+        }
+    }
+
+    pub(super) fn check_once(
+        path: &Path,
+        cancellation: &OperationCancellation,
+    ) -> Result<(), SourceError> {
+        let checked = path.with_file_name(CHECKED);
+        if checked.is_file() {
+            return Ok(());
+        }
+        let found = Self::open(path, cancellation)
+            .and_then(|index| Ok(index.value::<String>("PRAGMA quick_check(1)", [])?));
+        match found {
+            Ok(found) if found == "ok" => {}
             Err(SourceError::Index(error)) if !is_damaged(&error) => return Err(error.into()),
-            Ok(false) | Err(SourceError::Index(_)) => {}
+            Ok(_) | Err(SourceError::Index(_)) => {
+                cancellation.check()?;
+                Self::start_over(path)?;
+            }
             Err(error) => return Err(error),
         }
+        File::create_new(&checked)
+            .map(drop)
+            .map_err(|error| SourceError::io("create", &checked, error))
+    }
+
+    fn start_over(path: &Path) -> Result<(), SourceError> {
         let connection = Connection::open(path)?;
         connection.busy_timeout(LOCK_WAIT)?;
         connection.set_db_config(DbConfig::SQLITE_DBCONFIG_RESET_DATABASE, true)?;
         connection.execute_batch("VACUUM")?;
         drop(connection);
-        Self::open(path, &none).map(drop)
+        Self::open(path, &OperationCancellation::none()).map(drop)
     }
 
     fn identity(&self) -> rusqlite::Result<(i64, i64)> {

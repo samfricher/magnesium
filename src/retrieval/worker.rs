@@ -43,7 +43,9 @@ fn catch_up(
     cancellation: &OperationCancellation,
 ) -> Result<bool, SourceError> {
     let policy = Policy::read(root)?;
-    let index = Index::open(&source_index_path(&policy.root), cancellation)?;
+    let path = source_index_path(&policy.root);
+    Index::check_once(&path, cancellation)?;
+    let index = Index::open(&path, cancellation)?;
     let walked = refresh_folder(&policy, &index, cancellation)?;
     let settled = read_all_waiting(&policy, &index, first, cancellation)?;
     Ok(walked && settled)
