@@ -9,6 +9,21 @@ use crate::adapter::sha256_hex;
 
 const WORTH_KEEPING: usize = 1500;
 const ALONE: [&str; 5] = ["action", "target", "base_revision", "problem", "fix"];
+const IDS: [&str; 13] = [
+    "id",
+    "parent",
+    "item",
+    "uses",
+    "confusable_with",
+    "sections",
+    "tasks",
+    "items",
+    "idea",
+    "by",
+    "reserve",
+    "question",
+    "source",
+];
 
 struct Kept {
     batch: Value,
@@ -114,9 +129,13 @@ fn rename(value: &mut Value, wrong: &str, right: &Value) {
     match value {
         Value::String(id) if id.trim().to_lowercase() == wrong => *value = right.clone(),
         Value::Array(list) => list.iter_mut().for_each(|one| rename(one, wrong, right)),
-        Value::Object(fields) => fields
-            .values_mut()
-            .for_each(|one| rename(one, wrong, right)),
+        Value::Object(fields) => {
+            let scope = fields.contains_key("state");
+            let ids = fields
+                .iter_mut()
+                .filter(|(field, _)| IDS.contains(&field.as_str()) || scope && *field == "ref");
+            ids.for_each(|(_, one)| rename(one, wrong, right));
+        }
         _ => {}
     }
 }

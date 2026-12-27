@@ -113,3 +113,60 @@ fn a_refused_batch_is_saved_whole_once_only_what_was_wrong_is_sent() {
     c.close_cleanly();
     whole.close_cleanly();
 }
+
+#[test]
+fn a_refused_batch_cannot_loop_the_map_retitle_what_the_learner_reads_or_link_elsewhere() {
+    let e = TestEnvironment::study();
+    let mut c = client(&e);
+    let mut write = |mut request: Value| {
+        request["action"] = json!("write");
+        c.try_call(2, "course_map", request)
+    };
+    let add = |kind: &str, parent: &str, name: &str| json!({"kind": kind, "parent": parent, "ref": name, "title": name});
+    write(json!({"items": [
+        {"kind": "section", "ref": "a", "title": "A"}, {"kind": "section", "ref": "b", "title": "B"},
+        add("idea", "outline.b", "map"), {"kind": "task", "ref": "d1", "title": "Sum a list"}]}))
+    .unwrap();
+
+    let inside = |id: &str, parent: &str| json!({"id": id, "parent": parent});
+    let new = add("section", "outline.a", "new");
+    for items in [
+        json!([
+            inside("outline.a", "outline.a.new"),
+            new,
+            add("idea", "outline.a", "j")
+        ]),
+        json!([
+            add("idea", "outline.a.new", "z"),
+            inside("outline.a", "outline.a.new.z"),
+            new,
+            inside("outline.b", "outline.a")
+        ]),
+    ] {
+        let said = write(json!({"items": items})).unwrap_err();
+        assert!(said.contains("no item \"outline.a.new\""), "{said}");
+    }
+
+    let kept = |said: &str| said.split("\"batch\":\"").nth(1).expect(said)[..6].to_owned();
+    let long = "n".repeat(1600);
+    let said = write(json!({"target": "m",
+        "items": [{"kind": "idea", "ref": "map", "note": long}],
+        "links": [{"item": "task.d1", "uses": ["outline.map"]}],
+        "scope": [{"ref": "outline.a", "state": "in"}],
+        "blocks": [{"title": "Sum", "sections": ["sum"], "tasks": ["task.d1"]}]}))
+    .unwrap_err();
+    let fix = json!({"batch": kept(&said), "items[0]": {"title": "Map"}, "sum": "outline.a"});
+    write(json!({"fix": fix})).unwrap();
+    let mut read = |mut request: Value| {
+        request["action"] = json!("read");
+        c.call_value(2, "course_map", request).to_string()
+    };
+    let task = read(json!({"item": "task.d1"}));
+    assert!(
+        task.contains("\"outline.map\"") && !task.contains("outline.b.map"),
+        "{task}"
+    );
+    let plan = read(json!({"target": "m"}));
+    assert!(plan.contains("\"title\":\"Sum\""), "{plan}");
+    c.close_cleanly();
+}

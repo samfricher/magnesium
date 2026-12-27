@@ -315,10 +315,10 @@ impl Writing<'_> {
     }
 
     fn add_item(&mut self, item: &ItemWrite) -> Result<(), String> {
-        let kind = item
-            .kind
-            .ok_or("a new item needs kind: section, idea, form, bridge, exercise, question, example, reading, foundation or task")?;
-        let title = cleaned(item.title.as_deref(), MAX_TITLE).ok_or("a new item needs a title")?;
+        let kind = item.kind.map(Some).ok_or("a new item needs kind: section, idea, form, bridge, exercise, question, example, reading, foundation or task".to_owned());
+        let kind = self.or_fault(kind).unwrap_or(ItemKind::Question);
+        let title = cleaned(item.title.as_deref(), MAX_TITLE);
+        let title = self.or_fault(title.ok_or("a new item needs a title".to_owned()));
         let parent = item.parent.as_deref().map(|parent| self.named(parent));
         if kind == ItemKind::Form && parent.is_none() {
             self.or_fault(Err::<(), _>(FORM_NEEDS_ITS_IDEA.into()));
@@ -347,10 +347,11 @@ impl Writing<'_> {
             ));
         }
         if self.map.id_taken(&id) {
-            return Err(format!(
+            self.or_fault(Err::<(), _>(format!(
                 "item {id:?} was on the map before and was removed; its answers stay with it, so give the new item another ref"
-            ));
+            )));
         }
+        let parent = parent.filter(|parent| self.map.item(parent).is_some());
         let given = self.or_fault(anchors(item.anchor_start, item.anchor_end));
         let whole = parent.as_deref().and_then(|parent| self.map.item(parent));
         let whole = whole
@@ -464,6 +465,9 @@ impl Writing<'_> {
         }
         if let Some(parent) = &write.parent {
             let parent = self.named(parent);
+            if self.map.item(&parent).is_none() {
+                return Ok(());
+            }
             if parent == id || self.map.above(&parent).contains(&&*id) {
                 return Err(format!("{parent} is inside {id}, so it cannot hold it"));
             }
