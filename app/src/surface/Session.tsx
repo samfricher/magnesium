@@ -8,7 +8,7 @@ import { answerLabel } from "../formats";
 import { busy as isReplying, disputeWords, emptySession, joinDiffs, pickedWords, reduce, unanswered, withMark, type LessonTurn, type Said, type SessionState } from "../lesson";
 import { openTaskOf, type OpenTask } from "../openTask";
 import { actionOf, keepChange, keepPlace, keyFor, movePlace, placeKey, placeOf } from "../prefs";
-import { AT_FOOT, fromFootOf, readingSpot } from "../reading";
+import { AT_FOOT, fromFootOf, readingSpot, type Reader } from "../reading";
 import { hasTask, liftMath, poses } from "../render";
 import { onCopyMaths, quotable, selectedWords } from "../selection";
 import { claim, folderName, handles, onBusy, onSession, onTitle, setupWait, signIn, tabTitle, tellLesson } from "../shell";
@@ -35,7 +35,7 @@ import { SidePanel } from "./SidePanel";
 import { useAttaching } from "./useAttaching";
 import { useBeside } from "./useBeside";
 import { useBoxes } from "./useBoxes";
-import { useFirstDraw } from "./useFirstDraw";
+import { useDrawnAhead } from "./useDrawnAhead";
 import { useKeptTurns } from "./useKeptTurns";
 
 export type SessionTab = { key: string; kind: "session"; folder: string; session: string | null; title: string };
@@ -175,7 +175,6 @@ export function Session({ tab }: { tab: SessionTab }) {
   });
   const picker = useModelPicker({ at: { folder, session: tab.session, live: hasTutor }, onClose: toWords });
   const togglePicker = useStable(() => picker.toggle());
-  useFirstDraw(section, turns.length > 0);
 
   const refreshHome = (home = api.home(folder)) => home.then(setHome, (problem) => note(String(problem)));
   const refreshPlan = async (plan = api.plan(folder)): Promise<Plan | null> => {
@@ -226,20 +225,18 @@ export function Session({ tab }: { tab: SessionTab }) {
     if (measureEnd() === false && boxes.front()?.holds() && lineHasKeys()) raise();
   };
   const placeSeen = () => {
-    const el = view.current;
-    if (!el || !inLesson) return;
-    keepPlace(place, { fromFoot: Math.round(Math.max(0, fromFootOf(el))) });
+    if (view.current && inLesson) keepPlace(place, spot.reader());
   };
   const onScroll = () => {
     if (!active || !inLesson) return;
-    placeSeen();
     kept.olderIfNear();
     spot.scrolled();
+    placeSeen();
     if (now.current.raised && cardUp && view.current && fromFootOf(view.current) < AT_FOOT) setRaised(false);
     if (measureEnd() === false && !now.current.raised && !boxes.front()?.holds() && lineHasKeys()) (document.activeElement as HTMLElement).blur();
   };
 
-  const restoring = useRef<number | null>(null);
+  const restoring = useRef<Reader | null>(null);
   useLayoutEffect(() => {
     const at = document.activeElement;
     if (!active && at instanceof HTMLElement && box.current?.contains(at)) at.blur();
@@ -258,18 +255,14 @@ export function Session({ tab }: { tab: SessionTab }) {
     keepLineInView();
   });
   useEffect(() => {
-    const page = section.current;
-    if (!view.current || !page || !inLesson) return;
+    if (!view.current || !section.current || !inLesson) return;
     const watch = new ResizeObserver(settle);
-    watch.observe(page);
+    watch.observe(section.current);
     watch.observe(view.current);
-    page.addEventListener("contentvisibilityautostatechange", settle, true);
     settle();
-    return () => {
-      watch.disconnect();
-      page.removeEventListener("contentvisibilityautostatechange", settle, true);
-    };
+    return () => watch.disconnect();
   }, [phase]);
+  useDrawnAhead(view, section, turns.length, settle);
   const [lifted, setLifted] = useState(false);
   const footWas = useRef("");
   useLayoutEffect(() => {
@@ -343,7 +336,7 @@ export function Session({ tab }: { tab: SessionTab }) {
 
   useEffect(() => {
     let alive = true;
-    const { sent, fromFoot } = placeOf(place);
+    const { sent, fromFoot, turn } = placeOf(place);
     const openKept = async (id: string) => {
       const marking = api.marks(folder).catch(() => null);
       void refreshHome();
@@ -351,7 +344,7 @@ export function Session({ tab }: { tab: SessionTab }) {
       const first = await take(pageOf(folder, id));
       if (!alive) return;
       kept.open(id, first);
-      restoring.current = fromFoot;
+      restoring.current = { fromFoot, turn };
       setPhase("lesson");
       const marks = await marking;
       if (alive && sent) {

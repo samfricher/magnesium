@@ -1,5 +1,6 @@
 import { NO_DRAFT, type Draft, type Sent } from "./draft";
 import { keptUnder, readJson, writeJson } from "./kept";
+import type { Reader } from "./reading";
 import type { PlanDiff } from "./words";
 
 export const KEYS = [
@@ -87,15 +88,14 @@ export const keepPanelWidth = (width: number): void => writeJson(PANEL, { width 
 
 export type Memory = { task: string; on: boolean; seen: boolean; opened?: boolean };
 
-export type Place = {
+export type Place = Reader & {
   line: Draft;
   answer: Draft;
   sent: Sent | null;
-  fromFoot: number;
   memory: Memory | null;
 };
 
-const BLANK: Place = { line: NO_DRAFT, answer: NO_DRAFT, sent: null, fromFoot: 0, memory: null };
+const BLANK: Place = { line: NO_DRAFT, answer: NO_DRAFT, sent: null, fromFoot: 0, turn: null, memory: null };
 
 const places = keptUnder<Place>("mg.place", 200);
 

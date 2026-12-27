@@ -236,26 +236,29 @@ const refuses = () => {
   throw "Claude Code did not change the model: Model 'claude-opus-4-6' not found.";
 };
 
-const readsBack = async ({ page }) => {
+const readsBack = (steps) => async ({ page }) => {
   await page.mouse.move(520, 360);
-  const { finger, text } = await page.evaluate(async () => {
+  const { finger, text, worst } = await page.evaluate(async (steps) => {
     const view = document.querySelector(".in-front .surface");
     const drawn = () => new Promise((done) => requestAnimationFrame(() => setTimeout(done)));
     const seen = () => [200, 300, 400, 500].map((y) => document.elementFromPoint(520, y)?.closest(".prose > *, .you")).find(Boolean);
-    let [finger, text] = [0, 0];
-    for (let n = 0; n < 205; n++) {
-      const by = n < 200 ? 120 : 0;
+    let [finger, text, worst] = [0, 0, 0];
+    for (let n = 0; n < steps + 5; n++) {
+      const by = n < steps ? 120 : 0;
       const held = seen();
       const was = held?.getBoundingClientRect().top;
       view.scrollBy(0, -by);
       await drawn();
       if (!held) continue;
       finger += by;
-      text += held.getBoundingClientRect().top - was;
+      const moved = held.getBoundingClientRect().top - was;
+      text += moved;
+      worst = Math.max(worst, Math.abs(moved - by));
     }
-    return { finger, text };
-  });
+    return { finger, text, worst };
+  }, steps);
   if (Math.abs(text - finger) > 120) throw new Error(`the words moved ${Math.round(text)}px while the reader scrolled ${finger}px`);
+  if (worst > 2) throw new Error(`the words were ${Math.round(worst)}px out of place for a moment`);
 };
 const keepsThePlace = async (on) => {
   await on.page.evaluate(() => {
@@ -287,6 +290,7 @@ const keepsThePlace = async (on) => {
   await on.page.waitForTimeout(300);
   await tab(3);
   await stayed("as the text got larger under another tab");
+  await readsBack(60)(on);
 };
 
 const SCENES = {
@@ -294,7 +298,7 @@ const SCENES = {
   "s1-cold-first": { ...atHome, workspaces: () => [] },
   "s2-start": lesson(),
   "s2-answer": answered(),
-  "long-lesson": { ...lesson(readsBack, keepsThePlace), ...ofThree, lesson_page: longPage },
+  "long-lesson": { ...lesson(readsBack(200), keepsThePlace), ...ofThree, lesson_page: longPage },
   "s3-before": answered(writes("I skipped three days and the midterm moved, change the plan", CHANGED, { cut: 120 })),
   "s3-after": answered(changes),
   "s4-return": answered(changes, asksAside, writes("OK, back to the task", BACK, { task: BACK.slice(BACK.indexOf("The line")) })),

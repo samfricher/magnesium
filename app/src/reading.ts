@@ -1,9 +1,12 @@
 type Anchor = { el: HTMLElement; ms: string | null; at: number; y: number };
 
+export type Reader = { fromFoot: number; turn: { ms: string; y: number } | null };
+
 export type Spot = {
   follow: () => void;
   wrote: () => void;
-  restore: (fromFoot: number) => void;
+  reader: () => Reader;
+  restore: (reader: Reader) => void;
   settle: () => void;
   scrolled: () => boolean;
 };
@@ -13,6 +16,7 @@ const MOVED = 0.5;
 
 export const fromFootOf = (view: HTMLElement) => view.scrollHeight - view.clientHeight - view.scrollTop;
 
+const topOf = (el: Element) => el.getBoundingClientRect().top;
 const sizeOf = (view: HTMLElement) => `${view.clientWidth} ${view.clientHeight}`;
 
 const proseOf = (turn: Element) => turn.querySelector<HTMLElement>(":scope > .tutor > .prose");
@@ -112,7 +116,15 @@ export function readingSpot(view: () => HTMLElement | null, section: () => HTMLE
         }),
       );
     },
-    restore: (fromFoot) => {
+    reader: () => {
+      const shown = view()!;
+      const turn = anchor?.el.closest<HTMLElement>("article.turn");
+      return {
+        fromFoot: Math.round(Math.max(0, fromFootOf(shown))),
+        turn: turn?.dataset.ms ? { ms: turn.dataset.ms, y: Math.round(topOf(turn) - topOf(shown)) } : null,
+      };
+    },
+    restore: ({ fromFoot, turn }) => {
       const shown = view();
       const page = section();
       if (!shown || !page) return;
@@ -120,6 +132,8 @@ export function readingSpot(view: () => HTMLElement | null, section: () => HTMLE
       resting = false;
       shown.scrollTop = shown.scrollHeight;
       if (!following) shown.scrollTop -= fromFoot;
+      const el = turn && !following && page.querySelector(`:scope > article.turn[data-ms="${turn.ms}"]`);
+      if (el) shown.scrollTop += topOf(el) - topOf(shown) - turn.y;
       look(shown, page);
     },
     settle: () => {
