@@ -3,12 +3,15 @@ use schemars::JsonSchema;
 use serde_json::Value;
 use std::sync::Arc;
 
-pub(crate) const TOOLS: [&str; 7] = [
+pub(crate) const OWN: &str = "mcp__plugin_magnesium_magnesium__";
+
+pub(crate) const TOOLS: [&str; 8] = [
     "context",
     "search_sources",
     "sources",
     "course_map",
     "turn",
+    "say",
     "record",
     "compute",
 ];
@@ -44,6 +47,10 @@ pub(crate) fn get_tool(name: &str) -> Option<Tool> {
         "turn" => (
             "Record each learner turn before replying: message, answers, reply, noticed, standing, leave, dispute, correct, opening, end_sitting, or plan. Call again before replying to amend the same message. Example: {\"message\":\"answer\",\"answers\":[{\"items\":[{\"item\":\"lec04.s2\",\"mark\":\"wrong\",\"error\":\"gap\",\"note\":\"used sample sd without sqrt(n)\"}],\"help\":\"none\",\"confidence\":\"sure\",\"source\":\"closed\"}],\"reply\":{\"explained\":[{\"item\":\"lec04.s2\",\"form\":\"four heights, spread of their means\"}],\"task\":{\"ref\":\"d2\",\"items\":[\"lec04.s2\"],\"posed\":\"new_setting\"}}}.".to_owned(),
             schema_of::<crate::record::TurnRequest>(),
+        ),
+        "say" if window_surface() => (
+            "Your reply to the learner, whole, in Markdown with TeX. They read it as you write it, and it ends your message: do everything else first.".to_owned(),
+            schema_of::<crate::adapter::Say>(),
         ),
         "record" => (
             "Look up prior turns and verbatim history: search, read, or query.".to_owned(),

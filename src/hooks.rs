@@ -7,8 +7,9 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::adapter::host::{self, HostIdentity};
-use crate::adapter::native_capture::{event_key, from_claude_code};
+use crate::adapter::native_capture::{event_key, from_claude_code, reply_cut_off};
 use crate::diagnostics::record_hook_error;
+use crate::mcp::catalog::{OWN, window_surface};
 use crate::workspace::Workspace;
 
 mod notices;
@@ -24,6 +25,8 @@ struct Input {
     event: Event,
 }
 
+const REPLIED: &str = "The learner has your reply.";
+const RECORD_IT: &str = "The learner has read this, but their message is not in the record yet: call turn for it. If this was your whole reply, write nothing after that.";
 const NOT_KEPT: &str = "Magnesium. This message could not be kept. If a lesson is active or it is about studying, call turn before you reply, with learner_text set to the learner's exact words.";
 
 #[derive(Deserialize)]
@@ -34,6 +37,10 @@ enum Event {
         prompt: String,
         prompt_id: Option<String>,
     },
+    PostToolBatch {
+        prompt_id: String,
+        tool_calls: Vec<ToolCall>,
+    },
     Stop {
         prompt_id: String,
         last_assistant_message: Option<String>,
@@ -41,11 +48,37 @@ enum Event {
     SessionEnd,
 }
 
+#[derive(Deserialize)]
+struct ToolCall {
+    tool_name: String,
+    #[serde(default)]
+    tool_input: Value,
+    #[serde(default)]
+    tool_response: Value,
+}
+
+impl ToolCall {
+    fn worked(&self, own: &[&str]) -> bool {
+        let said = self.tool_response[0]["text"].as_str();
+        let said = said.or(self.tool_response.as_str()).unwrap_or_default();
+        self.tool_name
+            .strip_prefix(OWN)
+            .is_some_and(|tool| own.contains(&tool))
+            && said.starts_with('{')
+    }
+
+    fn reply(&self) -> Option<&str> {
+        let reply = self.tool_input["reply"].as_str();
+        reply.filter(|_| self.worked(&["say"]))
+    }
+}
+
 impl Event {
     const fn name(&self) -> &'static str {
         match self {
             Self::SessionStart => "SessionStart",
             Self::UserPromptSubmit { .. } => "UserPromptSubmit",
+            Self::PostToolBatch { .. } => "PostToolBatch",
             Self::Stop { .. } => "Stop",
             Self::SessionEnd => "SessionEnd",
         }
@@ -91,6 +124,11 @@ pub(crate) fn run() -> ExitCode {
 }
 
 fn handle(input: &Input, workspace: &Workspace) -> Result<Option<Value>, String> {
+    if let Event::PostToolBatch { tool_calls, .. } = &input.event
+        && !tool_calls.iter().any(|call| call.reply().is_some())
+    {
+        return Ok(None);
+    }
     let host = HostIdentity::new(&input.session_id)?.in_this_process();
     let session = host.stored_session_id();
     match &input.event {
@@ -119,6 +157,21 @@ fn handle(input: &Input, workspace: &Workspace) -> Result<Option<Value>, String>
                 NOT_KEPT.to_owned()
             })
         }
+        Event::PostToolBatch {
+            prompt_id,
+            tool_calls,
+        } => {
+            let turn = host.stored_turn_id(prompt_id)?;
+            if crate::record::unrecorded(workspace, &host.context(), &event_key(&turn))? {
+                RECORD_IT.to_owned()
+            } else if tool_calls.iter().all(|call| call.worked(&["say", "turn"])) {
+                let reply = tool_calls.iter().rev().find_map(ToolCall::reply);
+                keep_what_was_said(workspace, &host, transcript, prompt_id, reply)?;
+                return Ok(Some(json!({"continue": false, "stopReason": REPLIED})));
+            } else {
+                return Ok(None);
+            }
+        }
         Event::Stop {
             prompt_id,
             last_assistant_message: last,
@@ -142,6 +195,9 @@ fn prompted(
 ) -> Result<String, String> {
     if let Some(transcript) = transcript {
         keep_replies_cut_short(workspace, host, transcript, prompt_id)?;
+    }
+    if let Some(words) = reply_cut_off(prompt) {
+        crate::record::keep_cut_reply(workspace, &host.context(), &words)?;
     }
     if from_claude_code(prompt) {
         return Ok(FROM_CLAUDE_CODE.to_owned());
@@ -183,20 +239,39 @@ fn stopped(
     prompt_id: &str,
     last: Option<&str>,
 ) -> Result<Value, String> {
+    let shown = transcript
+        .filter(|_| window_surface())
+        .and_then(|path| crate::asides::reply_to(path, prompt_id));
+    keep_what_was_said(
+        workspace,
+        host,
+        transcript,
+        prompt_id,
+        shown.as_deref().or(last),
+    )?;
+    let lesson = host.stored_session_id();
+    Ok(match crate::closing::stop_hook_lines(workspace, &lesson) {
+        Some(lines) => json!({"systemMessage": lines}),
+        None => json!({}),
+    })
+}
+
+fn keep_what_was_said(
+    workspace: &Workspace,
+    host: &HostIdentity,
+    transcript: Option<&Path>,
+    prompt_id: &str,
+    reply: Option<&str>,
+) -> Result<(), String> {
     let context = host.context();
     let turn = host.stored_turn_id(prompt_id)?;
-    if let Some(last) = last {
-        crate::record::keep_reply(workspace, &context, &turn, last)?;
+    if let Some(reply) = reply {
+        crate::record::keep_reply(workspace, &context, &turn, reply)?;
     }
-    if let Some(earlier) =
-        transcript.and_then(|path| crate::asides::said_before(path, prompt_id, last))
+    if let Some(rest) =
+        transcript.and_then(|path| crate::asides::said_besides(path, prompt_id, reply))
     {
-        crate::record::keep_aside(workspace, &context, &turn, &earlier)?;
+        crate::record::keep_aside(workspace, &context, &turn, &rest)?;
     }
-    Ok(
-        match crate::closing::stop_hook_lines(workspace, &context.host_thread_id) {
-            Some(lines) => json!({"systemMessage": lines}),
-            None => json!({}),
-        },
-    )
+    Ok(())
 }

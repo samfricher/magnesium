@@ -90,6 +90,7 @@ pub(crate) fn own_tool(tool: &str) -> Option<&'static str> {
     Some(match tool.strip_prefix(OWN_TOOL)? {
         "context" | "record" => "Reading your record",
         "turn" => "Saving your work",
+        "say" => "Answering you",
         "search_sources" => "Searching your material",
         "sources" => "Reading your material",
         "compute" => "Checking a calculation",

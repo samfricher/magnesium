@@ -10,6 +10,9 @@
     "UserPromptSubmit": [
       { "hooks": [{ "type": "command", "command": "magnesium _internal hook", "timeout": 10 }] }
     ],
+    "PostToolBatch": [
+      { "hooks": [{ "type": "command", "command": "magnesium _internal hook", "timeout": 10 }] }
+    ],
     "Stop": [
       { "hooks": [{ "type": "command", "command": "magnesium _internal hook", "timeout": 10 }] }
     ],

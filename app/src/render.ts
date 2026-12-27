@@ -33,6 +33,7 @@ const SQUARE = /\\\[(?<square>[^]*?)\\\]/;
 const ROUND = /\\\((?<round>[^]*?)\\\)/;
 const PIECES = [piecesWith(), piecesWith(SQUARE), piecesWith(ROUND), piecesWith(SQUARE, ROUND)];
 const LINK = /!?\[([^\]]*\](?:\([^)]*\)|(?=[^(])))?/g;
+const TABLE_BEGUN = /(?<=^|\n)(?<!\|[^\n]*\n)\|[^\n]*(?:\n[|: -]*)?$/;
 const HOLD_LIMIT = 400;
 
 const token = (index: number) => `MGMATH${index}ENDMG`;
@@ -75,7 +76,7 @@ function unfinished(src: string): { open: number; hold: number } {
   const last = words.slice(from);
   const bold = Array.from(last.matchAll(/\*\*/g), (mark) => mark.index);
   const link = Array.from(last.matchAll(LINK)).find((each) => each[1] === undefined);
-  const begun = [bold.length % 2 === 1 ? bold[bold.length - 1] : -1, link?.index ?? -1];
+  const begun = [bold.length % 2 === 1 ? bold[bold.length - 1] : -1, link?.index ?? -1, last.search(TABLE_BEGUN)];
   const holds = begun.filter((at) => at >= 0 && last.length - at <= HOLD_LIMIT).map((at) => from + at);
   return { open, hold: Math.min(open, ...holds) };
 }

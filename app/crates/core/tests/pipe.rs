@@ -586,3 +586,51 @@ fn a_mark_is_shown_before_the_reply_and_kept_once_as_the_tutor_left_it() {
     let kept: Vec<_> = turns.into_iter().map(|turn| turn.mark_ids).collect();
     assert_eq!(kept, [Some(vec!["a:1".to_owned()])]);
 }
+
+fn drawn(events: &[AgentEvent]) -> String {
+    let (mut done, mut begun) = (String::new(), String::new());
+    for event in events {
+        match event {
+            AgentEvent::TextDelta { text } => begun.push_str(text),
+            AgentEvent::TextDropped => begun.clear(),
+            AgentEvent::TextDone { text } => {
+                done.push_str(text);
+                begun.clear();
+            }
+            _ => {}
+        }
+    }
+    done + &begun
+}
+
+#[test]
+fn a_reply_that_is_begun_again_or_refused_is_shown_once_and_a_stopped_one_is_told_to_the_tutor() {
+    let mut bench = Bench::new("", HOUR);
+    bench.open(false);
+    for words in ["HALVES", "HALVES REFUSED"] {
+        bench.say(words);
+        assert_eq!(drawn(&bench.seen), "Because $y$\nrises.");
+    }
+    bench.seen.clear();
+    bench.manager.send("HALVES STOPS", None).unwrap();
+    bench.until("words", |e| matches!(e, AgentEvent::TextDelta { .. }));
+    bench.manager.interrupt().unwrap();
+    bench.until("end", |e| matches!(e, AgentEvent::TurnEnded { .. }));
+    assert_eq!(drawn(&bench.seen), "Because $y$\nri");
+    bench.say("go on");
+    bench.say("and then");
+
+    let turns = bench.manager.store().turns(&bench.folder, &bench.lesson());
+    let kept: Vec<_> = turns.iter().map(|turn| &*turn.tutor).collect();
+    let whole = "Because $y$\nrises.";
+    assert_eq!(kept[..3], [whole, whole, "Because $y$\nri"]);
+    let received = bench.logged("received");
+    let heard = received
+        .iter()
+        .filter_map(|told| told["message"]["content"].as_str())
+        .filter(|words| words.contains("Reply cut off"));
+    assert_eq!(
+        heard.collect::<Vec<_>>(),
+        ["go on\n\n(Study window)\nReply cut off: \"Because $y$\\nri\""]
+    );
+}
