@@ -128,6 +128,7 @@ export type Mark = {
   corrected?: boolean;
 };
 
+export type Added = { said: string[]; problems: string[]; to_search: string[] };
 export type Materials = { names: string[]; files: number; keys: number };
 
 export type Source = {

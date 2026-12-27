@@ -18,7 +18,7 @@ export function PasteSheet({ folder }: { folder: string }) {
     try {
       const added = await api.addPastedText(text, folder);
       change({ overlay: null });
-      void addMaterial(async () => added);
+      void addMaterial(folder, async () => added);
     } catch (problem) {
       setFailed(withoutPaths(String(problem).replace(/^Error: /, "")));
       setSaving(false);

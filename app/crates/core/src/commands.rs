@@ -133,6 +133,8 @@ pub static SHARED: &[(&str, Handler)] = commands![manager;
         json(material::add(&root(manager, &folder)?, &paths));
     add_pasted_text(folder: PathBuf, text: String) =>
         json(material::add_text(&root(manager, &folder)?, &text)?);
+    search_says(folder: PathBuf, paths: Vec<String>) =>
+        json(material::search_says(&root(manager, &folder)?, &paths));
     marks(folder: PathBuf) => json(runtime::marks(&manager.at(&folder)?));
     course_map(folder: PathBuf, target: Option<String>) =>
         json(runtime::course_map(&manager.at(&folder)?, target.as_deref())?);
