@@ -15,6 +15,7 @@ SCRIPT = os.environ.get("STAND_IN_SCRIPT")
 OBJECTS = os.environ.get("STAND_IN_OBJECTS")
 OWN = "mcp__plugin_magnesium_magnesium__"
 GO_ON = "<study-window>Go on.</study-window>"
+NOTICE = "<task-notification>"
 EFFORTS = ["low", "medium", "high", "xhigh", "max"]
 MODELS = [
     {"value": "default", "resolvedModel": "claude-opus-5-5", "displayName": "Default (recommended)",
@@ -177,6 +178,15 @@ def use_tool(name, tool_input, answer=None):
             folded.extend(take_up(told) for told in list(waiting))
 
 
+def run_in_background():
+    emit({"type": "system", "subtype": "background_tasks_changed", "tasks": [{"task_id": "b1", "task_type": "local_bash"}]})
+    use_tool("Bash", {"command": "sleep 1", "run_in_background": True}, "Command running in background with ID: b1.")
+    emit({"type": "system", "subtype": "background_tasks_changed", "tasks": []})
+    notice = {"message": {"content": NOTICE}}
+    waiting.append(notice)
+    threading.Thread(target=turn_after, args=(threading.current_thread(), notice), daemon=True).start()
+
+
 def pause_if_told(name, tool_id):
     told = control_request({"subtype": "hook_callback", "callback_id": "turn", "tool_use_id": tool_id,
                             "input": {"hook_event_name": "PostToolUse", "tool_name": name}})
@@ -316,6 +326,8 @@ def turn(text):
             stream("message_stop")
         say("The whole reply.")
         return result("The whole reply.")
+    if "BACKGROUND" in text:
+        run_in_background()
     if "PLANNING" in text:
         use_tool("Bash" if "PRINTED" in text else OWN + "turn", {}, json.dumps({"planning": {"target": "midterm-2", "brief": "Plan it.", "by": "tutor"}}))
     elif "MARKED" in text:

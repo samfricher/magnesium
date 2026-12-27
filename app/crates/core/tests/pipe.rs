@@ -649,9 +649,15 @@ fn a_message_claude_code_still_holds_shares_one_reply_and_the_next_message_is_pa
     bench.manager.send("/three", None).unwrap();
     assert_eq!(bench.reply(), "You said: /two MARKED\n/three");
 
+    let reply = bench.say("/four BACKGROUND MARKED");
+    assert_eq!(
+        reply,
+        "You said: /four BACKGROUND MARKED\n<task-notification>"
+    );
+
     let before = bench.told().len();
-    assert_eq!(bench.say("/four MARKED"), "You said: /four MARKED");
-    let once = ["/four MARKED", WENT_ON[0], WENT_ON[1]];
+    assert_eq!(bench.say("/five MARKED"), "You said: /five MARKED");
+    let once = ["/five MARKED", WENT_ON[0], WENT_ON[1]];
     assert_eq!(bench.told()[before..], once);
 }
 

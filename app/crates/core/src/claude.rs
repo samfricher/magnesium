@@ -50,6 +50,7 @@ pub(crate) const STREAMED: [&str; 6] = [
 const TURN: &str = "turn";
 const PAUSED: &str = "The study window shows the marks, then goes on.";
 const RECORDED: &str = "Recorded.";
+const TAKEN_UP: [&str; 5] = ["started", "completed", "cancelled", "discarded", "refused"];
 const GO_ON: &str = "<study-window>Go on.</study-window>";
 const TIME_TO_OBJECT: Duration = Duration::from_millis(250);
 
@@ -346,11 +347,21 @@ enum Pause {
     GoingOn,
 }
 
+#[derive(Clone, Copy, Default, PartialEq)]
+enum Background {
+    #[default]
+    Quiet,
+    Running,
+    NoticeWaits,
+    NoticeJoins,
+}
+
 #[derive(Default)]
 struct State {
     turn: Turn,
     said: Said,
     untaken: HashSet<String>,
+    background: Background,
     pause: Pause,
     pause_works: bool,
     started_over: bool,
@@ -606,13 +617,19 @@ impl Shared {
                 "init" => self.on_init(value),
                 "api_retry" => self.on_retry(value),
                 "hook_response" => self.on_hook(value),
+                "background_tasks_changed" => {
+                    self.state().background = match value["tasks"] == json!([]) {
+                        true => Background::NoticeWaits,
+                        false => Background::Running,
+                    };
+                }
                 _ => {}
             },
             "stream_event" if own => self.on_stream(&value["event"]),
             "assistant" if own => self.on_assistant(value),
             "user" if own => self.on_tool_results(value),
             "result" => self.on_result(value),
-            "command_lifecycle" if value["state"] != "queued" => {
+            "command_lifecycle" if TAKEN_UP.iter().any(|name| value["state"] == *name) => {
                 let id = value["command_uuid"].as_str().unwrap_or_default();
                 self.state().untaken.remove(id);
             }
@@ -728,6 +745,9 @@ impl Shared {
                     state.pause_works |= state.pause == Pause::GoingOn;
                     state.pause = Pause::No;
                     state.writing = true;
+                    if state.background == Background::NoticeJoins {
+                        state.background = Background::Quiet;
+                    }
                     std::mem::replace(&mut state.turn, Turn::Running)
                 };
                 if before != Turn::Running {
@@ -802,6 +822,9 @@ impl Shared {
         let results: Vec<Value> = {
             let mut state = self.state();
             state.before_the_line = value["uuid"].as_str().map(str::to_owned);
+            if state.background == Background::NoticeWaits {
+                state.background = Background::NoticeJoins;
+            }
             let calls = &mut state.calls;
             parts
                 .filter(|part| part["type"] == "tool_result")
@@ -844,7 +867,8 @@ impl Shared {
 
     fn pause_before_the_reply(&self) -> Value {
         let mut state = self.state();
-        let fits = state.said == Said::Nothing && state.untaken.is_empty();
+        let nothing_waits = state.untaken.is_empty() && state.background == Background::Quiet;
+        let fits = state.said == Said::Nothing && nothing_waits;
         if state.pause == Pause::No && fits && !self.no_pauses.load(Ordering::SeqCst) {
             state.pause = Pause::Asked;
         }
