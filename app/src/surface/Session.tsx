@@ -26,6 +26,7 @@ import { AnswerCard } from "./AnswerCard";
 import { keepKeys } from "./AnswerRow";
 import { Composer, type Sending } from "./Composer";
 import { Cards, Notices, Turn, Working } from "./Conversation";
+import { addMathsFonts } from "./mathsFonts";
 import { useModelPicker } from "./ModelPicker";
 import { PlanPanel } from "./PlanPanel";
 import { markArrived, SessionRecord, type AskedMark } from "./Record";
@@ -56,6 +57,7 @@ type Saying = { said?: Said; question?: string; signals?: Signals; sent?: Sent }
 
 const CARD_SEEN = 64;
 const MARKS_WAIT_MS = 2000;
+const FONTS_AFTER_MS = 1000;
 const NO_MATHS: string[] = [];
 
 const turnsOf = ({ earlier, live }: SessionState): LessonTurn[] => (live ? [...earlier, live] : earlier);
@@ -297,6 +299,12 @@ export function Session({ tab }: { tab: SessionTab }) {
     lift.current = { prose, task: cardTask.text, html: reply.tutor, done };
     setLifted(done);
   });
+
+  useEffect(() => {
+    if (!settled || !section.current?.querySelector(".formula")) return;
+    const quiet = window.setTimeout(addMathsFonts, FONTS_AFTER_MS);
+    return () => window.clearTimeout(quiet);
+  }, [settled, turns.length]);
 
   const { open } = session;
   const begun = live !== null;
