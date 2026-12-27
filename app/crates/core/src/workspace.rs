@@ -3,7 +3,7 @@ use std::path::Path;
 
 use serde::Serialize;
 
-use crate::store::Store;
+use crate::store::{Store, TurnHead};
 use crate::study;
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -14,6 +14,10 @@ pub struct LessonInfo {
 }
 
 pub fn lessons(store: &Store, folder: &Path) -> Vec<LessonInfo> {
+    listed(store, folder, store.turn_heads(folder))
+}
+
+fn listed(store: &Store, folder: &Path, turns: Vec<TurnHead>) -> Vec<LessonInfo> {
     let state = store.folder(folder);
     let blank = |session: &str| LessonInfo {
         session: session.to_owned(),
@@ -21,7 +25,7 @@ pub fn lessons(store: &Store, folder: &Path) -> Vec<LessonInfo> {
         opened_ms: 0,
     };
     let mut found: BTreeMap<String, LessonInfo> = BTreeMap::new();
-    for turn in store.turn_heads(folder) {
+    for turn in turns {
         let info = found
             .entry(turn.session)
             .or_insert_with_key(|session| blank(session));
@@ -56,7 +60,8 @@ pub fn workspaces(store: &Store) -> Vec<Workspace> {
 
 fn workspace(store: &Store, folder: String) -> Workspace {
     let path = Path::new(&folder);
-    let latest = lessons(store, path).into_iter().next();
+    let turns = store.latest_heads(path, None).unwrap_or_default();
+    let latest = listed(store, path, turns).into_iter().next();
     let studied_ms = latest.as_ref().map(|lesson| lesson.opened_ms);
     Workspace {
         name: study::named(path),
