@@ -21,9 +21,9 @@ pub struct Plan {
 }
 
 pub fn read(folder: &Path) -> Result<Plan, String> {
-    let digest = runtime::digest(folder)?;
+    let told = runtime::home(folder)?;
     let mut plan = Plan::default();
-    if let Some(chosen) = digest["plans"].as_array().and_then(|all| nearest(all)) {
+    if let Some(chosen) = told["plans"].as_array().and_then(|all| nearest(all)) {
         let target = runtime::text(&chosen["target"]);
         plan.text = target
             .as_deref()

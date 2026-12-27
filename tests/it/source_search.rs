@@ -1,8 +1,13 @@
 use std::fs;
+#[cfg(unix)]
+use std::io::Write;
+#[cfg(unix)]
+use std::process::Stdio;
 use std::sync::Barrier;
-use std::time::{Duration, Instant};
+#[cfg(unix)]
+use std::time::Duration;
 
-use pdf_extract::{Object, content::Operation};
+use pdf_extract::{Document, Object, content::Operation, dictionary};
 use serde_json::{Value, json};
 
 use crate::support::sources::{
@@ -545,25 +550,82 @@ fn an_index_from_an_older_build_is_read_again_under_a_new_id() {
 }
 
 #[test]
-fn a_pdf_that_takes_too_long_is_given_up_and_the_rest_is_read() {
-    let mut course = Course::new(&[
-        ("a slow.pdf", &pdf_that_takes_minutes()),
-        ("notes.md", b"walrus\n"),
-    ]);
-    let asked = Instant::now();
-    course.search(json!({"query": "walrus"}));
-    assert!(asked.elapsed() < Duration::from_secs(2));
+fn a_server_from_before_an_update_can_still_read_a_pdf() {
+    let environment = TestEnvironment::study();
+    write_source(&environment.workspace, "new.pdf", pdf(&["a late walrus"]));
+    let output = environment
+        .command()
+        .args(["_internal", "extract-pdf"])
+        .stdin(fs::File::open(environment.workspace.join("new.pdf")).unwrap())
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert!(String::from_utf8_lossy(&output.stdout).contains("a late walrus"));
+}
+
+#[cfg(unix)]
+#[test]
+fn only_a_pdfs_own_work_counts_against_its_limit() {
+    use std::os::unix::process::ExitStatusExt;
+    let environment = TestEnvironment::study();
+    let mut reader =
+        crate::support::piped(
+            environment
+                .command()
+                .args(["_internal", "extract-pdf", "1"]),
+        );
+    std::thread::sleep(Duration::from_millis(1_500));
+    let mut input = reader.stdin.take().unwrap();
+    input.write_all(&pdf(&["an unhurried walrus"])).unwrap();
+    drop(input);
+    let output = reader.wait_with_output().unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert!(String::from_utf8_lossy(&output.stdout).contains("an unhurried walrus"));
+
+    write_source(&environment.workspace, "slow.pdf", pdf_that_takes_minutes());
+    let slow = fs::File::open(environment.workspace.join("slow.pdf")).unwrap();
+    let status = environment
+        .command()
+        .args(["_internal", "extract-pdf", "1"])
+        .stdin(slow)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .unwrap();
+    assert!(status.signal().is_some(), "{status}");
+}
+
+#[test]
+fn pages_that_give_one_font_name_to_two_fonts_keep_their_own_letters() {
+    let mut document = Document::load_mem(&pdf(&["ab", "ab", "ab", "ab"])).unwrap();
+    let pages = document.get_pages().into_values().collect::<Vec<_>>();
+    for page in [pages[1], pages[3]] {
+        let font = document.add_object(dictionary! {
+            "Type"=>"Font", "Subtype"=>"Type1", "BaseFont"=>"Helvetica",
+            "Encoding"=>dictionary! {"Type"=>"Encoding", "Differences"=>vec![
+                97.into(), Object::Name(b"x".into()), Object::Name(b"y".into()),
+            ]},
+        });
+        let resources = dictionary! {"Font"=>dictionary! {"F1"=>font}};
+        document
+            .get_dictionary_mut(page)
+            .unwrap()
+            .set("Resources", resources);
+    }
+    let mut bytes = Vec::new();
+    document.save_to(&mut bytes).unwrap();
+    let mut course = Course::new(&[("fonts.pdf", &bytes)]);
     course.read_everything();
-    assert_eq!(course.found("walrus"), ["notes.md"]);
-    let why: String = course
-        .index()
-        .query_row(
-            "SELECT last_error FROM source_manifest WHERE index_status = 'failed'",
-            [],
-            |row| row.get(0),
+    let index = course.index();
+    let mut bodies = index
+        .prepare(
+            "SELECT trim(body, char(10)) FROM source_candidates
+             WHERE chunk_kind = 'page' ORDER BY anchor_start",
         )
         .unwrap();
-    assert_eq!(why, "PDF extraction exceeded the 5-second deadline");
+    let bodies = bodies.query_map([], |row| row.get(0)).unwrap();
+    let bodies = bodies.collect::<Result<Vec<String>, _>>().unwrap();
+    assert_eq!(bodies, ["ab", "xy", "ab", "xy"]);
     course.close();
 }
 

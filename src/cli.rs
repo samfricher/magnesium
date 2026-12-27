@@ -17,7 +17,10 @@ pub(crate) fn show(
     text: impl FnOnce(&Value) -> String,
 ) -> ExitCode {
     match found {
-        Ok(value) if as_json => println!("{value:#}"),
+        Ok(value) if as_json => {
+            let whole = format!("{value:#}\n");
+            print!("{whole}");
+        }
         Ok(value) => print!("{}", text(&value)),
         Err(error) => {
             eprintln!("magnesium: {error}");
@@ -103,9 +106,15 @@ fn internal() -> Command {
         .subcommand_required(true)
         .subcommands([
             Command::new("mcp-server"),
-            Command::new("extract-pdf"),
+            Command::new("extract-pdf").arg(
+                Arg::new("seconds")
+                    .default_value("15")
+                    .value_parser(clap::value_parser!(u32)),
+            ),
             Command::new("index"),
             Command::new("message").arg(Arg::new("event").long("event").required(true)),
+            Command::new("home"),
+            Command::new("map").arg(Arg::new("target").long("target")),
             Command::new("standing")
                 .arg(Arg::new("add").long("add").allow_hyphen_values(true))
                 .arg(Arg::new("end").long("end").conflicts_with("add"))
@@ -183,11 +192,15 @@ fn run_internal(name: &str, given: &ArgMatches) -> ExitCode {
     match name {
         "call" => adapter::run_cli_call(needed("operation")),
         "mcp-server" => mcp::run(),
-        "extract-pdf" => retrieval::run_pdf_extractor(),
+        "extract-pdf" => {
+            retrieval::run_pdf_extractor(*given.get_one("seconds").expect("clap fills it in"))
+        }
         "index" => retrieval::run_index(),
         "message" => {
             record::by_hand(|workspace, _| record::message_by_hand(workspace, needed("event")))
         }
+        "home" => digest::print_for_window(),
+        "map" => record::by_hand(|workspace, _| course_map::for_window(workspace, text("target"))),
         "standing" => record::by_hand(|workspace, now_ms| {
             record::standing_by_hand(
                 workspace,

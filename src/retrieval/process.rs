@@ -1,6 +1,6 @@
 use std::fmt::Display;
 use std::io::Read;
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -26,7 +26,7 @@ pub(super) fn run(
     std::os::unix::process::CommandExt::process_group(&mut command, 0);
     let mut child = command
         .spawn()
-        .map_err(|error| failed(format!("it did not start: {error}")))?;
+        .map_err(|error| SourceError::NotStarted(error.to_string()))?;
     let output = wait(&mut child, output_limit, ends, cancellation);
     if output.is_err() {
         stop(&mut child);
@@ -62,10 +62,29 @@ fn wait(
         return Err(failed("its output is too long"));
     }
     let status = child.wait().map_err(failed)?;
+    if was_cut_short(status) {
+        return Err(SourceError::PdfTimeout);
+    }
     if !status.success() {
         return Err(failed(format!("it ended with {status}")));
     }
     Ok(output)
+}
+
+#[cfg(unix)]
+fn was_cut_short(status: ExitStatus) -> bool {
+    use rustix::process::Signal;
+    let signal = std::os::unix::process::ExitStatusExt::signal(&status);
+    signal.is_some_and(|signal| {
+        [Signal::XCPU, Signal::KILL, Signal::TERM]
+            .map(Signal::as_raw)
+            .contains(&signal)
+    })
+}
+
+#[cfg(not(unix))]
+fn was_cut_short(_: ExitStatus) -> bool {
+    false
 }
 
 fn stop(child: &mut Child) {
