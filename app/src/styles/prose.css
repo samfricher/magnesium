@@ -118,7 +118,7 @@ math .tml-tag { padding-left: 2em; }
   margin: -0.25em 0 -0.25em calc(-1 * var(--hang));
   padding: 0.25em 0 0.25em var(--hang);
 }
-.now[data-measured] > article.turn:not(.open, .last, [data-sizing]) > .tutor > .prose:not(:has(img, .diagram, pre.diagram-wait, .visual)) { content-visibility: auto; }
+.now[data-measured] > article.turn:not(.open, .last, [data-near]) > .tutor > .prose:not(:has(img, .diagram, pre.diagram-wait, .visual)) { content-visibility: auto; }
 .now > article.turn:not(.open, .last) > .tutor > .prose > :last-child,
 .now > article.turn:not(.open, .last) > .tutor > .prose > :last-child > :last-child,
 .now > article.turn:not(.open, .last) > .tutor > .prose > :last-child > :last-child > :last-child { margin-bottom: 0; }

@@ -46,9 +46,15 @@ const plot = [
   turn("demo", ago(2), "I'm back. Let's continue.", `Last time ended at the rate equation. Take reciprocals of both sides and see what kind of line it gives.\n\n${FORM}`, FORM),
   turn("demo", ago(2, 1), "1/v = (K_m/V_max)(1/[S]) + 1/V_max", "Right, and that is the whole of the Lineweaver–Burk form: a straight line, slope $\\frac{K_m}{V_{max}}$, intercept $\\frac{1}{V_{max}}$.", null, true),
 ];
-const page = (turns) => {
+const page = (turns, from = 0) => {
   const { task } = turns.at(-1) ?? { task: null };
-  return { from: 0, turns, last_noted: { task } };
+  return { from, turns, last_noted: { task } };
+};
+const LONG = Array.from({ length: 60 }, (_, n) => turn("demo", ago(2, n), `Question ${n}`, Array(4 + (n % 5) * 3).fill(OPENING).join("\n\n"), null));
+const longPage = ({ before, limit }) => {
+  const end = before ? LONG.findIndex(({ ms }) => ms === before) : LONG.length;
+  const from = Math.max(0, end - limit);
+  return { ...page(LONG.slice(from, end), from), before_ms: LONG[from - 1]?.ms };
 };
 const markOf = ({ ms, session }, more = {}) => ({
   id: `${session}-${ms}`,
@@ -175,6 +181,7 @@ const sessionTab = (session, title) => ({ key: session, kind: "session", folder:
 const atHome = windowOf(homeTab());
 const inCourse = windowOf(homeTab(FOLDER));
 const inLesson = windowOf(homeTab(), sessionTab("demo", "Reading $V_{max}$ and $K_m$ from a Lineweaver–Burk plot"));
+const ofThree = windowOf(homeTab(), sessionTab("demo-0", "Taking reciprocals of the rate equation"), sessionTab("demo", "Reading $V_{max}$ and $K_m$ from a Lineweaver–Burk plot"));
 const inEarlier = windowOf(homeTab(), sessionTab("demo-0", "Taking reciprocals of the rate equation"));
 
 const COURSE = {
@@ -238,11 +245,70 @@ const refuses = () => {
   throw "Claude Code did not change the model: Model 'claude-opus-4-6' not found.";
 };
 
+const readsBack = (steps) => async ({ page }) => {
+  await page.mouse.move(520, 360);
+  const { finger, text, worst } = await page.evaluate(async (steps) => {
+    const view = document.querySelector(".in-front .surface");
+    const drawn = () => new Promise((done) => requestAnimationFrame(() => setTimeout(done)));
+    const seen = () => [200, 300, 400, 500].map((y) => document.elementFromPoint(520, y)?.closest(".prose > *, .you")).find(Boolean);
+    let [finger, text, worst] = [0, 0, 0];
+    for (let n = 0; n < steps + 5; n++) {
+      const from = view.scrollTop;
+      const held = seen();
+      const was = held?.getBoundingClientRect().top;
+      if (n < steps) view.scrollBy(0, -120);
+      const by = from - view.scrollTop;
+      await drawn();
+      if (!held) continue;
+      finger += by;
+      const moved = held.getBoundingClientRect().top - was;
+      text += moved;
+      worst = Math.max(worst, Math.abs(moved - by));
+    }
+    return { finger, text, worst };
+  }, steps);
+  if (Math.abs(text - finger) > 120) throw new Error(`the words moved ${Math.round(text)}px while the reader scrolled ${finger}px`);
+  if (worst > 2) throw new Error(`the words were ${Math.round(worst)}px out of place for a moment`);
+};
+const keepsThePlace = async (on) => {
+  await on.page.evaluate(() => {
+    const view = document.querySelector(".in-front .surface");
+    view.scrollTop = view.scrollHeight - view.clientHeight - 6000;
+  });
+  await on.page.waitForTimeout(500);
+  const top = await on.page.evaluateHandle(() => {
+    const line = document.querySelector(".in-front .surface").getBoundingClientRect().top;
+    const drawn = [...document.querySelectorAll(".in-front .prose > *")].filter((piece) => piece.checkVisibility({ contentVisibilityAuto: true }));
+    const held = drawn.find((piece) => piece.getBoundingClientRect().bottom > line);
+    const lesson = document.querySelector(".in-front .now");
+    const lengths = new Set();
+    new ResizeObserver(() => lengths.add(lesson.offsetHeight)).observe(lesson);
+    return { held, was: held.getBoundingClientRect().top, lengths };
+  });
+  const stayed = async (when) => {
+    await on.page.waitForTimeout(1000);
+    const moved = await top.evaluate(({ held, was }) => held.getBoundingClientRect().top - was);
+    if (Math.abs(moved) > 2) throw new Error(`the words moved ${Math.round(moved)}px ${when}`);
+  };
+  await menu("plan")(on);
+  await stayed("as the plan opened");
+  const steps = await top.evaluate(({ lengths }) => lengths.size);
+  if (steps > 8) throw new Error(`the page changed length ${steps} times as the plan opened`);
+  const tab = (n) => on.page.locator(`[data-drive="tab-${n}"]`).click();
+  await tab(2);
+  await on.page.evaluate(() => document.documentElement.style.setProperty("--size", "20px"));
+  await on.page.waitForTimeout(300);
+  await tab(3);
+  await stayed("as the text got larger under another tab");
+  await readsBack(60)(on);
+};
+
 const SCENES = {
   "s1-cold": atHome,
   "s1-cold-first": { ...atHome, workspaces: () => [] },
   "s2-start": lesson(),
   "s2-answer": answered(),
+  "long-lesson": { ...lesson(readsBack(200), keepsThePlace), ...ofThree, lesson_page: longPage },
   "s3-before": answered(writes("I skipped three days and the midterm moved, change the plan", CHANGED, { cut: 120 })),
   "s3-after": answered(changes),
   "s4-return": answered(changes, asksAside, writes("OK, back to the task", BACK, { task: BACK.slice(BACK.indexOf("The line")) })),
@@ -319,4 +385,4 @@ export const VIEWS = [
   ]),
   ...["s2-answer", "panel", "model-lesson"].map((scene) => ({ name: `${scene}-narrow`, scene, size: NARROW })),
 ];
-export const SMOKE = ["s1-cold", "s2-answer", "s2-answer-large", "s2-answer-narrow", "workspace", "new-session", "panel-large", "panel-narrow", "settings", "symbols"];
+export const SMOKE = ["s1-cold", "s2-answer", "s2-answer-large", "s2-answer-narrow", "workspace", "new-session", "panel-large", "panel-narrow", "long-lesson", "settings", "symbols"];
