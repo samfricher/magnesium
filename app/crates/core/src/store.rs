@@ -35,6 +35,7 @@ pub struct SessionNote {
     pub effort: Option<String>,
     pub conversations: Vec<LaterConversation>,
     pub over: Option<String>,
+    pub cut_off: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

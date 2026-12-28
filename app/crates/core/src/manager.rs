@@ -248,6 +248,7 @@ impl Desk {
                 told = missing.map(|m| self.not_offered(m)).into_iter().collect();
             }
             AgentEvent::TextDelta { text } => buffer.writing.push_str(text),
+            AgentEvent::TextDropped => buffer.writing.clear(),
             AgentEvent::TextDone { text } => {
                 buffer.writing.clear();
                 buffer.tutor.push(text.clone());
@@ -271,6 +272,22 @@ impl Desk {
                         ),
                     });
                 }
+            }
+            AgentEvent::CutOff { half, filed } => {
+                if let Some(lesson) = &buffer.session {
+                    self.store.note_session(folder, lesson, |note| {
+                        let waiting = note.cut_off.take().unwrap_or_default();
+                        let all = match filed {
+                            None => format!("{waiting}\n\n{half}"),
+                            Some(filed) => match waiting.strip_suffix(&**filed) {
+                                Some(earlier) => format!("{earlier}{half}"),
+                                None => waiting,
+                            },
+                        };
+                        note.cut_off = Some(all.trim().to_owned()).filter(|all| !all.is_empty());
+                    });
+                }
+                return;
             }
             AgentEvent::MapWritten => {
                 if !self.look_waits.swap(true, Ordering::SeqCst) {
@@ -1166,7 +1183,30 @@ impl Manager {
             return self.send_as(text, text, None);
         }
         let signals = signals.unwrap_or_default();
-        self.send_as(text, &signals.after(text), Some(signals))
+        let mut sent = signals.after(text);
+        let cut_off = self.cut_off();
+        if let Some((.., words)) = &cut_off {
+            sent.push_str(&format!("\nReply cut off: {}", json!(words)));
+        }
+        self.send_as(text, &sent, Some(signals))?;
+        if let Some((folder, lesson, _)) = cut_off {
+            self.store()
+                .note_session(&folder, &lesson, |note| note.cut_off = None);
+        }
+        Ok(())
+    }
+
+    fn cut_off(&self) -> Option<(PathBuf, String, String)> {
+        let inner = self.inner();
+        let folder = inner.folder.clone()?;
+        let lesson = lock(&inner.buffer).session.clone()?;
+        let words = self
+            .store()
+            .folder(&folder)
+            .sessions
+            .remove(&lesson)?
+            .cut_off?;
+        Some((folder, lesson, words))
     }
 
     pub fn send_new_lesson(&self, goal: &str) -> Result<(), String> {

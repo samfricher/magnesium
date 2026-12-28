@@ -95,6 +95,7 @@ export type AgentEvent =
   | { type: "turn_started" }
   | { type: "text_delta"; text: string }
   | { type: "text_done"; text: string }
+  | { type: "text_dropped" }
   | { type: "working"; doing: string | null }
   | { type: "permission"; id: string; title: string; detail: string; exact?: string | null; always?: string | null }
   | { type: "question"; id: string; questions: Question[] }

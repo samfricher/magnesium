@@ -22,6 +22,7 @@ use crate::helpers::{Helpers, Picked, Planning};
 use crate::models::{self, ModelOption};
 use crate::paths;
 use crate::runtime;
+use crate::say::{Say, is_say};
 use crate::study::enclosing_root;
 
 const PROGRAM_ENV: &str = "MAGNESIUM_APP_AGENT";
@@ -30,6 +31,7 @@ pub(crate) const SURFACE: &str = "window";
 pub(crate) const CONNECTORS_ENV: &str = "ENABLE_CLAUDEAI_MCP_SERVERS";
 const LESSON_ENV: &str = "MAGNESIUM_LESSON";
 const GUIDANCE_ENV: &str = "MAGNESIUM_GUIDANCE";
+const TOOL_INPUT_AS_WRITTEN_ENV: &str = "CLAUDE_CODE_ENABLE_FINE_GRAINED_TOOL_STREAMING";
 const SHELL_SETUP_ENV: &str = "ZDOTDIR";
 const NO_SHELL_SETUP: &str = "/var/empty";
 const IN_THE_SYSTEM_PROMPT: &str = "system";
@@ -48,6 +50,10 @@ pub(crate) const STREAMED: [&str; 6] = [
     "--verbose",
 ];
 
+const STEP: &str = "step";
+const REPLIED: &str = "The learner has your reply.";
+
+const KEEP_LIMIT: Duration = Duration::from_secs(10);
 const ASK_LIMIT: Duration = Duration::from_secs(8);
 const LIST_LIMIT: Duration = Duration::from_secs(20);
 
@@ -82,8 +88,8 @@ fn control_request(id: &str, request: Value) -> Value {
     json!({"type": "control_request", "request_id": id, "request": request})
 }
 
-fn initialize() -> Value {
-    json!({"subtype": "initialize", "hooks": null})
+fn initialize(hooks: Value) -> Value {
+    json!({"subtype": "initialize", "hooks": hooks})
 }
 
 pub(crate) fn wait_or_kill(child: &mut Child, limit: Duration) -> Option<ExitStatus> {
@@ -196,6 +202,7 @@ impl ClaudeCode {
             .env(runtime::SESSION_ON_ENV, runtime::SESSION_ON)
             .env(CONNECTORS_ENV, "false")
             .env(SHELL_SETUP_ENV, NO_SHELL_SETUP)
+            .env(TOOL_INPUT_AS_WRITTEN_ENV, "1")
             .env_remove(LESSON_ENV)
             .envs(options.lesson.as_ref().map(|lesson| (LESSON_ENV, lesson)))
             .env_remove(GUIDANCE_ENV)
@@ -229,9 +236,11 @@ impl ClaudeCode {
                 effort: options.effort.clone(),
             })),
         });
+        let unopened = options.resume.is_none() && options.lesson.is_none();
         let shared = Arc::new(Shared {
             sink,
             folder: options.folder,
+            lesson: options.lesson,
             payment: options.payment,
             helpers,
             stdin: Mutex::new(stdin),
@@ -243,7 +252,7 @@ impl ClaudeCode {
                 carried: options.allowed,
                 permissions: options.permissions,
                 effort: options.effort,
-                unopened: options.resume.is_none() && options.lesson.is_none(),
+                unopened,
                 ..State::default()
             }),
         });
@@ -252,7 +261,8 @@ impl ClaudeCode {
         let reader = Arc::clone(&shared);
         thread::spawn(move || reader.read(stdout));
         let listed = Arc::clone(&shared);
-        shared.request(initialize(), move |reply| {
+        let told_of_each_step = json!({"PostToolBatch": [{"hookCallbackIds": [STEP]}]});
+        shared.request(initialize(told_of_each_step), move |reply| {
             let models = reply.ok().and_then(|reply| models::parse(&reply));
             listed.state().models = models.clone().unwrap_or_default();
             listed.emit(AgentEvent::Models { models });
@@ -271,7 +281,7 @@ impl ClaudeCode {
             .args(STREAMED)
             .args(["--setting-sources", "project,local"])
             .arg("--no-session-persistence");
-        let asked = format!("{}\n", control_request("models", initialize()));
+        let asked = format!("{}\n", control_request("models", initialize(Value::Null)));
         paths::run_with(command, &asked, LIST_LIMIT)
             .ok()?
             .lines()
@@ -312,6 +322,13 @@ struct State {
     model: Option<String>,
     effort: Option<String>,
     failed_code: Option<String>,
+    writing: String,
+    say: Option<Say>,
+    said: Vec<String>,
+    filed: Option<String>,
+    keeping: Option<thread::JoinHandle<()>>,
+    reply: Option<String>,
+    waits_for_turn: bool,
 }
 
 #[derive(Default)]
@@ -337,6 +354,7 @@ type Reply = Box<dyn FnOnce(Result<Value, String>) + Send>;
 struct Shared {
     sink: EventSink,
     folder: PathBuf,
+    lesson: Option<String>,
     payment: Payment,
     helpers: Option<Helpers>,
     stdin: Mutex<Option<ChildStdin>>,
@@ -463,6 +481,7 @@ impl Shared {
         let status = child.and_then(|mut child| wait_or_kill(&mut child, Duration::from_secs(12)));
         *lock(&self.stdin) = None;
         lock(&self.asked).clear();
+        self.message_over();
         let (expected, interrupted, turn) = {
             let mut state = self.state();
             state.pending.clear();
@@ -609,6 +628,7 @@ impl Shared {
     fn on_stream(&self, event: &Value) {
         match event["type"].as_str().unwrap_or_default() {
             "message_start" => {
+                self.drop_what_was_begun();
                 let before = std::mem::replace(&mut self.state().turn, Turn::Running);
                 if before != Turn::Running {
                     self.emit(AgentEvent::TurnStarted);
@@ -616,6 +636,11 @@ impl Shared {
             }
             "content_block_start" => {
                 let block = &event["content_block"];
+                let say = is_say(block);
+                self.state().say = say.then(Say::default);
+                if say {
+                    return;
+                }
                 match block["type"].as_str().unwrap_or_default() {
                     "tool_use" => self.working(doing(block, &self.folder)),
                     "thinking" | "redacted_thinking" => self.working(Some("thinking".into())),
@@ -623,14 +648,37 @@ impl Shared {
                 }
             }
             "content_block_delta" => {
-                let text = event["delta"]["text"].as_str().unwrap_or_default();
-                if !text.is_empty() {
-                    let text = text.to_owned();
-                    self.emit(AgentEvent::TextDelta { text });
-                }
+                let delta = &event["delta"];
+                let said = match (&mut self.state().say, delta["partial_json"].as_str()) {
+                    (Some(say), Some(json)) => say.more(json),
+                    _ => delta["text"].as_str().unwrap_or_default().to_owned(),
+                };
+                self.show(said);
             }
             _ => {}
         }
+    }
+
+    fn show(&self, text: String) {
+        if !text.is_empty() {
+            self.state().writing.push_str(&text);
+            self.emit(AgentEvent::TextDelta { text });
+        }
+    }
+
+    fn drop_what_was_begun(&self) {
+        let begun = std::mem::take(&mut self.state().writing);
+        if !begun.is_empty() {
+            self.emit(AgentEvent::TextDropped);
+        }
+    }
+
+    fn done(&self, text: String) {
+        let mut state = self.state();
+        state.writing.clear();
+        state.said.push(text.clone());
+        drop(state);
+        self.emit(AgentEvent::TextDone { text });
     }
 
     fn working(&self, doing: Option<String>) {
@@ -648,7 +696,21 @@ impl Shared {
                 "text" => {
                     let text = block["text"].as_str().unwrap_or_default().to_owned();
                     if !text.trim().is_empty() {
-                        self.emit(AgentEvent::TextDone { text });
+                        self.done(text);
+                    }
+                }
+                "tool_use" if is_say(block) => {
+                    let reply = block["input"]["reply"].as_str().unwrap_or_default();
+                    let mut state = self.state();
+                    state.say = None;
+                    let unseen = reply.strip_prefix(&*state.writing).unwrap_or_default();
+                    let unseen = unseen.to_owned();
+                    let filed = state.filed.take();
+                    drop(state);
+                    self.show(unseen);
+                    if filed.is_some() {
+                        let half = String::new();
+                        self.emit(AgentEvent::CutOff { half, filed });
                     }
                 }
                 "tool_use" => {
@@ -672,9 +734,9 @@ impl Shared {
     }
 
     fn on_tool_results(self: &Arc<Self>, value: &Value) {
-        let parts = value["message"]["content"].as_array().into_iter().flatten();
         let results: Vec<Value> = {
             let calls = &mut self.state().turn_calls;
+            let parts = value["message"]["content"].as_array().into_iter().flatten();
             parts
                 .filter(|part| part["type"] == "tool_result")
                 .filter(|part| {
@@ -708,7 +770,84 @@ impl Shared {
         }
     }
 
+    fn on_step(self: &Arc<Self>, id: &str, step: &Value) {
+        let (mut turned, mut own, mut worked) = (false, true, true);
+        for call in step["tool_calls"].as_array().into_iter().flatten() {
+            let name = call["tool_name"].as_str().unwrap_or_default();
+            let answer = tool_values(&call["tool_response"]).pop();
+            match (name.strip_prefix(OWN_TOOL), answer) {
+                (Some("say"), Some(answer)) => {
+                    let reply = call["tool_input"]["reply"].as_str().unwrap_or_default();
+                    self.done(reply.to_owned());
+                    let mut state = self.state();
+                    state.reply = Some(reply.to_owned());
+                    state.waits_for_turn = answer["next"].is_string();
+                }
+                (Some("say"), None) => {
+                    self.drop_what_was_begun();
+                    worked = false;
+                }
+                (Some("turn"), Some(_)) => turned = true,
+                (Some("turn"), None) => worked = false,
+                _ => own = false,
+            }
+        }
+        let mut state = self.state();
+        state.waits_for_turn &= !turned;
+        state.reply.take_if(|_| !own);
+        if !worked || state.waits_for_turn || state.reply.is_none() {
+            drop(state);
+            let _ = self.respond(id, json!({}));
+            return;
+        }
+        let mut ending = step.clone();
+        ending["hook_event_name"] = "Stop".into();
+        ending["last_assistant_message"] = state.reply.clone().into();
+        ending["said"] = state.said.clone().into();
+        let (lesson, id) = (Arc::clone(self), id.to_owned());
+        state.keeping = Some(thread::spawn(move || {
+            lesson.keep_the_reply(&ending);
+            let _ = lesson.respond(&id, json!({"continue": false, "stopReason": REPLIED}));
+        }));
+    }
+
+    fn keep_the_reply(&self, ending: &Value) {
+        if let Some(helpers) = &self.helpers {
+            let mut command = runtime::command(&helpers.runtime);
+            command
+                .current_dir(&self.folder)
+                .env(SURFACE_ENV, SURFACE)
+                .envs(self.lesson.as_ref().map(|lesson| (LESSON_ENV, lesson)))
+                .args(["_internal", "hook"]);
+            let _ = paths::run_with(command, &ending.to_string(), KEEP_LIMIT);
+        }
+    }
+
+    fn keep_the_half(&self) {
+        let mut state = self.state();
+        let half = state.writing.trim().to_owned();
+        if state.say.is_none() || half.is_empty() {
+            return;
+        }
+        let filed = state.filed.replace(half.clone());
+        drop(state);
+        self.emit(AgentEvent::CutOff { half, filed });
+    }
+
+    fn message_over(&self) {
+        let keeping = self.state().keeping.take();
+        keeping.map(thread::JoinHandle::join);
+        self.keep_the_half();
+        let mut state = self.state();
+        state.filed = None;
+        state.writing.clear();
+        state.said.clear();
+        state.say = None;
+        state.reply = None;
+    }
+
     fn on_result(&self, result: &Value) {
+        self.message_over();
         let (interrupted, trouble, unopened) = {
             let mut state = self.state();
             state.turn = Turn::Idle;
@@ -746,11 +885,14 @@ impl Shared {
         }
     }
 
-    fn on_control_request(&self, value: &Value) {
+    fn on_control_request(self: &Arc<Self>, value: &Value) {
         let Some(id) = value["request_id"].as_str() else {
             return;
         };
         let request = &value["request"];
+        if request["callback_id"] == STEP {
+            return self.on_step(id, &request["input"]);
+        }
         if request["subtype"] != "can_use_tool" {
             let _ = self.write(&json!({
                 "type": "control_response",
@@ -1206,6 +1348,7 @@ impl Conversation {
         };
         if working {
             let _ = self.shared.interrupt();
+            self.shared.keep_the_half();
         }
         *lock(&self.shared.stdin) = None;
         let shared = Arc::clone(&self.shared);

@@ -28,6 +28,7 @@ MODELS = [
 args = sys.argv[1:]
 write_lock = threading.Lock()
 replies = {}
+hooks = {}
 reply_ready = threading.Condition()
 interrupted = threading.Event()
 
@@ -131,6 +132,32 @@ def say(text, slow=0):
     return True
 
 
+def over(prompt, *calls):
+    request_id = "step_" + uuid.uuid4().hex[:8]
+    told = {"session_id": session, "cwd": os.getcwd(), "prompt_id": prompt, "hook_event_name": "PostToolBatch", "tool_calls": [
+        {"tool_name": OWN + tool, "tool_input": given, "tool_response": answer} for tool, given, answer in calls]}
+    emit({"type": "control_request", "request_id": request_id, "request": {
+        "subtype": "hook_callback", "callback_id": hooks["PostToolBatch"][0]["hookCallbackIds"][0], "input": told}})
+    with reply_ready:
+        reply_ready.wait_for(lambda: request_id in replies)
+        return replies.pop(request_id).get("continue") is False
+
+
+def write_reply(text, slow=0, answer='{"shown":true}'):
+    tool_id = "toolu_" + uuid.uuid4().hex[:12]
+    stream("message_start")
+    stream("content_block_start", index=0, content_block={"type": "tool_use", "id": tool_id, "name": OWN + "say", "input": {}})
+    for piece in re.findall(r"\S+\s*|\s+", json.dumps({"reply": text})):
+        if interrupted.is_set():
+            return False
+        stream("content_block_delta", index=0, delta={"type": "input_json_delta", "partial_json": piece})
+        time.sleep(slow)
+    stream("content_block_stop", index=0)
+    message("assistant", [{"type": "tool_use", "id": tool_id, "name": OWN + "say", "input": {"reply": text}}])
+    message("user", [{"type": "tool_result", "tool_use_id": tool_id, "content": answer, "is_error": answer[0] != "{"}])
+    return "say", {"reply": text}, answer
+
+
 def use_tool(name, tool_input, answer=None):
     tool_id = "toolu_" + uuid.uuid4().hex[:12]
     stream("message_start")
@@ -218,9 +245,9 @@ def scripted(text, count):
     hook("UserPromptSubmit", prompt=text, prompt_id=f"prompt-{count}")
     for tool, arguments in found.get("calls", []):
         call(tool, arguments)
-    if say(found["say"], slow=found.get("pace", 0)):
-        hook("Stop", prompt_id=f"prompt-{count}", stop_hook_active=False, last_assistant_message=found["say"])
-        result(found["say"])
+    said = write_reply(found["say"], slow=found.get("pace", 0))
+    if said and over(f"prompt-{count}", said):
+        result("")
     else:
         stopped()
     return True
@@ -278,6 +305,19 @@ def turn(text):
         stream("content_block_delta", index=0, delta={"type": "text_delta", "text": "The first words of a reply"})
         time.sleep(0.3)
         os._exit(3)
+    if "HALVES" in text:
+        stream("message_start")
+        stream("content_block_start", index=0, content_block={"type": "tool_use", "id": "toolu_half", "name": OWN + "say", "input": {}})
+        stream("content_block_delta", index=0, delta={"type": "input_json_delta", "partial_json": '{"reply": "Because $y$\\nri'})
+        if "STOPS" in text:
+            interrupted.wait(10)
+            return stopped()
+        ended = "REFUSED" in text and over("p", write_reply("Because of", answer="Magnesium crashed in this call"))
+        early = "EARLY" in text
+        ended = ended or over("p", write_reply("Because $y$\nrises.", answer='{"shown":true,"next":"Call turn."}' if early else '{"shown":true}'))
+        if ended == early or (early and not over("p", ("turn", {}, "{}"))):
+            say("Stray.")
+        return result("")
     if "PLANNING" in text:
         use_tool("Bash" if "PRINTED" in text else OWN + "turn", {}, json.dumps({"planning": {"target": "midterm-2", "brief": "Plan it.", "by": "tutor"}}))
     elif "MAPPED" in text:
@@ -316,6 +356,7 @@ def turn_after(earlier, text):
 def control(request):
     subtype = request["subtype"]
     if subtype == "initialize":
+        hooks.update(request["hooks"] or {})
         return {"commands": [], "models": MODELS}
     if subtype == "interrupt":
         interrupted.set()

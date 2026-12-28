@@ -23,6 +23,11 @@ pub enum AgentEvent {
     TextDone {
         text: String,
     },
+    TextDropped,
+    CutOff {
+        half: String,
+        filed: Option<String>,
+    },
     Working {
         doing: Option<String>,
     },

@@ -179,6 +179,16 @@ impl Lesson {
             .to_owned()
     }
 
+    pub fn stops(&self, last: &str, said: &[&str], transcript: &[Value]) {
+        let path = self.e.root.join("transcript.jsonl");
+        let lines: Vec<String> = transcript.iter().map(Value::to_string).collect();
+        std::fs::write(&path, lines.join("\n")).unwrap();
+        self.hook(
+            "Stop",
+            json!({"stop_hook_active": false, "last_assistant_message": last, "said": said, "transcript_path": path}),
+        );
+    }
+
     pub fn try_tool(&self, name: &str, arguments: Value) -> Result<Value, String> {
         let mut server = self.server.borrow_mut();
         let (client, id) = server.get_or_insert_with(|| {

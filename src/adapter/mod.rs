@@ -28,6 +28,14 @@ pub(crate) struct InstructionRequest {
     pub stage: instructions::InstructionStage,
 }
 
+#[derive(serde::Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Say {
+    pub reply: String,
+}
+
+const RECORD_IT: &str = "The learner has this, but their message is not in the record yet. Call turn for it now, which ends your message. If you have more to say, add a say with only the rest after that turn, in the same step.";
+
 pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
     crate::workspace::hex(&Sha256::digest(bytes))
 }
@@ -97,6 +105,19 @@ pub(crate) fn dispatch(
                 r#". turn takes {"message": "answer" | "question" | "explain" | "talk", "answers": [{...}], "reply": {...}}"#,
             )?,
         ),
+        "say" if crate::mcp::catalog::window_surface() => {
+            let said: Say = read(request, r#". say takes {"reply": "..."}"#)?;
+            if said.reply.trim().is_empty() {
+                return Err("the reply is empty".to_owned());
+            }
+            let workspace = Workspace::discover(cwd).map_err(|e| e.to_string())?;
+            let waits =
+                workspace.is_some_and(|it| crate::record::unrecorded(&it, host) == Ok(true));
+            Ok(match waits {
+                true => json!({"shown": true, "next": RECORD_IT}),
+                false => json!({"shown": true}),
+            })
+        }
         "record" => crate::record::handle_record(
             cwd,
             read(

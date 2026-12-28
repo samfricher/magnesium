@@ -7,7 +7,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::adapter::host::{self, HostIdentity};
-use crate::adapter::native_capture::{event_key, from_claude_code};
+use crate::adapter::native_capture::{event_key, from_claude_code, reply_cut_off};
 use crate::diagnostics::record_hook_error;
 use crate::workspace::Workspace;
 
@@ -37,6 +37,8 @@ enum Event {
     Stop {
         prompt_id: String,
         last_assistant_message: Option<String>,
+        #[serde(default)]
+        said: Vec<String>,
     },
     SessionEnd,
 }
@@ -122,7 +124,11 @@ fn handle(input: &Input, workspace: &Workspace) -> Result<Option<Value>, String>
         Event::Stop {
             prompt_id,
             last_assistant_message: last,
-        } => return stopped(workspace, &host, transcript, prompt_id, last.as_deref()).map(Some),
+            said,
+        } => {
+            let last = last.as_deref();
+            return stopped(workspace, &host, transcript, prompt_id, last, said).map(Some);
+        }
         Event::SessionEnd => return Ok(None),
     };
     Ok(Some(json!({
@@ -142,6 +148,9 @@ fn prompted(
 ) -> Result<String, String> {
     if let Some(transcript) = transcript {
         keep_replies_cut_short(workspace, host, transcript, prompt_id)?;
+    }
+    if let Some(words) = reply_cut_off(prompt) {
+        crate::record::keep_cut_reply(workspace, &host.context(), &words)?;
     }
     if from_claude_code(prompt) {
         return Ok(FROM_CLAUDE_CODE.to_owned());
@@ -182,6 +191,7 @@ fn stopped(
     transcript: Option<&Path>,
     prompt_id: &str,
     last: Option<&str>,
+    said: &[String],
 ) -> Result<Value, String> {
     let context = host.context();
     let turn = host.stored_turn_id(prompt_id)?;
@@ -189,7 +199,7 @@ fn stopped(
         crate::record::keep_reply(workspace, &context, &turn, last)?;
     }
     if let Some(earlier) =
-        transcript.and_then(|path| crate::asides::said_before(path, prompt_id, last))
+        transcript.and_then(|path| crate::asides::said_before(path, prompt_id, last, said))
     {
         crate::record::keep_aside(workspace, &context, &turn, &earlier)?;
     }

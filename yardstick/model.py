@@ -111,6 +111,11 @@ def ask_all(work, items: list, at_once: int = AT_ONCE) -> list:
         return list(pool.map(work, items))
 
 
+def words_in(block: dict) -> str:
+    said = str(block.get("name")).endswith("__say") and (block.get("input") or {}).get("reply")
+    return block.get("text", "") if block.get("type") == "text" else said or ""
+
+
 @dataclass
 class Reply:
     text: str = ""
@@ -200,7 +205,7 @@ class Conversation:
         elif kind == "result":
             self.spent = float(value.get("total_cost_usd") or 0)
         elif kind == "assistant" and not value.get("parent_tool_use_id"):
-            reply.text += "".join(block.get("text", "") for block in value["message"].get("content") or [] if block.get("type") == "text")
+            reply.text += "".join(words_in(block) for block in value["message"].get("content") or [])
         elif kind == "system" and what == "background_tasks_changed":
             self.background = {str(task.get("task_id")) for task in value.get("tasks") or []}
         elif kind == "system" and what in ("task_updated", "task_notification"):
