@@ -273,15 +273,18 @@ impl Desk {
                     });
                 }
             }
-            AgentEvent::CutOff { text } => {
+            AgentEvent::CutOff { half, filed } => {
                 if let Some(lesson) = &buffer.session {
                     self.store.note_session(folder, lesson, |note| {
-                        note.cut_off = match (note.cut_off.take(), text.take()) {
-                            (Some(first), Some(next)) if !next.starts_with(&first) => {
-                                Some(format!("{first}\n\n{next}"))
-                            }
-                            (_, text) => text,
+                        let waiting = note.cut_off.take().unwrap_or_default();
+                        let all = match filed {
+                            None => format!("{waiting}\n\n{half}"),
+                            Some(filed) => match waiting.strip_suffix(&**filed) {
+                                Some(earlier) => format!("{earlier}{half}"),
+                                None => waiting,
+                            },
                         };
+                        note.cut_off = Some(all.trim().to_owned()).filter(|all| !all.is_empty());
                     });
                 }
                 return;

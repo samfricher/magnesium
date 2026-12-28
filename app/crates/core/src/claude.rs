@@ -325,6 +325,8 @@ struct State {
     writing: String,
     say: Option<Say>,
     said: Vec<String>,
+    filed: Option<String>,
+    keeping: Option<thread::JoinHandle<()>>,
     reply: Option<String>,
     waits_for_turn: bool,
 }
@@ -703,11 +705,12 @@ impl Shared {
                     state.say = None;
                     let unseen = reply.strip_prefix(&*state.writing).unwrap_or_default();
                     let unseen = unseen.to_owned();
-                    let whole_after_all = state.closing;
+                    let filed = state.filed.take();
                     drop(state);
                     self.show(unseen);
-                    if whole_after_all {
-                        self.emit(AgentEvent::CutOff { text: None });
+                    if filed.is_some() {
+                        let half = String::new();
+                        self.emit(AgentEvent::CutOff { half, filed });
                     }
                 }
                 "tool_use" => {
@@ -801,12 +804,11 @@ impl Shared {
         ending["hook_event_name"] = "Stop".into();
         ending["last_assistant_message"] = state.reply.clone().into();
         ending["said"] = state.said.clone().into();
-        drop(state);
         let (lesson, id) = (Arc::clone(self), id.to_owned());
-        thread::spawn(move || {
+        state.keeping = Some(thread::spawn(move || {
             lesson.keep_the_reply(&ending);
             let _ = lesson.respond(&id, json!({"continue": false, "stopReason": REPLIED}));
-        });
+        }));
     }
 
     fn keep_the_reply(&self, ending: &Value) {
@@ -822,17 +824,22 @@ impl Shared {
     }
 
     fn keep_the_half(&self) {
-        let state = self.state();
-        let half = state.say.as_ref().map(|_| state.writing.clone());
-        drop(state);
-        if let Some(text) = half.filter(|half| !half.trim().is_empty()) {
-            self.emit(AgentEvent::CutOff { text: Some(text) });
+        let mut state = self.state();
+        let half = state.writing.trim().to_owned();
+        if state.say.is_none() || half.is_empty() {
+            return;
         }
+        let filed = state.filed.replace(half.clone());
+        drop(state);
+        self.emit(AgentEvent::CutOff { half, filed });
     }
 
     fn message_over(&self) {
+        let keeping = self.state().keeping.take();
+        keeping.map(thread::JoinHandle::join);
         self.keep_the_half();
         let mut state = self.state();
+        state.filed = None;
         state.writing.clear();
         state.said.clear();
         state.say = None;
