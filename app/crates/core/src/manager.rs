@@ -273,6 +273,14 @@ impl Desk {
                     });
                 }
             }
+            AgentEvent::CutOff { text } => {
+                if let Some(lesson) = &buffer.session {
+                    self.store.note_session(folder, lesson, |note| {
+                        note.cut_off = Some(std::mem::take(text));
+                    });
+                }
+                return;
+            }
             AgentEvent::MapWritten => {
                 if !self.look_waits.swap(true, Ordering::SeqCst) {
                     let desk = Arc::clone(self);
@@ -1167,7 +1175,30 @@ impl Manager {
             return self.send_as(text, text, None);
         }
         let signals = signals.unwrap_or_default();
-        self.send_as(text, &signals.after(text), Some(signals))
+        let mut sent = signals.after(text);
+        let cut_off = self.cut_off();
+        if let Some((.., words)) = &cut_off {
+            sent.push_str(&format!("\nReply cut off: {}", json!(words)));
+        }
+        self.send_as(text, &sent, Some(signals))?;
+        if let Some((folder, lesson, _)) = cut_off {
+            self.store()
+                .note_session(&folder, &lesson, |note| note.cut_off = None);
+        }
+        Ok(())
+    }
+
+    fn cut_off(&self) -> Option<(PathBuf, String, String)> {
+        let inner = self.inner();
+        let folder = inner.folder.clone()?;
+        let lesson = lock(&inner.buffer).session.clone()?;
+        let words = self
+            .store()
+            .folder(&folder)
+            .sessions
+            .remove(&lesson)?
+            .cut_off?;
+        Some((folder, lesson, words))
     }
 
     pub fn send_new_lesson(&self, goal: &str) -> Result<(), String> {

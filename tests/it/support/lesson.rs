@@ -179,19 +179,6 @@ impl Lesson {
             .to_owned()
     }
 
-    pub fn step(&self, calls: &[(&str, Value)]) -> Value {
-        let called = calls.iter().map(|(name, input)| {
-            let text = match self.try_tool(name, input.clone()) {
-                Ok(value) => value.to_string(),
-                Err(error) => error,
-            };
-            json!({"tool_name": format!("mcp__plugin_magnesium_magnesium__{name}"), "tool_input": input,
-                "tool_response": [{"type": "text", "text": text}]})
-        });
-        let called: Vec<Value> = called.collect();
-        self.hook("PostToolBatch", json!({"tool_calls": called}))
-    }
-
     pub fn stops(&self, last: &str, transcript: &[Value]) {
         let path = self.e.root.join("transcript.jsonl");
         let lines: Vec<String> = transcript.iter().map(Value::to_string).collect();

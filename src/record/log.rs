@@ -310,22 +310,16 @@ pub(crate) fn keep_reply(
     Ok(())
 }
 
-pub(crate) fn unrecorded(
-    workspace: &Workspace,
-    host: &HostContext,
-    key: &str,
-) -> Result<bool, String> {
+pub(crate) fn unrecorded(workspace: &Workspace, host: &HostContext) -> Result<bool, String> {
     let Some(conn) = in_lesson(workspace, host)? else {
         return Ok(false);
     };
     conn.value(
-        "SELECT EXISTS(SELECT 1 FROM messages
-          WHERE thread = ?1 AND kind = 'message'
-            AND (external_event_key = ?2 OR external_event_key LIKE ?2 || ':%')
+        "SELECT EXISTS(SELECT 1 FROM messages WHERE thread = ?1 AND kind = 'message'
             AND message_no > coalesce((SELECT max(m.message_no) FROM turns t
                                          JOIN messages m ON m.event_id = t.learner_event
                                         WHERE t.thread = ?1), 0))",
-        params![thread_key(host), key],
+        params![thread_key(host)],
     )
     .map_err(fail)
 }
