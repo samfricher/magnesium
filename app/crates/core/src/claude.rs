@@ -324,9 +324,9 @@ struct State {
     failed_code: Option<String>,
     writing: String,
     say: Option<Say>,
+    said: Vec<String>,
     reply: Option<String>,
     waits_for_turn: bool,
-    ending: Option<Value>,
 }
 
 #[derive(Default)]
@@ -672,7 +672,10 @@ impl Shared {
     }
 
     fn done(&self, text: String) {
-        self.state().writing.clear();
+        let mut state = self.state();
+        state.writing.clear();
+        state.said.push(text.clone());
+        drop(state);
         self.emit(AgentEvent::TextDone { text });
     }
 
@@ -700,8 +703,12 @@ impl Shared {
                     state.say = None;
                     let unseen = reply.strip_prefix(&*state.writing).unwrap_or_default();
                     let unseen = unseen.to_owned();
+                    let whole_after_all = state.closing;
                     drop(state);
                     self.show(unseen);
+                    if whole_after_all {
+                        self.emit(AgentEvent::CutOff { text: None });
+                    }
                 }
                 "tool_use" => {
                     let own = block["name"]
@@ -760,7 +767,7 @@ impl Shared {
         }
     }
 
-    fn on_step(&self, id: &str, step: &Value) {
+    fn on_step(self: &Arc<Self>, id: &str, step: &Value) {
         let (mut turned, mut own, mut worked) = (false, true, true);
         for call in step["tool_calls"].as_array().into_iter().flatten() {
             let name = call["tool_name"].as_str().unwrap_or_default();
@@ -785,34 +792,25 @@ impl Shared {
         let mut state = self.state();
         state.waits_for_turn &= !turned;
         state.reply.take_if(|_| !own);
-        let over = worked && !state.waits_for_turn && state.reply.is_some();
-        if over {
-            let mut ending = step.clone();
-            ending["hook_event_name"] = "Stop".into();
-            ending["last_assistant_message"] = state.reply.clone().into();
-            state.ending = Some(ending);
+        if !worked || state.waits_for_turn || state.reply.is_none() {
+            drop(state);
+            let _ = self.respond(id, json!({}));
+            return;
         }
+        let mut ending = step.clone();
+        ending["hook_event_name"] = "Stop".into();
+        ending["last_assistant_message"] = state.reply.clone().into();
+        ending["said"] = state.said.clone().into();
         drop(state);
-        let _ = self.respond(
-            id,
-            match over {
-                true => json!({"continue": false, "stopReason": REPLIED}),
-                false => json!({}),
-            },
-        );
+        let (lesson, id) = (Arc::clone(self), id.to_owned());
+        thread::spawn(move || {
+            lesson.keep_the_reply(&ending);
+            let _ = lesson.respond(&id, json!({"continue": false, "stopReason": REPLIED}));
+        });
     }
 
-    fn message_over(&self) {
-        let (half, ending) = {
-            let mut state = self.state();
-            let half = std::mem::take(&mut state.writing);
-            state.reply = None;
-            (
-                state.say.take().map(|_| half),
-                state.ending.take().zip(self.helpers.as_ref()),
-            )
-        };
-        if let Some((ending, helpers)) = ending {
+    fn keep_the_reply(&self, ending: &Value) {
+        if let Some(helpers) = &self.helpers {
             let mut command = runtime::command(&helpers.runtime);
             command
                 .current_dir(&self.folder)
@@ -821,9 +819,24 @@ impl Shared {
                 .args(["_internal", "hook"]);
             let _ = paths::run_with(command, &ending.to_string(), KEEP_LIMIT);
         }
+    }
+
+    fn keep_the_half(&self) {
+        let state = self.state();
+        let half = state.say.as_ref().map(|_| state.writing.clone());
+        drop(state);
         if let Some(text) = half.filter(|half| !half.trim().is_empty()) {
-            self.emit(AgentEvent::CutOff { text });
+            self.emit(AgentEvent::CutOff { text: Some(text) });
         }
+    }
+
+    fn message_over(&self) {
+        self.keep_the_half();
+        let mut state = self.state();
+        state.writing.clear();
+        state.said.clear();
+        state.say = None;
+        state.reply = None;
     }
 
     fn on_result(&self, result: &Value) {
@@ -865,7 +878,7 @@ impl Shared {
         }
     }
 
-    fn on_control_request(&self, value: &Value) {
+    fn on_control_request(self: &Arc<Self>, value: &Value) {
         let Some(id) = value["request_id"].as_str() else {
             return;
         };
@@ -1328,7 +1341,7 @@ impl Conversation {
         };
         if working {
             let _ = self.shared.interrupt();
-            self.shared.message_over();
+            self.shared.keep_the_half();
         }
         *lock(&self.shared.stdin) = None;
         let shared = Arc::clone(&self.shared);

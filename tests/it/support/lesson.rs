@@ -179,13 +179,13 @@ impl Lesson {
             .to_owned()
     }
 
-    pub fn stops(&self, last: &str, transcript: &[Value]) {
+    pub fn stops(&self, last: &str, said: &[&str], transcript: &[Value]) {
         let path = self.e.root.join("transcript.jsonl");
         let lines: Vec<String> = transcript.iter().map(Value::to_string).collect();
         std::fs::write(&path, lines.join("\n")).unwrap();
         self.hook(
             "Stop",
-            json!({"stop_hook_active": false, "last_assistant_message": last, "transcript_path": path}),
+            json!({"stop_hook_active": false, "last_assistant_message": last, "said": said, "transcript_path": path}),
         );
     }
 

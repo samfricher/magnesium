@@ -276,7 +276,12 @@ impl Desk {
             AgentEvent::CutOff { text } => {
                 if let Some(lesson) = &buffer.session {
                     self.store.note_session(folder, lesson, |note| {
-                        note.cut_off = Some(std::mem::take(text));
+                        note.cut_off = match (note.cut_off.take(), text.take()) {
+                            (Some(first), Some(next)) if !next.starts_with(&first) => {
+                                Some(format!("{first}\n\n{next}"))
+                            }
+                            (_, text) => text,
+                        };
                     });
                 }
                 return;

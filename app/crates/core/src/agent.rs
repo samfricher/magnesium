@@ -25,7 +25,7 @@ pub enum AgentEvent {
     },
     TextDropped,
     CutOff {
-        text: String,
+        text: Option<String>,
     },
     Working {
         doing: Option<String>,

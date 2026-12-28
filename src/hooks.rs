@@ -37,6 +37,8 @@ enum Event {
     Stop {
         prompt_id: String,
         last_assistant_message: Option<String>,
+        #[serde(default)]
+        said: Vec<String>,
     },
     SessionEnd,
 }
@@ -122,7 +124,11 @@ fn handle(input: &Input, workspace: &Workspace) -> Result<Option<Value>, String>
         Event::Stop {
             prompt_id,
             last_assistant_message: last,
-        } => return stopped(workspace, &host, transcript, prompt_id, last.as_deref()).map(Some),
+            said,
+        } => {
+            let last = last.as_deref();
+            return stopped(workspace, &host, transcript, prompt_id, last, said).map(Some);
+        }
         Event::SessionEnd => return Ok(None),
     };
     Ok(Some(json!({
@@ -185,6 +191,7 @@ fn stopped(
     transcript: Option<&Path>,
     prompt_id: &str,
     last: Option<&str>,
+    said: &[String],
 ) -> Result<Value, String> {
     let context = host.context();
     let turn = host.stored_turn_id(prompt_id)?;
@@ -192,7 +199,7 @@ fn stopped(
         crate::record::keep_reply(workspace, &context, &turn, last)?;
     }
     if let Some(earlier) =
-        transcript.and_then(|path| crate::asides::said_before(path, prompt_id, last))
+        transcript.and_then(|path| crate::asides::said_before(path, prompt_id, last, said))
     {
         crate::record::keep_aside(workspace, &context, &turn, &earlier)?;
     }

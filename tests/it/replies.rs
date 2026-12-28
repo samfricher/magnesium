@@ -45,6 +45,7 @@ fn a_reply_sent_before_the_marks_asks_for_them_and_is_kept_with_its_message() {
     let remark = json!({"type": "text", "text": "Let me see."});
     l.stops(
         "Not quite.",
+        &["Let me see.", "One moment.", "Not quite."],
         &[
             json!({"type": "user", "promptId": "p0", "message": {"content": "slopes"}}),
             json!({"type": "user", "promptId": "p2", "message": {"content": "2/5"}}),
@@ -54,7 +55,7 @@ fn a_reply_sent_before_the_marks_asks_for_them_and_is_kept_with_its_message() {
         ],
     );
     assert_eq!(answered(&l)[1], json!(["2/5", "Not quite."]));
-    assert_eq!(asides(&l), json!([["Let me see."]]));
+    assert_eq!(asides(&l), json!([["Let me see.\n\nOne moment."]]));
     assert_eq!(l.rows("SELECT count(*) FROM answers"), [[json!(1)]]);
 }
 
@@ -63,7 +64,7 @@ fn a_reply_the_learner_stopped_is_kept_and_their_next_words_are_their_own() {
     let l = asked();
     l.says("go on\n\n(Study window)\nSource: closed\nReply cut off: \"Because $y$\\n\\nrises\"");
     wrong(&l);
-    l.stops("By 2.", &[]);
+    l.stops("By 2.", &[], &[]);
     assert_eq!(asides(&l), json!([["Because $y$\n\nrises"]]));
     assert_eq!(answered(&l)[1], json!(["go on", "By 2."]));
 }
