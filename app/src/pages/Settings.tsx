@@ -3,7 +3,7 @@ import { useEffect, useId, useRef, type ReactNode } from "react";
 import { DEFAULTS, keyName, KEYS, type Prefs } from "../prefs";
 import { checkAgain, choosePayment, choosePermissions, prefer, signIn } from "../shell";
 import { useShell } from "../state";
-import { Line } from "../surface/Rich";
+import { Line } from "../surface/Line";
 import type { Payment, Permissions } from "../types";
 
 type Options = Record<string, string>;

@@ -3,12 +3,12 @@ import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from
 import { askAhead, homeOf, pageOf, planOf } from "../ahead";
 import { api } from "../bridge";
 import { fileStatus } from "../courseMap";
-import { fitPanelWidth, isPaper, tellLooked, withClosed } from "../docs";
+import { fitPanelWidth, isPaper, tellLooked, useDocs, workspaceDocsKey } from "../docs";
 import { loadSide, useKit } from "../later";
 import { addMaterial, folderName, forgetFolder, goWorkspace, newSession, openSession, spacePanel } from "../shell";
-import { askMapAhead, docsBeside, keepKnown, knownOf, onPanelWidth, openBeside, readHome, readMap, readMaterials, readSessions, setDocsBeside, widenPanel } from "../space";
+import { askMapAhead, keepKnown, knownOf, openBeside, readHome, readMap, readMaterials, readSessions, widenPanel } from "../space";
 import { attempt, change, note, useShell } from "../state";
-import type { DocHandle } from "../surface/DocView";
+import { useDocsBeside } from "../surface/useDocsBeside";
 import { Line } from "../surface/Line";
 import type { Materials, Paper } from "../types";
 import { materialKind, materialTitle, openedDay, withoutPaths } from "../words";
@@ -160,16 +160,12 @@ function Files({ folder, reading, materials: { files, keys, names }, open, onOpe
 export function WorkspacePage({ folder, front, focus }: { folder: string; front: boolean; focus: boolean }) {
   const state = useShell();
   const { sessions, home, materials, parts = [] } = knownOf(folder);
-  const docs = docsBeside(folder);
-  const [picking, setPicking] = useState(false);
+  const docsKey = workspaceDocsKey(folder);
+  const docs = useDocs(docsKey);
   const [filesOpen, setFilesOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const page = useRef<HTMLDivElement>(null);
   const column = useRef<HTMLDivElement>(null);
-  const docView = useRef<DocHandle | null>(null);
-  const withDocs = docs.open.length > 0 || picking;
-  const side = useKit(loadSide, withDocs);
-  const hung = useMargin(column, ".page-scroll", [withDocs, sessions !== undefined]);
 
   const papers = home?.papers ?? [];
   const blocked = home != null && home.state !== "ready";
@@ -177,41 +173,18 @@ export function WorkspacePage({ folder, front, focus }: { folder: string; front:
   const ready = usable || home?.state === "not_set_up";
   const width = fitPanelWidth(state.panelWidth);
 
-  const firstButton = () => column.current?.querySelector<HTMLElement>("button")?.focus();
-  const runPanel = (command: string): boolean => {
-    const filling = docs.expanded && !docs.lessonFront;
-    const inPanel = document.activeElement?.closest(".panel.side") != null;
-    if (command === "open-document") {
-      widenPanel();
-      setDocsBeside(folder, { ...docs, lessonFront: false });
-      setPicking(true);
-    }
-    if (docs.open.length === 0) return false;
-    if (command === "escape") {
-      if (!inPanel && !filling) return false;
-      if (filling) setDocsBeside(folder, { ...docs, lessonFront: true });
-      (document.activeElement as HTMLElement | null)?.blur();
-    }
-    if (command === "expand-panel") setDocsBeside(folder, { ...docs, expanded: !filling, lessonFront: false });
-    if (command === "flip-panel") {
-      if (docs.expanded) setDocsBeside(folder, { ...docs, lessonFront: !docs.lessonFront });
-      else if (column.current?.contains(document.activeElement)) docView.current?.focus();
-      else firstButton();
-    }
-    if (command === "close-document" && docs.shown) {
-      const left = withClosed(docs, docs.shown);
-      setDocsBeside(folder, left);
-      if (inPanel) window.setTimeout(() => (left.shown ? docView.current?.focus() : firstButton()), 120);
-    }
-    if (command === "zoom-in-document") docView.current?.zoom(1);
-    if (command === "zoom-out-document") docView.current?.zoom(-1);
-    if (command === "zoom-fit-document") docView.current?.zoom(0);
-    if (command === "share-document") page.current?.querySelector<HTMLElement>('[data-drive="share-document"]')?.click();
-    return true;
-  };
+  const toPage = () => column.current?.querySelector<HTMLElement>("button")?.focus();
+  const beside = useDocsBeside({ docsKey, root: page, active: front, visible: docs.open.length > 0, covered: false, show: widenPanel, toPage });
+  const withDocs = docs.open.length > 0 || beside.picking;
+  const side = useKit(loadSide, withDocs);
+  const hung = useMargin(column, ".page-scroll", [withDocs, sessions !== undefined]);
   useEffect(() => {
     if (!front) return;
-    spacePanel.run = runPanel;
+    spacePanel.run = (command) => {
+      if (command === "escape") return docs.open.length > 0 && beside.toLesson();
+      if (docs.open.length > 0 || command === "open-document") beside.command(command);
+      return true;
+    };
     return () => void (spacePanel.run = null);
   });
 
@@ -331,21 +304,7 @@ export function WorkspacePage({ folder, front, focus }: { folder: string; front:
         </div>
       </div>
       {withDocs && side && (
-        <side.SidePanel
-          plan={null}
-          docs={docs}
-          folder={folder}
-          goTo={state.wentTo}
-          width={width}
-          expanded={docs.expanded}
-          onDocs={(next) => setDocsBeside(folder, next)}
-          onWidth={onPanelWidth}
-          onExpand={(expanded) => setDocsBeside(folder, { ...docsBeside(folder), expanded, lessonFront: false })}
-          onNote={note}
-          handle={(found) => (docView.current = found)}
-          picking={picking}
-          onPicking={setPicking}
-        />
+        <side.SidePanel beside={beside} folder={folder} width={width} onNote={note} />
       )}
     </div>
   );

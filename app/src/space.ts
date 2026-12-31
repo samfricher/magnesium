@@ -1,6 +1,6 @@
 import { askAhead, mapOf, take } from "./ahead";
 import { api } from "./bridge";
-import { docsOf, fitPanelWidth, keepDocs, withOpened, workspaceDocsKey, type Docs } from "./docs";
+import { docsOf, fitPanelWidth, keepDocs, withOpened, workspaceDocsKey } from "./docs";
 import { keepPanelWidth } from "./prefs";
 import { sourceRef } from "./sources";
 import { change, note, state } from "./state";
@@ -77,17 +77,10 @@ export function readAheadSpace(folder: string): void {
   if (Date.now() - (sessionsReadAt.get(folder) ?? 0) > 4000) void readSessions(folder);
 }
 
-export const docsBeside = (folder: string): Docs => docsOf(workspaceDocsKey(folder));
-
-export function setDocsBeside(folder: string, docs: Docs): void {
-  keepDocs(workspaceDocsKey(folder), docs);
-  change();
-}
-
 export function openBeside(folder: string, path: string, page: number | null = null): void {
   if (!sourceRef(path)) return note("PDFs, notes and pictures open beside the page; this kind of file stays in the folder.");
-  setDocsBeside(folder, withOpened(docsBeside(folder), path, page));
-  change({ wentTo: state.wentTo + 1 });
+  const key = workspaceDocsKey(folder);
+  keepDocs(key, withOpened(docsOf(key), path, page));
   widenPanel();
 }
 

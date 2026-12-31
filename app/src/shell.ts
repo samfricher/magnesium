@@ -1,6 +1,7 @@
 import { api } from "./bridge";
-import { putOnLine } from "./lineWords";
-import { applyPrefs, panelWidthKept, placeKey, savePrefs, type Prefs } from "./prefs";
+import { moveDocs, sessionDocsKey } from "./docs";
+import { NO_DRAFT, together } from "./draft";
+import { applyPrefs, keepPlace, movePlace, panelWidthKept, placeKey, placeOf, savePrefs, type Prefs } from "./prefs";
 import { widenPanel } from "./space";
 import { attempt, change, note, state, type Checking, type HomeTab, type LessonNow, type Tab } from "./state";
 import type { SessionHandle, SessionTab } from "./surface/Session";
@@ -24,7 +25,7 @@ const isHome = (tab: Tab): tab is HomeTab => tab.kind === "home";
 const isSession = (tab: Tab): tab is SessionTab => tab.kind === "session";
 const tabOf = (key: string) => state.tabs.find((tab) => tab.key === key);
 
-export const frontTab = (): Tab => tabOf(state.active) ?? state.tabs[0];
+export const frontTab = (): Tab => tabOf(state.active) ?? state.tabs[0] ?? { key: "", kind: "home", folder: null };
 
 export const folderName = (folder: string) => displayName(state.spaces.find((each) => each.folder === folder)?.name ?? folder.split("/").pop()!);
 
@@ -126,9 +127,7 @@ export function newSession(folder = folderInFront()): void {
     return note("Open a space first.");
   }
   const waiting = state.tabs.find((tab) => isSession(tab) && tab.folder === folder && !tab.session && !state.lessons[tab.key]?.begun);
-  if (waiting) {
-    return activate(waiting.key);
-  }
+  if (waiting) return activate(waiting.key);
   addSession(folder);
   void loadSpaces();
 }
@@ -143,7 +142,8 @@ export function setNext(folder: string, words: string): void {
   const here = state.tabs.filter(isSession).filter((tab) => tab.folder === folder);
   const open = here.find((tab) => tab.key === state.live) ?? here.at(-1);
   const key = open?.key ?? addSession(folder);
-  putOnLine(placeKey(folder, open?.session ?? null, key), words);
+  const place = placeKey(folder, open?.session ?? null, key);
+  keepPlace(place, { line: together(placeOf(place).line, { ...NO_DRAFT, text: words }) });
   if (open) activate(key);
   else void loadSpaces();
 }
@@ -157,7 +157,8 @@ export async function closeTab(key: string): Promise<void> {
   onBusy(key, false);
   if (state.tabs.length === 1) return closeWindow();
   const back = key === "settings" ? tabOf(beforeSettings) : undefined;
-  if (state.active === key) activate((back ?? state.tabs[at - 1] ?? state.tabs[at + 1]).key);
+  const next = back ?? state.tabs[at - 1] ?? state.tabs[at + 1];
+  if (state.active === key && next) activate(next.key);
   change({ tabs: state.tabs.filter((tab) => tab.key !== key) });
   void loadSpaces();
 }
@@ -169,8 +170,9 @@ export function openSettings(section: string | null = null): void {
 }
 
 function step(by: number): void {
-  const at = state.tabs.findIndex((tab) => tab.key === state.active) + by + state.tabs.length;
-  activate(state.tabs[at % state.tabs.length].key);
+  const at = state.tabs.findIndex((tab) => tab.key === state.active) + by;
+  const next = state.tabs.at(at % state.tabs.length);
+  if (next) activate(next.key);
 }
 
 export function crumb(): { label: string; title: string; run: () => void } | null {
@@ -263,11 +265,12 @@ const COMMANDS: Record<string, (arg?: string) => unknown> = {
   "stop-reply": () => state.live && handles[state.live]?.command("stop-reply"),
 };
 
-const IN_LESSON = ["attach", "look-back", "symbols", "model"];
+const IN_LESSON = ["attach", "symbols", "model"];
 
 export function run(command: string, arg?: string | null): void {
   const tab = frontTab();
-  if (command in COMMANDS) COMMANDS[command](arg ?? undefined);
+  const own = COMMANDS[command];
+  if (own) own(arg ?? undefined);
   else if (isSession(tab)) handles[tab.key]?.command(command);
   else if (IN_LESSON.includes(command)) note("Open a session first.");
   else if (isHome(tab)) spacePanel.run?.(command);
@@ -321,6 +324,11 @@ export function claim(key: string): void {
 }
 
 export function onSession(key: string, session: string): void {
+  const tab = tabOf(key);
+  if (tab && isSession(tab)) {
+    movePlace(placeKey(tab.folder, tab.session, key), placeKey(tab.folder, session, key));
+    moveDocs(sessionDocsKey(tab.folder, tab.session, key), sessionDocsKey(tab.folder, session, key));
+  }
   editTab(key, { session });
   void loadSpaces();
 }
@@ -387,24 +395,24 @@ async function closeWindow(): Promise<void> {
 function restore(saved: Saved, asked: string | null): void {
   const recently = Date.now() - saved.seen_ms < SITTING_GAP_MS;
   const listed = (folder: string | null) => state.spaces.some((space) => space.folder === folder);
-  const tabs: Tab[] = [];
-  let front: Tab | undefined;
-  saved.tabs.forEach((tab, at) => {
-    if (tab.kind === "settings") tabs.push({ key: "settings", kind: "settings" });
-    else if (tab.kind === "session") {
-      if (tab.session && listed(tab.folder)) tabs.push(tab);
-    } else if (recently || !tabs.some(isHome)) tabs.push({ key: newKey(), kind: "home", folder: recently && listed(tab.folder) ? tab.folder : null });
-    if (at <= saved.active) front = tabs.at(-1);
+  const kept = saved.tabs.flatMap((tab): Tab[] => {
+    switch (tab.kind) {
+      case "settings":
+        return [tab];
+      case "session":
+        return tab.session && listed(tab.folder) ? [tab] : [];
+      case "home":
+        return recently ? [listed(tab.folder) ? tab : { ...tab, folder: null }] : [];
+    }
   });
-  if (!recently || asked !== null || tabs.length === 0) {
-    let home = tabs.find((tab) => isHome(tab) && tab.folder === asked) ?? (asked === null ? undefined : tabs.find(isHome));
-    if (!home) tabs.unshift((home = { key: newKey(), kind: "home", folder: null }));
-    front = Object.assign(home, { folder: asked });
-  }
-  front ??= tabs[0];
+  const open =
+    recently && asked === null
+      ? (kept.find((tab) => tab.key === saved.tabs[saved.active]?.key) ?? kept[0])
+      : kept.find((tab) => isHome(tab) && tab.folder === asked);
+  const front: Tab = open ?? { key: newKey(), kind: "home", folder: asked };
   if (isHome(front)) lastHome = front.key;
-  beforeSettings = front.kind === "settings" ? (tabs.find(isHome)?.key ?? "") : front.key;
-  change({ tabs, active: front.key, panel: saved.panel });
+  beforeSettings = front.kind === "settings" ? (kept.find(isHome)?.key ?? "") : front.key;
+  change({ tabs: open ? kept : [front, ...kept], active: front.key, panel: saved.panel });
 }
 
 export async function start(): Promise<void> {

@@ -61,7 +61,7 @@ export async function inkAcross(pdf: Pdf, n: number): Promise<Across | null> {
     await page.render({ canvasContext, viewport }).promise;
     const { data } = canvasContext.getImageData(0, 0, width, height);
     const ink = (x: number) => {
-      for (let at = x * 4; at < data.length; at += width * 4) if (Math.min(data[at], data[at + 1], data[at + 2]) < INK_BELOW) return true;
+      for (let at = x * 4; at < data.length; at += width * 4) if (Math.min(...data.subarray(at, at + 3)) < INK_BELOW) return true;
       return false;
     };
     let left = 0;

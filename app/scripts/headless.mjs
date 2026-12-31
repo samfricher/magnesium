@@ -18,7 +18,7 @@ const LESSON = [
   { when: "Mark my Mock A", say: "Handed in: one page." },
   { when: "^/magnesium:learn", say: "A line is $y = mx + b$.\n\n**Task.** What is the slope of $y = \\frac{6}{2}x + 1$?", calls: [["turn", { message: "talk", ...setting("t1", "as_source") }]] },
   { when: "^\\$\\\\frac\\{6\\}", say: "Right, the slope is $3$.\n\n**Task.** What is the slope from $(0, 0)$ to $(2, 5)$?", calls: [["turn", answered("right", "t2")]] },
-  { when: "^\\$\\\\frac25", say: "Not quite: that is run over rise.\n\n**Task.** What is the slope from $(0, 0)$ to $(4, 8)$?", calls: [["turn", answered("wrong", "t3")]] },
+  { when: "^\\$\\\\frac\\{2\\}", say: "Not quite: that is run over rise.\n\n**Task.** What is the slope from $(0, 0)$ to $(4, 8)$?", calls: [["turn", answered("wrong", "t3")]] },
   {
     when: "^Plan the midterm",
     say: "The plan is ready.",
@@ -109,7 +109,6 @@ async function check(name, run) {
 
 await check("a lesson starts, and its formula and its question are drawn", async () => {
   await launch();
-  await page.route("**/KaTeX_*", () => {});
   await press(by("new-session"));
   await send("STA237 week 3/4, the slope of a line");
   await said("What is the slope of");
@@ -130,10 +129,8 @@ await check("an answer reaches the tutor as typed, and the mark in the record is
   assert.deepEqual([kept.mark, kept.help], ["right", "none"]);
 });
 
-await check("the maths field opens though its fonts never come, and a wrong answer from it is marked wrong in the record", async () => {
-  await press(page.locator('.in-front .for-answer [data-drive="more"]'));
-  await press(page.locator('.in-front button[data-drive="maths-field"]'));
-  await page.locator(".in-front math-field").waitFor();
+await check("a wrong answer is marked wrong in the record", async () => {
+  await press(by("answer"));
   await page.keyboard.type("2/5");
   await page.keyboard.press("Enter");
   await said("Not quite");

@@ -2,8 +2,7 @@ import { useSyncExternalStore } from "react";
 
 import type { Known } from "./space";
 import { loadPrefs } from "./prefs";
-import type { Docs } from "./docs";
-import type { AnswerPage, SessionTab } from "./surface/Session";
+import type { SessionTab } from "./surface/Session";
 import type { About, Added, Setup, Workspace } from "./types";
 import { withoutPaths } from "./words";
 
@@ -14,7 +13,7 @@ type Overlay = { kind: "commands" } | { kind: "paste"; folder: string };
 
 export type Checking = Added & { folder: string; lesson?: string };
 
-export type LessonNow = { open: boolean; begun: boolean; asking: boolean; page: AnswerPage; docs: Docs; covered: boolean };
+export type LessonNow = { open: boolean; begun: boolean; asking: boolean; covered: boolean };
 
 type State = {
   setup: Setup | null;
@@ -34,7 +33,6 @@ type State = {
   signingIn: boolean;
   dragging: boolean;
   section: { name: string | null; asked: number };
-  wentTo: number;
   readAgain: number;
   checking: Checking[];
   drawn: boolean;
@@ -59,7 +57,6 @@ export const state: State = {
   signingIn: false,
   dragging: false,
   section: { name: null, asked: 0 },
-  wentTo: 0,
   readAgain: 0,
   checking: [],
   drawn: false,

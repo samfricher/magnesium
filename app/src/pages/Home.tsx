@@ -11,39 +11,40 @@ import { Act, Part, stepRows, useMargin, usePlacesFocus } from "./Margin";
 const GUIDE = "https://github.com/samfricher/magnesium/blob/main/docs/install.md";
 const INSTALL_PAGE = "https://code.claude.com/docs/en/setup";
 
-type Step = { next: string; where: string; choices: [label: string, run: () => unknown][] };
+type Choice = { label: string; run: () => unknown };
+type Step = { next: string; where: string; choices: [Choice, ...Choice[]] };
 
 function setupStep(setup: Setup | null, signingIn: boolean): Step | null {
   if (!setup) return null;
   const { runtime, account } = setup;
-  const again: Step["choices"][number] = ["Check again", checkAgain];
+  const again: Choice = { label: "Check again", run: checkAgain };
   if (runtime.state !== "ready")
     return {
       next: "The magnesium program could not be set up",
       where: "Lessons need the magnesium program, which this window could not put in place.",
-      choices: runtime.state === "missing" ? [["Open the install guide", () => api.openUrl(GUIDE)], again] : [again],
+      choices: runtime.state === "missing" ? [{ label: "Open the install guide", run: () => api.openUrl(GUIDE) }, again] : [again],
     };
   if (!account.installed)
     return {
       next: "Install Claude Code",
       where: "Magnesium teaches through Claude Code, which this window cannot find on this Mac. It needs a paid Claude plan or an Anthropic Console account.",
-      choices: [["Open Anthropic’s install page", () => api.openUrl(INSTALL_PAGE)], again],
+      choices: [{ label: "Open Anthropic’s install page", run: () => api.openUrl(INSTALL_PAGE) }, again],
     };
   if (account.signed_in) return null;
-  return { next: "Sign in to Claude Code", where: signingIn ? "Waiting for the sign-in to finish in your browser." : account.problem!, choices: [["Sign in", signIn], again] };
+  return { next: "Sign in to Claude Code", where: signingIn ? "Waiting for the sign-in to finish in your browser." : account.problem!, choices: [{ label: "Sign in", run: signIn }, again] };
 }
 
 function SetupPart({ step, focus }: { step: Step; focus: boolean }) {
-  const [[label, run], ...others] = step.choices;
+  const [first, ...others] = step.choices;
   return (
     <Part head="Set up" className="home-setup" label="This Mac">
       <h1 className="setup-step">{step.next}</h1>
       <p className="mg-where">{step.where}</p>
       <p className="mg-controls" role="group">
-        <button key={label} className="mg-start" autoFocus={focus} onClick={() => void run()}>
-          {label} <span className="keys">↩</span>
+        <button key={first.label} className="mg-start" autoFocus={focus} onClick={() => void first.run()}>
+          {first.label} <span className="keys">↩</span>
         </button>
-        {others.map(([label, run]) => (
+        {others.map(({ label, run }) => (
           <Act key={label} onClick={run}>
             {label}
           </Act>

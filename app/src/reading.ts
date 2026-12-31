@@ -1,167 +1,70 @@
-import type { LessonPage } from "./types";
+import type { Reader } from "./prefs";
 
-type Anchor = { el: HTMLElement; ms: string | null; at: number; y: number };
+type Anchor = { el: Element; ms: number; at: number; from: number };
 
-type Held = { ms: string; at: number; y: number };
-
-export type Reader = { fromFoot: number; words: Held | null };
-
-export type Spot = {
-  follow: () => void;
-  wrote: () => void;
-  reader: () => Reader;
-  restore: (reader: Reader) => void;
-  settle: () => void;
-  scrolled: () => boolean;
-};
-
-export const AT_FOOT = 6;
-const MOVED = 0.5;
-
-const AT_TOP: Reader = { fromFoot: Infinity, words: null };
-
-export function foundIn({ turns, before_ms }: Pick<LessonPage, "turns" | "before_ms">, { fromFoot, words }: Reader): Reader {
-  const turn = words && turns.find(({ ms }) => ms >= Number(words.ms));
-  if (!turn || fromFoot < AT_FOOT) return { fromFoot, words: null };
-  return before_ms !== undefined && Number(words.ms) <= before_ms ? AT_TOP : { fromFoot, words: { ...words, ms: String(turn.ms) } };
-}
-
-export const fromFootOf = (view: HTMLElement) => view.scrollHeight - view.clientHeight - view.scrollTop;
+const AT_FOOT = 6;
 
 const topOf = (el: Element) => el.getBoundingClientRect().top;
-const sizeOf = (view: HTMLElement) => `${view.clientWidth} ${view.clientHeight}`;
+const piecesOf = (turn: Element) => Array.from(turn.querySelectorAll(":scope > :not(.tutor), :scope > .tutor > .prose > *"));
 
-const proseOf = (turn: Element) => turn.querySelector<HTMLElement>(":scope > .tutor > .prose");
-const isDrawn = (el: Element | null) => el?.checkVisibility({ contentVisibilityAuto: true }) ?? true;
+export const fromFootOf = (view: HTMLElement): number => view.scrollHeight - view.clientHeight - view.scrollTop;
 
-function anchorAt(view: HTMLElement, section: HTMLElement): Anchor | null {
-  const line = view.getBoundingClientRect().top;
-  const folded = section.classList.contains("folded");
-  for (const part of Array.from(section.children) as HTMLElement[]) {
-    const turn = part.matches("article.turn");
-    if ((folded && turn) || part.matches(".foot.raised, .head, .earlier-note") || part.getClientRects().length === 0 || part.getBoundingClientRect().bottom <= line) continue;
-    const ms = turn ? (part.dataset.ms ?? null) : null;
-    const held = (el: Element, at: number): Anchor => ({ el: el as HTMLElement, ms, at, y: el.getBoundingClientRect().top });
-    if (ms === null) return held(part, -1);
-    const pieces = Array.from(part.children);
-    for (const [at, piece] of pieces.entries()) {
-      if (piece.getBoundingClientRect().bottom <= line) continue;
-      const fromEnd = at - pieces.length;
-      const prose = piece.classList.contains("tutor") ? proseOf(part) : null;
-      if (!prose) return held(piece, fromEnd);
-      if (!isDrawn(prose.firstElementChild)) continue;
-      const blocks = Array.from(prose.children);
-      const block = blocks.findIndex((one) => one.getBoundingClientRect().bottom > line);
-      return block >= 0 ? held(blocks[block], block) : held(piece, fromEnd);
-    }
-  }
-  return null;
-}
-
-function wordsAt(section: HTMLElement, ms: string, at: number): HTMLElement | null {
-  const turn = section.querySelector(`:scope > article.turn[data-ms="${ms}"]`);
-  const found = turn && (at < 0 ? turn.children[turn.children.length + at] : proseOf(turn)?.children[at]);
-  return found instanceof HTMLElement ? found : null;
-}
-
-function anchorNow(section: HTMLElement, anchor: Anchor): HTMLElement | null {
-  if (anchor.ms !== null && section.classList.contains("folded")) return null;
-  if (anchor.el.isConnected) return anchor.el;
-  return anchor.ms === null || anchor.at < 0 ? null : wordsAt(section, anchor.ms, anchor.at);
-}
-
-export function readingSpot(view: () => HTMLElement | null, section: () => HTMLElement | null): Spot {
+export function readingSpot(viewOf: () => HTMLElement | null) {
   let following = true;
-  let resting = false;
-  let writing = false;
-  let strokes = 0;
-  let seenTop = 0;
-  let seenMost = 0;
-  let seenSize = "";
   let anchor: Anchor | null = null;
+  let seen = 0;
 
-  const look = (shown: HTMLElement, page: HTMLElement, keep = false) => {
-    seenTop = shown.scrollTop;
-    seenMost = shown.scrollHeight - shown.clientHeight;
-    seenSize = sizeOf(shown);
-    if (!keep) anchor = anchorAt(shown, page);
-  };
-  const apply = (shown: HTMLElement, page: HTMLElement) => {
-    const most = shown.scrollHeight - shown.clientHeight;
-    const cutShort = !following && most < seenMost - MOVED && most < seenTop;
-    const scrolledBy = cutShort ? 0 : shown.scrollTop - seenTop;
-    const moved = Math.abs(scrolledBy) > MOVED;
-    const resized = sizeOf(shown) !== seenSize;
-    if (resized || Math.abs(most - seenMost) > MOVED || (writing && moved)) resting = false;
-    if (moved && !writing) {
-      const fromFoot = fromFootOf(shown);
-      const near = fromFoot < AT_FOOT;
-      if (scrolledBy < 0) following = fromFoot <= MOVED || (following && (resized || (resting && near)));
-      else if (!following && near) following = resting = true;
+  const turnsIn = (view: HTMLElement) => Array.from(view.querySelectorAll<HTMLElement>("article.turn"));
+  const within = (view: HTMLElement, el: Element) => topOf(el) - topOf(view) + view.scrollTop;
+  const look = (view: HTMLElement) => {
+    seen = view.scrollTop;
+    anchor = null;
+    const line = topOf(view);
+    for (const turn of turnsIn(view)) {
+      if (turn.getBoundingClientRect().bottom <= line) continue;
+      const at = piecesOf(turn).findIndex((piece) => piece.getBoundingClientRect().bottom > line && piece.checkVisibility({ contentVisibilityAuto: true }));
+      const el = piecesOf(turn)[at];
+      if (el) return void (anchor = { el, ms: Number(turn.dataset.ms), at, from: within(view, el) });
     }
-    let notDrawnYet = false;
-    if (following) {
-      if (!resting) shown.scrollTop = shown.scrollHeight;
-    } else if (anchor) {
-      const el = anchorNow(page, anchor);
-      if (el && el.getClientRects().length > 0) {
-        const by = Math.round(el.getBoundingClientRect().top - (anchor.y - scrolledBy));
-        if (by !== 0) shown.scrollBy(0, by);
-        notDrawnYet = !moved && !isDrawn(el);
-      }
-      if (cutShort && fromFootOf(shown) < AT_FOOT) following = resting = true;
-    }
-    look(shown, page, notDrawnYet);
   };
-  const both = (): [HTMLElement, HTMLElement] | null => {
-    const shown = view();
-    const page = section();
-    return shown && page && shown.clientHeight > 0 ? [shown, page] : null;
+  const shown = () => {
+    const view = viewOf();
+    return view && view.clientHeight > 0 ? view : null;
   };
 
   return {
-    follow: () => {
-      following = true;
-      resting = false;
-    },
-    wrote: () => {
-      writing = following;
-      const stroke = ++strokes;
-      requestAnimationFrame(() =>
-        requestAnimationFrame(() => {
-          if (stroke === strokes) writing = false;
-        }),
-      );
-    },
-    reader: () => {
-      const shown = view()!;
-      const el = anchor && anchorNow(section()!, anchor);
-      return {
-        fromFoot: Math.round(Math.max(0, fromFootOf(shown))),
-        words: el && anchor?.ms ? { ms: anchor.ms, at: anchor.at, y: Math.round(topOf(el) - topOf(shown)) } : null,
-      };
-    },
-    restore: ({ fromFoot, words }) => {
-      const shown = view();
-      const page = section();
-      if (!shown || !page) return;
-      following = fromFoot < AT_FOOT;
-      resting = false;
-      shown.scrollTop = shown.scrollHeight;
-      if (!following) shown.scrollTop = Math.max(0, shown.scrollTop - fromFoot);
-      const el = words && !following && wordsAt(page, words.ms, words.at);
-      if (el) shown.scrollTop += topOf(el) - topOf(shown) - words.y;
-      look(shown, page);
-    },
+    follow: () => void (following = true),
     settle: () => {
-      const found = both();
-      if (found) apply(...found);
+      const view = shown();
+      if (!view) return;
+      if (following) view.scrollTop = view.scrollHeight;
+      else if (anchor?.el.isConnected) {
+        const cutShort = view.scrollTop < seen && fromFootOf(view) < 1;
+        const moved = Math.round(within(view, anchor.el) - anchor.from);
+        if (moved !== 0) view.scrollTop = (cutShort ? seen : view.scrollTop) + moved;
+      }
+      look(view);
     },
     scrolled: () => {
-      const found = both();
-      if (!found || Math.abs(found[0].scrollTop - seenTop) <= MOVED) return false;
-      apply(...found);
-      return true;
+      const view = shown();
+      if (!view) return;
+      const fromFoot = fromFootOf(view);
+      following = fromFoot < 1 || (fromFoot < AT_FOOT && view.scrollTop >= seen);
+      look(view);
+    },
+    reader: (view: HTMLElement): Reader => ({
+      fromFoot: Math.round(Math.max(0, fromFootOf(view))),
+      words: anchor && { ms: anchor.ms, at: anchor.at, y: Math.round(topOf(anchor.el) - topOf(view)) },
+    }),
+    restore: ({ fromFoot, words }: Reader) => {
+      const view = viewOf();
+      if (!view) return;
+      following = fromFoot < AT_FOOT;
+      view.scrollTop = view.scrollHeight - view.clientHeight - fromFoot;
+      const turn = !following && words && turnsIn(view).find((each) => Number(each.dataset.ms) >= words.ms);
+      const el = turn && piecesOf(turn)[words.at];
+      if (el) view.scrollTop += topOf(el) - topOf(view) - words.y;
+      look(view);
     },
   };
 }

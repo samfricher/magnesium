@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { api } from "../bridge";
+import { drawDiagrams, useDark } from "../diagrams";
 import type { OpenDoc } from "../docs";
 import { openPdf, type Pdf } from "../pdf";
 import { renderMarkdown } from "../render";
@@ -8,7 +9,7 @@ import { useTimer } from "../timer";
 import type { Source } from "../types";
 import { CITED_FROM_TOP, citedRange, shownOnce } from "./cited";
 import { PdfDoc } from "./PdfDoc";
-import { drawDiagrams, loadImages, useDiagramsInScheme } from "./Rich";
+import { loadImages } from "./Rich";
 
 const CITED_NAME = "doc-cited";
 const SAVE_MS = 200;
@@ -28,6 +29,7 @@ function onLink(event: React.MouseEvent) {
 function FlowDoc({ source, doc, folder, find, onPlace }: { source: Source; doc: OpenDoc; folder: string; find: Cited | null; onPlace: (change: Partial<OpenDoc>) => void }) {
   const box = useRef<HTMLDivElement>(null);
   const saveSoon = useTimer();
+  const dark = useDark();
   const page = useMemo(() => (/\.(md|markdown)$/i.test(doc.path) ? renderMarkdown(source.text ?? "") : null), [source]);
   const toPlace = () => {
     const el = box.current!;
@@ -36,10 +38,9 @@ function FlowDoc({ source, doc, folder, find, onPlace }: { source: Source; doc: 
   useLayoutEffect(toPlace, []);
   useEffect(() => {
     if (page === null) return;
-    void drawDiagrams(box.current!, false);
-    loadImages(box.current!, true, { folder, within: doc.path.split("/").slice(0, -1).join("/") });
+    loadImages(box.current!, folder, doc.path.split("/").slice(0, -1).join("/"));
   }, [page]);
-  useDiagramsInScheme(box);
+  useEffect(() => drawDiagrams(box.current!), [page, dark]);
   useLayoutEffect(() => {
     const el = box.current!;
     const range = find && citedRange(el, find.text);
@@ -75,7 +76,7 @@ type Props = {
   doc: OpenDoc;
   folder: string;
   goTo: number;
-  find?: Cited | null;
+  find: Cited | null;
   onPlace: (change: Partial<OpenDoc>) => void;
   onNote: (note: string) => void;
   onState: (state: DocState) => void;

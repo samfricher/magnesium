@@ -1,32 +1,14 @@
-const drawn = new WeakMap<ParentNode, string[]>();
+const drawn = new WeakMap<Element, string[]>();
 
-const written = (node: ChildNode) => (node instanceof Element ? node.outerHTML : `#${node.nodeType}:${node.textContent ?? ""}`);
-const isTask = (node: ChildNode | undefined): node is HTMLElement => node instanceof HTMLElement && node.matches("div.task");
-
-function draw(root: ParentNode, next: ChildNode[], afresh: boolean): void {
-  const sources = next.map(written);
-  const before = drawn.get(root) ?? [];
-  const changed = sources.findIndex((source, n) => source !== before[n]);
-  const same = before.length !== root.childNodes.length ? 0 : changed === -1 ? sources.length : changed;
-  const within = (n: number): boolean => {
-    const live = root.childNodes[n];
-    const fresh = next[n];
-    if (!isTask(live) || !isTask(fresh)) return false;
-    draw(live, Array.from(fresh.childNodes), afresh);
-    return true;
-  };
-  if (afresh) for (let n = 0; n < same; n++) if (sources[n].includes("<img") && !within(n)) root.childNodes[n].replaceWith(next[n]);
-  const from = within(same) ? same + 1 : same;
-  while (root.childNodes.length > from) root.lastChild?.remove();
-  for (const node of next.slice(from)) {
-    if (isTask(node)) drawn.set(node, Array.from(node.childNodes, written));
-    root.append(node);
-  }
-  drawn.set(root, sources);
-}
-
-export function drawBlocks(root: HTMLElement, html: string, afresh = false): void {
+export function drawBlocks(root: Element, html: string, afresh = false): void {
   const holder = document.createElement("template");
   holder.innerHTML = html;
-  draw(root, Array.from(holder.content.childNodes), afresh);
+  const next = Array.from(holder.content.childNodes);
+  const sources = next.map((node) => (node instanceof Element ? node.outerHTML : (node.textContent ?? "")));
+  const before = drawn.get(root) ?? [];
+  const changed = before.length === root.childNodes.length ? sources.findIndex((source, n) => source !== before[n] || (afresh && source.includes("<img"))) : 0;
+  const same = changed === -1 ? next.length : changed;
+  while (root.childNodes.length > same) root.lastChild?.remove();
+  root.append(...next.slice(same));
+  drawn.set(root, sources);
 }

@@ -11,8 +11,10 @@ export function citedRange(within: Element, words: string): Range | null {
   while (walk.nextNode()) nodes.push(walk.currentNode as Text);
   const found = citedIn(nodes.map((node) => node.data), words);
   if (!found) return null;
+  const [first, last] = [nodes[found.first.piece], nodes[found.last.piece]];
+  if (!first || !last) return null;
   const range = document.createRange();
-  range.setStart(nodes[found.first.piece], found.first.from);
-  range.setEnd(nodes[found.last.piece], found.last.to);
+  range.setStart(first, found.first.from);
+  range.setEnd(last, found.last.to);
   return range;
 }

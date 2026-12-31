@@ -1,6 +1,7 @@
-import { useEffect } from "react";
+import { useEffect, useSyncExternalStore } from "react";
 
 import { api } from "./bridge";
+import { onDocs } from "./docs";
 import { loadSession, loadSettings, useKit } from "./later";
 import { docsInFront, keepWindowTold, onKey } from "./menu";
 import { HomePage } from "./pages/Home";
@@ -29,6 +30,7 @@ const redraw = () => change();
 export function App() {
   const state = useShell();
   const { tabs, active, panel, overlay } = state;
+  const docs = useSyncExternalStore(onDocs, docsInFront);
   const front = shell.frontTab();
   const covered = overlay !== null;
   const folder = front.kind === "settings" ? null : front.folder;
@@ -49,7 +51,7 @@ export function App() {
 
   return (
     <div className="app" data-active={front.kind} data-panel={panel ? "shown" : "hidden"}>
-      <Tabs docs={docsInFront()} />
+      <Tabs docs={docs} />
       <div className="views" aria-hidden={covered || undefined}>
         <div>
           {tabs.map((tab) => {

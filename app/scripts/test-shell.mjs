@@ -74,7 +74,7 @@ shell.saveOpen();
 Date.now = now;
 assert.ok(saved().seen_ms > savedOnce, "a long sitting in one tab is still a recent one");
 
-const doc = { open: [{ path: "w4.pdf" }], shown: "w4.pdf", expanded: false, lessonFront: false };
+const doc = { open: [{ path: "w4.pdf" }], shown: "w4.pdf", expanded: false, lessonFront: false, went: 0 };
 const off = (covered) => docCommandsOff(doc, { session: true, panel: true, covered }).sort();
 assert.deepEqual(off(false), []);
 assert.deepEqual(off(true), ["expand-panel", "flip-panel", "share-document", "zoom-fit-document", "zoom-in-document", "zoom-out-document"], "a check that covers the notes leaves only closing them");

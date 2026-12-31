@@ -2,7 +2,6 @@ import { api } from "./bridge";
 import type { CourseMap, Home, LessonPage, Plan } from "./types";
 
 export const FIRST_PAGE = 6;
-export const OLDER_PAGE = 12;
 export const DRAWN_AT_MOST = 150;
 
 type Question<T> = { key: string; keptMs: number; ask: () => Promise<T> };

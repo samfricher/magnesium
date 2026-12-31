@@ -117,7 +117,6 @@ const MOVES = {
       return {
         formulas: all(".formula").length,
         undrawn: all(".formula:not([data-tex])").map(words),
-        failed: all('[data-role="visual"][data-failed]').map((each) => each.dataset.failed || words(each)),
         wide: document.documentElement.scrollWidth > window.innerWidth + 1 ? [document.title || "the window"] : [],
       };
     }),

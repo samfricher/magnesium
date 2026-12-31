@@ -2,7 +2,7 @@ import { memo, type ReactNode } from "react";
 
 import type { Plan } from "../types";
 import { shortDay, type PlanDiff } from "../words";
-import { Line } from "./Rich";
+import { Line } from "./Line";
 
 const MOVED_WORDS = { up: "moved up", down: "moved down", new: "new" };
 

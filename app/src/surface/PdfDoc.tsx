@@ -22,12 +22,12 @@ const NO_INK: Across = { left: Infinity, right: -Infinity };
 const joined = (ink: Across, seen: Across | null): Across => (seen ? { left: Math.min(ink.left, seen.left), right: Math.max(ink.right, seen.right) } : ink);
 const widened = (ink: Across, seen: Across | null): Across => (seen && (seen.left < ink.left - INK_MARGIN || seen.right > ink.right + INK_MARGIN) ? joined(ink, seen) : ink);
 
-const widths = keptUnder<Across>("mg.pdf-widths", 200);
+const widths = keptUnder<Across>("mg.pdf-widths", 200, NO_INK);
 
 function useMeasured(pdf: Pdf, opening: number) {
   const [sizes, setSizes] = useState<PageSize[] | null>(null);
   const file = pdf.fingerprints.join();
-  const [ink, setInk] = useState<Across>(() => widths.get(file) ?? NO_INK);
+  const [ink, setInk] = useState<Across>(() => widths.get(file));
   const asked = useRef(new Set<number>());
   const inkOn = async (n: number) => {
     if (asked.current.has(n)) return null;
@@ -43,7 +43,7 @@ function useMeasured(pdf: Pdf, opening: number) {
     })();
   }, [pdf]);
   useEffect(() => {
-    if (ink !== NO_INK) widths.put(file, ink);
+    if (ink !== NO_INK) widths.keep(file, ink);
   }, [ink]);
   const measure = async (n: number) => {
     const seen = await inkOn(n);

@@ -71,40 +71,18 @@ function slipWords(mark: Mark): string | null {
   return mark.error === "slip" && mark.help === "none" && (mark.mark === "wrong" || mark.mark === "partly") ? "A slip, not a gap: it clears no days." : null;
 }
 
-type Change = { what: string; detail: string };
+export type PlanDiff = { moved: Record<string, "up" | "down" | "new">; examFrom: string | null };
 
-export type PlanDiff = {
-  changes: Change[];
-  moved: Record<string, "up" | "down" | "new">;
-  examFrom: string | null;
-};
-
-export function planDiff(before: Plan | null, after: Plan): PlanDiff {
-  const changes: Change[] = [];
+export function planDiff(before: Plan, after: Plan): PlanDiff {
   const moved: PlanDiff["moved"] = {};
-  if (!before) return { changes, moved, examFrom: null };
-  const [from, to] = [before.exam_date, after.exam_date];
-  if (from !== to) {
-    const detail = from && to ? `${shortDay(from)} → ${shortDay(to)}` : to ? `now on ${shortDay(to)}` : "no date now";
-    changes.push({ what: after.title ?? before.title ?? "The exam", detail });
-  }
-  const was = new Set(before.items.map((item) => item.id));
   const is = new Set(after.items.map((item) => item.id));
-  const kept = after.items.filter((item) => was.has(item.id));
-  const keptBefore = before.items.filter((item) => is.has(item.id));
-  kept.forEach((item, at) => {
-    const old = keptBefore.findIndex((other) => other.id === item.id);
-    if (old !== at) moved[item.id] = old > at ? "up" : "down";
-    if (old > at) changes.push({ what: item.title, detail: kept[at + 1] ? `now before ${kept[at + 1].title}` : "moved up" });
+  const was = before.items.map((item) => item.id).filter((id) => is.has(id));
+  after.items.filter(({ id }) => was.includes(id)).forEach(({ id }, at) => {
+    const old = was.indexOf(id);
+    if (old !== at) moved[id] = old > at ? "up" : "down";
   });
-  for (const item of after.items) {
-    if (was.has(item.id)) continue;
-    moved[item.id] = "new";
-    changes.push({ what: item.title, detail: "added" });
-  }
-  for (const item of before.items) if (!is.has(item.id)) changes.push({ what: item.title, detail: "taken off" });
-  if (changes.length === 0 && before.text !== after.text) changes.push({ what: "The plan file", detail: "rewritten" });
-  return { changes, moved, examFrom: from && to && from !== to ? from : null };
+  for (const { id } of after.items) if (!was.includes(id)) moved[id] = "new";
+  return { moved, examFrom: before.exam_date !== after.exam_date ? before.exam_date : null };
 }
 
 export function firstWords(text: string, limit = 90): string {
@@ -117,7 +95,7 @@ export function firstWords(text: string, limit = 90): string {
   const question = [...sentences].reverse().find((each) => each.endsWith("?"));
   if (question && question.length <= limit) return question;
   let cut = plain.slice(0, limit - 1);
-  if (/\S/.test(plain[limit - 1]) && cut.lastIndexOf(" ") > limit / 2) cut = cut.slice(0, cut.lastIndexOf(" "));
+  if (/\S/.test(plain.charAt(limit - 1)) && cut.lastIndexOf(" ") > limit / 2) cut = cut.slice(0, cut.lastIndexOf(" "));
   if ((cut.match(/(?<!\\)\$/g)?.length ?? 0) % 2 === 1) cut = cut.slice(0, cut.lastIndexOf("$"));
   return `${cut.trimEnd()}…`;
 }
@@ -128,7 +106,7 @@ export function openedDay(ms: number, now = new Date()): string {
   const days = Math.round((new Date(now).setHours(0, 0, 0, 0) - new Date(ms).setHours(0, 0, 0, 0)) / 86_400_000);
   if (days <= 0) return "today";
   if (days === 1) return "yesterday";
-  if (days < 7) return LONG_DAYS[then.getDay()];
+  if (days < 7) return LONG_DAYS[then.getDay()] ?? "";
   const short = shortDay(isoDay(then));
   return then.getFullYear() === now.getFullYear() ? short : `${short} ${then.getFullYear()}`;
 }
