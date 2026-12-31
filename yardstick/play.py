@@ -18,6 +18,7 @@ from course_world import World, courses, outside_instructions
 
 APP = Path(__file__).resolve().parents[1] / "app"
 LONG = 1500
+SET_AS = {"new": "new", "due": "a check that is due", "again": "asked again after a miss"}
 AGENT = """#!/usr/bin/env -S python3 -I
 import json, os, sys, time
 at = time.localtime(time.time() + int(open({ahead!r}).read()) / 1000)
@@ -104,8 +105,9 @@ class Play:
         return f"{self.world.run('lesson').stdout.strip()}\n\n{self.next_up()}"
 
     def next_up(self) -> str:
-        plan = self.world.run("schedule", "--target", self.world.target)
-        return (plan.stdout or plan.stderr).strip()
+        plan = self.world.schedule()
+        asked = [f"- {entry['title']}: {SET_AS[entry['why']]}{', last answered ' + entry['last_day'] if entry['last_day'] else ''}" for entry in plan["sitting"]["queue"]]
+        return "\n".join([f"Today {plan['today']}. Test day: {plan['test_day'] or 'none'}. Never tried: {plan['untried']['count']}.", *(asked or ["Nothing is next in line."])])
 
     def later(self, minutes: float) -> str:
         self.world.pass_minutes(minutes)

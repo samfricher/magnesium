@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use rusqlite::{Connection, Transaction, TransactionBehavior};
+use rusqlite::{Connection, Error, ErrorCode, Transaction, TransactionBehavior};
 
 use super::map::Map;
 use crate::sql::Sql;
@@ -23,49 +23,60 @@ fn connect(path: &Path) -> rusqlite::Result<Connection> {
     Ok(conn)
 }
 
-fn is_blank(conn: &Connection) -> Result<bool, String> {
-    conn.value("SELECT NOT EXISTS(SELECT 1 FROM sqlite_master)", [])
-        .map_err(fail)
+fn unreadable(why: impl std::fmt::Display) -> String {
+    format!(
+        "this folder's course map cannot be read by this Magnesium, so it was left as it is ({why}). Another version wrote it, or it is damaged. To start a new map, move map.sqlite out of the hidden .magnesium folder and plan the course again."
+    )
 }
 
-pub(crate) fn begin(conn: &mut Connection) -> Result<Transaction<'_>, String> {
-    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate);
-    tx.map_err(fail)
+fn not_opened(error: Error) -> String {
+    match error {
+        error if error.sqlite_error_code() == Some(ErrorCode::DatabaseBusy) => fail(error),
+        Error::SqlInputError { msg, .. } => unreadable(msg),
+        error => unreadable(error),
+    }
+}
+
+fn never_written(conn: &Connection) -> rusqlite::Result<bool> {
+    let tables = "SELECT name FROM sqlite_master WHERE type = 'table' AND name <> 'meta'";
+    for table in conn.values::<String>(tables, [])? {
+        if conn.value(&format!("SELECT EXISTS(SELECT 1 FROM \"{table}\")"), [])? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+fn read(conn: &Connection) -> Result<Option<Map>, String> {
+    if never_written(conn).map_err(not_opened)? {
+        return Ok(None);
+    }
+    let document = conn.value::<String>("SELECT document FROM map", []);
+    let mut map: Map = serde_json::from_str(&document.map_err(not_opened)?).map_err(unreadable)?;
+    map.arrange();
+    Ok(Some(map))
 }
 
 pub(crate) fn open(workspace: &Workspace) -> Result<Connection, String> {
     let path = path(workspace);
     private_database(&path, workspace.control()).map_err(fail)?;
-    let mut conn = connect(&path).map_err(fail)?;
-    if is_blank(&conn)? {
-        let tx = begin(&mut conn)?;
-        if is_blank(&tx)? {
-            tx.execute_batch(include_str!("schema.sql")).map_err(fail)?;
-            save(&tx, &Map::default())?;
-        }
-        tx.commit().map_err(fail)?;
+    connect(&path).map_err(not_opened)
+}
+
+pub(crate) fn begin(conn: &mut Connection) -> Result<(Transaction<'_>, Map), String> {
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate);
+    let tx = tx.map_err(not_opened)?;
+    if let Some(map) = read(&tx)? {
+        return Ok((tx, map));
     }
-    Ok(conn)
-}
-
-pub(crate) fn existing(workspace: &Workspace) -> Result<Option<Connection>, String> {
-    let there = path(workspace).try_exists().map_err(fail)?;
-    there.then(|| open(workspace)).transpose()
-}
-
-pub(crate) fn read(conn: &Connection) -> Result<Map, String> {
-    let document = conn.value::<String>("SELECT document FROM map", []);
-    let read = document
-        .map_err(|error| match error {
-            rusqlite::Error::SqlInputError { msg, .. } => msg,
-            error => error.to_string(),
-        })
-        .and_then(|document| serde_json::from_str::<Map>(&document).map_err(|e| e.to_string()));
-    let mut map = read.map_err(|why| format!(
-        "this folder's course map cannot be read by this Magnesium, so it was left as it is ({why}). Another version wrote it, or it is damaged. To start a new map, move .magnesium/map.sqlite out of the folder and plan the course again."
-    ))?;
-    map.arrange();
-    Ok(map)
+    let old = "SELECT type, name FROM sqlite_master
+                WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite_%'";
+    for (kind, name) in tx.rows::<(String, String)>(old, []).map_err(fail)? {
+        let gone = tx.execute_batch(&format!("DROP {kind} \"{name}\""));
+        gone.map_err(fail)?;
+    }
+    tx.execute_batch(include_str!("schema.sql")).map_err(fail)?;
+    Ok((tx, Map::default()))
 }
 
 pub(crate) fn save(conn: &Connection, map: &Map) -> Result<(), String> {
@@ -76,9 +87,9 @@ pub(crate) fn save(conn: &Connection, map: &Map) -> Result<(), String> {
 }
 
 pub(crate) fn load(workspace: &Workspace) -> Result<Option<(Connection, Map)>, String> {
-    let Some(conn) = existing(workspace)? else {
+    if !path(workspace).try_exists().map_err(fail)? {
         return Ok(None);
-    };
-    let map = read(&conn)?;
-    Ok(Some((conn, map)))
+    }
+    let conn = open(workspace)?;
+    Ok(read(&conn)?.map(|map| (conn, map)))
 }

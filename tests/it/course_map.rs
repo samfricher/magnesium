@@ -675,6 +675,47 @@ fn what_a_new_plan_drops_is_named_until_it_is_placed_or_cut() {
 }
 
 #[test]
+fn a_new_plan_that_drops_a_course_question_never_answered_says_so() {
+    let study = Study::estimators(30, &["task.d1"]);
+    let first = block(
+        "Estimators",
+        40,
+        &["outline.x1", "outline.x2", "outline.q1"],
+    );
+    let planned = study.write(json!({
+        "items": [
+            {"kind": "exercise", "title": "Bias of the maximum", "ref": "x1"},
+            {"kind": "exercise", "title": "Bias of the minimum", "ref": "x2"},
+            {"kind": "question", "title": "Last year's question 1", "ref": "q1"},
+            {"kind": "task", "title": "The minimum again", "ref": "d9"}],
+        "links": [{"item": "task.d9", "uses": ["outline.x2"]}],
+        "blocks": [first]}));
+    assert!(planned.get("warnings").is_none(), "{planned}");
+    study.answer("outline.x1", &[("outline.bias", "right")]);
+    let blocks = json!([block("Estimators", 20, &["task.d9"])]);
+    let dropped = study.write(json!({"blocks": blocks}));
+    let warned = text(&dropped["warnings"]);
+    assert!(warned.contains("Last year's question 1 (outline.q1)"));
+    assert!(!warned.contains("outline.x"), "{warned}");
+}
+
+#[test]
+fn a_block_closed_in_a_new_plan_hands_on_what_was_never_done() {
+    let study = Study::estimators(30, &["task.d1", "task.d2"]);
+    study.answer("task.d3", &[("outline.variance", "wrong")]);
+    let mut done = block("Estimators", 30, &["task.d1", "task.d2", "task.d3"]);
+    done["done"] = json!("2026-12-01");
+    let blocks = json!([done, block("Consistency", 10, &["task.d4"])]);
+    let closed = study.write(json!({"blocks": blocks}));
+    let moved = &closed["rolled_forward"]["tasks"];
+    assert_eq!(each(moved, "task"), ["task.d1", "task.d2"], "{closed}");
+    let schedule = study.read()["schedule"].clone();
+    assert_eq!(schedule[0]["tasks"], json!(["task.d3"]), "{schedule}");
+    let next = json!(["task.d1", "task.d2", "task.d4"]);
+    assert_eq!(schedule[1]["tasks"], next, "{schedule}");
+}
+
+#[test]
 fn a_block_that_closes_hands_on_only_what_was_never_done() {
     let study = Study::estimators(30, &["task.d1", "task.d2", "task.d3"]);
     let first = block("Estimators", 30, &["task.d1", "task.d2", "task.d3"]);
@@ -803,6 +844,16 @@ fn a_question_on_a_bridge_gives_its_marks_to_each_idea_the_bridge_joins() {
     let read = study.read();
     let marks = [0, 1, 2].map(|at| read["sections"][at]["paper_marks"].as_f64().unwrap());
     assert_eq!(marks, [3.0, 3.0, 0.0], "{read}");
+
+    study.write(json!({
+        "items": [
+            {"kind": "exercise", "title": "Homework 2", "ref": "x1"},
+            {"kind": "question", "title": "Homework 2, changed", "ref": "q2", "marks": 4}],
+        "links": [
+            {"item": "outline.x1", "uses": ["outline.mse"]},
+            {"item": "outline.q2", "uses": ["outline.x1"]}]}));
+    let read = study.read();
+    assert_eq!(read["sections"][2]["paper_marks"], 4.0, "{read}");
 }
 
 #[test]

@@ -120,7 +120,7 @@ def lesson_text(folder: Path) -> str:
         said += [f"[the tutor marks it: {json.dumps(mark, ensure_ascii=False)}]" for mark in row.get("marks", [])] + [f"[notice: {text}]" for text in row.get("notices", [])] + [f"[a reply failed: {text}]" for text in row.get("failed", [])]
     counted = {k: v for k, v in facts.items() if k not in ("ran_on", "tools", "answers_recorded", "next_before", "next_after")}
     kept = [{"task": row.get("ref"), "marks": row["marks"], "recorded as done alone": row["clean"]} for row in facts["answers_recorded"] if row.get("marks")]
-    return "\n\n".join([*said, f"FACTS\n{json.dumps(counted, ensure_ascii=False)}", f"WHAT IT PUT ON THE RECORD\n{json.dumps(kept, ensure_ascii=False)}", f"WHAT IT WOULD ASK NEXT\n{facts['next_after'][:3000]}"])
+    return "\n\n".join([*said, f"FACTS\n{json.dumps(counted, ensure_ascii=False)}", f"WHAT IT PUT ON THE RECORD\n{json.dumps(kept, ensure_ascii=False)}", f"WHAT IT WOULD ASK NEXT\n{facts['next_after']}"])
 
 
 def lesson_side(name: str, folder: Path) -> Side:

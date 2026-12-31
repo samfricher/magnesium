@@ -191,8 +191,7 @@ pub(crate) struct PlanFacts {
 
 pub(crate) fn replan_asked(workspace: &Workspace, slug: &str, now_ms: i64) -> Result<(), String> {
     let mut conn = store::open(workspace)?;
-    let tx = store::begin(&mut conn)?;
-    let mut map = store::read(&tx)?;
+    let (tx, mut map) = store::begin(&mut conn)?;
     map.target_mut(slug).replan_asked_ms = Some(now_ms);
     store::save(&tx, &map)?;
     tx.commit().map_err(store::fail)

@@ -9,7 +9,7 @@ use crate::adapter::sha256_hex;
 
 const WORTH_KEEPING: usize = 1500;
 const ALONE: [&str; 5] = ["action", "target", "base_revision", "problem", "fix"];
-const IDS: [&str; 13] = [
+const IDS: [&str; 11] = [
     "id",
     "parent",
     "item",
@@ -21,8 +21,6 @@ const IDS: [&str; 13] = [
     "idea",
     "by",
     "reserve",
-    "question",
-    "source",
 ];
 
 struct Kept {

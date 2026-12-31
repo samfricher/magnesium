@@ -66,7 +66,7 @@ You can also say:
 | "fix my plan files" | Repairs plan lines that cannot be read |
 | "rebuild" | Writes the plan again from the start |
 
-The plan, the map, the drills and the papers are in `Study/<test>/`, such as `Study/midterm-1/`. Keep the `KEY` files closed until you have sent your answers. When a block has taken twice its time, Magnesium writes the plan again by itself, without interrupting the lesson. Work that an old plan still owed moves into the new one, or is listed in `plan.md`.
+The plan, the map, the drills and the papers are in `Study/<test>/`, such as `Study/midterm-1/`. Keep the `KEY` files closed until you have sent your answers. When a block has taken twice its time, Magnesium writes the plan again by itself, without interrupting the lesson. Work you never did in a finished block moves to the next one. If a new plan leaves out a course exercise or past question that the old one set, the planner is told, so that it puts the question back or cuts it by name.
 
 The tutor also asks when and where you will practise, and writes it into the plan, with a backup for a missed session. You can skip this.
 
@@ -105,7 +105,6 @@ If it marked something you did not mean as an answer, say that too. The mark is 
 **The open task** is a card with its own place to answer. The line under it is for everything else, such as a question in the middle of a task. The tutor reads what you write on the line too, and marks work you hand in there.
 
 - **From memory** says you are answering without the material. It starts on for a check and off for other tasks. While it is on, a document beside the lesson is covered and links to it are plain text. If you turn it off or open a document, the answer counts as practice. Past papers are never covered.
-- **⌘↑** hides the lesson and leaves only the task. Press it again to bring the lesson back.
 - **Copying** from a lesson gives the mathematics as TeX.
 
 **Marks** show under your answer. A mark that earns a pass shows a ring for each day the idea needs, with the earned days filled, and when the next check can count.
@@ -113,8 +112,6 @@ If it marked something you did not mean as an answer, say that too. The mark is 
 **To add material**, drop files on a space or a lesson, choose **Photo or file** behind the +, press **Add files…** on the space's page, or paste text. The window copies them into `Study/materials/`, and says what search cannot read. Search reads PDFs and every kind of text file, code included. It does not read pictures, slide decks, Word files, spreadsheets, or a scan with no text in it, so save slides and documents as PDFs.
 
 **A citation**, such as "Week 4 slides, p. 12", opens that page beside the lesson. The window never opens an answer key.
-
-**A picture you can move** appears when an idea is easier to see than to read, or when you ask for one. It first asks for your guess, which is never marked. The tutor is told your guess and where you left the picture. The picture runs in a sealed frame that cannot reach your files or the internet.
 
 **The model** a lesson runs on is behind the + before your line, or ⌘⇧J. The list and the effort levels come from Claude Code. You can change them during a lesson, and the change holds from the next reply and for new sessions.
 
