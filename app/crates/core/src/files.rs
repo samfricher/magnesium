@@ -107,62 +107,54 @@ pub fn hand_in_bytes(root: &Path, group: &str, name: &str, bytes: &[u8]) -> Resu
 }
 
 fn shrink(source: &Path, target: &Path) -> bool {
-    let Some(sips) = paths::find_program("sips") else {
-        return false;
-    };
-    let mut command = Command::new(sips);
+    let mut command = Command::new("/usr/bin/sips");
     command
-        .args(["-s", "format", "jpeg", "-s", "formatOptions", "80"])
-        .args(["-Z", "2200"])
-        .arg(source)
-        .arg("--out")
-        .arg(target);
-    paths::run(command, Duration::from_secs(60)).is_ok()
-        && fs::metadata(target).is_ok_and(|kept| kept.is_file() && kept.len() > 0)
+        .args([
+            "-s",
+            "format",
+            "jpeg",
+            "-s",
+            "formatOptions",
+            "80",
+            "-Z",
+            "2200",
+        ])
+        .args([source, Path::new("--out"), target]);
+    paths::answer(command, "", Duration::from_secs(60)).is_ok()
+        && size(target).is_ok_and(|size| size > 0)
 }
 
 fn without_a_folder_put_in_front(root: &Path, given: &Path) -> Option<PathBuf> {
-    let parts: Vec<&OsStr> = given
-        .components()
-        .map(|part| match part {
-            std::path::Component::Normal(name) => Some(name),
-            _ => None,
-        })
-        .collect::<Option<_>>()?;
-    let called = |at: usize, name: Option<&OsStr>| {
+    let parts: Vec<&OsStr> = given.iter().collect();
+    let called = |at: usize, name: &OsStr| {
         parts
             .get(at)
-            .zip(name)
-            .is_some_and(|(part, name)| part.eq_ignore_ascii_case(name))
+            .is_some_and(|part| part.eq_ignore_ascii_case(name))
     };
-    let own = usize::from(called(0, root.file_name()));
-    let study = if called(own, Some(OsStr::new("Study"))) {
+    let own = usize::from(called(0, root.file_name()?));
+    let study = if called(own, OsStr::new("Study")) {
         2
     } else {
         0
     };
-    (1..=own + study)
-        .filter(|skipped| *skipped < parts.len())
-        .find_map(|skipped| {
-            let rest: PathBuf = parts[skipped..].iter().collect();
-            let named = skipped + usize::from(parts.len() - skipped > 1);
-            let folder: PathBuf = parts[..named].iter().collect();
-            let place = root.join(rest);
-            (!root.join(folder).exists() && place.is_file()).then_some(place)
-        })
+    (1..parts.len().min(own + study + 1)).find_map(|skipped| {
+        let rest: PathBuf = parts[skipped..].iter().collect();
+        let first = rest.iter().next().filter(|_| skipped + 1 < parts.len());
+        let front: PathBuf = parts[..skipped].iter().copied().chain(first).collect();
+        let place = root.join(rest);
+        (!root.join(front).exists() && place.is_file()).then_some(place)
+    })
 }
 
 pub fn inside(root: &Path, path: &str) -> Result<PathBuf, String> {
     let given = Path::new(path.trim());
-    let joined = root.join(given);
-    let joined = if joined.exists() {
-        joined
-    } else {
-        without_a_folder_put_in_front(root, given).unwrap_or(joined)
-    };
-    let resolved = joined
-        .canonicalize()
-        .map_err(|_| "That file does not exist.".to_owned())?;
+    let there = root.join(given).canonicalize().ok();
+    let there = there.or_else(|| {
+        without_a_folder_put_in_front(root, given)?
+            .canonicalize()
+            .ok()
+    });
+    let resolved = there.ok_or("That file does not exist.")?;
     let root = root.canonicalize().map_err(|e| e.to_string())?;
     if !resolved.starts_with(&root) {
         return Err("That file is outside this space.".into());
@@ -199,12 +191,7 @@ pub fn open(root: &Path, path: &str) -> Result<(), String> {
 }
 
 pub fn hand_to_system(target: &OsStr) -> Result<(), String> {
-    let opener = if cfg!(target_os = "macos") {
-        "open"
-    } else {
-        "xdg-open"
-    };
-    let mut child = Command::new(opener)
+    let mut child = Command::new("open")
         .arg(target)
         .spawn()
         .map_err(|e| format!("It could not be opened: {e}."))?;
@@ -227,9 +214,17 @@ const MAX_TEXT_BYTES: u64 = 1024 * 1024;
 const MAX_PDF_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_IMAGE_BYTES: u64 = 20 * 1024 * 1024;
 
-#[derive(Clone, Debug, Default, Serialize)]
+#[derive(Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Kind {
+    Pdf,
+    Text,
+    Image,
+}
+
+#[derive(Serialize)]
 pub struct Source {
-    pub kind: &'static str,
+    pub kind: Kind,
     pub text: Option<String>,
     pub truncated: bool,
     pub image: Option<String>,
@@ -255,13 +250,8 @@ fn size(file: &Path) -> Result<u64, String> {
 
 fn decoded(bytes: &[u8]) -> String {
     let wide = |from: fn([u8; 2]) -> u16| {
-        let units: Vec<u16> = bytes[2..]
-            .as_chunks()
-            .0
-            .iter()
-            .map(|&pair| from(pair))
-            .collect();
-        String::from_utf16_lossy(&units)
+        let units = bytes[2..].as_chunks().0.iter().map(|pair| from(*pair));
+        String::from_utf16_lossy(&units.collect::<Vec<u16>>())
     };
     match bytes {
         [0xff, 0xfe, ..] => wide(u16::from_le_bytes),
@@ -272,36 +262,26 @@ fn decoded(bytes: &[u8]) -> String {
 
 pub fn source(root: &Path, path: &str) -> Result<Source, String> {
     let file = shareable(root, path)?;
-    let ext = extension(&file);
-    let mut source = Source::default();
-    match ext.as_str() {
-        "pdf" => {
-            if size(&file)? > MAX_PDF_BYTES {
-                return Err("That PDF is larger than 64 MB.".into());
-            }
-            source.kind = "pdf";
-        }
-        "png" | "jpg" | "jpeg" | "gif" | "webp" => {
-            source.kind = "image";
-            source.image = Some(picture(&file)?);
-        }
+    let (kind, text, image) = match &*extension(&file) {
+        "pdf" if size(&file)? > MAX_PDF_BYTES => return Err("That PDF is larger than 64 MB.".into()),
+        "pdf" => (Kind::Pdf, None, None),
+        "png" | "jpg" | "jpeg" | "gif" | "webp" => (Kind::Image, None, Some(picture(&file)?)),
         ext if TEXT_SOURCES.contains(&ext) || CODE_SOURCES.contains(&ext) => {
             let mut bytes = Vec::new();
             File::open(&file)
                 .and_then(|file| file.take(MAX_TEXT_BYTES).read_to_end(&mut bytes))
                 .map_err(|e| e.to_string())?;
-            source.kind = "text";
-            source.text = Some(decoded(&bytes));
-            source.truncated = size(&file)? > MAX_TEXT_BYTES;
+            (Kind::Text, Some(decoded(&bytes)), None)
         }
-        _ => {
-            return Err(
-                "The window shows PDFs, text, code and images beside a lesson. Other files stay closed."
-                    .into(),
-            );
-        }
-    }
-    Ok(source)
+        _ => return Err("The window shows PDFs, text, code and images beside a lesson. Other files stay closed.".into()),
+    };
+    let truncated = text.is_some() && size(&file)? > MAX_TEXT_BYTES;
+    Ok(Source {
+        kind,
+        text,
+        truncated,
+        image,
+    })
 }
 
 pub fn source_pdf(root: &Path, path: &str) -> Result<Vec<u8>, String> {
@@ -491,7 +471,7 @@ mod tests {
             "Study/final/papers/2025/A.pdf",
             "Other/Materials/Week 5/slides.md",
         ] {
-            let refused = source(&root, cited).unwrap_err();
+            let refused = source(&root, cited).err().unwrap();
             assert_eq!(refused, "That file does not exist.", "{cited}");
         }
         for (cited, found) in [

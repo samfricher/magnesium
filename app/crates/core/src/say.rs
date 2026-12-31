@@ -1,16 +1,7 @@
-use serde_json::Value;
-
-use crate::claude::OWN_TOOL;
-
 #[derive(Default)]
 pub(crate) struct Say {
     json: String,
     shown: usize,
-}
-
-pub(crate) fn is_say(call: &Value) -> bool {
-    let tool = call["name"].as_str().unwrap_or_default();
-    tool.strip_prefix(OWN_TOOL) == Some("say")
 }
 
 impl Say {

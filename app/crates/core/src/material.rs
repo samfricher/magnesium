@@ -3,10 +3,9 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use serde::Serialize;
-use serde_json::Value;
 
 use crate::keys::looks_like_a_key;
-use crate::runtime;
+use crate::runtime::{self, Verdict};
 use crate::study::named;
 
 pub const MATERIALS: &str = "Study/materials";
@@ -250,13 +249,12 @@ pub fn search_says(root: &Path, saved: &[String]) -> Added {
     found
 }
 
-fn search_line(name: &str, verdict: &Value) -> Option<String> {
-    let reason = verdict["reason"].as_str()?;
+fn search_line(name: &str, verdict: &Verdict) -> Option<String> {
     let ext = split_name(name).1.to_ascii_lowercase();
-    Some(match reason {
+    Some(match verdict.reason.as_deref()? {
         "name_word" => format!(
             "Search leaves out \"{name}\" because its name has the word \"{}\". Rename it and add it again.",
-            verdict["word"].as_str().unwrap_or("key")
+            verdict.word.as_deref().unwrap_or("key")
         ),
         "unsupported_type" if ext.is_empty() => {
             format!("Search does not read \"{name}\". A PDF or a text file can be searched.")
@@ -264,12 +262,7 @@ fn search_line(name: &str, verdict: &Value) -> Option<String> {
         "unsupported_type" => format!(
             "Search does not read {ext} files, so \"{name}\" cannot be searched. A PDF of it can be."
         ),
-        _ => format!(
-            "\"{name}\": {}",
-            verdict["detail"]
-                .as_str()
-                .unwrap_or("search will not read it.")
-        ),
+        _ => format!("\"{name}\": {}", verdict.detail.as_deref()?),
     })
 }
 
