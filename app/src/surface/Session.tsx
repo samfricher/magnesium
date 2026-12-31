@@ -98,7 +98,7 @@ export function Session({ tab }: { tab: SessionTab }) {
   const frontBox = () => (front === "answer" ? answerBox : lineBox).current;
   const toFront = useStable(() => frontBox()?.focus());
 
-  const reading = useReading({ view, section, place, active, inLesson });
+  const reading = useReading({ view, section, place, active, inLesson, earlier: session.earlier });
   const kept = useKeptTurns(folder, inLesson && active, dispatch);
   const models = useModels({ folder, session: tab.session, live: hasTutor });
   const docsKey = sessionDocsKey(folder, tab.session, tab.key);

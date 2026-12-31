@@ -99,17 +99,6 @@ math .tml-tag { padding-left: 2em; }
 .turn.open .tutor { margin-bottom: 0; }
 
 .now > article.turn:not(.open, .last) > .tutor { margin-bottom: 0.85rem; }
-.now > article.turn > .tutor > .prose { contain-intrinsic-block-size: auto 300px; }
-.now > article.turn:not(.open, .last) > .tutor > .prose {
-  margin: -0.25em 0 -0.25em calc(-1 * var(--hang));
-  padding: 0.25em 0 0.25em var(--hang);
-}
-.now > article.turn:not(.open, .last) > .tutor > .prose:not(:has(img, .diagram, pre.diagram-wait)) { content-visibility: auto; }
-.now > article.turn:not(.open, .last) > .tutor > .prose > :last-child,
-.now > article.turn:not(.open, .last) > .tutor > .prose > :last-child > :last-child,
-.now > article.turn:not(.open, .last) > .tutor > .prose > :last-child > :last-child > :last-child { margin-bottom: 0; }
-.now > article.turn:not(.open, .last) > .tutor > .prose > :first-child > :first-child,
-.now > article.turn:not(.open, .last) > .tutor > .prose > :first-child > :first-child > :first-child { margin-top: 0; }
 
 .prose .fmt { margin: 0.9rem 0 1rem; }
 .prose .fmt-head { margin: 0 0 0.35rem; font: 400 0.765rem/1.5 var(--app); color: var(--ink); }

@@ -6,9 +6,9 @@ import { useStable } from "../stable";
 
 const FOOT_SEEN = 48;
 
-type Given = { view: RefObject<HTMLElement>; section: RefObject<HTMLElement>; place: string; active: boolean; inLesson: boolean };
+type Given = { view: RefObject<HTMLElement>; section: RefObject<HTMLElement>; place: string; active: boolean; inLesson: boolean; earlier: unknown };
 
-export function useReading({ view, section, place, active, inLesson }: Given) {
+export function useReading({ view, section, place, active, inLesson, earlier }: Given) {
   const [spot] = useState(() => readingSpot(() => view.current));
   const [away, setAway] = useState(false);
 
@@ -37,6 +37,7 @@ export function useReading({ view, section, place, active, inLesson }: Given) {
     spot.restore(placeOf(place));
     measure();
   }, [active, inLesson]);
+  useLayoutEffect(settle, [earlier]);
   useEffect(() => {
     if (!view.current || !section.current || !inLesson) return;
     const watch = new ResizeObserver(settle);

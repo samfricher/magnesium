@@ -22,10 +22,16 @@ export function readingSpot(viewOf: () => HTMLElement | null) {
     const line = topOf(view);
     for (const turn of turnsIn(view)) {
       if (turn.getBoundingClientRect().bottom <= line) continue;
-      const at = piecesOf(turn).findIndex((piece) => piece.getBoundingClientRect().bottom > line && piece.checkVisibility({ contentVisibilityAuto: true }));
+      const at = piecesOf(turn).findIndex((piece) => piece.getBoundingClientRect().bottom > line);
       const el = piecesOf(turn)[at];
       if (el) return void (anchor = { el, ms: Number(turn.dataset.ms), at, from: within(view, el) });
     }
+  };
+  const hold = (view: HTMLElement) => {
+    if (!anchor?.el.isConnected) return;
+    const cutShort = view.scrollTop < seen && fromFootOf(view) < 1;
+    const moved = Math.round(within(view, anchor.el) - anchor.from);
+    if (moved !== 0) view.scrollTop = (cutShort ? seen : view.scrollTop) + moved;
   };
   const shown = () => {
     const view = viewOf();
@@ -38,16 +44,13 @@ export function readingSpot(viewOf: () => HTMLElement | null) {
       const view = shown();
       if (!view) return;
       if (following) view.scrollTop = view.scrollHeight;
-      else if (anchor?.el.isConnected) {
-        const cutShort = view.scrollTop < seen && fromFootOf(view) < 1;
-        const moved = Math.round(within(view, anchor.el) - anchor.from);
-        if (moved !== 0) view.scrollTop = (cutShort ? seen : view.scrollTop) + moved;
-      }
+      else hold(view);
       look(view);
     },
     scrolled: () => {
       const view = shown();
       if (!view) return;
+      hold(view);
       const fromFoot = fromFootOf(view);
       following = fromFoot < 1 || (fromFoot < AT_FOOT && view.scrollTop >= seen);
       look(view);

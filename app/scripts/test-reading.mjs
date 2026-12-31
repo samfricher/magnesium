@@ -4,7 +4,7 @@ import "./resolve-ts.mjs";
 const { readingSpot } = await import("../src/reading.ts");
 
 const lesson = () => {
-  const boxed = (from, height, more) => ({ from, height, isConnected: true, checkVisibility: () => true, ...more });
+  const boxed = (from, height, more) => ({ from, height, isConnected: true, ...more });
   const rect = (el) => ({ getBoundingClientRect: () => ({ top: el.from - view.at, bottom: el.from + el.height - view.at }) });
   const view = {
     clientHeight: 500,
