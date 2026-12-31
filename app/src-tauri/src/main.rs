@@ -122,7 +122,7 @@ fn main() {
         })
         .on_window_event(|window, event| {
             if matches!(event, WindowEvent::Destroyed) {
-                window.state::<Manager>().shut_down();
+                window.state::<Manager>().quit();
             }
         })
         .invoke_handler(answer)

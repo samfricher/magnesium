@@ -60,6 +60,7 @@ signed_out = os.path.join(STATE, "signed-out")
 key_source = os.environ.get("STAND_IN_KEY_SOURCE") or ("ANTHROPIC_API_KEY" if os.environ.get("ANTHROPIC_API_KEY") else "none")
 log("start", {
     "args": args,
+    "pid": os.getpid(),
     "api_key": "ANTHROPIC_API_KEY" in os.environ,
     **{name: os.environ.get(name) for name in (
         "MAGNESIUM_SURFACE", "MAGNESIUM_LESSON", "MAGNESIUM_GUIDANCE", "ENABLE_CLAUDEAI_MCP_SERVERS")},
@@ -188,7 +189,7 @@ if "--agent" in args:
         save_plan("mcp__magnesium__course_map", "Lines")
     if os.environ.get("STAND_IN_PLANNER_WAITS"):
         wait_for(os.path.join(STATE, "planner-goes"))
-    emit({"type": "result", "subtype": "success", "is_error": False, "result": "Plan built."})
+    emit({"type": "result", "subtype": "success", "is_error": False, "result": os.environ.get("STAND_IN_REPORT", "Plan built.")})
     sys.exit(0)
 
 
@@ -208,6 +209,7 @@ def result(text, error=None, **fields):
 
 
 def stopped():
+    message("user", [{"type": "text", "text": "[Request interrupted by user]"}])
     result("", error="error_during_execution", errors=["[ede_diagnostic] result_type=user last_content_type=n/a stop_reason=null"])
 
 
@@ -291,7 +293,13 @@ def reply_to(text, count):
 
 
 def turn(text):
-    global opened_record
+    global opened_record, session
+    if "STALLS" in text and once("stalls"):
+        time.sleep(60)
+    if text == "/clear":
+        session = str(uuid.uuid4())
+        send_init()
+        return result("")
     send_init()
     count = remember(text)
     if SCRIPT and scripted(text, count):
@@ -350,7 +358,8 @@ def turn(text):
 def turn_after(earlier, text):
     if earlier is not None:
         earlier.join()
-        interrupted.clear()
+        if interrupted.is_set():
+            return
     turn(text)
 
 

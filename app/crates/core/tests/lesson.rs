@@ -25,6 +25,7 @@ const MAGNESIUM: &str = r#"#!/bin/sh
 [ "$1" = _internal ] && shift
 until [ -d .magnesium ] || [ "$PWD" = / ]; do cd ..; done
 cd .magnesium || exit 2
+[ -f slow ] && sleep 2
 case "$1" in
 --version) echo magnesium 1 ;;
 init) echo "$PWD" >> prepared; echo '{}' ;;
@@ -239,6 +240,12 @@ fn flag<'a>(start: &'a Value, name: &str) -> Option<&'a str> {
     let args = start["args"].as_array().unwrap();
     let at = args.iter().position(|arg| arg == name)?;
     args[at + 1].as_str()
+}
+
+fn runs(start: &Value) -> bool {
+    let pid = start["pid"].to_string();
+    let asked = Command::new("/bin/kill").args(["-0", &pid]).output();
+    asked.unwrap().status.success()
 }
 
 fn resumed(start: &Value) -> Option<&str> {
@@ -498,6 +505,116 @@ fn a_planning_report_whose_lesson_closed_reaches_the_next_one_there_and_no_secon
 }
 
 #[test]
+fn a_planning_report_that_comes_during_a_reply_outlives_stopping_that_reply() {
+    let mut bench = Bench::with("STAND_IN_PLANNER_WAITS=1", HOUR);
+    bench.open(None);
+    bench.say("PLANNING");
+    bench.send("SLOW");
+    bench.until("words", |e| matches!(e, AgentEvent::TextDelta { .. }));
+    bench.touch("planner-saves");
+    bench.touch("planner-goes");
+    std::thread::sleep(Duration::from_secs(1));
+    bench.ask("interrupt", json!({})).unwrap();
+    bench.reply();
+    fs::write(bench.folder.join(".magnesium/slow"), "").unwrap();
+    bench.send("next");
+    bench.until("end of turn", |e| matches!(e, AgentEvent::TurnEnded { .. }));
+    bench.ask("send", json!({"text": "waiting"})).unwrap();
+    assert_eq!(bench.reply(), "You said: next");
+    assert_eq!(bench.next_reply(), "You said: waiting");
+    assert!(bench.next_reply().contains("Plan built."));
+}
+
+#[test]
+fn a_message_sent_while_the_tutor_answers_a_planning_report_is_not_filed_with_that_answer() {
+    let mut bench = Bench::with("STAND_IN_PLANNER_WAITS=1 STAND_IN_REPORT=SLOW", HOUR);
+    bench.open(None);
+    bench.say("PLANNING");
+    bench.seen.clear();
+    bench.touch("planner-saves");
+    bench.touch("planner-goes");
+    bench.until("answer", |e| matches!(e, AgentEvent::TextDelta { .. }));
+    let refused = bench.ask("send", json!({"text": "mine"})).unwrap_err();
+    assert!(refused.contains("still answering"), "{refused}");
+    bench.ask("interrupt", json!({})).unwrap();
+    bench.reply();
+    assert_eq!(bench.say("mine"), "You said: mine");
+    let turns = bench.turns();
+    let kept: Vec<_> = turns.iter().map(|turn| &*turn.learner).collect();
+    assert_eq!(kept, ["PLANNING", "", "mine"]);
+    assert!(turns[1].tutor.starts_with("word0"), "{}", turns[1].tutor);
+}
+
+#[test]
+fn quitting_ends_a_planning_run() {
+    let mut bench = Bench::with("STAND_IN_PLANNER_WAITS=1", HOUR);
+    bench.open(None);
+    bench.say("PLANNING");
+    let started = Instant::now();
+    let planner = loop {
+        assert!(started.elapsed() < Duration::from_secs(10));
+        let mut starts = bench.starts().into_iter();
+        if let Some(planner) = starts.find(|start| flag(start, "--agent").is_some()) {
+            break planner;
+        }
+    };
+    assert!(runs(&planner));
+    bench.manager.quit();
+    while runs(&planner) {
+        assert!(started.elapsed() < Duration::from_secs(10));
+    }
+}
+
+#[test]
+fn quitting_does_not_wait_for_a_lesson_that_is_still_opening_and_leaves_no_tutor() {
+    let bench = Bench::new();
+    fs::write(bench.folder.join(".magnesium/slow"), "").unwrap();
+    let (manager, folder) = (&bench.manager, &bench.folder);
+    std::thread::scope(|all| {
+        let opening = all.spawn(|| manager.open_session(folder, false, None, None));
+        std::thread::sleep(Duration::from_secs(1));
+        let asked = Instant::now();
+        manager.quit();
+        assert!(asked.elapsed() < Duration::from_secs(1));
+        assert!(opening.join().unwrap().is_err());
+    });
+    let started = Instant::now();
+    let log = bench.dir.path().join("log");
+    while !log.exists() || bench.starts().first().is_none_or(runs) {
+        assert!(started.elapsed() < Duration::from_secs(5));
+    }
+}
+
+#[test]
+fn a_message_stopped_before_the_lesson_was_back_is_not_sent_again() {
+    let mut bench = Bench::new();
+    bench.open(None);
+    bench.say("first");
+    let lesson = bench.lesson();
+    bench.manager.shut_down();
+    bench.open(Some(&lesson));
+    bench.send("STALLS");
+    bench.ask("interrupt", json!({})).unwrap();
+    bench.until("exit", |e| matches!(e, AgentEvent::Exited { .. }));
+    let second = format!("This is turn 2 of {lesson}.");
+    assert_eq!(bench.say("HISTORY"), second);
+}
+
+#[test]
+fn a_cleared_new_lesson_goes_on_as_the_same_lesson() {
+    let mut bench = Bench::new();
+    bench.open(None);
+    bench.say("first");
+    let lesson = bench.lesson();
+    bench.say("/clear");
+    assert!(bench.say("HISTORY").starts_with("This is turn 1 of "));
+    assert_eq!(bench.lesson(), lesson);
+    let start = &bench.starts()[1];
+    assert_eq!(start["MAGNESIUM_LESSON"], lesson.as_str());
+    assert_eq!(resumed(start), None);
+}
+
+#[test]
 fn a_usage_limit_is_said_as_one_however_it_is_worded_and_not_as_a_terminals_business() {
     let mut bench = Bench::new();
     bench.open(None);
@@ -724,6 +841,10 @@ fn a_reply_is_shown_once_and_one_that_was_stopped_is_told_to_the_tutor_even_afte
     bench.manager.shut_down();
     bench.open(Some(&bench.lesson()));
     bench.say("/magnesium:papers for Monday");
+    bench.send("/magnesium:papers SLOW");
+    bench.until("words", |e| matches!(e, AgentEvent::TextDelta { .. }));
+    bench.manager.shut_down();
+    bench.open(Some(&bench.lesson()));
     let asked = json!({"text": "go on", "signals": {}});
     bench.ask("send", asked).unwrap();
     bench.next_reply();
