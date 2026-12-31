@@ -118,11 +118,11 @@ If it marked something you did not mean as an answer, say that too. The mark is 
 
 **The model** a lesson runs on is behind the + before your line, or ⌘⇧J. The list and the effort levels come from Claude Code. You can change them during a lesson, and the change holds from the next reply and for new sessions.
 
-## Long lessons and `/clear`
+## Long lessons
 
 When Claude Code shortens a long conversation, Magnesium gives the tutor its instructions, the open task and what is due again. In the study window, a session you come back to after more than an hour goes on in a clean conversation, and the page stays as it was.
 
-In Claude Code, start a new session instead of using `/clear` during a lesson. After `/clear`, the tutor cannot record your marks until you do.
+In Claude Code, `/clear` and `/resume` are safe during a lesson: your answers go on being marked and kept.
 
 ## Look at your record in a terminal
 
@@ -153,7 +153,6 @@ Run these in the study folder. None of them changes your record. Each prints JSO
 | Magnesium does nothing | Run `magnesium init` in the study folder and start a new session |
 | Claude Code keeps asking for permission, or the tutor says its instructions are unavailable | Run `magnesium init` in the study folder and start a new session |
 | `magnesium` is not found | Put it on your `PATH`, as step 3 of the [install guide](install.md) says |
-| It stopped after `/clear` | Start a new session |
 | `tectonic` is missing | Ask the tutor to install it, or ask for papers in Markdown or HTML |
 | A mark is wrong | Tell the tutor what happened. See [When a mark is wrong](#when-a-mark-is-wrong) |
 | Anything else | Run `magnesium info` in the study folder and read the last error |

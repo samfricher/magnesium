@@ -40,7 +40,6 @@ enum Event {
         #[serde(default)]
         said: Vec<String>,
     },
-    SessionEnd,
 }
 
 impl Event {
@@ -49,14 +48,6 @@ impl Event {
             Self::SessionStart => "SessionStart",
             Self::UserPromptSubmit { .. } => "UserPromptSubmit",
             Self::Stop { .. } => "Stop",
-            Self::SessionEnd => "SessionEnd",
-        }
-    }
-
-    const fn waits_for_locks(&self) -> Duration {
-        match self {
-            Self::SessionEnd => Duration::from_secs(1),
-            _ => Duration::from_secs(5),
         }
     }
 }
@@ -68,7 +59,7 @@ pub(crate) fn run() -> ExitCode {
         }
         return ExitCode::SUCCESS;
     };
-    crate::locks::wait_at_most(input.event.waits_for_locks());
+    crate::locks::wait_at_most(Duration::from_secs(5));
     match Workspace::discover(&input.cwd) {
         Ok(Some(workspace)) => match handle(&input, &workspace) {
             Ok(Some(output)) => {
@@ -94,11 +85,10 @@ pub(crate) fn run() -> ExitCode {
 
 fn handle(input: &Input, workspace: &Workspace) -> Result<Option<Value>, String> {
     let host = HostIdentity::new(&input.session_id)?.in_this_process();
-    let session = host.stored_session_id();
     let transcript = input.transcript_path.as_deref();
     let notice = match &input.event {
         Event::SessionStart => {
-            host::unmark(workspace, &session, host::ENDED)?;
+            host::begins(workspace, &host)?;
             notices::session_start(workspace, &host)?
         }
         Event::UserPromptSubmit { prompt, prompt_id } => {
@@ -121,10 +111,6 @@ fn handle(input: &Input, workspace: &Workspace) -> Result<Option<Value>, String>
                 last.as_deref(),
                 said,
             )?;
-            return Ok(None);
-        }
-        Event::SessionEnd => {
-            host::mark(workspace, &session, host::ENDED)?;
             return Ok(None);
         }
     };

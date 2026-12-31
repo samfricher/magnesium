@@ -12,12 +12,6 @@
     ],
     "Stop": [
       { "hooks": [{ "type": "command", "command": "magnesium _internal hook", "timeout": 10 }] }
-    ],
-    "SessionEnd": [
-      {
-        "matcher": "clear|resume",
-        "hooks": [{ "type": "command", "command": "magnesium _internal hook", "timeout": 3 }]
-      }
     ]
   }
 }

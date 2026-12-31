@@ -61,14 +61,27 @@ fn stored(native_id: &str) -> String {
     format!("magnesium-h1:claude:{native_id}")
 }
 
-pub(crate) fn process_host_identity() -> Option<HostIdentity> {
-    let id = std::env::var(HOST_SESSION_ENV).ok()?;
+fn conversation_of_the_host(workspace: &Workspace) -> Result<PathBuf, String> {
+    let name = format!("sessions/host-{}", std::os::unix::process::parent_id());
+    let path = workspace.private_file(&name);
+    path.map_err(|error| error.to_string())
+}
+
+pub(crate) fn begins(workspace: &Workspace, host: &HostIdentity) -> Result<(), String> {
+    let path = conversation_of_the_host(workspace)?;
+    write_private_atomic(&path, host.native_session_id.as_bytes())
+        .map_err(|error| error.to_string())
+}
+
+pub(crate) fn process_host_identity(workspace: Option<&Workspace>) -> Option<HostIdentity> {
+    let now = workspace.and_then(|it| conversation_of_the_host(it).ok());
+    let now = now.and_then(|path| std::fs::read_to_string(path).ok());
+    let id = now.or_else(|| std::env::var(HOST_SESSION_ENV).ok())?;
     HostIdentity::new(&id)
         .ok()
         .map(HostIdentity::in_this_process)
 }
 
-pub(crate) const ENDED: &str = "ended";
 pub(crate) const HANDED: &str = "handed";
 pub(crate) const TAUGHT: &str = "taught";
 
@@ -78,20 +91,13 @@ fn session_file(workspace: &Workspace, session: &str, step: &str) -> Result<Path
     path.map_err(|error| error.to_string())
 }
 
-pub(crate) fn marked(workspace: &Workspace, session: &str, step: &str) -> Result<bool, String> {
+fn marked(workspace: &Workspace, session: &str, step: &str) -> Result<bool, String> {
     session_file(workspace, session, step).map(|path| path.exists())
 }
 
-pub(crate) fn mark(workspace: &Workspace, session: &str, step: &str) -> Result<(), String> {
+fn mark(workspace: &Workspace, session: &str, step: &str) -> Result<(), String> {
     write_private_atomic(&session_file(workspace, session, step)?, b"")
         .map_err(|error| error.to_string())
-}
-
-pub(crate) fn unmark(workspace: &Workspace, session: &str, step: &str) -> Result<(), String> {
-    match std::fs::remove_file(session_file(workspace, session, step)?) {
-        Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error.to_string()),
-        _ => Ok(()),
-    }
 }
 
 pub(crate) fn still_to_be(

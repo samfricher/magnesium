@@ -20,8 +20,6 @@ pub(crate) use search::handle_search;
 pub(crate) use sources::handle_sources;
 pub(crate) use types::*;
 
-const CHANGED: &str = "conversation_changed: this Claude Code conversation was cleared or switched after Magnesium's tool connection started, so Magnesium will not read or record learner state for it. Start a new Claude Code session, or resume this conversation, to continue the lesson.";
-
 #[derive(serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
 pub(crate) struct InstructionRequest {
     pub stage: instructions::InstructionStage,
@@ -39,17 +37,9 @@ pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
     crate::workspace::hex(&Sha256::digest(bytes))
 }
 
-pub(crate) fn conversation(
-    workspace: Option<&Workspace>,
-    operation: &str,
-) -> Result<HostContext, String> {
-    let host = host::process_host_identity().map(|host| host.context());
-    if let (Some(workspace), Some(host), "turn" | "record") = (workspace, &host, operation)
-        && host::marked(workspace, &host.host_thread_id, host::ENDED)?
-    {
-        return Err(CHANGED.to_owned());
-    }
-    Ok(host.unwrap_or_else(without_a_conversation))
+pub(crate) fn conversation(workspace: Option<&Workspace>) -> HostContext {
+    let host = host::process_host_identity(workspace).map(|host| host.context());
+    host.unwrap_or_else(without_a_conversation)
 }
 
 pub(crate) fn read<T: DeserializeOwned>(request: Value, shape: &str) -> Result<T, String> {
@@ -143,6 +133,6 @@ fn cli_call(operation: &str) -> Result<Value, String> {
         .and_then(|text| serde_json::from_str(&text).map_err(|error| error.to_string()))?;
     let cwd = std::env::current_dir().map_err(|error| error.to_string())?;
     let workspace = Workspace::discover(&cwd).ok().flatten();
-    let host = conversation(workspace.as_ref(), operation)?;
+    let host = conversation(workspace.as_ref());
     dispatch(&cwd, operation, request, &host)
 }

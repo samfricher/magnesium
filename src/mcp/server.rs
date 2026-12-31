@@ -93,7 +93,7 @@ fn invoke(name: &str, arguments: Value) -> Result<Value, String> {
         adapter::helpers::resolve_workspace(&cwd)?;
     }
     let workspace = Workspace::discover(&cwd).ok().flatten();
-    let host = adapter::conversation(workspace.as_ref(), name)?;
+    let host = adapter::conversation(workspace.as_ref());
     if let Some(workspace) = &workspace {
         rescan_once(workspace);
     }

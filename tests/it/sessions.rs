@@ -164,7 +164,7 @@ fn each_message_and_reply_is_kept_once_in_its_own_conversation() {
 }
 
 #[test]
-fn a_cleared_conversation_is_refused_until_it_is_resumed_over_claude_codes_own_protocol() {
+fn turns_follow_the_conversation_claude_code_clears_or_resumes_over_its_own_protocol() {
     let e = TestEnvironment::study();
     let meta = json!({
         "io.modelcontextprotocol/protocolVersion": "2026-07-28",
@@ -182,26 +182,28 @@ fn a_cleared_conversation_is_refused_until_it_is_resumed_over_claude_codes_own_p
     let listed = mcp.request(2, "tools/list", json!({"_meta": meta}));
     assert_eq!(listed["result"]["ttlMs"], 0, "{listed}");
     assert_eq!(listed["result"]["cacheScope"], "private", "{listed}");
-    let mut query = |id: u64| {
-        let arguments = json!({"action": "query", "sql": "SELECT 1"});
-        let params = json!({"_meta": meta, "name": "record", "arguments": arguments});
-        mcp.request(id, "tools/call", params)["result"].clone()
+    let mut turn = |id: u64| {
+        let arguments = json!({"message": "talk", "learner_text": format!("word {id}")});
+        let params = json!({"_meta": meta, "name": "turn", "arguments": arguments});
+        let answer = mcp.request(id, "tools/call", params)["result"].clone();
+        assert_ne!(answer["isError"], true, "{answer}");
     };
-    assert_ne!(query(3)["isError"], true);
-    run_hook(
-        &e,
-        "SessionEnd",
-        json!({"session_id": "conv", "reason": "clear"}),
-    );
+    turn(3);
     run_hook(&e, "SessionStart", start("conv-2", "clear"));
-    let refused = query(4);
-    assert_eq!(refused["isError"], true, "{refused}");
-    assert!(
-        refused.to_string().contains("conversation_changed"),
-        "{refused}"
-    );
+    turn(4);
     run_hook(&e, "SessionStart", start("conv", "resume"));
-    assert_ne!(query(5)["isError"], true);
+    turn(5);
+    let threads = v2::rows(&e, "SELECT thread FROM turns ORDER BY turn_no");
+    let threads: Vec<&str> = threads.iter().map(|row| row[0].as_str()).collect();
+    let kept = ["conv", "conv-2", "conv"].map(|id| format!("magnesium-h1:claude:{id}"));
+    assert!(
+        threads
+            .iter()
+            .zip(&kept)
+            .all(|(thread, id)| thread.ends_with(&**id))
+            && threads.len() == 3,
+        "{threads:?}"
+    );
     mcp.close_cleanly();
 }
 

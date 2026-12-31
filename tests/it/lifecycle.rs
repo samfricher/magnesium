@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use crate::support::mcp::{McpClient, read_message, write_message};
 use crate::support::{TestEnvironment, lessons, repo_root, run_hook, v2};
 
-fn hooks_of_one_turn(turn: &str) -> [(&'static str, Value); 4] {
+fn hooks_of_one_turn(turn: &str) -> [(&'static str, Value); 3] {
     let said = format!("reply to {turn}");
     [
         ("SessionStart", json!({"source": "resume"})),
@@ -18,7 +18,6 @@ fn hooks_of_one_turn(turn: &str) -> [(&'static str, Value); 4] {
             "Stop",
             json!({"prompt_id": turn, "stop_hook_active": false, "last_assistant_message": said}),
         ),
-        ("SessionEnd", json!({"reason": "clear"})),
     ]
 }
 
@@ -74,13 +73,11 @@ fn every_hook_ends_within_its_limit_while_every_store_of_the_folder_is_locked() 
         conn.execute_batch("BEGIN EXCLUSIVE").unwrap();
         conn
     });
-    let [start, prompt, stop, end] = hooks_of_one_turn("one");
     std::thread::scope(|scope| {
-        for (event, input) in [start, prompt, stop] {
+        for (event, input) in hooks_of_one_turn("one") {
             scope.spawn(|| send(event, input));
         }
     });
-    send(end.0, end.1);
     drop(locks);
     assert_eq!(v2::count(&e, "messages"), 1);
     for (event, input) in hooks_of_one_turn("two") {

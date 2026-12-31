@@ -809,7 +809,7 @@ fn record(
         now_ms,
     };
     let mut committed = write(&conn, &course, rows, sent)?;
-    let carried_on = hosts::process_host_identity()
+    let carried_on = hosts::process_host_identity(Some(workspace))
         .filter(|found| found.stored_session_id() == host.host_thread_id)
         .filter(|found| hosts::still_to_be(workspace, found, hosts::TAUGHT).unwrap_or(false));
     committed.first |= carried_on.is_some();
