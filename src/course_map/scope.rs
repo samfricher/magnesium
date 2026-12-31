@@ -1,13 +1,13 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::map::{Item, Map, Origin, Placed, ScopeRow, Target};
+use super::map::{Item, Map, Origin, Placed, Target};
 use super::request::{ItemKind, SlotWrite};
 use super::tenth;
 
 pub(crate) struct Scoped<'a> {
     pub(crate) map: &'a Map,
     pub(crate) target: &'a Target,
-    states: BTreeMap<&'a str, Placed>,
+    states: BTreeMap<&'a str, &'a Placed>,
     pub(crate) items: Vec<&'a str>,
     pub(crate) cut: Vec<&'a str>,
     placed: BTreeSet<&'a str>,
@@ -19,7 +19,7 @@ impl<'a> Scoped<'a> {
         let mut scoped = Self {
             map,
             target,
-            states: states.map(|row| (&*row.r#ref, row.state)).collect(),
+            states: states.map(|row| (&*row.r#ref, &row.placed)).collect(),
             items: Vec::new(),
             cut: Vec::new(),
             placed: BTreeSet::new(),
@@ -32,7 +32,7 @@ impl<'a> Scoped<'a> {
             }
         }
         let mut seen = BTreeSet::new();
-        for row in target.scope.iter().filter(|row| row.state == Placed::In) {
+        for row in target.scope.iter().filter(|row| row.placed == Placed::In) {
             let inside = files.get(&*row.r#ref).cloned();
             for id in inside.unwrap_or_else(|| map.under(&row.r#ref)) {
                 if map.is(id, ItemKind::Task) || !seen.insert(id) {
@@ -70,7 +70,8 @@ impl<'a> Scoped<'a> {
     fn state_is_cut(&self, id: &str) -> bool {
         let file = self.map.item(id).and_then(|item| item.file.as_deref());
         let mut places = std::iter::once(id).chain(self.map.above(id)).chain(file);
-        places.find_map(|place| self.states.get(place)) == Some(&Placed::Cut)
+        let nearest = places.find_map(|place| self.states.get(place));
+        matches!(nearest, Some(Placed::Cut { .. }))
     }
 
     pub(crate) fn leaves_out(&self, id: &str) -> bool {
@@ -83,11 +84,18 @@ impl<'a> Scoped<'a> {
                 && self.map.uses(id).all(|used| self.state_is_cut(used)))
     }
 
-    pub(crate) fn cuts(&self) -> impl Iterator<Item = &'a ScopeRow> + use<'a> {
+    pub(crate) fn cuts(&self) -> impl Iterator<Item = Cut<'a>> + use<'a> {
         self.target
             .scope
             .iter()
-            .filter(|row| row.state == Placed::Cut)
+            .filter_map(|row| match &row.placed {
+                Placed::In => None,
+                Placed::Cut { reason, agreed } => Some(Cut {
+                    r#ref: &row.r#ref,
+                    reason,
+                    agreed: *agreed,
+                }),
+            })
     }
 
     pub(crate) fn is_spare(&self, id: &str) -> bool {
@@ -208,10 +216,7 @@ impl<'a> Scoped<'a> {
             above.is_some_and(|above| above.marks.is_some())
         };
         for question in questions.filter(|item| !map.above(&item.id).into_iter().any(marked)) {
-            let traces = map.traces.iter();
-            let traced = traces.filter(|trace| trace.question == question.id);
-            let from = std::iter::once(&question.id).chain(traced.map(|trace| &trace.source));
-            let hit = from.flat_map(|id| hit(id)).collect::<BTreeSet<_>>();
+            let hit = hit(&question.id);
             for at in &hit {
                 rows[*at].paper_marks += question.marks.unwrap_or(0.0) / hit.len() as f64;
             }
@@ -250,6 +255,12 @@ impl<'a> Scoped<'a> {
         }
         topics
     }
+}
+
+pub(crate) struct Cut<'a> {
+    pub(crate) r#ref: &'a str,
+    pub(crate) reason: &'a str,
+    pub(crate) agreed: bool,
 }
 
 struct LiveSlot<'a> {

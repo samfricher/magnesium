@@ -1,9 +1,7 @@
 import contextlib
 import io
-import sqlite3
 import tempfile
 import unittest
-from contextlib import closing
 from itertools import combinations
 from pathlib import Path
 from types import SimpleNamespace
@@ -16,7 +14,7 @@ import reader
 import reviewer
 import situation
 import story
-from common import save
+from common import map_file, save
 from reviewer import Pair, Side
 
 
@@ -177,15 +175,12 @@ class Plans(unittest.TestCase):
 
     def test_counts_and_guesses_are_kept_apart(self):
         with tempfile.TemporaryDirectory() as root:
-            map_file = Path(root) / "p-map.sqlite"
-            with closing(sqlite3.connect(map_file)) as db, db:
-                db.executescript("""CREATE TABLE files (code, path); CREATE TABLE uses (item, uses);
-                    CREATE TABLE items (id, title, kind, file, ref, anchor_start, anchor_end); CREATE TABLE blocks (n, title, tasks, minutes);
-                    INSERT INTO items VALUES ('t1', 'T', 'task', NULL, '', NULL, NULL), ('q1', 'Q', 'question', NULL, '', NULL, NULL), ('e1', 'E', 'exercise', NULL, '', NULL, NULL);
-                    INSERT INTO blocks VALUES (1, 'All', '["t1", "q1", "e1"]', 90);""")
+            kept = Path(root) / "p-map.sqlite"
+            items = [{"id": ref, "title": ref, "kind": kind, "file": None, "ref": None, "anchor_start": None, "anchor_end": None} for ref, kind in (("t1", "task"), ("q1", "question"), ("e1", "exercise"))]
+            map_file(kept, {"items": items, "targets": [{"slug": "t", "blocks": [{"n": 1, "title": "All", "tasks": ["t1", "q1", "e1"], "minutes": 90}]}]})
             said = {ref: {"found": True, "does": "d", "minutes": 20} for ref in ("t1", "q1", "e1")}
             with mock.patch.object(planning.reader, "read", return_value=said):
-                told = planning.counts_of(map_file, Path(root), SimpleNamespace(folder=Path(root), hours=2), None)
+                told = planning.counts_of(kept, Path(root), SimpleNamespace(folder=Path(root), hours=2), None)
         self.assertEqual(told["facts"], {"tasks": 3, "exercises from the course": 1, "questions from past tests": 1, "percent that are the course's own or linked to one": 67})
         self.assertEqual((told["estimates"]["hours by the plan's own count"], told["estimates"]["hours by a reader's guess"]), (1.5, 1.4))
 

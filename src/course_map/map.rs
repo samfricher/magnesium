@@ -1,13 +1,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 
 use super::A_GUESS_WITH_REPAIR;
 use super::request::{ForecastWrite, ItemKind, KnowledgeType, OpensWith, Quote};
-use super::store::{Json, Table, fill, table};
-use crate::sql::{Sql, stored_as_its_name};
 use crate::workspace::shown_path;
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
@@ -15,137 +12,98 @@ use crate::workspace::shown_path;
 pub(crate) enum Origin {
     Extracted,
     #[default]
-    #[serde(other)]
     Read,
 }
 
-#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub(crate) struct File {
+    pub(crate) code: String,
+    pub(crate) path: String,
+    pub(crate) content_sha256: Option<String>,
+    pub(crate) readable: bool,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+pub(crate) struct Item {
+    pub(crate) id: String,
+    pub(crate) file: Option<String>,
+    pub(crate) parent: Option<String>,
+    pub(crate) kind: ItemKind,
+    pub(crate) origin: Origin,
+    pub(crate) title: String,
+    pub(crate) r#ref: Option<String>,
+    pub(crate) knowledge_type: Option<KnowledgeType>,
+    pub(crate) note: Option<String>,
+    pub(crate) anchor_start: Option<u32>,
+    pub(crate) anchor_end: Option<u32>,
+    pub(crate) position: i64,
+    pub(crate) marks: Option<f64>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+pub(crate) struct Target {
+    pub(crate) slug: String,
+    pub(crate) label: String,
+    pub(crate) at: Option<String>,
+    pub(crate) hours: Option<f64>,
+    pub(crate) length_minutes: Option<u32>,
+    pub(crate) goal: Option<String>,
+    pub(crate) aids: Option<String>,
+    pub(crate) words: Vec<Quote>,
+    pub(crate) sessions: Vec<String>,
+    pub(crate) forecast: ForecastWrite,
+    pub(crate) scope: Vec<ScopeRow>,
+    pub(crate) blocks: Vec<Block>,
+    pub(crate) carried: BTreeMap<String, Carry>,
+    pub(crate) planned: BTreeMap<String, i64>,
+    pub(crate) written_ms: Option<i64>,
+    pub(crate) replan_asked_ms: Option<i64>,
+    pub(crate) earlier: Vec<Earlier>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub(crate) struct ScopeRow {
+    pub(crate) r#ref: String,
+    pub(crate) placed: Placed,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum Placed {
-    #[default]
     In,
-    Cut,
+    Cut { reason: String, agreed: bool },
 }
 
-#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum Owed {
-    #[default]
-    Task,
-    Form,
-    Section,
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+pub(crate) struct Block {
+    pub(crate) n: i64,
+    pub(crate) title: String,
+    pub(crate) sections: Vec<String>,
+    pub(crate) tasks: Vec<String>,
+    pub(crate) minutes: Option<i64>,
+    pub(crate) opens_with: Option<OpensWith>,
+    pub(crate) note: Option<String>,
+    pub(crate) done: Option<Done>,
 }
 
-stored_as_its_name!(Origin, Placed, Owed);
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub(crate) struct Done {
+    pub(crate) day: String,
+    pub(crate) spent: Option<u32>,
+}
 
-table! { "files" File {
-    code: String,
-    path: String,
-    content_sha256: Option<String>,
-    readable: bool,
-} }
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub(crate) struct Carry {
+    pub(crate) by: String,
+    pub(crate) reserve: Option<String>,
+}
 
-table! { "items" Item {
-    id: String,
-    file: Option<String>,
-    parent: Option<String>,
-    kind: ItemKind,
-    origin: Origin,
-    title: String,
-    r#ref: Option<String>,
-    knowledge_type: Option<KnowledgeType>,
-    note: Option<String>,
-    anchor_start: Option<u32>,
-    anchor_end: Option<u32>,
-    position: i64,
-    content_sha256: Option<String>,
-    marks: Option<f64>,
-} }
-
-table! { "traces" Trace {
-    question: String,
-    source: String,
-    changed: String,
-} }
-
-table! { "targets" Target {
-    slug: String,
-    label: String,
-    at: Option<String>,
-    hours: Option<f64>,
-    length_minutes: Option<i64>,
-    goal: Option<String>,
-    aids: Option<String>,
-    words: Json<Vec<Quote>>,
-    sessions: Json<Vec<String>>,
-    forecast: Json<ForecastWrite>,
-} with {
-    scope: Vec<ScopeRow>,
-    blocks: Vec<Block>,
-    carried: Vec<Carry>,
-    planned: BTreeMap<String, i64>,
-    schedule: Option<Schedule>,
-    rolled: Vec<Rolled>,
-    left_out: Vec<LeftOut>,
-} }
-
-table! { "study_rules" StudyRule {
-    rule_no: i64,
-    target: String,
-    rule: String,
-    at_ms: i64,
-} }
-
-table! { "scope" ScopeRow {
-    target: String,
-    r#ref: String,
-    state: Placed,
-    position: i64,
-    reason: Option<String>,
-    confirmed: bool,
-} }
-
-table! { "blocks" Block {
-    target: String,
-    n: i64,
-    title: String,
-    sections: Json<Vec<String>>,
-    tasks: Json<Vec<String>>,
-    minutes: Option<i64>,
-    opens_with: Option<OpensWith>,
-    note: Option<String>,
-    done: Option<String>,
-    spent: Option<i64>,
-} }
-
-table! { "carried" Carry {
-    target: String,
-    idea: String,
-    by_item: String,
-    reserve: Option<String>,
-} }
-
-table! { "schedules" Schedule {
-    target: String,
-    written_ms: i64,
-    replan_asked_ms: Option<i64>,
-} }
-
-table! { "rolled" Rolled {
-    target: String,
-    task: String,
-    from_block: String,
-    closed: String,
-    at_ms: i64,
-} }
-
-table! { "left_out" LeftOut {
-    target: String,
-    item: String,
-    what: Owed,
-    from_block: String,
-    at_ms: i64,
-} }
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub(crate) struct Earlier {
+    pub(crate) fact: String,
+    pub(crate) was: String,
+    pub(crate) until_ms: i64,
+}
 
 impl Block {
     pub(crate) fn label(&self) -> String {
@@ -164,20 +122,21 @@ impl File {
 
 pub(crate) type Links = BTreeMap<String, BTreeSet<String>>;
 
-#[derive(Default)]
+#[derive(Default, Deserialize, Serialize)]
 pub(crate) struct Map {
     pub(crate) revision: i64,
     pub(crate) files: Vec<File>,
     pub(crate) items: Vec<Item>,
     pub(crate) uses: Links,
-    pub(crate) used_by: Links,
     pub(crate) confusable: Links,
-    pub(crate) traces: Vec<Trace>,
-    pub(crate) takes: BTreeMap<String, i64>,
+    pub(crate) takes: BTreeMap<String, u32>,
     pub(crate) retired: BTreeSet<String>,
     pub(crate) targets: Vec<Target>,
-    pub(crate) rules: Vec<StudyRule>,
+    #[serde(skip)]
+    pub(crate) used_by: Links,
+    #[serde(skip)]
     index: BTreeMap<String, usize>,
+    #[serde(skip)]
     children: BTreeMap<String, Vec<String>>,
 }
 
@@ -236,73 +195,6 @@ fn after_the_number<'a>(text: &'a str, number: &str) -> Option<&'a str> {
 }
 
 impl Map {
-    pub(crate) fn load(conn: &Connection) -> rusqlite::Result<Self> {
-        let revision = conn.value("SELECT revision FROM meta", [])?;
-        if revision == 0 {
-            return Ok(Self::default());
-        }
-        let mut map = Map {
-            revision,
-            files: File::load(conn, "", [])?,
-            items: Item::load(conn, "", [])?,
-            traces: Trace::load(conn, "ORDER BY question, source", [])?,
-            targets: Target::load(conn, "ORDER BY slug", [])?,
-            rules: StudyRule::load(conn, "ORDER BY rule_no DESC", [])?,
-            ..Map::default()
-        };
-        let retired: Vec<String> = conn.values("SELECT id FROM retired", [])?;
-        map.retired.extend(retired);
-        let takes: Vec<(String, i64)> = conn.rows("SELECT task, minutes FROM takes", [])?;
-        map.takes.extend(takes);
-        for (item, used) in conn.rows("SELECT item, uses FROM uses", [])? {
-            relink(&mut map.uses, item, used, true);
-        }
-        for (a, b) in conn.rows::<(String, String)>("SELECT a, b FROM confusable_with", [])? {
-            relink(&mut map.confusable, a.clone(), b.clone(), true);
-            relink(&mut map.confusable, b, a, true);
-        }
-        for target in &mut map.targets {
-            let slug = [target.slug.as_str()];
-            let of = "WHERE target = ?1 ORDER BY";
-            let planned = "SELECT task, planned_ms FROM planned WHERE target = ?1";
-            target.planned = conn.rows(planned, slug)?.into_iter().collect();
-            target.scope = Table::load(conn, &format!("{of} position, ref"), slug)?;
-            target.blocks = Table::load(conn, &format!("{of} n"), slug)?;
-            target.carried = Table::load(conn, &format!("{of} idea"), slug)?;
-            target.schedule = Table::load(conn, &format!("{of} target"), slug)?.pop();
-            target.rolled = Table::load(conn, &format!("{of} rowid"), slug)?;
-            target.left_out = Table::load(conn, &format!("{of} rowid"), slug)?;
-        }
-        map.arrange();
-        Ok(map)
-    }
-
-    pub(crate) fn save(&self, conn: &Connection) -> rusqlite::Result<()> {
-        conn.execute("UPDATE meta SET revision = ?1", [self.revision])?;
-        let targets = &self.targets;
-        File::save(conn, &self.files)?;
-        Item::save(conn, &self.items)?;
-        Trace::save(conn, &self.traces)?;
-        StudyRule::save(conn, &self.rules)?;
-        Target::save(conn, targets)?;
-        ScopeRow::save(conn, targets.iter().flat_map(|t| &t.scope))?;
-        Block::save(conn, targets.iter().flat_map(|t| &t.blocks))?;
-        Carry::save(conn, targets.iter().flat_map(|t| &t.carried))?;
-        Schedule::save(conn, targets.iter().flat_map(|t| &t.schedule))?;
-        Rolled::save(conn, targets.iter().flat_map(|t| &t.rolled))?;
-        LeftOut::save(conn, targets.iter().flat_map(|t| &t.left_out))?;
-        fill(conn, "uses(item, uses)", pairs(&self.uses))?;
-        let alike = pairs(&self.confusable).filter(|(a, b)| a < b);
-        fill(conn, "confusable_with(a, b)", alike)?;
-        fill(conn, "takes(task, minutes)", &self.takes)?;
-        fill(conn, "retired(id)", self.retired.iter().map(|id| [id]))?;
-        let planned = targets.iter().flat_map(|target| {
-            let tasks = target.planned.iter();
-            tasks.map(move |(task, at)| (&target.slug, task, at))
-        });
-        fill(conn, "planned(target, task, planned_ms)", planned)
-    }
-
     pub(crate) fn arrange(&mut self) {
         self.files.sort_by(|a, b| a.path.cmp(&b.path));
         let files = self.files.iter().enumerate();
@@ -312,8 +204,6 @@ impl Map {
             let file = item.file.as_deref().and_then(|code| files.get(code));
             (*file.unwrap_or(&last), item.position, item.id.clone())
         });
-        self.traces
-            .sort_by(|a, b| (&a.question, &a.source).cmp(&(&b.question, &b.source)));
         self.index.clear();
         self.children.clear();
         for item in std::mem::take(&mut self.items) {
@@ -343,8 +233,6 @@ impl Map {
             links.retain(|item, _| stays(item));
             links.values_mut().for_each(|linked| linked.retain(stays));
         }
-        self.traces
-            .retain(|trace| stays(&trace.question) && stays(&trace.source));
         self.takes.retain(|task, _| stays(task));
         for target in &mut self.targets {
             target.scope.retain(|row| stays(&row.r#ref));
@@ -354,13 +242,11 @@ impl Map {
             }
             target
                 .carried
-                .retain(|carry| stays(&carry.idea) && stays(&carry.by_item));
-            for carry in &mut target.carried {
+                .retain(|idea, carry| stays(idea) && stays(&carry.by));
+            for carry in target.carried.values_mut() {
                 carry.reserve = carry.reserve.take().filter(stays);
             }
             target.planned.retain(|task, _| stays(task));
-            target.rolled.retain(|row| stays(&row.task));
-            target.left_out.retain(|row| stays(&row.item));
         }
         self.retired.extend(gone.iter().cloned());
         self.arrange();
@@ -454,7 +340,7 @@ impl Map {
 
     pub(crate) fn minutes_for(&self, task: &str) -> Option<f64> {
         let told = self.takes.get(task)?;
-        Some(*told as f64 * A_GUESS_WITH_REPAIR)
+        Some(f64::from(*told) * A_GUESS_WITH_REPAIR)
     }
 
     pub(crate) fn alike(&self, a: &str, b: &str) -> bool {

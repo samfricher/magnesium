@@ -6,7 +6,7 @@ from datetime import timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
-from common import opened
+from common import course_map
 from course_world import START, World, asks_of, items_in
 
 LONGEST, READING_DAYS, CHECK = 120, 14, 6.0
@@ -14,8 +14,7 @@ MISSES, MISSES_AGAIN, REPAIR = 0.35, 0.6, 4 / 3
 
 
 def target_in(map_file: Path) -> str:
-    with opened(map_file) as db:
-        return db.execute("SELECT t.slug FROM targets t LEFT JOIN blocks b ON b.target = t.slug GROUP BY t.slug ORDER BY count(b.n) DESC LIMIT 1").fetchone()[0]
+    return max(course_map(map_file)["targets"], key=lambda target: len(target["blocks"]))["slug"]
 
 
 def sittings(minutes: float, days: int) -> list[tuple[int, float]]:

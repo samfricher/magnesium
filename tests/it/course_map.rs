@@ -658,24 +658,18 @@ fn what_a_new_plan_drops_is_named_until_it_is_placed_or_cut() {
     let study = Study::estimators(30, &["task.d1", "task.d2", "task.d4"]);
     study.answer("task.d2", &[("outline.bias", "wrong")]);
     let replanned = study.write(json!({"blocks": [block("Estimators", 20, &["task.d2"])]}));
-    let left = |value: &Value| {
-        let rows = value["left_out"]["items"].as_array().cloned();
-        let rows = rows.unwrap_or_default().into_iter();
-        let id = |row: Value| row["id"].as_str().unwrap().to_owned();
-        rows.map(id).collect::<Vec<_>>()
-    };
-    let dropped = ["task.d1", "task.d4"];
-    assert_eq!(left(&replanned), dropped, "{replanned}");
-    assert_eq!(left(&study.read()), dropped);
-    let heading = "## Left out of this plan";
-    assert!(study.page("plan.md").contains(heading));
+    assert_eq!(replanned["coverage"]["asked_by_no_planned_task"], 3);
+    let dropped = ["outline.variance", "outline.mse", "outline.consistency"];
+    assert_eq!(
+        each(&study.read()["asked_by_no_planned_task"], "id"),
+        dropped
+    );
 
-    let placed = study.write(json!({
+    study.write(json!({
         "blocks": [block("Estimators", 20, &["task.d2", "task.d1"])],
         "scope": [{"ref": "outline.consistency", "state": "cut", "reason": "not asked"}]}));
-    assert_eq!(left(&placed), [""; 0], "{placed}");
-    assert_eq!(left(&study.read()), [""; 0]);
-    assert!(!study.page("plan.md").contains(heading));
+    let left = study.read()["asked_by_no_planned_task"].clone();
+    assert_eq!(left, json!([]));
 }
 
 #[test]
@@ -694,7 +688,6 @@ fn a_block_that_closes_hands_on_only_what_was_never_done() {
     assert_eq!(schedule[0]["minutes"], 20, "{schedule}");
     assert_eq!(schedule[1]["tasks"], json!(["task.d1", "task.d4"]));
     assert_eq!(schedule[1]["minutes"], 20, "{schedule}");
-    assert_eq!(each(&schedule[1]["rolled_in"], "from"), ["Estimators"]);
 
     let again = study.write(json!({"blocks": [
         block("estimators", 20, &["task.d2"]), block("Consistency", 30, &["task.d1", "task.d4"])]}));
@@ -965,9 +958,9 @@ fn a_cut_made_in_the_turn_that_hears_of_a_new_plan_changes_what_is_next() {
 #[test]
 fn a_map_this_version_cannot_read_stops_the_lesson_and_is_left_as_it_is() {
     for unreadable in [
-        "ALTER TABLE targets DROP COLUMN forecast",
-        "UPDATE targets SET sessions = '{\"another\": \"shape\"}'",
-        "DROP VIEW facts_now; DROP VIEW facts_valid; DROP TABLE meta; DROP TABLE pages",
+        "UPDATE map SET document = json_remove(document, '$.targets[0].forecast')",
+        "UPDATE map SET document = '{\"another\": \"shape\"}'",
+        "DROP TABLE map",
     ] {
         let study = Study::estimators(30, &["task.d1"]);
         let map = study.e.control("map.sqlite");

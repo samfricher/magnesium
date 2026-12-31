@@ -9,19 +9,14 @@ use super::commit::Committed;
 use super::rules::{NO_ANSWER, SOURCE_NOT_SAID};
 use super::schedule::Schedule;
 use super::standing;
-use super::turn::{AnswerKind, Choice, IF_FROM_MEMORY, Mark, Outcome, Sureness, TurnRequest, wire};
-use crate::course_map::{Json, many};
+use super::turn::{Choice, IF_FROM_MEMORY, Mark, Outcome, Sureness, TurnRequest, wire};
+use crate::course_map::many;
 use crate::sql::{Sql, rows_of};
 
 const LISTED: usize = 6;
 const MISSES: usize = 20;
 const WATCHED: usize = 3;
 const OPEN_TASK_CHARS: usize = 200;
-const WRAPPER: [&str; 3] = [
-    "1. Ask how they prepared: what they did, for how long, and how much of it was answering from a blank page.",
-    "2. Go through each lost mark with them and sort it: a gap (could not do it), recognised but not recalled (knew it on sight, could not produce it), or a slip (could do it, did it wrong).",
-    "3. Have them state one rule for next time, aimed at the largest kind, as \"If <situation>, then I <action>\". Save their words with course_map write, facts.study_rule, on this target; the next plan is built on it.",
-];
 pub(crate) const DISPUTED: &str = "The learner disputes these marks. Look again at what they sent, attachments included, and at your key. Send correct for a mark that was wrong; where it stands, say why in a line or two.";
 pub(crate) const OWN_IDS: &str = "No course map yet: name each item by a short id of your own for the idea, such as variance-definition, and use the same id every time. The record cannot tell two ids apart, so an id first named in a reply that explains, works or hints at another counts as practice that day, not a pass.";
 
@@ -207,10 +202,21 @@ fn target_line(schedule: &Schedule) -> Option<String> {
 rows_of! {
     struct Written {
         reference: String,
-        items: Json<Vec<String>>,
+        items: Value,
         text: String,
         key: String,
         posed: bool,
+    }
+}
+
+impl Written {
+    pub(crate) fn asks(&self, item: &str) -> bool {
+        self.items().any(|own| own == item)
+    }
+
+    pub(crate) fn items(&self) -> impl Iterator<Item = &str> {
+        let items = self.items.as_array().into_iter().flatten();
+        items.filter_map(Value::as_str)
     }
 }
 
@@ -243,7 +249,7 @@ fn opening_lines(book: &Book) -> Vec<String> {
             format!(
                 "{}. {reference} ({}): {text} Key: {key}",
                 n + 1,
-                task.items.join(", ")
+                task.items().collect::<Vec<_>>().join(", ")
             )
         })
         .collect();
@@ -256,7 +262,7 @@ fn opening_lines(book: &Book) -> Vec<String> {
 fn unwritten_checks(schedule: &Schedule) -> Option<String> {
     let book = schedule.book;
     let written = written_openings(book);
-    let covered = |item: &String| written.iter().any(|task| task.items.contains(item));
+    let covered = |item: &String| written.iter().any(|task| task.asks(item));
     let mut bare = schedule.sitting().checks;
     bare.retain(|item| !covered(item));
     let whose = if bare.len() == 1 {
@@ -402,38 +408,6 @@ fn cut_with_no_test_named(schedule: &Schedule, choices: &[&Chosen]) -> Vec<Strin
         ));
     }
     lines
-}
-
-fn exam_wrapper(schedule: &Schedule, request: &TurnRequest) -> Option<Value> {
-    let book = schedule.book;
-    let mut sent = request.answers.iter();
-    let test = sent
-        .find(|answer| answer.kind == AnswerKind::Test)?
-        .test
-        .as_deref();
-    let on_it = |(answer, _): &(&Answer, &Part)| {
-        answer.is_test() && answer.test.as_deref().unwrap_or("") == test.unwrap_or("")
-    };
-    let marks: Vec<(&Answer, &Part)> = book.marks().filter(on_it).collect();
-    let lost = marks
-        .iter()
-        .filter(|(_, part)| part.mark != Mark::Right)
-        .count();
-    let slips = marks.iter().filter(|(_, part)| part.is_slip()).count();
-    let first = marks
-        .iter()
-        .map(|(answer, _)| book.turn(answer.turn).at)
-        .min();
-    let ruled = schedule.target.and_then(|target| target.rule_at) >= first;
-    if lost == 0 || ruled {
-        return None;
-    }
-    let gaps = lost - slips;
-    Some(json!({
-        "lost": format!("{lost} parts not right on this test so far: {gaps} recorded as gaps, {slips} as slips."),
-        "steps": WRAPPER,
-        "note": "Once every mark of this test is in, take about ten minutes over these three steps, one question at a time, before anything new is set. The learner may decline.",
-    }))
 }
 
 fn answered<'a>(book: &'a Book, committed: &Committed) -> Vec<&'a Answer> {
@@ -645,7 +619,6 @@ pub(crate) fn result(schedule: &Schedule, committed: &Committed, request: &TurnR
         .filter(|part| part.mark != Mark::Right && !part.is_slip())
         .map(|part| part.item.clone());
     say("hypercorrection", some(sure_and_wrong.collect()));
-    say("exam_wrapper", exam_wrapper(schedule, request));
     let open = book.open_task(&committed.thread);
     say(
         "open_task",

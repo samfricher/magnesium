@@ -59,6 +59,23 @@ def opened(path: Path):
     return closing(sqlite3.connect(f"file:{path}?mode=ro", uri=True))
 
 
+def course_map(path: Path) -> dict:
+    with opened(path) as db:
+        return json.loads(db.execute("SELECT document FROM map").fetchone()[0])
+
+
+def map_file(path: Path, value: dict):
+    with closing(sqlite3.connect(path)) as db, db:
+        db.execute("CREATE TABLE map(document TEXT NOT NULL)")
+        db.execute("INSERT INTO map VALUES (?)", (json.dumps({"files": [], "items": [], "uses": {}, "targets": [], **value}),))
+
+
+def change_map(path: Path, change):
+    with closing(sqlite3.connect(path)) as db, db:
+        value = json.loads(db.execute("SELECT document FROM map").fetchone()[0])
+        db.execute("UPDATE map SET document = ?", (json.dumps(change(value), ensure_ascii=False),))
+
+
 def copied(source: Path, to: Path):
     if source.is_file():
         Path(to).unlink(missing_ok=True)

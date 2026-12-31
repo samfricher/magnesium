@@ -141,7 +141,6 @@ impl Writing<'_> {
         sections: &[SectionFact],
         mut earlier: ByPath,
     ) -> (usize, BTreeSet<String>) {
-        let sha = self.map.file(code).and_then(|f| f.content_sha256.clone());
         let mut open: Vec<(String, String)> = Vec::new();
         let mut position = 0;
         let mut next = 0;
@@ -190,7 +189,6 @@ impl Writing<'_> {
                 if let Some(item) = self.map.item_mut(&id) {
                     item.parent = parent;
                     item.position = position;
-                    item.content_sha256 = sha.clone();
                     item.anchor_start = Some(section.start);
                     item.anchor_end = Some(section.end);
                 }

@@ -9,12 +9,13 @@ from contextlib import closing
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
+from common import change_map
+
 DAY_TURNS_AT = timedelta(hours=4)
 ISO_DAY = re.compile(r"\b20\d\d-\d\d-\d\d\b")
 NAMED_DAY = re.compile(r"\b(?:(Mon|Tue|Wed|Thu|Fri|Sat|Sun)([a-z]*)(,? ))?(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)"
                        r"((?<=Jan)uary|(?<=Feb)ruary|(?<=Mar)ch|(?<=Apr)il|(?<=Jun)e|(?<=Jul)y|(?<=Aug)ust|(?<=Sep)t(?:ember)?|(?<=Oct)ober|(?<=Nov)ember|(?<=Dec)ember|) (\d{1,2})\b")
-DATED_TEXT = {"targets": ("at", "words", "sessions"), "blocks": ("title", "opens_with", "note", "done"),
-              "rolled": ("from_block", "closed"), "left_out": ("from_block",)}
+DATED_TEXT = {"targets": ("at", "words", "sessions"), "blocks": ("title", "note", "done"), "earlier": ("was",)}
 
 
 def study_day(moment: datetime) -> date:
@@ -57,41 +58,51 @@ def named(found: re.Match, year: int, days: int) -> str:
     return f"{moved.strftime('%A' if rest else '%a')}{gap}{said}" if weekday else said
 
 
-def complete(map_file: Path):
-    with closing(sqlite3.connect(map_file)) as db, db:
-        if "forecast" not in {column for _, column, *_ in db.execute("PRAGMA table_info(targets)")}:
-            db.execute("ALTER TABLE targets ADD COLUMN forecast ANY")
-        db.execute("CREATE TABLE IF NOT EXISTS takes(task, minutes)")
+def dated(value, moved, words):
+    if isinstance(value, list):
+        return [dated(part, moved, words) for part in value]
+    if not isinstance(value, dict):
+        return value
+    out = {}
+    for key, part in value.items():
+        if key == "planned":
+            part = {task: moved(at) for task, at in part.items()}
+        elif key.endswith("_ms") and part is not None:
+            part = moved(part)
+        elif key in DATED_TEXT and isinstance(part, list):
+            part = [{**dated(row, moved, words), **{name: words(row[name]) for name in DATED_TEXT[key] if name in row}} if isinstance(row, dict) else row for row in part]
+        else:
+            part = dated(part, moved, words)
+        out[key] = part
+    return out
 
 
 def put(source: Path, to: Path, at: datetime, now: datetime):
     to.parent.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(source, to)
-    if to.name == "map.sqlite":
-        complete(to)
     moved, day, words = mover(at, now)
+    if to.name == "map.sqlite":
+        change_map(to, lambda value: dated(value, moved, words))
+    else:
+        put_record(to, moved, day)
+    to.chmod(0o600)
+
+
+def put_record(to: Path, moved, day):
     with closing(sqlite3.connect(to)) as db, db:
         triggers = db.execute("SELECT name, sql FROM sqlite_master WHERE type = 'trigger'").fetchall()
         for name, _ in triggers:
             db.execute(f'DROP TRIGGER "{name}"')
         db.create_function("moved", 1, moved)
         db.create_function("day", 1, day)
-        db.create_function("words", 1, words)
         for (table,) in db.execute("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'").fetchall():
             for _, column, *_ in db.execute(f'PRAGMA table_info("{table}")').fetchall():
-                how = "moved" if column.endswith("_ms") else "day" if column == "day" else "words" if column in DATED_TEXT.get(table, ()) else None
+                how = "moved" if column.endswith("_ms") else "day" if column == "day" else None
                 if how:
                     db.execute(f'UPDATE "{table}" SET "{column}" = {how}("{column}") WHERE "{column}" IS NOT NULL')
-        if any(column == "key" for _, column, *_ in db.execute("PRAGMA table_info(meta)")):
-            db.execute("DELETE FROM meta WHERE key IN ('projection_mark', 'workspace_id')")
+        db.execute("DELETE FROM meta WHERE key = 'workspace_id'")
         for _, sql in triggers:
             db.execute(sql)
-    to.chmod(0o600)
-
-
-def change(database: Path, sql: str, params: tuple = ()):
-    with closing(sqlite3.connect(database)) as db, db:
-        db.execute(sql, params)
 
 
 class Chat:

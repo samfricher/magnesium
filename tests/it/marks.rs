@@ -256,12 +256,7 @@ fn a_test_counts_on_the_day_it_was_sat() {
     l.days(7);
     let refusal = l.refused(send(json!({"test": "a quiz"})));
     assert!(refusal.contains("sat_on"), "{refusal}");
-    let steps = &l.turn(send(json!({"test": "midterm 1"})))["exam_wrapper"]["steps"];
-    assert_eq!(
-        steps.as_array().map(Vec::len),
-        Some(3),
-        "what to do about marks lost on a test"
-    );
+    l.turn(send(json!({"test": "midterm 1"})));
     l.turn(send(json!({"test": "a quiz", "sat_on": "2027-01-15"})));
     let refusal = l.refused(send(json!({"test": "a quiz", "sat_on": "2027-02-15"})));
     assert!(refusal.contains("after today"), "{refusal}");

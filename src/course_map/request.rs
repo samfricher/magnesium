@@ -3,8 +3,6 @@ use std::collections::BTreeMap;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::sql::stored_as_its_name;
-
 #[derive(Clone, Copy, Debug, Deserialize, JsonSchema, PartialEq)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum MapAction {
@@ -66,8 +64,6 @@ pub(crate) enum OpensWith {
     Paper,
 }
 
-stored_as_its_name!(ItemKind, KnowledgeType, OpensWith);
-
 #[derive(Clone, Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct CourseMapRequest {
@@ -108,8 +104,6 @@ pub(crate) struct CourseMapRequest {
     pub(crate) blocks_done: Vec<BlockDone>,
     #[schemars(description = "write: carried ideas (replaces existing).")]
     pub(crate) carried: Option<Vec<CarryWrite>>,
-    #[serde(default)]
-    pub(crate) traces: Vec<TraceWrite>,
     #[schemars(description = "write: the paper to expect (replaces existing).")]
     pub(crate) forecast: Option<ForecastWrite>,
     #[schemars(description = "write: corrections to a refused batch, as its refusal says.")]
@@ -190,10 +184,6 @@ pub(crate) struct TargetFacts {
         description = "Practice rules: \"If it is <days> at <HH:MM>, then I ...\" + \"If I miss ...\"."
     )]
     pub(crate) sessions: Option<Vec<String>>,
-    #[schemars(
-        description = "One rule the learner set after a test: \"If <situation>, then I <action>\"."
-    )]
-    pub(crate) study_rule: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, JsonSchema, Serialize)]
@@ -263,15 +253,6 @@ pub(crate) struct CarryWrite {
     pub(crate) by: String,
     #[schemars(description = "Small reserve task id if it breaks.")]
     pub(crate) reserve: Option<String>,
-}
-
-#[derive(Clone, Debug, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct TraceWrite {
-    pub(crate) question: String,
-    #[schemars(description = "Source item id.")]
-    pub(crate) source: String,
-    pub(crate) changed: String,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, JsonSchema, PartialEq, Serialize)]

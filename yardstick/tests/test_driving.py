@@ -19,7 +19,7 @@ import learner
 import planning
 import play
 import simulate
-from common import REPO, load, save
+from common import REPO, course_map, load, map_file, save
 from course_world import Folder, World
 from scenarios import BY_NAME, Scenario
 from simulate import Study
@@ -39,16 +39,26 @@ class SavedLessons(unittest.TestCase):
         with tempfile.TemporaryDirectory() as root:
             source, to = Path(root) / "kept.sqlite", Path(root) / "study/.magnesium/record.sqlite"
             with closing(sqlite3.connect(source)) as db, db:
-                db.executescript("CREATE TABLE targets(at_ms INTEGER, day TEXT, words TEXT); CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT);"
-                                 "CREATE TRIGGER targets_stay BEFORE UPDATE ON targets BEGIN SELECT RAISE(ABORT, 'append only'); END;")
-                db.execute("INSERT INTO targets VALUES(?, '2026-03-03', 'the test is on Monday March 9, page 12')", (ms(AT),))
+                db.executescript("CREATE TABLE turns(at_ms INTEGER, day TEXT); CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT);"
+                                 "CREATE TRIGGER turns_stay BEFORE UPDATE ON turns BEGIN SELECT RAISE(ABORT, 'append only'); END;")
+                db.execute("INSERT INTO turns VALUES(?, '2026-03-03')", (ms(AT),))
             kept = source.read_bytes()
             earlier.put(source, to, AT, NOW)
             self.assertEqual(source.read_bytes(), kept)
             with closing(sqlite3.connect(to)) as db:
-                self.assertEqual(db.execute("SELECT at_ms, day, words FROM targets").fetchone(), (ms(NOW), "2026-03-08", "the test is on Saturday March 14, page 12"))
+                self.assertEqual(db.execute("SELECT at_ms, day FROM turns").fetchone(), (ms(NOW), "2026-03-08"))
                 with self.assertRaises(sqlite3.DatabaseError):
-                    db.execute("UPDATE targets SET day = 'x'")
+                    db.execute("UPDATE turns SET day = 'x'")
+
+    def test_a_kept_map_opens_on_another_day_with_every_date_moved(self):
+        with tempfile.TemporaryDirectory() as root:
+            source, to = Path(root) / "kept.sqlite", Path(root) / "study/.magnesium/map.sqlite"
+            block = {"title": "One", "note": "sat on Monday March 9, page 12", "done": {"day": "2026-03-03", "spent": 5}}
+            map_file(source, {"targets": [{"at": "2026-03-09 09:00", "planned": {"task.a": ms(AT)}, "written_ms": ms(AT), "blocks": [block]}]})
+            earlier.put(source, to, AT, NOW)
+            target = course_map(to)["targets"][0]
+            self.assertEqual((target["at"], target["planned"], target["written_ms"]), ("2026-03-14 09:00", {"task.a": ms(NOW)}, ms(NOW)))
+            self.assertEqual((target["blocks"][0]["note"], target["blocks"][0]["done"]["day"]), ("sat on Saturday March 14, page 12", "2026-03-08"))
 
     def test_a_file_changed_after_the_starting_day_is_left_out(self):
         with tempfile.TemporaryDirectory() as given:
@@ -58,9 +68,8 @@ class SavedLessons(unittest.TestCase):
                 (source / name).write_text(text)
                 os.utime(source / name, (AT.timestamp() + late, AT.timestamp() + late))
             sha = lambda text: hashlib.sha256(text.encode()).hexdigest()
-            with closing(sqlite3.connect(root / "map.sqlite")) as db, db:
-                db.execute("CREATE TABLE files (path TEXT, content_sha256 TEXT)")
-                db.executemany("INSERT INTO files VALUES (?, ?)", [("same.pdf", sha("same")), ("plan.md", sha("nothing done")), ("old.png", None), ("new.png", None), ("gone.pdf", sha(""))])
+            named = [("same.pdf", sha("same")), ("plan.md", sha("nothing done")), ("old.png", None), ("new.png", None), ("gone.pdf", sha(""))]
+            map_file(root / "map.sqlite", {"files": [{"path": path, "content_sha256": was} for path, was in named]})
             world = World.__new__(World)
             world.course, world.folder = SimpleNamespace(map=root / "map.sqlite", materials=source, as_of=AT), root / "folder"
             self.assertEqual(world.place_materials(), ["plan.md", "new.png", "gone.pdf"])

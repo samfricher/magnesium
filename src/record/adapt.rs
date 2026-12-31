@@ -210,10 +210,6 @@ fn overrun(book: &Book, slug: &str, facts: &PlanFacts) -> Option<(String, String
             "Skipped on evidence, so not to be set again",
             &facts.skipped,
         ),
-        (
-            "Never answered when their block closed, and moved on to an open one",
-            &facts.moved_on,
-        ),
         ("Forms and bridges not tried yet", &facts.untried),
     ] {
         if !ids.is_empty() {
@@ -274,6 +270,7 @@ pub(crate) fn after_turn(
     if request.plan.is_none()
         && between_tasks
         && let Some((brief, why)) = overrun(book, slug, &facts)
+        && replan_asked(workspace, slug, book.now).is_ok()
     {
         let now = if request.end_sitting {
             "Tell the learner in a line as you close."
@@ -287,6 +284,5 @@ pub(crate) fn after_turn(
             "note": if window { REPLAN_BY_WINDOW } else { REPLAN_BY_TUTOR },
             "started_by": format!("the runtime: {why}, so the plan for what is left is being written again, in a new order where one serves better. {now}"),
         });
-        replan_asked(workspace, slug, book.now);
     }
 }

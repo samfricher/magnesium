@@ -1,6 +1,6 @@
 use chrono::Datelike;
 
-use super::map::{Map, Placed, Target};
+use super::map::{Done, Map, Placed, Target};
 use super::plan::{Forms, Standing, TaskState};
 use super::request::ItemKind;
 use super::scope::{Scoped, share_basis};
@@ -71,20 +71,19 @@ fn forms_line(map: &Map, forms: &Forms<'_>) -> String {
 fn cuts(scoped: &Scoped<'_>) -> String {
     let map = scoped.map;
     let cuts = scoped.cuts().map(|row| {
-        let id = &row.r#ref;
+        let id = row.r#ref;
         let what = match (map.item(id), map.file(id)) {
             (Some(item), _) => format!("`{id}` {}", item.title),
             (None, Some(file)) => format!("`{}`", file.path),
-            (None, None) => id.clone(),
+            (None, None) => id.to_owned(),
         };
-        let reason = row.reason.as_deref().unwrap_or("");
         let titles = map.takes_out(id).join("; ");
-        let agreed = match (row.confirmed, titles.is_empty()) {
+        let agreed = match (row.agreed, titles.is_empty()) {
             (true, _) => "Agreed with you.".to_owned(),
             (false, true) => "Not yet agreed with you.".to_owned(),
             (false, false) => format!("It takes out: {titles}. Not yet agreed with you."),
         };
-        format!("{what}: {reason}. {agreed}")
+        format!("{what}: {}. {agreed}", row.reason)
     });
     section("Cut from this test", listed(cuts))
 }
@@ -172,7 +171,7 @@ fn map_page(standing: &Standing<'_>) -> String {
         }
         text.extend(item_line(standing, &forms, id));
     }
-    let rows = target.scope.iter().filter(|row| row.state == Placed::In);
+    let rows = target.scope.iter().filter(|row| row.placed == Placed::In);
     shown.extend(rows.map(|row| row.r#ref.as_str()));
     let other = map
         .files
@@ -248,10 +247,13 @@ fn blocks(standing: &Standing<'_>) -> String {
         if block.done.is_none() {
             running += block.minutes.unwrap_or(0);
         }
-        let status = match (&block.done, block.spent) {
-            (Some(done), Some(spent)) => format!("done {done}, {spent} min"),
-            (Some(done), None) => format!("done {done}"),
-            (None, _) => "to do".to_owned(),
+        let status = match &block.done {
+            Some(Done { day, spent: None }) => format!("done {day}"),
+            Some(Done {
+                day,
+                spent: Some(spent),
+            }) => format!("done {day}, {spent} min"),
+            None => "to do".to_owned(),
         };
         format!(
             "{} | {} | {} | {} | {} | {} | {status} | {:.1} h",
@@ -283,29 +285,7 @@ fn task_line(standing: &Standing<'_>, task: &str) -> Option<String> {
     if standing.task_state(task) == TaskState::Skipped {
         line += ". Skipped on evidence: every item it asks has a pass since it was planned";
     }
-    if let Some(rolled) = standing.target.rolled.iter().find(|row| row.task == task) {
-        let (from, closed) = (&rolled.from_block, &rolled.closed);
-        line += &format!(". Moved here from \"{from}\", which closed on {closed} without it");
-    }
     Some(line)
-}
-
-fn left_out(standing: &Standing<'_>) -> String {
-    let left_out = standing.left_out(&standing.owed(0));
-    if left_out.is_empty() {
-        return String::new();
-    }
-    let rows = left_out.iter().map(|row| {
-        let title = standing.map.title(&row.item);
-        format!(
-            "`{}` {title} ({}, from \"{}\")",
-            row.item,
-            wire(row.what),
-            row.from_block
-        )
-    });
-    "An earlier version of the plan owed these. They were never answered, nobody cut them, and no open block holds them.\n\n".to_owned()
-        + &listed(rows)
 }
 
 fn asked<'a>(standing: &Standing<'a>, forms: &Forms<'a>, id: &'a str) -> String {
@@ -318,7 +298,7 @@ fn asked<'a>(standing: &Standing<'a>, forms: &Forms<'a>, id: &'a str) -> String 
     if let Some(carry) = standing.carried(id) {
         let reserve = carry.reserve.as_ref();
         let reserve = reserve.map(|id| format!("; `{id}` if it breaks"));
-        let (by, reserve) = (&carry.by_item, reserve.unwrap_or_default());
+        let (by, reserve) = (&carry.by, reserve.unwrap_or_default());
         return format!("carried by `{by}` {}{reserve}", map.title(by));
     }
     if let Some(tasks) = standing.asked_by.get(id) {
@@ -408,22 +388,6 @@ fn coverage(standing: &Standing<'_>) -> String {
     table(columns, rows)
 }
 
-fn earlier_tests(standing: &Standing<'_>) -> String {
-    let (map, scoped) = (standing.map, &standing.scoped);
-    let titled = |id: &str| format!("`{id}` {}", cell(map.title(id)));
-    let traces = map.traces.iter();
-    let traces = traces.filter(|t| scoped.holds(&t.source) || scoped.holds(&t.question));
-    let rows = traces.map(|trace| {
-        let (question, source) = (titled(&trace.question), titled(&trace.source));
-        format!("{question} | {source} | {}", cell(&trace.changed))
-    });
-    let rows = rows.collect::<Vec<_>>();
-    if rows.is_empty() {
-        return String::new();
-    }
-    table("Question | Comes from | What changed", rows)
-}
-
 fn plan_page(standing: &Standing<'_>) -> String {
     let Standing { map, target, .. } = standing;
     let words = target.words.iter().map(|said| {
@@ -443,7 +407,6 @@ fn plan_page(standing: &Standing<'_>) -> String {
     let sessions = listed(target.sessions.iter().cloned());
     let tasks = target.blocks.iter().flat_map(|block| block.tasks.iter());
     let tasks = tasks.filter_map(|task| task_line(standing, task));
-    let traced = "Earlier tests, traced to the material";
     let sections = [
         section("Facts", facts(standing)),
         section("The instructor's words", or(listed(words), "none found")),
@@ -451,7 +414,6 @@ fn plan_page(standing: &Standing<'_>) -> String {
         section("The test to expect", test_to_expect(target)),
         section("Blocks", blocks(standing)),
         section("Tasks", listed(tasks)),
-        section("Left out of this plan", left_out(standing)),
         section(
             "Every item in scope",
             every_item(standing, &standing.forms()),
@@ -459,7 +421,6 @@ fn plan_page(standing: &Standing<'_>) -> String {
         cuts(&standing.scoped),
         section("Weight of each section", weight_of_each(standing)),
         section("Coverage", coverage(standing)),
-        section(traced, earlier_tests(standing)),
     ];
     format!(
         "# {}: study plan\n\nMagnesium writes this page from the course map (revision {}): `map.md` beside it lists every item. The planning run changes the plan; an edit made here is saved under `.magnesium/backups/map/` and replaced.\n{}",

@@ -30,15 +30,14 @@ pub(crate) use find::{found_on_the_map, nearest_items};
 pub(crate) use for_record::{
     Course, PlanFacts, RecordTarget, Topic, cut_from_lesson, replan_asked,
 };
-use map::ScopeRow;
 pub(crate) use map::{File, Item, Map, Target};
 pub(crate) use pages::many;
 use plan::Standing;
 use request::MapAction;
 pub(crate) use request::{CourseMapRequest, ItemKind, OpensWith};
 use rusqlite::Connection;
+use scope::Cut;
 pub(crate) use scope::{Scoped, Slot};
-pub(crate) use store::Json;
 use store::fail;
 use write::{Report, Writing};
 
@@ -69,11 +68,11 @@ fn without_nulls(mut value: Value) -> Value {
     value
 }
 
-fn unconfirmed<'a>(scoped: &Scoped<'a>) -> impl Iterator<Item = &'a ScopeRow> {
+fn unconfirmed<'a>(scoped: &Scoped<'a>) -> impl Iterator<Item = Cut<'a>> {
     let map = scoped.map;
     scoped.cuts().filter(|cut| {
-        let file = map.file(&cut.r#ref);
-        !cut.confirmed && !file.is_some_and(|file| folder::is_a_page_of(map, &file.path))
+        let file = map.file(cut.r#ref);
+        !cut.agreed && !file.is_some_and(|file| folder::is_a_page_of(map, &file.path))
     })
 }
 
@@ -90,13 +89,12 @@ fn cuts_not_agreed<'a>(scoped: &Scoped<'a>) -> Vec<(&'a str, (usize, Vec<String>
     let map = scoped.map;
     let mut groups: Vec<(&str, (usize, Vec<String>))> = Vec::new();
     for row in unconfirmed(scoped) {
-        let reason = row.reason.as_deref().unwrap_or_default();
-        let (cuts, takes_out) = in_group(&mut groups, reason);
+        let (cuts, takes_out) = in_group(&mut groups, row.reason);
         *cuts += 1;
-        let titles = map.takes_out(&row.r#ref);
+        let titles = map.takes_out(row.r#ref);
         if !titles.is_empty() && takes_out.len() < TOPICS_LISTED {
-            let path = map.file(&row.r#ref).map(|file| file.path.clone());
-            let name = path.unwrap_or_else(|| map.title(&row.r#ref));
+            let path = map.file(row.r#ref).map(|file| file.path.clone());
+            let name = path.unwrap_or_else(|| map.title(row.r#ref));
             takes_out.push(format!("{name}: {}", titles.join("; ")));
         }
     }
@@ -193,8 +191,10 @@ fn write(
     let now_ms = now_ms();
     let marks = crate::record::plan_evidence(workspace)?.unwrap_or_default();
     let tx = store::begin(&mut conn)?;
+    let map = store::read(&tx)?;
+    let before = history::all_facts(&map);
     let mut writing = Writing {
-        map: store::read(&tx)?,
+        map,
         workspace,
         root: workspace.root(),
         index: source_index_path(workspace.root()),
@@ -213,8 +213,8 @@ fn write(
     } = writing;
     map.arrange();
     map.revision += 1;
-    map.save(&tx).map_err(fail)?;
-    history::keep(&tx, workspace.rollover().hour(), now_ms)?;
+    history::keep(&before, &mut map, now_ms);
+    store::save(&tx, &map)?;
     let removed = report.removed.iter().map(|(id, _)| id.clone());
     let ((), told) = crate::record::off_the_map(
         workspace,
@@ -261,10 +261,7 @@ fn write(
         value["coverage"] = views::target_counts(&standing);
         if request.blocks.is_some() {
             let missing = standing.forms().missing().into_iter();
-            let checks = json!({
-                "forms_with_no_task": views::some(missing),
-                "left_out": views::left_out(&standing, &report.owed_and_removed),
-            });
+            let checks = json!({"forms_with_no_task": views::some(missing)});
             views::add(&mut value, without_nulls(checks));
         }
     }
@@ -276,8 +273,8 @@ pub(crate) fn current(workspace: &Workspace) -> Result<Option<Map>, String> {
 }
 
 pub(crate) fn facts_changed_since(workspace: &Workspace, since_ms: i64) -> Vec<Value> {
-    let conn = store::existing(workspace).ok().flatten();
-    conn.map_or_else(Vec::new, |conn| history::changed_since(&conn, since_ms))
+    let map = current(workspace).ok().flatten();
+    map.map_or_else(Vec::new, |map| history::changed_since(&map, since_ms))
 }
 
 fn nearest<'a>(targets: impl Iterator<Item = &'a Target>) -> Option<&'a Target> {

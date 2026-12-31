@@ -221,7 +221,7 @@ impl Schedule<'_> {
     fn line_words(&self, sitting: &Sitting) -> String {
         let written = written_openings(self.book);
         let task_for = |item: &String| {
-            let task = written.iter().find(|task| task.items.contains(item))?;
+            let task = written.iter().find(|task| task.asks(item))?;
             Some(&*task.reference)
         };
         let one = |(at, entry): (usize, &Entry)| {

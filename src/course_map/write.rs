@@ -4,16 +4,12 @@ use std::path::{Path, PathBuf};
 use serde_json::{Value, json};
 
 use super::evidence::Evidence;
-use super::map::{
-    Block, Carry, Item, LeftOut, Map, Origin, Placed, Rolled, Schedule, ScopeRow, StudyRule, Trace,
-    relink,
-};
+use super::map::{Block, Carry, Done, Item, Map, Origin, Placed, ScopeRow, relink};
 use super::plan::{Standing, words};
 use super::request::{
-    BlockWrite, CarryWrite, CourseMapRequest, ForecastWrite, ItemKind, ItemWrite, LinkWrite, Quote,
-    ScopeState, ScopeWrite, SlotWrite, TargetFacts, TraceWrite,
+    BlockDone, BlockWrite, CarryWrite, CourseMapRequest, ForecastWrite, ItemKind, ItemWrite,
+    LinkWrite, Quote, ScopeState, ScopeWrite, SlotWrite, TargetFacts,
 };
-use super::store::Json;
 use crate::record::store::open_read;
 use crate::record::{PlanEvidence, day_in};
 use crate::sql::Sql;
@@ -47,7 +43,6 @@ pub(crate) struct Report {
     told: serde_json::Map<String, Value>,
     pub(crate) removed: Vec<(String, String)>,
     pub(crate) moved: Vec<(String, String)>,
-    pub(crate) owed_and_removed: Vec<(String, LeftOut)>,
 }
 
 impl Report {
@@ -150,13 +145,6 @@ impl Writing<'_> {
             return Err("facts, scope, forecast, blocks and carried need target".into());
         }
         let slug = slug.unwrap_or_default();
-        let owed = match self.map.target(&slug) {
-            Some(target) if request.blocks.is_some() => {
-                let evidence = Evidence::of_marks(&self.map, self.marks);
-                Standing::new(&evidence, target).owed(self.now_ms)
-            }
-            _ => Vec::new(),
-        };
         if let Some(facts) = &request.facts {
             self.at = "facts".to_owned();
             let set = self.set_facts(&slug, facts);
@@ -195,7 +183,9 @@ impl Writing<'_> {
             self.report.count("blocks", blocks.len());
         }
         if self.faults.is_empty() {
-            self.close_blocks(&slug, request, owed);
+            self.each("blocks_done", &request.blocks_done, |on, done| {
+                on.close_block(&slug, done)
+            });
         }
         if let Some(forecast) = &request.forecast {
             self.set_forecast(&slug, forecast);
@@ -205,28 +195,7 @@ impl Writing<'_> {
             self.set_carried(&slug, carried);
             self.report.count("carried", carried.len());
         }
-        self.each("traces", &request.traces, Self::add_trace);
         Ok(())
-    }
-
-    fn close_blocks(&mut self, slug: &str, request: &CourseMapRequest, owed: Vec<LeftOut>) {
-        for n in 1..=request.blocks.as_ref().map_or(0, Vec::len) as i64 {
-            self.roll_forward(slug, n, true);
-        }
-        self.each("blocks_done", &request.blocks_done, |on, done| {
-            let mut blocks = on.map.target_mut(slug).blocks.iter_mut();
-            let block = blocks.find(|block| block.n == i64::from(done.n));
-            let block = block.ok_or_else(|| format!("{slug} has no block {}", done.n))?;
-            block.done = Some(valid_day(&done.done)?);
-            block.spent = done.spent.map(i64::from);
-            Ok(())
-        });
-        for done in &request.blocks_done {
-            self.roll_forward(slug, i64::from(done.n), false);
-        }
-        if request.blocks.is_some() {
-            self.keep_left_out(slug, owed);
-        }
     }
 
     fn each<T>(
@@ -360,8 +329,6 @@ impl Writing<'_> {
         let (anchor_start, anchor_end) =
             whole.map_or(given, |whole| (whole.anchor_start, whole.anchor_end));
         let marks = self.or_fault(paper_marks(item.marks, kind));
-        let mapped = file.as_deref().and_then(|code| self.map.file(code));
-        let content_sha256 = mapped.and_then(|file| file.content_sha256.clone());
         let position = self.make_room(file.as_deref(), parent.as_deref());
         let added = json!({"id": id, "title": title});
         self.report.list("items_added", added);
@@ -378,7 +345,6 @@ impl Writing<'_> {
             anchor_start,
             anchor_end,
             position,
-            content_sha256,
             marks,
         });
         Ok(())
@@ -494,8 +460,6 @@ impl Writing<'_> {
 
     fn stand_in_file(&mut self, id: &str, reference: &str) -> Result<(), String> {
         let code = self.need_file(reference)?;
-        let file = self.map.file(&code);
-        let content_sha256 = file.and_then(|file| file.content_sha256.clone());
         let item = self.map.item(id);
         let moves = item.is_some_and(|item| item.file.as_ref() != Some(&code));
         if moves && item.is_some_and(|item| item.origin == Origin::Extracted) {
@@ -503,10 +467,9 @@ impl Writing<'_> {
                 "{id} is a heading of its own file, so it cannot stand in another"
             ));
         }
-        let position = moves.then(|| self.make_room(Some(&code), None));
-        if let Some(item) = self.map.item_mut(id) {
-            item.content_sha256 = content_sha256;
-            if let Some(position) = position {
+        if moves {
+            let position = self.make_room(Some(&code), None);
+            if let Some(item) = self.map.item_mut(id) {
                 item.file = Some(code);
                 item.position = position;
                 (item.anchor_start, item.anchor_end) = (None, None);
@@ -615,8 +578,7 @@ impl Writing<'_> {
             target.at = Some(at).filter(|at| !at.is_empty());
         }
         target.hours = facts.hours.or(target.hours);
-        let minutes = facts.length_minutes.map(i64::from);
-        target.length_minutes = minutes.or(target.length_minutes);
+        target.length_minutes = facts.length_minutes.or(target.length_minutes);
         target.aids = text(&facts.aids).or(target.aids.take());
         target.goal = text(&facts.goal).or(target.goal.take());
         if let Some(words) = &facts.words {
@@ -625,23 +587,11 @@ impl Writing<'_> {
                 source: said.source.as_deref().map(|s| clean_text(s, MAX_TITLE)),
                 date: said.date.as_deref().map(|d| clean_text(d, 40)),
             };
-            target.words = Json(words.iter().map(quote).collect());
+            target.words = words.iter().map(quote).collect();
         }
         if let Some(sessions) = &facts.sessions {
             let lines = sessions.iter().map(|line| cleaned(Some(line), MAX_NOTE));
-            target.sessions = Json(lines.flatten().collect());
-        }
-        let rules = &mut self.map.rules;
-        if let Some(rule) = cleaned(facts.study_rule.as_deref(), MAX_NOTE)
-            && !rules.iter().any(|r| r.target == slug && r.rule == rule)
-        {
-            let rule = StudyRule {
-                rule_no: rules.first().map_or(0, |last| last.rule_no) + 1,
-                target: slug.to_owned(),
-                rule,
-                at_ms: self.now_ms,
-            };
-            rules.insert(0, rule);
+            target.sessions = lines.flatten().collect();
         }
         Ok(())
     }
@@ -681,40 +631,38 @@ impl Writing<'_> {
                 ));
             }
             let scope = &mut self.map.target_mut(slug).scope;
-            let last = scope.iter().map(|row| row.position).max().unwrap_or(0);
             let at = scope.iter().position(|kept| kept.r#ref == reference);
-            let earlier = at.map(|at| scope.remove(at));
-            let new = |state| ScopeRow {
-                target: slug.to_owned(),
-                r#ref: reference.clone(),
-                state,
-                position: last + 1,
-                ..ScopeRow::default()
-            };
-            scope.extend(match row.state {
-                ScopeState::Clear => None,
-                ScopeState::In => Some(new(Placed::In)),
-                ScopeState::Cut => {
+            let earlier = at.map(|at| &mut scope[at].placed);
+            let placed = match (row.state, earlier) {
+                (ScopeState::Confirm, Some(Placed::Cut { agreed, .. })) => {
+                    *agreed = true;
+                    None
+                }
+                (ScopeState::Confirm, _) => {
+                    return Err(format!("{reference} has no cut to confirm for {slug}"));
+                }
+                (ScopeState::Cut, earlier) => {
                     let reason = cleaned(row.reason.as_deref(), MAX_NOTE)
                         .ok_or("a cut needs reason: what is cut, by its content, and why")?;
-                    Some(ScopeRow {
-                        reason: Some(reason),
-                        confirmed: row.confirmed.unwrap_or(false),
-                        position: earlier.map_or(last + 1, |earlier| earlier.position),
-                        ..new(Placed::Cut)
-                    })
+                    let agreed = row.confirmed.unwrap_or(false);
+                    let cut = Placed::Cut { reason, agreed };
+                    match earlier {
+                        Some(earlier) => {
+                            *earlier = cut;
+                            None
+                        }
+                        None => Some(cut),
+                    }
                 }
-                ScopeState::Confirm => {
-                    let cut = earlier.filter(|earlier| earlier.state == Placed::Cut);
-                    let cut =
-                        cut.ok_or_else(|| format!("{reference} has no cut to confirm for {slug}"))?;
-                    Some(ScopeRow {
-                        confirmed: true,
-                        ..cut
-                    })
+                (ScopeState::In | ScopeState::Clear, _) => {
+                    scope.retain(|kept| kept.r#ref != reference);
+                    (row.state == ScopeState::In).then_some(Placed::In)
                 }
-            });
-            scope.sort_by(|a, b| (a.position, &a.r#ref).cmp(&(b.position, &b.r#ref)));
+            };
+            scope.extend(placed.map(|placed| ScopeRow {
+                r#ref: reference,
+                placed,
+            }));
             self.report.count("scope_rows", 1);
         }
         Ok(())
@@ -732,21 +680,22 @@ impl Writing<'_> {
             ));
         }
         for (task, minutes) in write.tasks.iter().zip(&write.takes) {
-            let minutes = i64::from(*minutes).max(1);
             let task = self.named(task);
-            self.map.takes.insert(task, minutes);
+            self.map.takes.insert(task, (*minutes).max(1));
         }
+        let done = write.done.as_deref().map(valid_day).transpose()?;
         Ok(Block {
-            title,
             n,
-            tasks: Json(tasks),
-            done: write.done.as_deref().map(valid_day).transpose()?,
-            sections: Json(self.all_named(&write.sections)),
+            title,
+            sections: self.all_named(&write.sections),
+            tasks,
             minutes: write.minutes.map(i64::from),
             opens_with: write.opens_with,
             note: write.note.as_deref().map(|note| clean_text(note, MAX_NOTE)),
-            spent: write.spent.map(i64::from),
-            ..Block::default()
+            done: done.map(|day| Done {
+                day,
+                spent: write.spent,
+            }),
         })
     }
 
@@ -759,88 +708,78 @@ impl Writing<'_> {
             self.at = format!("blocks[{}]", n - 1);
             let block = self.block(n, write);
             let mut block = self.or_fault(block);
-            block.target = slug.to_owned();
             let same = |old: &Block| {
                 old.title.eq_ignore_ascii_case(&block.title)
-                    || (!old.tasks.is_empty() && *old.tasks == *block.tasks)
+                    || (!old.tasks.is_empty() && old.tasks == block.tasks)
             };
             if block.done.is_none()
                 && let Some(at) = closed.iter().position(same)
             {
-                let old = closed.remove(at);
-                block.done = old.done;
-                block.spent = block.spent.or(old.spent);
+                block.done = closed.remove(at).done;
             }
             blocks.push(block);
         }
         for block in closed {
+            let day = block.done.map(|done| done.day).unwrap_or_default();
             self.report.list("warnings", format!(
-                "the block \"{}\", done {}, is not in the new schedule; its work stays in the record",
-                block.title,
-                block.done.unwrap_or_default()
+                "the block \"{}\", done {day}, is not in the new schedule; its work stays in the record",
+                block.title
             ));
         }
         let now_ms = self.now_ms;
         let target = self.map.target_mut(slug);
-        let open = blocks.iter().filter(|block| block.done.is_none());
-        let open = open.flat_map(|block| block.tasks.iter());
-        let open = open.collect::<BTreeSet<_>>();
-        target.rolled.retain(|row| open.contains(&row.task));
         let mut earlier = std::mem::take(&mut target.planned);
         for task in blocks.iter().flat_map(|block| block.tasks.iter()) {
             let planned = earlier.remove(task).unwrap_or(now_ms);
             target.planned.entry(task.clone()).or_insert(planned);
         }
         target.blocks = blocks;
-        target.schedule = Some(Schedule {
-            target: slug.to_owned(),
-            written_ms: now_ms,
-            replan_asked_ms: None,
-        });
+        target.written_ms = Some(now_ms);
+        target.replan_asked_ms = None;
     }
 
-    fn roll_forward(&mut self, slug: &str, n: i64, never_answered: bool) {
+    fn close_block(&mut self, slug: &str, done: &BlockDone) -> Result<(), String> {
+        let n = i64::from(done.n);
+        let day = valid_day(&done.done)?;
         let evidence = Evidence::of_marks(&self.map, self.marks);
-        let target = self.map.target(slug).expect("written above");
-        let mut blocks = target.blocks.iter();
-        let closed = blocks.find(|block| block.n == n && block.done.is_some());
-        let Some(closed) = closed.cloned() else {
-            return;
-        };
+        let target = self.map.target(slug);
+        let missing = || format!("{slug} has no block {n}");
+        let target = target.ok_or_else(missing)?;
+        let closed = target.blocks.iter().find(|block| block.n == n);
+        let closed = closed.ok_or_else(missing)?.clone();
         let standing = Standing::new(&evidence, target);
-        let open = standing.open_blocks().flat_map(|block| words(&block.tasks));
-        let open = open.collect::<BTreeSet<_>>();
-        let mut owed = standing.still_owed(&closed);
-        owed.retain(|task| {
-            !never_answered
-                || (evidence.answered_at(task).is_none()
-                    && (open.contains(task) || !standing.asked_by_others(task)))
-        });
-        let moving = owed.iter().filter(|task| !open.contains(*task));
-        let moving = moving.map(|task| ((*task).to_owned(), self.map.title(task)));
-        let moving = moving.collect::<Vec<_>>();
-        let owed = owed.into_iter().map(str::to_owned).collect::<Vec<_>>();
-        let minutes = closed.minutes.unwrap_or(0) as f64;
-        let minutes = (minutes * moving.len() as f64 / closed.tasks.len() as f64).round() as i64;
+        let others = standing.open_blocks().filter(|block| block.n != n);
+        let elsewhere: BTreeSet<&str> = others.flat_map(|block| words(&block.tasks)).collect();
+        let owed = standing.still_owed(&closed);
+        let moving = owed.iter().filter(|task| !elsewhere.contains(*task));
+        let moving: Vec<(String, String)> = moving
+            .map(|task| ((*task).to_owned(), self.map.title(task)))
+            .collect();
+        let kept = closed.tasks.iter().filter(|task| !owed.contains(&&***task));
+        let kept: Vec<String> = kept.cloned().collect();
+        let share = moving.len() as f64 / closed.tasks.len().max(1) as f64;
+        let minutes = (closed.minutes.unwrap_or(0) as f64 * share).round() as i64;
 
-        let target = self.map.target_mut(slug);
-        for block in target.blocks.iter_mut().filter(|block| block.n == n) {
-            block.tasks.retain(|task| !owed.contains(task));
+        let blocks = &mut self.map.target_mut(slug).blocks;
+        for block in blocks.iter_mut().filter(|block| block.n == n) {
+            block.tasks = kept.clone();
             block.minutes = block.minutes.map(|planned| planned - minutes);
+            block.done = Some(Done {
+                day: day.clone(),
+                spent: done.spent,
+            });
         }
         if moving.is_empty() {
-            return;
+            return Ok(());
         }
-        let blocks = &mut target.blocks;
         let is_open = |block: &Block| block.done.is_none();
-        let mut later = blocks.iter();
-        let later = later.position(|block| is_open(block) && block.n > n);
+        let later = blocks
+            .iter()
+            .position(|block| is_open(block) && block.n > n);
         let next = later.or_else(|| blocks.iter().position(is_open));
         let at = next.unwrap_or_else(|| {
-            let last = blocks.iter().map(|block| block.n).max().unwrap_or(0);
             blocks.push(Block {
-                target: slug.to_owned(),
-                n: last + 1,
+                n: blocks.len() as i64 + 1,
                 title: clean_text(&format!("Not done yet: {}", closed.title), MAX_TITLE),
                 minutes: closed.minutes.map(|_| 0),
                 opens_with: closed.opens_with,
@@ -849,8 +788,8 @@ impl Writing<'_> {
             blocks.len() - 1
         });
         let to = &mut blocks[at];
-        let tasks = moving.iter().map(|(task, _)| task).chain(to.tasks.iter());
-        to.tasks = Json(tasks.cloned().collect());
+        to.tasks
+            .splice(0..0, moving.iter().map(|(task, _)| task.clone()));
         to.minutes = to.minutes.map(|planned| planned + minutes);
         for (task, title) in moving {
             self.report.list(
@@ -863,30 +802,8 @@ impl Writing<'_> {
                     "to": to.title,
                 }),
             );
-            target.rolled.retain(|row| row.task != task);
-            target.rolled.push(Rolled {
-                target: slug.to_owned(),
-                task,
-                from_block: closed.title.clone(),
-                closed: closed.done.clone().unwrap_or_default(),
-                at_ms: self.now_ms,
-            });
         }
-    }
-
-    fn keep_left_out(&mut self, slug: &str, owed: Vec<LeftOut>) {
-        let evidence = Evidence::of_marks(&self.map, self.marks);
-        let target = self.map.target(slug).expect("written above");
-        let left_out = Standing::new(&evidence, target).left_out(&owed);
-        self.map.target_mut(slug).left_out = left_out;
-        let report = &mut self.report;
-        for row in owed {
-            let moved = report.moved.iter().any(|(from, _)| *from == row.item);
-            let removed = report.removed.iter().find(|(id, _)| *id == row.item);
-            if let Some((_, title)) = removed.filter(|_| !moved) {
-                report.owed_and_removed.push((title.clone(), row));
-            }
-        }
+        Ok(())
     }
 
     fn slot(&mut self, slot: &SlotWrite) -> Result<SlotWrite, String> {
@@ -927,50 +844,25 @@ impl Writing<'_> {
                 "marks, the whole paper's, must be above zero".into(),
             ));
         }
-        self.map.target_mut(slug).forecast = Json(ForecastWrite {
+        self.map.target_mut(slug).forecast = ForecastWrite {
             habits,
             slots,
             marks,
-        });
+        };
     }
 
     fn set_carried(&mut self, slug: &str, writes: &[CarryWrite]) {
-        let mut carried: BTreeMap<String, Carry> = BTreeMap::new();
+        let mut carried = BTreeMap::new();
         for (n, carry) in writes.iter().enumerate() {
             self.at = format!("carried[{n}]");
             let idea = self.named(&carry.idea);
-            let by_item = self.named(&carry.by);
-            if idea == by_item {
+            let by = self.named(&carry.by);
+            if idea == by {
                 self.or_fault(Err::<(), _>(format!("{idea} cannot carry itself")));
             }
-            let carry = Carry {
-                target: slug.to_owned(),
-                idea: idea.clone(),
-                by_item,
-                reserve: carry.reserve.as_deref().map(|id| self.named(id)),
-            };
-            carried.insert(idea, carry);
+            let reserve = carry.reserve.as_deref().map(|id| self.named(id));
+            carried.insert(idea, Carry { by, reserve });
         }
-        self.map.target_mut(slug).carried = carried.into_values().collect();
-    }
-
-    fn add_trace(&mut self, trace: &TraceWrite) -> Result<(), String> {
-        let question = self.named(&trace.question);
-        let source = self.named(&trace.source);
-        if question == source {
-            return Err(format!("{question} cannot be its own source"));
-        }
-        let changed = cleaned(Some(&trace.changed), MAX_NOTE).ok_or(
-            "a trace needs changed: what the test changed from its source, or \"nothing\"",
-        )?;
-        let traces = &mut self.map.traces;
-        traces.retain(|kept| (&kept.question, &kept.source) != (&question, &source));
-        traces.push(Trace {
-            question,
-            source,
-            changed,
-        });
-        self.report.count("traces", 1);
-        Ok(())
+        self.map.target_mut(slug).carried = carried;
     }
 }

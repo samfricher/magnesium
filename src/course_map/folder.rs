@@ -63,18 +63,18 @@ pub(crate) fn beside_the_scope(
         let file = map.file(id).or_else(|| map.file_of(map.item(id)?));
         file.map(|file| file.path.as_str())
     };
-    let rows = |state: Placed| {
+    let rows = |cut: bool| {
         let rows = standing.target.scope.iter();
-        let rows = rows.filter(move |row| row.state == state);
+        let rows = rows.filter(move |row| (row.placed != Placed::In) == cut);
         rows.filter_map(|row| path_of(&row.r#ref))
     };
-    let files_of = |ids: &[&str], state: Placed| {
+    let files_of = |ids: &[&str], cut: bool| {
         let paths = ids.iter().filter_map(|id| path_of(id));
-        paths.chain(rows(state)).collect::<BTreeSet<_>>()
+        paths.chain(rows(cut)).collect::<BTreeSet<_>>()
     };
-    let cut = files_of(&scoped.cut, Placed::Cut);
-    let put_in = files_of(&scoped.items, Placed::In);
-    let named: BTreeSet<&str> = rows(Placed::In).collect();
+    let cut = files_of(&scoped.cut, true);
+    let put_in = files_of(&scoped.items, false);
+    let named: BTreeSet<&str> = rows(false).collect();
     let folders: BTreeSet<Option<&Path>> = named.iter().map(|p| Path::new(p).parent()).collect();
     let stem = |path: &str| Path::new(path).with_extension("");
     let stems: BTreeSet<_> = named.iter().map(|path| stem(path)).collect();

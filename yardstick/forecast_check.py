@@ -17,7 +17,7 @@ from datetime import datetime
 from pathlib import Path
 
 from common import RESULTS, luck, save, table
-from earlier import complete, study_day
+from earlier import study_day
 
 STORE = ("record.sqlite", "record.sqlite-wal", "map.sqlite", "map.sqlite-wal", "config.toml")
 MARKS = ("right", "partly", "wrong", "blank")
@@ -32,8 +32,6 @@ def copied(folder: Path, into: Path) -> Path:
             shutil.copyfile(folder / ".magnesium" / name, store / name)
     if not (store / "record.sqlite").is_file():
         raise SystemExit(f"{folder} holds no Magnesium record")
-    if (store / "map.sqlite").is_file():
-        complete(store / "map.sqlite")
     return store
 
 

@@ -29,7 +29,6 @@ pub(crate) struct RecordTarget {
     pub(crate) scope: BTreeSet<String>,
     pub(crate) topics: BTreeMap<String, Topic>,
     pub(crate) slots: Vec<Slot>,
-    pub(crate) rule_at: Option<i64>,
     pub(crate) in_order: Vec<String>,
     pub(crate) ahead: Vec<Block>,
 }
@@ -57,7 +56,6 @@ impl RecordTarget {
         };
         let open = target.blocks.iter().filter(|block| block.done.is_none());
         let ahead: Vec<Block> = open.cloned().collect();
-        let rules = map.rules.iter().filter(|rule| rule.target == target.slug);
         Self {
             slug: target.slug.clone(),
             label: target.label.clone(),
@@ -70,7 +68,6 @@ impl RecordTarget {
                 .map(|(id, weight)| (id.to_owned(), topic(weight)))
                 .collect(),
             slots: scoped.slots(),
-            rule_at: rules.map(|rule| rule.at_ms).max(),
             in_order: course_order(&scoped),
             ahead,
         }
@@ -125,8 +122,6 @@ impl Course {
         let ahead = standing.ahead();
         let tasks = target.blocks.iter().flat_map(|block| block.tasks.iter());
         let done = tasks.filter(|task| standing.task_state(task) == TaskState::Done);
-        let rolled = target.rolled.iter().map(|row| &row.task);
-        let moved_on = rolled.filter(|task| open.clone().any(|b| b.tasks.contains(task)));
         let forms = standing.forms().all.into_iter();
         let untried = forms.filter(|(_, form)| !form.tried && !form.cut);
         let block = |block: &Block| {
@@ -145,19 +140,17 @@ impl Course {
         };
         let not_agreed = cuts_not_agreed(&standing.scoped).into_iter();
         let skipped = ahead.skipped.iter().map(|(_, task)| *task);
-        let written = target.schedule.as_ref();
         let calendar_day = crate::study_day::now().date_naive();
         Some(PlanFacts {
-            blocks: open.clone().map(block).collect(),
+            blocks: open.map(block).collect(),
             next: ahead.next.map(|block| block.n),
             skipped: skipped.map(str::to_owned).collect(),
             broke: owned(&ahead.broke),
             answered: done.cloned().collect(),
-            moved_on: moved_on.cloned().collect(),
             untried: untried.map(|(id, _)| id.to_owned()).collect(),
             not_agreed: not_agreed.map(|(reason, _)| reason.to_owned()).collect(),
-            written_ms: written.map(|written| written.written_ms),
-            replan_asked_ms: written.and_then(|written| written.replan_asked_ms),
+            written_ms: target.written_ms,
+            replan_asked_ms: target.replan_asked_ms,
             past: days_left(target.at.as_deref(), calendar_day).is_some_and(|days| days < 0),
         })
     }
@@ -189,7 +182,6 @@ pub(crate) struct PlanFacts {
     pub(crate) skipped: Vec<String>,
     pub(crate) broke: Vec<String>,
     pub(crate) answered: Vec<String>,
-    pub(crate) moved_on: Vec<String>,
     pub(crate) untried: Vec<String>,
     pub(crate) not_agreed: Vec<String>,
     pub(crate) written_ms: Option<i64>,
@@ -197,11 +189,13 @@ pub(crate) struct PlanFacts {
     pub(crate) past: bool,
 }
 
-pub(crate) fn replan_asked(workspace: &Workspace, slug: &str, now_ms: i64) {
-    let asked = "UPDATE schedules SET replan_asked_ms = ?2 WHERE target = ?1";
-    if let Ok(Some(conn)) = store::existing(workspace) {
-        let _ = conn.execute(asked, rusqlite::params![slug, now_ms]);
-    }
+pub(crate) fn replan_asked(workspace: &Workspace, slug: &str, now_ms: i64) -> Result<(), String> {
+    let mut conn = store::open(workspace)?;
+    let tx = store::begin(&mut conn)?;
+    let mut map = store::read(&tx)?;
+    map.target_mut(slug).replan_asked_ms = Some(now_ms);
+    store::save(&tx, &map)?;
+    tx.commit().map_err(store::fail)
 }
 
 pub(crate) fn cut_from_lesson(
