@@ -140,6 +140,13 @@ impl<'a> Homes<'a> {
     }
 }
 
+fn main_topic<'a>(stakes: &BTreeMap<Home<'a>, f64>) -> Option<Home<'a>> {
+    let topics = stakes.iter().rev();
+    let topics = topics.filter(|(home, _)| matches!(home, Home::Topic(_)));
+    let most = topics.max_by(|a, b| a.1.total_cmp(b.1));
+    most.map(|(home, _)| home.clone())
+}
+
 fn new_work(
     map: &Map,
     target: Option<&RecordTarget>,
@@ -274,26 +281,28 @@ pub(super) fn line_up(waiting: &Waiting) -> Vec<Entry> {
     }
     all.append(&mut new);
     let stakes: Vec<BTreeMap<Home, f64>> = all.iter().map(|entry| homes.stakes(entry)).collect();
+    let main: Vec<Option<Home>> = stakes.iter().map(main_topic).collect();
     let mut opened: BTreeSet<Home> = waiting.met.iter().flat_map(|item| homes.of(item)).collect();
     let mut given: BTreeMap<Home, u32> = BTreeMap::new();
     for home in waiting.done.iter().flat_map(|item| homes.of(item)) {
         *given.entry(home).or_default() += 1;
     }
-    let idea = |item: &'_ String| map.idea_of(item).unwrap_or(item).to_owned();
+    let idea = |item: &str| map.idea_of(item).unwrap_or(item).to_owned();
     let teaches: Vec<BTreeSet<String>> = all
         .iter()
-        .map(|entry| entry.tries().iter().map(idea).collect())
+        .map(|entry| entry.tries().iter().map(|item| idea(item)).collect())
         .collect();
-    let rests_on = |over: usize, under: usize| {
-        let mut needs = teaches[over].iter().flat_map(|idea| map.uses(idea));
-        needs.any(|used| !teaches[over].contains(used) && teaches[under].contains(used))
-    };
+    let mut known: BTreeSet<String> = waiting.met.iter().map(|item| idea(item)).collect();
     let mut left: Vec<usize> = (0..all.len()).collect();
     let mut order: Vec<(usize, bool)> = Vec::with_capacity(all.len());
     while !left.is_empty() {
         let value = |at: usize| {
-            let opens = matches!(all[at].ask, Ask::Again(_) | Ask::New { .. })
-                && stakes[at].keys().any(|home| !opened.contains(home));
+            let asked = matches!(all[at].ask, Ask::Again(_) | Ask::New { .. });
+            let slots = stakes[at]
+                .keys()
+                .filter(|home| matches!(home, Home::Slot(_)));
+            let mut opening = slots.chain(&main[at]);
+            let opens = asked && opening.any(|home| !opened.contains(home));
             let marks = stakes[at].iter();
             let marks = marks.map(|(home, marks)| {
                 marks / f64::from(1 + given.get(home).copied().unwrap_or_default())
@@ -305,18 +314,23 @@ pub(super) fn line_up(waiting: &Waiting) -> Vec<Entry> {
         let best = best.max_by(|(a, _), (b, _)| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
         let Some((_, mut at)) = best else { break };
         let mut seen = BTreeSet::from([at]);
-        while let Some(under) = left
-            .iter()
-            .find(|under| !seen.contains(*under) && rests_on(at, **under))
-        {
+        loop {
+            let needs = teaches[at].iter().flat_map(|idea| map.uses(idea));
+            let needs: BTreeSet<&str> = needs
+                .filter(|used| !teaches[at].contains(*used) && !known.contains(*used))
+                .collect();
+            let under = left.iter().find(|under| {
+                let mut taught = teaches[**under].iter();
+                !seen.contains(*under) && taught.any(|idea| needs.contains(&**idea))
+            });
+            let Some(under) = under else { break };
             at = *under;
             seen.insert(at);
         }
+        known.extend(teaches[at].iter().cloned());
         left.retain(|one| *one != at);
-        let topics = stakes[at]
-            .keys()
-            .filter(|home| matches!(home, Home::Topic(_)));
-        order.push((at, topics.clone().any(|home| !opened.contains(home))));
+        let first = main[at].as_ref().is_some_and(|home| !opened.contains(home));
+        order.push((at, first));
         for home in stakes[at].keys() {
             *given.entry(home.clone()).or_default() += 1;
             opened.insert(home.clone());
