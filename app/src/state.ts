@@ -9,7 +9,7 @@ import { withoutPaths } from "./words";
 export type HomeTab = { key: string; kind: "home"; folder: string | null };
 export type Tab = HomeTab | SessionTab | { key: "settings"; kind: "settings" };
 
-type Overlay = { kind: "commands" } | { kind: "paste"; folder: string };
+type Overlay = { kind: "commands" } | { kind: "document" } | { kind: "paste"; folder: string };
 
 export type Checking = Added & { folder: string; lesson?: string };
 

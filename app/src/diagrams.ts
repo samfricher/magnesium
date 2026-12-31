@@ -69,12 +69,14 @@ async function drawn(source: string, room: number): Promise<string> {
 const kept = new Map<string, Promise<string | null>>();
 let roomSeen = 640;
 
-export function drawDiagrams(root: HTMLElement, unfinished: Element | null = null): void {
+export function drawDiagrams(root: HTMLElement, unfinished = false): void {
+  const dark = isDark();
+  const last = unfinished && Array.from(root.querySelectorAll("pre")).at(-1);
   if (root.clientWidth > 0) roomSeen = root.clientWidth - 32;
   root.querySelectorAll<HTMLElement>("pre:has(> code.language-mermaid), .diagram").forEach((was) => {
-    if (was === unfinished) return;
+    if (was === last || was.dataset.dark === String(dark)) return;
     const source = was.dataset.source ?? was.textContent;
-    const key = `${isDark()}:${source}`;
+    const key = `${dark}:${source}`;
     const drawing = kept.get(key) ?? drawn(source, roomSeen).catch(() => null);
     kept.set(key, drawing);
     void drawing.then((svg) => {
@@ -82,6 +84,7 @@ export function drawDiagrams(root: HTMLElement, unfinished: Element | null = nul
       const holder = document.createElement("div");
       holder.className = "diagram";
       holder.dataset.source = source;
+      holder.dataset.dark = String(dark);
       holder.innerHTML = svg;
       const picture = holder.querySelector("svg");
       if (picture) picture.style.minWidth = `${Math.round(parseFloat(picture.getAttribute("width") ?? "0") * 0.8)}px`;

@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
+import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode, type SyntheticEvent } from "react";
 
 import { closest, composing, onPage } from "../stable";
 
@@ -14,11 +14,10 @@ export function Modal({ name, className = "", onClose, onKey, children }: ModalP
     return () => dialog.close();
   }, []);
   const onKeyDown = (event: KeyboardEvent) => {
-    const closes = event.key === "Escape";
-    if (composing(event.nativeEvent) || !(closes || onKey(event))) return;
+    if (!composing(event.nativeEvent) && onKey(event)) event.preventDefault();
+  };
+  const onCancel = (event: SyntheticEvent) => {
     event.preventDefault();
-    if (!closes) return;
-    event.stopPropagation();
     onClose();
   };
   const onMouseDown = (event: MouseEvent) => {
@@ -26,7 +25,7 @@ export function Modal({ name, className = "", onClose, onKey, children }: ModalP
     else if (!closest(event, "input, textarea")) event.preventDefault();
   };
   return (
-    <dialog ref={box} className={`layer${className}`} aria-label={name} onKeyDown={onKeyDown} onMouseDown={onMouseDown}>
+    <dialog ref={box} className={`layer${className}`} aria-label={name} onCancel={onCancel} onKeyDown={onKeyDown} onMouseDown={onMouseDown}>
       {children}
     </dialog>
   );

@@ -27,7 +27,7 @@
 :root[data-scheme="light"] { color-scheme: light; }
 :root[data-scheme="dark"] { color-scheme: dark; }
 
-:root[data-hints="off"] :is(.line-menu-key, .keys, .layer-keys, .maths-find-keys) { display: none; }
+:root[data-hints="off"] :is(.keys, .layer-keys, .maths-find-keys) { display: none; }
 
 * { box-sizing: border-box; }
 
@@ -270,6 +270,7 @@ button.next:hover { color: color-mix(in srgb, var(--text) 82%, var(--ink)); }
   border-left: 2px solid var(--ink);
 }
 .card-detail { margin: 0 0 0.5rem; max-height: 15.75em; overflow: auto; font: 400 0.824rem/1.5 var(--mono); color: var(--quiet); white-space: pre-wrap; overflow-wrap: anywhere; }
+.record-head { margin: 0 0 0.3rem; font: 400 0.765rem/1.5 var(--app); color: var(--quiet); }
 .card-question, .card-what { margin: 0 0 0.5rem; }
 .card-acts { display: flex; flex-wrap: wrap; gap: 2px 0.9rem; margin: 0 0 0 -0.5rem; }
 .act {
@@ -443,7 +444,8 @@ button.next:hover { color: color-mix(in srgb, var(--text) 82%, var(--ink)); }
   backdrop-filter: blur(7px) saturate(0.9);
 }
 @keyframes plus-in { from { opacity: 0; transform: scale(0.97) translateY(3px); } }
-.model-list { width: min(24rem, calc(100vw - 32px)); padding: 0.3rem 0 0.45rem; }
+.now { anchor-scope: --last-plus; }
+.model-list { position-anchor: --last-plus; width: min(24rem, calc(100vw - 32px)); padding: 0.3rem 0 0.45rem; }
 .model-list[aria-busy="true"] :is(.model-row, .segment) { cursor: progress; }
 .model-list .row { width: 100%; }
 .model-list .row.on { background: none; }
@@ -481,15 +483,15 @@ button.next:hover { color: color-mix(in srgb, var(--text) 82%, var(--ink)); }
 }
 .foot.has-card { margin-top: 1.2rem; }
 .foot.asking { margin-top: 1rem; }
-.foot.away:focus-within {
+.foot.away:is(:focus-within, :has(:popover-open)) {
   position: sticky;
   bottom: 0;
   padding-top: 0.5rem;
   background: var(--ground);
 }
-.foot.away:focus-within:has(> .working) { padding-top: 2.1rem; }
-.foot.away:focus-within > .working { top: 0.5rem; bottom: auto; }
-.foot.away:focus-within:not(.asking)::before {
+.foot.away:is(:focus-within, :has(:popover-open)):has(> .working) { padding-top: 2.1rem; }
+.foot.away:is(:focus-within, :has(:popover-open)) > .working { top: 0.5rem; bottom: auto; }
+.foot.away:is(:focus-within, :has(:popover-open)):not(.asking)::before {
   content: "";
   position: absolute;
   left: 0;
@@ -573,7 +575,7 @@ button.next:hover { color: color-mix(in srgb, var(--text) 82%, var(--ink)); }
 
 .line .with.maths-words { flex-wrap: wrap; gap: 0.15rem 1.1rem; margin-top: 0.45rem; }
 .line .with.maths-words.finding { align-items: center; }
-:root[data-hints="off"] .line .with.maths-words:not(.asked) { display: none; }
+:root[data-hints="off"] .line .with.maths-words:not(.finding) { display: none; }
 .maths-word { white-space: nowrap; }
 .maths-word math { font-size: 1.1em; color: var(--text); }
 .maths-word kbd { font: 400 0.735rem/1.5 var(--mono); color: var(--quiet); margin-left: 0.25em; }
@@ -596,7 +598,7 @@ button.maths-word:is(:hover, .on) { background: var(--ink-soft); }
 
 .line { anchor-scope: --plus; }
 .plus {
-  anchor-name: --plus;
+  anchor-name: --plus, --last-plus;
   position: absolute;
   left: calc(-1 * var(--hang) - 27px);
   bottom: calc((1.6 * 0.941rem - 26px) / 2);
@@ -619,7 +621,7 @@ button.maths-word:is(:hover, .on) { background: var(--ink-soft); }
 
 .plus-menu { width: 15.5rem; }
 .line-menu-row { display: flex; white-space: nowrap; cursor: default; }
-.line-menu-key { font: 400 0.765rem/1.6 var(--app); color: var(--quiet); }
+.line-menu-end { font: 400 0.765rem/1.6 var(--app); color: var(--quiet); }
 .line-menu-icon { flex: none; width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.2; stroke-linejoin: round; stroke-linecap: round; color: var(--quiet); }
 .plus-menu .line-menu-row {
   position: relative;
@@ -632,7 +634,7 @@ button.maths-word:is(:hover, .on) { background: var(--ink-soft); }
 }
 .plus-menu .line-menu-row:hover { background: var(--tint); }
 :root[data-input="key"] .plus-menu .line-menu-row:focus-visible { outline: none; background: var(--tint); }
-.plus-menu .line-menu-key { margin-left: auto; }
+.plus-menu .line-menu-end { margin-left: auto; }
 .plus-menu .line-menu-label { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .answer-card {
   position: relative;
@@ -644,7 +646,7 @@ button.maths-word:is(:hover, .on) { background: var(--ink-soft); }
 }
 .answer-card[hidden] { display: none; }
 .answer-card:focus-within { border-color: color-mix(in srgb, var(--ink) 45%, var(--faint)); }
-.answer-card .asked { margin-bottom: 0.85rem; cursor: text; }
+.answer-card .asked { margin-bottom: 1.2rem; cursor: text; }
 .answer-card .asked .prose blockquote { color: inherit; }
 .answer-card .asked-short { display: none; margin: 0 0 0.5rem; font: 400 0.941rem/1.5 var(--read); color: var(--quiet); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
@@ -694,22 +696,23 @@ button.maths-word:is(:hover, .on) { background: var(--ink-soft); }
   z-index: 2;
   margin: -0.6rem calc(-1 * var(--hang) + 1px) -0.7rem;
   padding: 0.6rem calc(var(--hang) - 1px) 0.7rem;
-  border-radius: 0 0 12px 12px;
+  border-radius: 12px;
   background: var(--raised);
 }
-.answer-card > .line.lesson::before {
+.answer-card > .asked ~ .line.lesson::before {
   content: "";
   position: absolute;
-  inset: -1.4rem 0 100%;
+  inset: -0.6rem 0 100%;
   background: linear-gradient(to bottom, transparent, var(--raised));
   pointer-events: none;
 }
 
-.foot.away:focus-within[data-side="answer"] > .line,
-.foot.away:focus-within[data-side="chat"] > .answer-card,
-.foot.away:focus-within .asked { display: none; }
-.foot.away:focus-within .answer-card .asked-short { display: block; }
-.foot.away:focus-within .answer-card { margin-bottom: 0; padding: 0.6rem calc(var(--hang) - 1px) 0.5rem; }
+.foot.away:is(:focus-within, :has(:popover-open))[data-side="answer"] > .line,
+.foot.away:is(:focus-within, :has(:popover-open))[data-side="chat"] > .answer-card,
+.foot.away:is(:focus-within, :has(:popover-open)) .asked { display: none; }
+.foot.away:is(:focus-within, :has(:popover-open)) .answer-card .asked-short { display: block; }
+.foot.away:is(:focus-within, :has(:popover-open)) .answer-card { margin-bottom: 0; padding-top: 0.6rem; }
+.foot.away:is(:focus-within, :has(:popover-open)) .answer-card > .line.lesson::before { content: none; }
 
 .to-task {
   position: sticky;
@@ -722,7 +725,7 @@ button.maths-word:is(:hover, .on) { background: var(--ink-soft); }
   margin: 0;
   pointer-events: none;
 }
-.foot:focus-within + .to-task { display: none; }
+.foot:is(:focus-within, :has(:popover-open)) + .to-task { display: none; }
 .to-task button {
   padding: 0.32rem 0.85rem;
   border: 1px solid var(--faint);

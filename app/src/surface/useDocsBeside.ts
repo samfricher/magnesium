@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState, type RefObject } from "react";
+import { useRef, useState, type RefObject } from "react";
 
 import { docsOf, keepDocs, useDocs, withClosed, withOpened, type Docs } from "../docs";
 import type { SourceRef } from "../sources";
 import { useStable } from "../stable";
+import { change, useShell } from "../state";
 import type { Cited, DocHandle } from "./DocView";
 
 const AFTER_DRAWN_MS = 100;
@@ -35,11 +36,9 @@ export type DocsBeside = {
 export function useDocsBeside({ docsKey, root, active, visible, covered, show, toPage }: Given): DocsBeside {
   const docs = useDocs(docsKey);
   const [find, setFind] = useState<Cited | null>(null);
-  const [picking, pick] = useState(false);
+  const picking = useShell().overlay?.kind === "document" && active;
+  const pick = (picks: boolean) => change({ overlay: picks ? { kind: "document" } : null });
   const view = useRef<DocHandle | null>(null);
-  useEffect(() => {
-    if (!active) pick(false);
-  }, [active]);
 
   const set = useStable((change: Partial<Docs>) => keepDocs(docsKey, change));
   const filling = docs.expanded && !docs.lessonFront && !covered;

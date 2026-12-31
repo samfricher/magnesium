@@ -84,7 +84,7 @@ export const Rich = memo(function Rich({ folder, text, state, asks = false, link
   }, [html, linksOpen]);
   useLayoutEffect(() => {
     const fences = held.text.match(/^ {0,3}(?:```|~~~)/gm) ?? [];
-    if (ref.current) drawDiagrams(ref.current, writing && fences.length % 2 === 1 ? ref.current.lastElementChild : null);
+    if (ref.current) drawDiagrams(ref.current, writing && fences.length % 2 === 1);
   }, [html, dark]);
 
   const onClick = (event: React.MouseEvent<HTMLDivElement>) => {

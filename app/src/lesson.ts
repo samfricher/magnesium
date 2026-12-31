@@ -53,7 +53,6 @@ export type Action =
   | { type: "event"; event: AgentEvent }
   | { type: "note"; notice: Notice }
   | { type: "dismiss"; text: string }
-  | { type: "failed"; error: string }
   | { type: "unsent"; ms: number }
   | { type: "reset" };
 
@@ -124,8 +123,10 @@ function onEvent(state: SessionState, event: AgentEvent): SessionState {
   switch (event.type) {
     case "ready":
       return { ...state, notices: event.problems.reduce((all, text) => addNotice(all, { kind: "other", text }), state.notices) };
-    case "turn_started":
-      return { ...state, told: false, live: { ...live, status: "writing" }, notices: state.notices.filter((notice) => notice.kind !== "retry") };
+    case "turn_started": {
+      const heard = busy(state) ? state : begun(state, { ms: Math.max(Date.now(), live.ms + 1), learner: "" });
+      return { ...onLive(heard, { status: "writing" }), open: true, told: false, notices: state.notices.filter((notice) => notice.kind !== "retry") };
+    }
     case "text_delta":
       return { ...state, live: wrote(live, live.done, live.streaming + event.text) };
     case "text_done":
@@ -184,7 +185,6 @@ export function reduce(state: SessionState, action: Action): SessionState {
       return turns.length === 0 ? state : { ...state, earlier: [...turns, ...state.earlier] };
     }
     case "marks": {
-      if (state.open) return state;
       const found = new Map(action.turns.map((turn) => [turn.ms, turn.marks]));
       const withMarks = <T extends LessonTurn>(turn: T): T => (!turn.marks && found.get(turn.ms) ? { ...turn, marks: found.get(turn.ms) } : turn);
       return { ...state, earlier: state.earlier.map(withMarks), live: state.live?.status === "idle" ? withMarks(state.live) : state.live };
@@ -204,10 +204,9 @@ export function reduce(state: SessionState, action: Action): SessionState {
       return { ...state, notices: addNotice(state.notices, action.notice) };
     case "dismiss":
       return { ...state, notices: state.notices.filter((notice) => notice.text !== action.text) };
-    case "failed":
-      return { ...onLive(state, { status: "idle" }), notices: addNotice(state.notices, { kind: "turn", text: action.error }) };
     case "unsent": {
-      if (state.live?.ms === action.ms) return { ...state, live: null };
+      const answers = state.live?.status === "writing" || state.live?.status === "working";
+      if (state.live?.ms === action.ms) return { ...state, live: answers ? { ...state.live, learner: "", said: undefined, question: undefined, signals: null } : null };
       const at = state.earlier.findIndex((turn) => turn.ms === action.ms);
       if (at === -1) return state;
       if (state.live?.said === "pick") return { ...state, earlier: state.earlier.slice(0, at), live: null };

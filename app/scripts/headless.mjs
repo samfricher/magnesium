@@ -43,7 +43,7 @@ env.MAGNESIUM_HEADLESS_PICK = join(work, "my work.pdf");
 writeFileSync(env.MAGNESIUM_HEADLESS_PICK, solutions);
 const log = createWriteStream(join(work, "host.log"));
 const asked = (...args) => JSON.parse(execFileSync(magnesium, args, { cwd: course, env, encoding: "utf8" }));
-const attempts = () => asked("attempts", "--json").attempts;
+const attempts = () => asked("attempts").attempts;
 const heard = () =>
   readFileSync(env.STAND_IN_LOG, "utf8")
     .split("\n")

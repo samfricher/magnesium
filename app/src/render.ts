@@ -241,7 +241,7 @@ export function markSources(root: ParentNode, opens: (path: string) => boolean):
     const open = opens(source.path);
     link.className = open ? "source" : "source-shut";
     if (open) link.setAttribute("href", href);
-    else link.removeAttribute("href");
+    else ["href", "tabindex"].forEach((name) => link.removeAttribute(name));
     const words = link.textContent.trim();
     if ([href, source.path, href.split("#")[0]].includes(words) || (FILE.test(words) && words.includes("/"))) link.textContent = docTitle(source.path);
   });

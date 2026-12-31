@@ -21,7 +21,7 @@ import { Composer, type ComposerHandle } from "./Composer";
 import { Cards, Notices, Turn, Working } from "./Conversation";
 import { Line } from "./Line";
 import { keepKeys } from "./MemorySwitch";
-import { useModels } from "./ModelList";
+import { ModelList, useModels } from "./ModelList";
 import { PlanPanel } from "./PlanPanel";
 import { toggleMenu } from "./Popup";
 import { markArrived, SessionRecord } from "./Record";
@@ -187,41 +187,48 @@ export function Session({ tab }: { tab: SessionTab }) {
     };
   }, []);
 
+  const openTutor = async (...lesson: Parameters<typeof api.openSession>) => {
+    claim(tab.key);
+    await api.openSession(...lesson);
+    if (shell.live !== tab.key) throw "Another session took the tutor before this was sent.";
+  };
   const begin = async (going: Going, title: string): Promise<void> => {
     const ready = setup ?? (await setupWait.catch(() => null));
     if (ready?.runtime.state !== "ready" || !ready.account.installed || !ready.account.signed_in) throw "This Mac is not set up for lessons yet. Home says what it needs.";
     if (home?.state === "not_set_up") setHome(await api.setUp(folder));
     onTitle(tab.key, title);
-    claim(tab.key);
-    kept.forget();
-    dispatch({ type: "opened" });
-    dispatch({ type: "sent", turn: going });
-    setPhase("lesson");
-    reading.follow();
-    await api.openSession(false, { folder, session: null, title });
+    const show = () => {
+      kept.forget();
+      dispatch({ type: "opened" });
+      dispatch({ type: "sent", turn: going });
+      setPhase("lesson");
+      reading.follow();
+    };
+    if (!inLesson) show();
+    await openTutor(false, { folder, session: null, title });
+    if (inLesson) show();
     await api.sendNewLesson(going.learner);
   };
   const say = async (going: Going): Promise<void> => {
     if (!session.open || !hasTutor) {
-      claim(tab.key);
-      await api.openSession(true, { folder, session: tab.session });
+      await openTutor(true, { folder, session: tab.session });
       dispatch({ type: "reopened" });
     }
     dispatch({ type: "sent", turn: going });
     reading.follow();
     await api.send(going.learner, going.signals ?? undefined);
   };
-  const went = (sending: Promise<void>, back: Sent | null) =>
-    sending.catch((problem: unknown) => {
-      if (tab.session === null) {
-        setPhase("rest");
-        onTitle(tab.key, "");
-        dispatch({ type: "reset" });
-      }
-      dispatch({ type: "failed", error: said(problem) });
-      dispatch({ type: "released" });
-      if (back && placeOf(place).sent?.ms === back.ms) comesBack(back);
-    });
+  const failed = useStable((problem: unknown, back: Sent | null, atRest: boolean) => {
+    if (atRest) {
+      setPhase("rest");
+      onTitle(tab.key, "");
+      dispatch({ type: "reset" });
+    }
+    note(String(problem));
+    if (shell.busy !== tab.key) dispatch({ type: "released" });
+    if (back && placeOf(place).sent?.ms === back.ms) comesBack(back);
+  });
+  const went = (sending: Promise<void>, back: Sent | null) => sending.catch((problem: unknown) => failed(problem, back, !inLesson));
 
   const topic = () => upNext(plan)?.title ?? displayName(home?.name ?? folderName(folder));
   const startOnNext = () => void went(begin({ ms: Date.now(), learner: `Let's work on ${topic()}.`, said: "opening" }, topic()), null);
@@ -379,7 +386,7 @@ export function Session({ tab }: { tab: SessionTab }) {
       },
       release: () => {
         dispatch({ type: "released" });
-        forgetSent();
+        if (sent) comesBack(sent);
       },
     };
   });
@@ -397,8 +404,8 @@ export function Session({ tab }: { tab: SessionTab }) {
     if (event.defaultPrevented || covered || asking || actionOf(event)) return;
     if (closest(event, "input, textarea, [contenteditable], [popover], .layer, .card")) return;
     const pastes = pressed && !altKey && !shiftKey && key.toLowerCase() === "v";
-    const erases = key === "Backspace" && holdsWords(frontDraft());
-    const enters = key === "Enter" && !closest(event, "button, a, summary, [role='button']");
+    const erases = !pressed && key === "Backspace" && holdsWords(frontDraft());
+    const enters = !pressed && key === "Enter" && !closest(event, "button, a, summary, [role='button']");
     const types = !pressed && (/^(?:\S|Dead)$/u.test(key) || composing(event));
     if (!pastes && !erases && !enters && !types) return;
     const picked = selectedRange();
@@ -444,6 +451,7 @@ export function Session({ tab }: { tab: SessionTab }) {
             {phase === "rest" && (
               <Rest on={resting} onStart={startOnNext} onLookAgain={() => void refreshHome()}>
                 <Composer ref={lineBox} role="rest" placeholder={resting.can === "start" ? "↩ to start, or say what to work on" : undefined} begins={resting.can === "start"} active={takesKeys} queued={queue.includes("rest")} models={models} {...line} />
+                <ModelList {...models} />
                 {notices}
               </Rest>
             )}
@@ -469,7 +477,7 @@ export function Session({ tab }: { tab: SessionTab }) {
                 </p>
                 {notices}
                 <Cards cards={session.cards} onDecide={onDecide} onAnswer={onAnswer} />
-                <div className={`foot${reading.away ? " away" : ""}${asking ? " asking" : ""}${cardUp ? " has-card" : ""}`} data-side={front} onFocusCapture={(event) => setSide(event.target.closest(".for-chat") ? "chat" : "answer")}>
+                <div className={`foot${reading.away ? " away" : ""}${asking ? " asking" : ""}${cardUp ? " has-card" : ""}`} data-side={front} onFocusCapture={(event) => !event.target.closest(".model-list") && setSide(event.target.closest(".for-chat") ? "chat" : "answer")}>
                   {live && !asking && <Working live={live} />}
                   <section className="answer-card" aria-label="The open task" data-role="answer-card" hidden={!cardUp}>
                     {task && (askedAt < 0 || askedAt !== turns.length - 1) && (
@@ -481,6 +489,7 @@ export function Session({ tab }: { tab: SessionTab }) {
                       <Line text={firstWords(askInShort(task?.text ?? ""))} />
                     </p>
                     <Composer
+                      key={task?.text}
                       ref={answerBox}
                       role="answer"
                       active={takesKeys && front === "answer"}
@@ -504,6 +513,7 @@ export function Session({ tab }: { tab: SessionTab }) {
                     models={models}
                     {...line}
                   />
+                  <ModelList {...models} />
                 </div>
                 {cardUp && reading.away && (
                   <p className="to-task">
