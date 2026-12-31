@@ -619,6 +619,23 @@ fn a_mark_is_shown_though_the_marks_could_not_be_read_when_the_message_was_sent(
 }
 
 #[test]
+fn a_mark_belongs_to_the_turn_it_was_given_in_when_the_next_message_goes_at_once() {
+    let mut bench = Bench::new();
+    bench.open(None);
+    bench.will_mark(&[row("a-1")]);
+    bench.send("first");
+    bench.until("end of turn", |e| matches!(e, AgentEvent::TurnEnded { .. }));
+    bench.ask("send", json!({"text": "second"})).unwrap();
+    bench.reply();
+    bench.reply();
+    let turns = bench.turns();
+    let kept = turns
+        .iter()
+        .map(|turn| turn.after.mark_ids.as_ref().unwrap().len());
+    assert_eq!(kept.collect::<Vec<_>>(), [1, 0]);
+}
+
+#[test]
 fn a_mark_put_right_later_is_shown_again_and_announced_only_when_the_answer_changed() {
     let mut bench = Bench::new();
     let mut mark = row("a-1");

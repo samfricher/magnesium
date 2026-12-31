@@ -1,16 +1,18 @@
-use std::fs;
+use std::fs::{self, File};
+use std::io;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use serde::Serialize;
 
+use crate::asks::inside;
+use crate::files::{MAX_BYTES, claim, unwritable};
 use crate::keys::looks_like_a_key;
 use crate::runtime::{self, Verdict};
 use crate::study::named;
 
 pub const MATERIALS: &str = "Study/materials";
 
-const MAX_BYTES: u64 = 200 * 1024 * 1024;
 const MAX_FILES: usize = 300;
 const MAX_PASTED_BYTES: usize = 8 * 1024 * 1024;
 const LINES_BEFORE_MORE: usize = 4;
@@ -49,42 +51,22 @@ fn clean_name(name: &str) -> String {
     stem.chars().take(most).chain(ext.chars()).collect()
 }
 
-fn free_name(dir: &Path, name: &str) -> String {
-    let (stem, ext) = split_name(name);
-    let mut free = name.to_owned();
-    let mut n = 1;
-    while dir.join(&free).symlink_metadata().is_ok() {
-        n += 1;
-        free = format!("{stem} {n}{ext}");
-    }
-    free
+fn make_dir(root: &Path, relative: &Path) -> Result<PathBuf, String> {
+    let place = inside(relative, root).ok_or_else(|| {
+        let shown = relative.display();
+        format!("{shown} leads outside this space, so nothing is added through it.")
+    })?;
+    let place = root.join(place);
+    fs::create_dir_all(&place).map_err(unwritable)?;
+    Ok(place)
 }
 
-fn make_dir(root: &Path, relative: &Path) -> Result<PathBuf, String> {
-    let mut path = root.to_path_buf();
-    let mut shown = PathBuf::new();
-    for name in relative {
-        path.push(name);
-        shown.push(name);
-        match fs::symlink_metadata(&path) {
-            Ok(found) if found.is_symlink() => {
-                return Err(format!(
-                    "{} is a link, so nothing is added through it.",
-                    shown.display()
-                ));
-            }
-            Ok(found) if !found.is_dir() => {
-                return Err(format!(
-                    "{} is a file, not a folder, so material cannot go in it.",
-                    shown.display()
-                ));
-            }
-            Ok(_) => {}
-            Err(_) => fs::create_dir(&path)
-                .map_err(|e| format!("This space could not be written to: {e}."))?,
-        }
-    }
-    Ok(path)
+fn claimed<T>(
+    dir: &Path,
+    name: &str,
+    make: fn(PathBuf) -> io::Result<T>,
+) -> Result<PathBuf, String> {
+    claim(dir, split_name(&clean_name(name)), ' ', make)
 }
 
 fn saved_at(root: &Path, file: &Path) -> String {
@@ -103,7 +85,7 @@ fn copy_file(root: &Path, dir: &Path, source: &Path) -> Result<String, String> {
             "\"{name}\" is larger than 200 MB, so it was not added."
         ));
     }
-    let target = dir.join(free_name(dir, &clean_name(&name)));
+    let target = claimed(dir, &name, File::create_new)?;
     fs::copy(source, &target).map_err(|e| {
         let _ = fs::remove_file(&target);
         format!("\"{name}\" could not be copied: {e}.")
@@ -136,7 +118,10 @@ fn copy_folder(root: &Path, materials: &Path, source: &Path) -> Vec<Result<Strin
     if found.is_empty() {
         return vec![Err(format!("\"{name}\" has no files in it."))];
     }
-    let folder = Path::new(MATERIALS).join(free_name(materials, &clean_name(&name)));
+    let folder = match claimed(materials, &name, fs::create_dir) {
+        Ok(folder) => Path::new(MATERIALS).join(named(&folder)),
+        Err(why) => return vec![Err(why)],
+    };
     let mut copied: Vec<_> = found
         .iter()
         .take(MAX_FILES)
@@ -183,7 +168,11 @@ pub fn add_text(root: &Path, text: &str) -> Result<Added, String> {
     }
     let materials = make_dir(root, Path::new(MATERIALS))?;
     let stamp = crate::clock::now().format("%Y-%m-%d %H-%M-%S");
-    let target = materials.join(free_name(&materials, &format!("Pasted text {stamp}.txt")));
+    let target = claimed(
+        &materials,
+        &format!("Pasted text {stamp}.txt"),
+        File::create_new,
+    )?;
     fs::write(&target, text).map_err(|e| format!("The text could not be saved: {e}."))?;
     Ok(report(vec![Ok(saved_at(root, &target))], true))
 }
@@ -332,7 +321,7 @@ mod tests {
         let source = root.path().join("a.pdf");
         fs::write(&source, "x").unwrap();
         let added = add(root.path(), &[source]);
-        assert!(added.problems[0].contains("is a link"), "{added:?}");
+        assert!(added.problems[0].contains("leads outside"), "{added:?}");
         assert!(add_text(root.path(), "words").is_err());
         assert_eq!(fs::read_dir(outside.path()).unwrap().count(), 0);
     }

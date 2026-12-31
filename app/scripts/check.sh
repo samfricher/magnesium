@@ -9,6 +9,7 @@ case "$PART" in
   -h|--help) echo "$USAGE"; exit 0 ;;
   *) echo "$USAGE" >&2; exit 64 ;;
 esac
+[ "$(uname)" = Darwin ] && CRATES=--workspace || CRATES="--workspace --exclude magnesium-window"
 wants() { [ -z "$PART" ] || [ "$PART" = "$1" ]; }
 cd "$(dirname "$0")/.."
 APP=$PWD
@@ -31,12 +32,12 @@ fi
 if wants --rust; then
   [ -d dist ] || npx vite build --logLevel warn
   cargo fmt --all --check
-  cargo clippy --locked --workspace --all-targets -- -D warnings
+  cargo clippy --locked $CRATES --all-targets -- -D warnings
   program_built
   if command -v cargo-nextest >/dev/null 2>&1; then
-    cargo nextest run --locked --workspace --status-level=fail
+    cargo nextest run --locked $CRATES --status-level=fail
   else
-    cargo test --locked --workspace
+    cargo test --locked $CRATES
   fi
 fi
 if wants --headless; then

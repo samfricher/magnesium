@@ -132,3 +132,18 @@ pub fn wait_or_kill(child: &mut Child, limit: Duration) -> Option<ExitStatus> {
     let _ = child.wait();
     None
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_program_that_leaves_another_running_is_heard_at_once() {
+        let began = Instant::now();
+        let mut shell = Command::new("/bin/sh");
+        shell.args(["-c", "sleep 20 & echo heard"]);
+        let said = answer(shell, "", Duration::from_secs(10)).unwrap();
+        assert_eq!(said.trim(), "heard");
+        assert!(began.elapsed() < Duration::from_secs(5));
+    }
+}

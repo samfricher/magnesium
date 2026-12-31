@@ -152,14 +152,6 @@ impl AfterTurn {
     }
 }
 
-#[derive(Serialize)]
-struct NotedTurn<'a> {
-    session: &'a str,
-    ms: i64,
-    #[serde(flatten)]
-    after: &'a AfterTurn,
-}
-
 pub struct Store {
     root: PathBuf,
     data: Mutex<Data>,
@@ -316,13 +308,6 @@ impl Store {
         let cut_short = if last == [b'\n'] { "" } else { "\n" };
         let line = serde_json::to_string(said)?;
         file.write_all(format!("{cut_short}{line}\n").as_bytes())
-    }
-
-    pub fn note_turn(&self, folder: &Path, session: &str, ms: i64, after: &AfterTurn) {
-        let noted = NotedTurn { session, ms, after };
-        if let Err(error) = self.append(folder, &noted) {
-            eprintln!("what followed a turn was not saved: {error}");
-        }
     }
 
     pub fn turn_heads(&self, folder: &Path) -> Vec<TurnHead> {

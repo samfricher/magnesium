@@ -69,13 +69,19 @@ pub(crate) fn hook_failed(stderr: &str) -> Notice {
     )
 }
 
+fn about_the_account(code: &str) -> Option<Notice> {
+    let text = match code {
+        "authentication_failed" | "verification_required" | "oauth_org_not_allowed" => SIGN_IN,
+        "billing_error" | "account_on_hold" => BILLING,
+        _ => return None,
+    };
+    Some((NoticeKind::SignIn, text.into()))
+}
+
 pub(crate) fn retrying(error: Option<&str>, attempt: u32) -> Notice {
-    match error {
-        Some("authentication_failed" | "oauth_org_not_allowed") => {
-            (NoticeKind::SignIn, SIGN_IN.into())
-        }
-        Some("billing_error" | "account_on_hold") => (NoticeKind::SignIn, BILLING.into()),
-        Some("rate_limit") => (
+    let code = error.unwrap_or_default();
+    about_the_account(code).unwrap_or_else(|| match code {
+        "rate_limit" => (
             NoticeKind::UsageLimit,
             "Claude Code is at a usage limit and is waiting to try again.".into(),
         ),
@@ -83,7 +89,7 @@ pub(crate) fn retrying(error: Option<&str>, attempt: u32) -> Notice {
             NoticeKind::Retry,
             format!("The connection dropped. Trying again, attempt {attempt}."),
         ),
-    }
+    })
 }
 
 pub(crate) fn at_a_limit(limit: &RateLimit) -> Option<Notice> {
@@ -152,6 +158,9 @@ pub(crate) fn of_a_turn(
     models: &[ModelOption],
 ) -> Result<Notice, String> {
     let said = ended.words();
+    if ended.api_error_status == Some(401) || signed_out(&said) {
+        return Ok((NoticeKind::SignIn, SIGN_IN.into()));
+    }
     let limits = [
         "usage limit",
         "rate limit",
@@ -160,9 +169,6 @@ pub(crate) fn of_a_turn(
         "credit balance",
     ];
     Ok(match code {
-        _ if ended.api_error_status == Some(401) || signed_out(&said) => {
-            (NoticeKind::SignIn, SIGN_IN.into())
-        }
         _ if code == "rate_limit" || mentions(&said, &limits) => {
             (NoticeKind::UsageLimit, limit_words(&said))
         }
@@ -174,19 +180,15 @@ pub(crate) fn of_a_turn(
             NoticeKind::Turn,
             "Claude couldn’t answer just now. Send your message again in a moment.".into(),
         ),
-        "billing_error" | "account_on_hold" => (NoticeKind::SignIn, BILLING.into()),
-        "authentication_failed" | "verification_required" | "oauth_org_not_allowed" => {
-            (NoticeKind::SignIn, SIGN_IN.into())
-        }
         _ if ended.subtype == "error_max_turns" => {
             return Err(
                 "The tutor ran out of steps for one reply. Send your message again.".into(),
             );
         }
-        _ if said.is_empty() => {
+        _ if said.is_empty() && about_the_account(code).is_none() => {
             return Err("The reply ended with an error. Send your message again.".into());
         }
-        _ => return Err(clip(&said, 300)),
+        _ => return about_the_account(code).ok_or_else(|| clip(&said, 300)),
     })
 }
 

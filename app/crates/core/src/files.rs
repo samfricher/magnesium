@@ -1,6 +1,6 @@
 use std::ffi::OsStr;
 use std::fs::{self, File};
-use std::io::{ErrorKind, Read};
+use std::io::{self, ErrorKind, Read};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
@@ -18,7 +18,7 @@ const IMAGES: [&str; 9] = [
 const DOCUMENTS: [&str; 11] = [
     "pdf", "png", "jpg", "jpeg", "gif", "webp", "md", "tex", "txt", "csv", "html",
 ];
-const MAX_BYTES: u64 = 200 * 1024 * 1024;
+pub(crate) const MAX_BYTES: u64 = 200 * 1024 * 1024;
 const A_KEY: &str = "That looks like an answer key, so the window leaves it closed.";
 
 fn extension(path: &Path) -> String {
@@ -35,50 +35,52 @@ fn safe_name(text: &OsStr) -> String {
     }
 }
 
-fn claim(dir: &Path, stem: &str, ext: &str) -> Result<PathBuf, String> {
-    let mut candidate = dir.join(format!("{stem}.{ext}"));
+pub(crate) fn unwritable(error: impl std::fmt::Display) -> String {
+    format!("This space could not be written to: {error}.")
+}
+
+pub(crate) fn claim<T>(
+    dir: &Path,
+    (stem, ext): (&str, &str),
+    between: char,
+    make: fn(PathBuf) -> io::Result<T>,
+) -> Result<PathBuf, String> {
+    let mut candidate = dir.join(format!("{stem}{ext}"));
     let mut n = 1;
     loop {
-        match File::create_new(&candidate) {
+        match make(candidate.clone()) {
             Ok(_) => return Ok(candidate),
             Err(e) if e.kind() == ErrorKind::AlreadyExists => n += 1,
-            Err(e) => return Err(format!("This space could not be written to: {e}.")),
+            Err(e) => return Err(unwritable(e)),
         }
-        candidate = dir.join(format!("{stem}-{n}.{ext}"));
+        candidate = dir.join(format!("{stem}{between}{n}{ext}"));
     }
 }
 
-fn copy_to(source: &Path, dir: &Path, stem: &str, ext: &str) -> Result<PathBuf, String> {
-    let target = claim(dir, stem, ext)?;
-    fs::copy(source, &target).map_err(|e| {
-        let _ = fs::remove_file(&target);
-        format!("The file could not be copied: {e}.")
-    })?;
-    Ok(target)
-}
-
-fn keep(root: &Path, group: &str, name: &Path, source: &Path) -> Result<String, String> {
-    if size(source)? > MAX_BYTES {
-        return Err("That file is larger than 200 MB.".into());
-    }
+fn keep(
+    root: &Path,
+    group: &str,
+    name: &Path,
+    write: impl FnOnce(&Path) -> io::Result<()>,
+) -> Result<String, String> {
     let relative = Path::new("Study/handed-in")
         .join(safe_name(group.as_ref()))
         .join(crate::clock::now().format("%Y-%m-%d").to_string());
     let dir = root.join(&relative);
-    fs::create_dir_all(&dir).map_err(|e| format!("This space could not be written to: {e}."))?;
+    fs::create_dir_all(&dir).map_err(unwritable)?;
     let stem = safe_name(name.file_stem().unwrap_or_default());
     let ext = extension(name);
-    let target = if ext == "pdf" {
-        copy_to(source, &dir, &stem, "pdf")?
-    } else {
-        let target = claim(&dir, &stem, "jpg")?;
-        if shrink(source, &target) {
-            target
-        } else {
-            let _ = fs::remove_file(&target);
-            copy_to(source, &dir, &stem, &ext)?
-        }
-    };
+    let kept = |ext: &str| claim(&dir, (&stem, ext), '-', File::create_new);
+    let mut target = kept(if ext == "pdf" { ".pdf" } else { ".jpg" })?;
+    write(&target).map_err(|e| {
+        let _ = fs::remove_file(&target);
+        format!("The file could not be kept: {e}.")
+    })?;
+    if ext != "pdf" && !shrink(&target) {
+        let whole = kept(&format!(".{ext}"))?;
+        fs::rename(&target, &whole).map_err(unwritable)?;
+        target = whole;
+    }
     Ok(relative.join(named(&target)).to_string_lossy().into_owned())
 }
 
@@ -90,7 +92,12 @@ pub fn hand_in(root: &Path, group: &str, source: &Path) -> Result<String, String
     if !can_be_handed_in(&extension(source)) {
         return Err("Attach a photo or a PDF.".into());
     }
-    keep(root, group, source, source)
+    if size(source)? > MAX_BYTES {
+        return Err("That file is larger than 200 MB.".into());
+    }
+    keep(root, group, source, |target| {
+        fs::copy(source, target).map(drop)
+    })
 }
 
 pub fn hand_in_bytes(root: &Path, group: &str, name: &str, bytes: &[u8]) -> Result<String, String> {
@@ -98,30 +105,17 @@ pub fn hand_in_bytes(root: &Path, group: &str, name: &str, bytes: &[u8]) -> Resu
     if !can_be_handed_in(&extension(&name)) {
         name.set_extension("png");
     }
-    let pasted = claim(&std::env::temp_dir(), "magnesium-paste", &extension(&name))?;
-    let result = fs::write(&pasted, bytes)
-        .map_err(|e| format!("The image could not be kept: {e}."))
-        .and_then(|()| keep(root, group, &name, &pasted));
-    let _ = fs::remove_file(&pasted);
-    result
+    keep(root, group, &name, |target| fs::write(target, bytes))
 }
 
-fn shrink(source: &Path, target: &Path) -> bool {
+fn shrink(picture: &Path) -> bool {
+    let small = picture.with_extension("part");
     let mut command = Command::new("/usr/bin/sips");
     command
-        .args([
-            "-s",
-            "format",
-            "jpeg",
-            "-s",
-            "formatOptions",
-            "80",
-            "-Z",
-            "2200",
-        ])
-        .args([source, Path::new("--out"), target]);
+        .args("-s format jpeg -s formatOptions 80 -Z 2200 --out".split(' '))
+        .args([&*small, picture]);
     paths::answer(command, "", Duration::from_secs(60)).is_ok()
-        && size(target).is_ok_and(|size| size > 0)
+        && fs::rename(small, picture).is_ok()
 }
 
 fn without_a_folder_put_in_front(root: &Path, given: &Path) -> Option<PathBuf> {

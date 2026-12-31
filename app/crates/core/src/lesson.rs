@@ -679,54 +679,39 @@ impl Lesson {
         if sent.is_some() || half.is_some() {
             self.note(|note| note.cut_off = half);
         }
-        let kept = self.keep_turn(sent, tutor.join("\n\n"), ok, interrupted);
         self.emit(AgentEvent::TurnEnded {
             ok,
             interrupted,
             error,
         });
-        let turn_ms = kept.unwrap_or_else(|why| {
-            let text = format!("This turn could not be saved on this Mac, so it will not be here when you open the lesson again: {why}.");
-            self.notice((NoticeKind::Other, text));
-            None
-        });
-        self.settle(&mut marks, turn_ms);
-    }
-
-    fn keep_turn(
-        &self,
-        sent: Option<Sent>,
-        tutor: String,
-        ok: bool,
-        interrupted: bool,
-    ) -> std::io::Result<Option<i64>> {
+        let after = self.settle(&mut marks);
         let sent = sent.filter(|sent| !sent.shown.is_empty());
         let worth_keeping = !tutor.is_empty() || (sent.is_some() && ok);
-        let Some(id) = self.id().filter(|_| worth_keeping) else {
-            return Ok(None);
-        };
-        let (learner, signals) = sent
-            .map(|sent| (sent.shown, sent.signals))
-            .unwrap_or_default();
-        let ms = now_ms();
-        let session = id.to_owned();
-        let after = AfterTurn::default();
-        self.desk.store.append(
-            &self.folder,
-            &Turn {
+        if let Some(id) = self.id().filter(|_| worth_keeping) {
+            let (learner, signals) = sent
+                .map(|sent| (sent.shown, sent.signals))
+                .unwrap_or_default();
+            let (session, tutor) = (id.to_owned(), tutor.join("\n\n"));
+            let turn = Turn {
                 session,
-                ms,
+                ms: now_ms(),
                 learner,
                 tutor,
                 interrupted,
                 signals,
                 after,
-            },
-        )?;
-        Ok(Some(ms))
+            };
+            if let Err(why) = self.desk.store.append(&self.folder, &turn) {
+                let text = format!(
+                    "This turn could not be saved on this Mac, so it will not be here when you open the lesson again: {why}."
+                );
+                self.notice((NoticeKind::Other, text));
+            }
+        }
+        self.emit(AgentEvent::Settled);
     }
 
-    fn settle(&self, marks: &mut Marks, turn_ms: Option<i64>) {
+    fn settle(&self, marks: &mut Marks) -> AfterTurn {
         let mut after = AfterTurn::default();
         let found = self
             .id()
@@ -756,10 +741,7 @@ impl Lesson {
         if reply.worked {
             self.emit(AgentEvent::PlanChanged);
         }
-        if let (Some(id), Some(ms)) = (self.id(), turn_ms) {
-            self.desk.store.note_turn(&self.folder, id, ms, &after);
-        }
-        self.emit(AgentEvent::Settled);
+        after
     }
 
     fn compare(&self, marks: &mut Marks, rows: Vec<Mark>) {
