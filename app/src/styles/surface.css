@@ -646,7 +646,7 @@ button.maths-word:is(:hover, .on) { background: var(--ink-soft); }
 }
 .answer-card[hidden] { display: none; }
 .answer-card:focus-within { border-color: color-mix(in srgb, var(--ink) 45%, var(--faint)); }
-.answer-card .asked { margin-bottom: 0.85rem; cursor: text; }
+.answer-card .asked { margin-bottom: 1.2rem; cursor: text; }
 .answer-card .asked .prose blockquote { color: inherit; }
 .answer-card .asked-short { display: none; margin: 0 0 0.5rem; font: 400 0.941rem/1.5 var(--read); color: var(--quiet); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
@@ -702,7 +702,7 @@ button.maths-word:is(:hover, .on) { background: var(--ink-soft); }
 .answer-card > .asked ~ .line.lesson::before {
   content: "";
   position: absolute;
-  inset: -1.4rem 0 100%;
+  inset: -0.6rem 0 100%;
   background: linear-gradient(to bottom, transparent, var(--raised));
   pointer-events: none;
 }
