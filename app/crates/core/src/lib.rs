@@ -21,7 +21,6 @@ pub mod store;
 mod stream;
 pub mod study;
 mod trouble;
-pub mod visual;
 pub mod workspace;
 
 pub use manager::Manager;

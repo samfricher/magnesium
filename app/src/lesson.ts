@@ -152,8 +152,7 @@ function onEvent(state: SessionState, event: AgentEvent): SessionState {
       return { ...state, notices: addNotice(state.notices, { kind: event.kind, text: event.text }) };
     case "exited": {
       const ended = { ...onLive(state, { status: "idle" }), told: true, open: false, cards: [] };
-      if (event.expected) return ended;
-      const text = `The tutor’s program stopped. ${event.detail ?? ""} Send your message again to restart it.`.replace(/\s+/g, " ");
+      const text = `The tutor’s program stopped. ${event.detail} Send your message again to restart it.`.replace(/\s+/g, " ");
       return { ...ended, notices: addNotice(state.notices, { kind: "turn", text }) };
     }
     case "marked":

@@ -12,7 +12,6 @@ mod drive;
 mod menu;
 mod share;
 mod still;
-mod visual;
 mod webkit;
 mod window;
 
@@ -60,7 +59,6 @@ fn native() -> impl Fn(Invoke) -> bool {
         menu::set_menu,
         window::first_frame,
         window::show_window,
-        webkit::visual_memory,
         share::share_file,
     ]
 }
@@ -93,7 +91,6 @@ fn main() {
         .register_asynchronous_uri_scheme_protocol("firstframe", |_context, _request, script| {
             window::hold_first_frame(script)
         })
-        .register_uri_scheme_protocol("visual", |_context, request| visual::serve(&request))
         .on_web_content_process_terminate(|webview| {
             let _ = webview.reload();
         })

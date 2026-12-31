@@ -16,7 +16,6 @@ export type Signals = {
   line?: boolean;
   source?: "closed" | "open" | "peeked" | null;
   dispute?: string | null;
-  picture?: string | null;
 };
 
 export type Turn = {
@@ -102,7 +101,7 @@ export type AgentEvent =
   | { type: "withdrawn"; id: string }
   | { type: "turn_ended"; ok: boolean; interrupted: boolean; error: string | null }
   | { type: "notice"; kind: NoticeKind; text: string }
-  | { type: "exited"; expected: boolean; detail: string | null }
+  | { type: "exited"; detail: string }
   | { type: "plan_changed" }
   | { type: "marked"; mark: Mark; quiet?: boolean }
   | { type: "unmarked"; id: string }
@@ -147,10 +146,7 @@ export type Account = {
   problem: string | null;
 };
 
-type RuntimeSetup = {
-  state: "ready" | "missing" | "failed";
-  version: string | null;
-};
+type RuntimeSetup = { state: "ready"; version: string } | { state: "missing" } | { state: "failed" };
 
 export type Permissions = "auto" | "ask";
 

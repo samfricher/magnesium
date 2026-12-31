@@ -54,7 +54,7 @@ fn window_block(text: &str) -> Option<WindowBlock<'_>> {
     for line in block[last.len()..].lines().map(str::trim) {
         let (name, value) = line.split_once(": ").unwrap_or((line, ""));
         match (name, value.trim()) {
-            ("", _) | ("Picture", _) | ("Sent from", "the line") => {}
+            ("", _) | ("Sent from", "the line") => {}
             ("Source", word) => said.source = Some(serde_json::from_value(word.into()).ok()?),
             ("Reply cut off", words) => cut_off = Some(serde_json::from_str(words).ok()?),
             ("Sent as", "answer") => intent = Some("answer".to_owned()),

@@ -91,8 +91,6 @@ pub struct Signals {
     pub source: Option<SourceSeen>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub dispute: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub picture: Option<String>,
 }
 
 pub const WINDOW_SAYS: &str = "(Study window)";
@@ -110,7 +108,6 @@ impl Signals {
             ("Sent from", self.line.then_some("the line")),
             ("Source", source),
             ("Mark disputed", self.dispute.as_deref()),
-            ("Picture", self.picture.as_deref()),
         ] {
             if let Some(value) = value {
                 sent.push_str(&format!("\n{name}: {}", value.trim()));

@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 
 use mg_core::agent::{AgentEvent, lock};
 use mg_core::commands::Out;
-use mg_core::{Manager, Store, files, store, visual};
+use mg_core::{Manager, Store, files, store};
 use serde_json::{Value, json};
 
 static LISTENING: Mutex<Vec<TcpStream>> = Mutex::new(Vec::new());
@@ -39,12 +39,7 @@ fn answer(manager: &Manager, asked: &Value) {
     }
 }
 
-fn serve_page(
-    mut stream: TcpStream,
-    manager: &Manager,
-    dist: &Path,
-    frame: &str,
-) -> io::Result<()> {
+fn serve_page(mut stream: TcpStream, manager: &Manager, dist: &Path) -> io::Result<()> {
     let request = http::read(&stream)?;
     let here = stream.local_addr()?.to_string();
     let same_host = request.headers.get("host") == Some(&here);
@@ -52,7 +47,7 @@ fn serve_page(
     match (request.method.as_str(), request.path.as_str()) {
         _ if !same_host => http::respond(&mut stream, 403, &[], b""),
         ("GET", "/__headless/events") => listen(stream),
-        ("GET", path) => match pages::find(dist, path, frame) {
+        ("GET", path) => match pages::find(dist, path) {
             Some((headers, body)) => http::respond(&mut stream, 200, &headers, &body),
             None => http::respond(&mut stream, 404, &[], b""),
         },
@@ -66,12 +61,6 @@ fn serve_page(
     }
 }
 
-fn serve_picture(mut stream: TcpStream, frame: &str) -> io::Result<()> {
-    let request = http::read(&stream)?;
-    let given = visual::serve(&request.path, frame);
-    http::respond(&mut stream, given.status, &given.headers, &given.body)
-}
-
 fn flag(name: &str) -> Option<String> {
     std::env::args().skip_while(|arg| arg != name).nth(1)
 }
@@ -83,8 +72,6 @@ fn main() -> io::Result<()> {
         .expect("name the built pages with --dist <the folder that holds index.html>");
     let port = flag("--port").map_or(0, |port| port.parse().expect("--port takes a number"));
     let pages = TcpListener::bind(("127.0.0.1", port))?;
-    let pictures = TcpListener::bind(("127.0.0.1", 0))?;
-    let frame = format!("http://{}/", pictures.local_addr()?);
 
     let hear = |event: AgentEvent| tell(&json!({"event": "agent", "payload": event}).to_string());
     let manager = Arc::new(Manager::new(
@@ -92,17 +79,12 @@ fn main() -> io::Result<()> {
         Arc::new(hear),
     ));
 
-    println!("mg-headless http://{}/ frame {frame}", pages.local_addr()?);
+    println!("mg-headless http://{}/", pages.local_addr()?);
     io::stdout().flush()?;
     std::thread::scope(|all| {
         all.spawn(|| manager.ask_models());
-        all.spawn(|| {
-            for stream in pictures.incoming().flatten() {
-                all.spawn(|| serve_picture(stream, &frame));
-            }
-        });
         for stream in pages.incoming().flatten() {
-            all.spawn(|| serve_page(stream, &manager, &dist, &frame));
+            all.spawn(|| serve_page(stream, &manager, &dist));
         }
     });
     Ok(())

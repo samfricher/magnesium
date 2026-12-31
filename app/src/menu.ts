@@ -18,12 +18,11 @@ function commandsOff(): string[] {
   const inSession = tab.kind === "session";
   const folder = tab.kind === "settings" ? null : tab.folder;
   const lesson = state.lessons[tab.key];
-  const off: Partial<Record<KeyAction | "look-back", boolean>> = {
+  const off: Partial<Record<KeyAction, boolean>> = {
     attach: !inSession,
     symbols: !inSession,
     model: !inSession,
     plan: !inSession,
-    "look-back": true,
     "open-document": folder === null,
     "stop-reply": state.busy === null,
   };

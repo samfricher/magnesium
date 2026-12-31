@@ -102,8 +102,6 @@ static BAR: [(&str, &[Row]); 8] = [
     (
         "Session",
         &[
-            Command("look-back", "Show the Lesson", "cmd+arrowup"),
-            Line,
             Command("symbols", "Symbols", "cmd+shift+m"),
             Command("model", "Model and Effort…", "cmd+shift+j"),
             Line,

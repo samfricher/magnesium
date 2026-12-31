@@ -84,7 +84,7 @@ function About() {
   const { about, setup } = useShell();
   const number = (version: string) => version.split("+")[0];
   const built = about && `${number(about.version)}${about.commit ? `, built from ${about.commit.slice(0, 7)}` : ", built from source"}`;
-  const program = setup && (setup.runtime.version ? `. Lessons use the magnesium program ${number(setup.runtime.version)}.` : ". The magnesium program is not found.");
+  const program = setup && (setup.runtime.state === "ready" ? `. Lessons use the magnesium program ${number(setup.runtime.version)}.` : ". The magnesium program is not found.");
   return (
     <Section id="about" head="About">
       <p className="setting-note wide" data-role="version">

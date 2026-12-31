@@ -72,19 +72,3 @@ pub fn prepare(window: &WebviewWindow) {
         let _: () = msg_send![&messages, removeScriptMessageHandlerForName: ns_string!("ipc")];
     });
 }
-
-#[tauri::command]
-pub async fn visual_memory(window: WebviewWindow) -> Option<u64> {
-    let process: i32 = ask_view(&window, |view| {
-        if view.class().responds_to(sel!(_webProcessIdentifier)) {
-            unsafe { msg_send![view, _webProcessIdentifier] }
-        } else {
-            0
-        }
-    })
-    .filter(|process| *process > 0)?;
-    let mut used = std::mem::MaybeUninit::<libc::rusage_info_v4>::zeroed();
-    let read =
-        unsafe { libc::proc_pid_rusage(process, libc::RUSAGE_INFO_V4, used.as_mut_ptr().cast()) };
-    (read == 0).then(|| unsafe { used.assume_init() }.ri_phys_footprint)
-}
