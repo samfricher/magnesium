@@ -71,7 +71,7 @@ fn a_refused_batch_is_saved_whole_once_only_what_was_wrong_is_sent() {
     ] {
         assert!(said.contains(named), "{named}: {said}");
     }
-    assert_eq!(ask(json!({"action": "read"})).unwrap()["items"], 0);
+    assert_eq!(ask(json!({"action": "read"})).unwrap()["map"], "none");
     for (request, why) in [
         (fix("ffffff", json!({"blocks[0]": day})), "no batch"),
         (

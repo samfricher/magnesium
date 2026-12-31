@@ -498,19 +498,6 @@ fn what_is_held_never_takes_an_untried_form_or_the_place_of_untried_work() {
 }
 
 #[test]
-fn what_they_were_sure_of_and_got_wrong_comes_first_the_next_day() {
-    let l = two_topics(20);
-    l.asks(&["outline.a1"]);
-    l.wait(5);
-    l.answers(with(
-        marked("outline.a1", "wrong"),
-        json!({"confidence": "sure"}),
-    ));
-    l.days(1);
-    assert_eq!(l.line()[0], "again outline.a1");
-}
-
-#[test]
 fn on_the_last_day_a_miss_is_asked_again_until_it_is_right_after_a_rest() {
     let l = course(1, &[("idea", "a"), ("idea", "b")], json!({}));
     let due = |l: &Lesson| l.plan("outline.a")["due_now"] == true;

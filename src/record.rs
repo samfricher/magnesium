@@ -194,7 +194,6 @@ pub(crate) fn handle_turn(
     request: TurnRequest,
 ) -> Result<Value, String> {
     let workspace = Workspace::needed_at(cwd)?;
-    crate::course_map::current(&workspace)?;
     commit::commit(&workspace, host, request, now_ms())
 }
 

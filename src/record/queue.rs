@@ -27,7 +27,6 @@ pub(crate) struct Entry {
     pub(crate) first_pass: bool,
     pub(crate) likely: Vec<String>,
     pub(crate) minutes: f64,
-    sure_wrong: bool,
     need: f64,
 }
 
@@ -74,11 +73,6 @@ impl Entry {
             .chain(&self.carries)
             .chain(form)
             .map(String::as_str)
-    }
-
-    fn carry(&mut self, plan: &ItemPlan) {
-        self.carries.push(plan.item.to_owned());
-        self.sure_wrong |= plan.state.sure_wrong;
     }
 
     pub(crate) fn asks(&self, item: &str) -> bool {
@@ -194,7 +188,6 @@ fn new_work(
                     .and_then(|block| block.minutes.map(|minutes| minutes as f64))
                     .or_else(|| map.minutes_for(set))
                     .unwrap_or(usual),
-                sure_wrong: false,
                 need: 1.0,
             }),
         }
@@ -217,7 +210,7 @@ fn add_check(
         form.is_some_and(|form| uses_it(form.inside.as_ref().unwrap_or(&form.item)))
     });
     if let Some(entry) = formed {
-        entry.carry(plan);
+        entry.carries.push(plan.item.to_owned());
         return;
     }
     let mut single = None;
@@ -231,7 +224,7 @@ fn add_check(
             break;
         }
         if form.is_some() || uses_it(&entry.item) {
-            entry.carry(plan);
+            entry.carries.push(plan.item.to_owned());
             return;
         }
     }
@@ -252,7 +245,6 @@ fn add_check(
         first_pass: false,
         likely: Vec::new(),
         minutes: usual,
-        sure_wrong: plan.state.sure_wrong,
         need,
     });
 }
@@ -313,7 +305,7 @@ pub(super) fn line_up(waiting: &Waiting) -> Vec<Entry> {
                 marks / f64::from(1 + given.get(home).copied().unwrap_or_default())
             });
             let worth = marks.sum::<f64>() * all[at].need / all[at].minutes.max(0.5);
-            ((all[at].sure_wrong, opens), worth)
+            (opens, worth)
         };
         let best = left.iter().rev().map(|at| (value(*at), *at));
         let best = best.max_by(|(a, _), (b, _)| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));

@@ -1009,7 +1009,7 @@ fn a_cut_made_in_the_turn_that_hears_of_a_new_plan_changes_what_is_next() {
 }
 
 #[test]
-fn a_map_this_version_cannot_read_stops_the_lesson_and_is_left_as_it_is() {
+fn a_lesson_goes_on_beside_a_map_this_version_cannot_read_and_leaves_it_as_it_is() {
     for unreadable in [
         "UPDATE map SET document = json_remove(document, '$.targets[0].forecast')",
         "UPDATE map SET document = '{\"another\": \"shape\"}'",
@@ -1022,13 +1022,15 @@ fn a_map_this_version_cannot_read_stops_the_lesson_and_is_left_as_it_is() {
             .unwrap();
         drop(conn);
         let before = std::fs::read(&map).unwrap();
-        let talk = json!({"message": "talk", "target": "m"});
-        let refused = v2::tool_output(&study.e, lessons::THREAD, "turn", talk);
-        let said = String::from_utf8_lossy(&refused.stderr);
+        let warned = v2::context(&v2::prompt(&study.e, lessons::THREAD, None, "x = 3"));
         assert!(
-            said.contains("course map cannot be read by this Magnesium"),
-            "{unreadable}: {refused:?}"
+            warned.contains("course map cannot be read by this Magnesium"),
+            "{unreadable}: {warned}"
         );
+        let answer = json!({"message": "answer", "answers": [{"items": [{"item": "task.d1", "mark": "right"}], "help": "none", "posed": "as_source"}]});
+        v2::tool(&study.e, lessons::THREAD, "turn", answer);
+        let kept = v2::rows(&study.e, "SELECT mark FROM marks WHERE item = 'task.d1'");
+        assert_eq!(kept, [["right"]], "{unreadable}");
         assert_eq!(std::fs::read(&map).unwrap(), before);
     }
 }
