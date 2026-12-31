@@ -877,16 +877,11 @@ impl Lesson {
             self.start_it(&starting)?;
         }
         let mut marks = lock(&self.marks);
-        let rows = runtime::marks(&self.folder);
-        let rows = rows.map(|rows| {
-            rows.into_iter()
-                .map(|mark| (mark.id.clone(), mark))
-                .collect()
-        });
-        *marks = Marks {
-            known: rows,
-            sent_ms: now_ms(),
-        };
+        if marks.known.is_none() {
+            let rows = runtime::marks(&self.folder).map(Vec::into_iter);
+            marks.known = rows.map(|rows| rows.map(|mark| (mark.id.clone(), mark)).collect());
+        }
+        marks.sent_ms = now_ms();
         drop(marks);
         self.hand_over(Sent {
             shown: shown.to_owned(),
