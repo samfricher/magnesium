@@ -9,13 +9,14 @@ from contextlib import closing
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
-from common import change_map
+from common import change_map, in_tables
 
 DAY_TURNS_AT = timedelta(hours=4)
 ISO_DAY = re.compile(r"\b20\d\d-\d\d-\d\d\b")
 NAMED_DAY = re.compile(r"\b(?:(Mon|Tue|Wed|Thu|Fri|Sat|Sun)([a-z]*)(,? ))?(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)"
                        r"((?<=Jan)uary|(?<=Feb)ruary|(?<=Mar)ch|(?<=Apr)il|(?<=Jun)e|(?<=Jul)y|(?<=Aug)ust|(?<=Sep)t(?:ember)?|(?<=Oct)ober|(?<=Nov)ember|(?<=Dec)ember|) (\d{1,2})\b")
-DATED_TEXT = {"targets": ("at", "words", "sessions"), "blocks": ("title", "note", "done"), "earlier": ("was",)}
+DATED_TEXT = {"targets": ("at", "words", "sessions"), "blocks": ("title", "opens_with", "note", "done"), "earlier": ("was",),
+              "rolled": ("from_block", "closed"), "left_out": ("from_block",)}
 
 
 def study_day(moment: datetime) -> date:
@@ -81,26 +82,28 @@ def put(source: Path, to: Path, at: datetime, now: datetime):
     to.parent.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(source, to)
     moved, day, words = mover(at, now)
-    if to.name == "map.sqlite":
+    if to.name == "map.sqlite" and not in_tables(to):
         change_map(to, lambda value: dated(value, moved, words))
     else:
-        put_record(to, moved, day)
+        put_tables(to, moved, day, words)
     to.chmod(0o600)
 
 
-def put_record(to: Path, moved, day):
+def put_tables(to: Path, moved, day, words):
     with closing(sqlite3.connect(to)) as db, db:
         triggers = db.execute("SELECT name, sql FROM sqlite_master WHERE type = 'trigger'").fetchall()
         for name, _ in triggers:
             db.execute(f'DROP TRIGGER "{name}"')
         db.create_function("moved", 1, moved)
         db.create_function("day", 1, day)
+        db.create_function("words", 1, words)
         for (table,) in db.execute("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'").fetchall():
             for _, column, *_ in db.execute(f'PRAGMA table_info("{table}")').fetchall():
-                how = "moved" if column.endswith("_ms") else "day" if column == "day" else None
+                how = "moved" if column.endswith("_ms") else "day" if column == "day" else "words" if column in DATED_TEXT.get(table, ()) else None
                 if how:
                     db.execute(f'UPDATE "{table}" SET "{column}" = {how}("{column}") WHERE "{column}" IS NOT NULL')
-        db.execute("DELETE FROM meta WHERE key = 'workspace_id'")
+        if to.name == "record.sqlite":
+            db.execute("DELETE FROM meta WHERE key = 'workspace_id'")
         for _, sql in triggers:
             db.execute(sql)
 

@@ -5,15 +5,17 @@ import json
 import os
 import pwd
 import shutil
+import sqlite3
 import subprocess
 import time
 import uuid
+from contextlib import closing
 from datetime import datetime, timedelta
 from pathlib import Path
 
 import earlier
 import model
-from common import REPO, change_map, course_map, load, now_local
+from common import REPO, change_map, course_map, fit_map, in_tables, load, now_local
 
 LEAVES = {"form", "idea", "foundation", "bridge"}
 START, AT_ONCE = datetime.fromisoformat("2027-02-01T09:00:00-05:00").astimezone(), 6
@@ -170,6 +172,7 @@ class World(Folder):
         self.set(start)
         self.read("init", "--json")
         earlier.put(self.course.map, self.store / "map.sqlite", self.course.as_of, start)
+        fit_map(self.store / "map.sqlite", self.binary)
         if self.course.record.is_file():
             earlier.put(self.course.record, self.store / "record.sqlite", self.course.as_of, start)
         self.move_test(test_at)
@@ -209,6 +212,11 @@ class World(Folder):
         value = self.read("schedule", "--json", "--target", self.target)
         if value["today"] != earlier.study_day(self.at).isoformat():
             raise RuntimeError(f"the engine's day is {value['today']}, the simulated day is {self.at}")
+        sitting = value["sitting"]
+        forms = sitting.get("asked_as", {})
+        for entry in sitting["queue"]:
+            entry.setdefault("form", forms.get(entry["item"]))
+        sitting.setdefault("waiting", len(sitting.get("later", [])))
         return value
 
     def turn(self, request: dict) -> dict:
@@ -221,5 +229,9 @@ class World(Folder):
     def move_test(self, moment: datetime | None):
         self.test_at = moment
         if moment:
-            at = moment.strftime("%Y-%m-%d %H:%M")
-            change_map(self.store / "map.sqlite", lambda value: {**value, "targets": [{**t, "at": at} if t["slug"] == self.target else t for t in value["targets"]]})
+            at, kept = moment.strftime("%Y-%m-%d %H:%M"), self.store / "map.sqlite"
+            if in_tables(kept):
+                with closing(sqlite3.connect(kept)) as db, db:
+                    db.execute("UPDATE targets SET at = ? WHERE slug = ?", (at, self.target))
+                return
+            change_map(kept, lambda value: {**value, "targets": [{**t, "at": at} if t["slug"] == self.target else t for t in value["targets"]]})

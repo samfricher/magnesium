@@ -13,13 +13,15 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
+import compare
 import earlier
+import forecast_check
 import frozen_web
 import learner
 import planning
 import play
 import simulate
-from common import REPO, course_map, load, map_file, save
+from common import REPO, course_map, fit_map, in_tables, load, map_file, save
 from course_world import Folder, World
 from scenarios import BY_NAME, Scenario
 from simulate import Study
@@ -28,6 +30,18 @@ ZONE = timezone(timedelta(hours=-5))
 AT = datetime(2026, 3, 3, 16, 0, tzinfo=ZONE)
 NOW = datetime(2026, 3, 8, 11, 0, tzinfo=ZONE)
 HOUR = 3_600_000
+OLD_MAP = """
+CREATE TABLE meta(singleton INTEGER, revision INTEGER); INSERT INTO meta VALUES (1, 9);
+CREATE TABLE files(code, path, content_sha256, readable); INSERT INTO files VALUES ('n', 'notes.md', NULL, 1);
+CREATE TABLE items(id, file, parent, kind, title, ref, knowledge_type, note, anchor_start, anchor_end, position, marks, origin);
+INSERT INTO items(id, kind, title, position, origin) VALUES ('add', 'idea', 'Adding', 1, 'written'), ('x1', 'exercise', 'One', 2, 'read'), ('q1', 'question', 'Two', 3, 'read');
+CREATE TABLE uses(item, uses); INSERT INTO uses VALUES ('q1', 'add');
+CREATE TABLE traces(question, source); INSERT INTO traces VALUES ('q1', 'x1');
+CREATE TABLE targets(slug, label, at, hours, length_minutes, goal, aids, words, sessions);
+INSERT INTO targets(slug, label, at, words, sessions) VALUES ('t', 'Test', '2026-03-09 09:00', '[]', '["2026-03-04 60 min"]');
+CREATE TABLE blocks(target, n, title, sections, tasks, minutes, opens_with, note, done, spent);
+INSERT INTO blocks VALUES ('t', 1, 'One', '[]', '["q1"]', 30, 'test', 'by Monday March 9', '2026-03-03', 5);
+"""
 
 
 def ms(moment):
@@ -59,6 +73,61 @@ class SavedLessons(unittest.TestCase):
             target = course_map(to)["targets"][0]
             self.assertEqual((target["at"], target["planned"], target["written_ms"]), ("2026-03-14 09:00", {"task.a": ms(NOW)}, ms(NOW)))
             self.assertEqual((target["blocks"][0]["note"], target["blocks"][0]["done"]["day"]), ("sat on Saturday March 14, page 12", "2026-03-08"))
+
+    def test_a_map_kept_in_tables_is_the_same_plan_for_a_version_of_either_kind(self):
+        with tempfile.TemporaryDirectory() as given:
+            root = Path(given)
+            with closing(sqlite3.connect(root / "kept.sqlite")) as db, db:
+                db.executescript(OLD_MAP)
+            kept, read = (root / "kept.sqlite").read_bytes(), []
+            (root / "old").write_bytes(b"\0facts_now\0")
+            (root / "new").write_bytes(b"\0")
+            for side in ("old", "new"):
+                world = World(SimpleNamespace(target="t", map=root / "kept.sqlite", record=root / "none", as_of=AT), root / f"{side}-world", root / side)
+                with mock.patch.object(World, "read"):
+                    world.begin(NOW, NOW + timedelta(days=9))
+                placed = world.store / "map.sqlite"
+                self.assertEqual(in_tables(placed), side == "old")
+                read.append(course_map(placed))
+            self.assertEqual((root / "kept.sqlite").read_bytes(), kept)
+            self.assertEqual(read[0], read[1])
+            self.assertEqual((read[1]["revision"], read[1]["uses"]), (9, {"q1": ["add", "x1"]}))
+            target = read[1]["targets"][0]
+            self.assertEqual((target["at"], target["sessions"]), ("2026-03-17 11:00", ["2026-03-09 60 min"]))
+            self.assertEqual((target["blocks"][0]["note"], target["blocks"][0]["done"]), ("by Saturday March 14", {"day": "2026-03-08", "spent": 5}))
+            with self.assertRaises(SystemExit):
+                fit_map(root / "new-world/folder/.magnesium/map.sqlite", root / "old")
+
+    def test_what_comes_next_reads_the_same_whichever_version_said_it_and_is_shown_whole(self):
+        entry = {"item": "add", "title": "Adding " * 60, "why": "due", "asked_in": None, "carries": [], "paper": [], "last_day": "2026-03-07"}
+        day = {"today": "2026-03-08", "test_day": None, "untried": {"count": 2}}
+        old = {**day, "sitting": {"queue": [entry] * 8, "checks": ["add"], "later": [], "repeats": [], "asked_as": {"add": "add.form"}}, "ranked": [], "items": []}
+        new = {**day, "sitting": {"queue": [{**entry, "form": "add.form"}] * 8, "waiting": 0}, "items": []}
+        said, forms = [], []
+        with tempfile.TemporaryDirectory() as root:
+            for value in (old, new):
+                player = play.Play.__new__(play.Play)
+                player.world = World(SimpleNamespace(target="t"), Path(root), Path(root) / "magnesium")
+                player.world.at = NOW
+                with mock.patch.object(World, "read", side_effect=lambda *_: json.loads(json.dumps(value))):
+                    said.append(player.next_up())
+                    forms.append(player.world.schedule()["sitting"]["queue"][0]["form"])
+            self.assertEqual(said[0], said[1])
+            self.assertEqual(forms, ["add.form", "add.form"])
+            self.assertGreater(len(said[0]), 3000)
+            save(Path(root) / "lesson.json", [])
+            save(Path(root) / "facts.json", {"answers_recorded": [], "next_after": said[0]})
+            self.assertTrue(compare.lesson_text(Path(root)).endswith(said[0]))
+
+    def test_a_forecast_is_read_from_a_version_of_either_kind(self):
+        with tempfile.TemporaryDirectory() as given:
+            root = Path(given)
+            (root / "course/.magnesium").mkdir(parents=True)
+            (root / "course/.magnesium/record.sqlite").touch()
+            for name, row in (("old", {"item": "add", "forecast": {"recall_today": 0.4}}), ("new", {"item": "add", "recall_today": 0.4})):
+                (root / name).write_text(f"#!/bin/sh\necho '{json.dumps({'items': [row]})}'\n")
+                (root / name).chmod(0o755)
+                self.assertEqual(forecast_check.said_at(root / "course", root / name, ms(NOW)), {"add": 0.4})
 
     def test_a_file_changed_after_the_starting_day_is_left_out(self):
         with tempfile.TemporaryDirectory() as given:
@@ -129,8 +198,8 @@ class TheSimulatedLearner(unittest.TestCase):
         one.scenario = SimpleNamespace(only_checks=False, guesses=0, peeks=0, slips=0, sure=0, disputes=0)
         one.learner = learner.Learner(learner.DEFAULTS, 1)
         one.dice = one.learner.dice
-        entry = {"item": "q1", "why": "new", "carries": [], "paper": ["q1", "idea.div"], "asked_in": None}
-        chosen = one.pick({"sitting": {"queue": [entry], "asked_as": {}, "checks": [], "repeats": []}})
+        entry = {"item": "q1", "why": "new", "carries": [], "paper": ["q1", "idea.div"], "form": None, "asked_in": None}
+        chosen = one.pick({"sitting": {"queue": [entry], "waiting": 0}})
         one.ask(*chosen, AT + timedelta(days=1))
         self.assertEqual(sent[0]["reply"]["explained"], [])
         self.assertEqual([answer["ref"] for answer in sent[1]["answers"]], ["q1", "idea.div"])
