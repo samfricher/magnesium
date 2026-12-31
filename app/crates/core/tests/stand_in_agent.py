@@ -170,6 +170,8 @@ def use_tool(name, tool_input, answer=None):
 
 def wait_for(path):
     while not os.path.exists(path):
+        if os.getppid() == 1:
+            sys.exit()
         time.sleep(0.05)
 
 
