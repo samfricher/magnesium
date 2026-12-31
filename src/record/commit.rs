@@ -13,7 +13,7 @@ use super::store::{self, Done};
 use super::turn::*;
 use super::{adapt, facts, log, noticed, openings, standing};
 use crate::adapter::{host as hosts, native_capture};
-use crate::course_map::{RecordView, record_view};
+use crate::course_map::Course;
 use crate::mcp::catalog::{guided_by_the_window, window_surface};
 use crate::message::{HostContext, MESSAGE, NewMessage, Origin, Speaker};
 use crate::sql::Sql;
@@ -115,7 +115,7 @@ fn names_a_part(words: &str, named: &str) -> bool {
 
 fn sat_when(
     answer: &AnswerRecord,
-    view: &RecordView,
+    course: &Course,
     at_ms: i64,
 ) -> Result<(i64, NaiveDate), String> {
     let today = crate::study_day::local_day(at_ms);
@@ -131,7 +131,7 @@ fn sat_when(
             let kept = text.chars().filter(char::is_ascii_alphanumeric);
             kept.collect::<String>().to_ascii_lowercase()
         };
-        let mut dated = view.targets.iter().filter(|target| target.at.is_some());
+        let mut dated = course.targets.iter().filter(|target| target.at.is_some());
         let mapped = dated.find(|t| key(&t.slug) == key(test) || key(&t.label) == key(test));
         let sat = mapped.and_then(|target| day_in(target.at.as_deref()?));
         sat.ok_or_else(|| {
@@ -312,7 +312,7 @@ fn write_answers(
         }
         closes = closes.or(on);
         let posed = posed_how(&marked, open, on)?;
-        let (at, day) = sat_when(&marked, book.view, sent_ms)?;
+        let (at, day) = sat_when(&marked, book.course, sent_ms)?;
         let question = named.or(on.map(|task| task.reference.as_str()));
         let mut answer = Answer {
             no: 0,
@@ -547,12 +547,7 @@ fn misplaced(noticed: &Noticed, answers: &[Answered]) -> Option<String> {
     ))
 }
 
-pub(crate) fn write(
-    conn: &Connection,
-    view: &RecordView,
-    read: Rows,
-    sent: Sent,
-) -> Done<Committed> {
+pub(crate) fn write(conn: &Connection, course: &Course, read: Rows, sent: Sent) -> Done<Committed> {
     let Sent {
         thread,
         request,
@@ -569,14 +564,14 @@ pub(crate) fn write(
         true => read,
         false => Rows::read(&tx, FOREVER)?,
     };
-    let book = Book::of(&tx, &rows, view, FOREVER);
+    let book = Book::of(&tx, &rows, course, FOREVER);
     let mut past = Past::of(&book);
     let first = book.on_thread(thread).next().is_none();
     let turn = write_call(&tx, &book, &sent)?;
     let sent_ms = said.sent_ms.map_or(turn.at, |sent| sent.min(turn.at));
     let answers = write_answers(&tx, &book, &mut past, &turn, &sent, sent_ms)?;
     let task = write_reply(&tx, &sent, turn.no)?;
-    if !view.has_no_map() {
+    if !course.map.items.is_empty() {
         noticed::mark_mapped(&tx, turn.no)?;
     }
     let mut saw: Vec<&Noticed> = request.noticed.iter().collect();
@@ -598,7 +593,7 @@ pub(crate) fn write(
     for leave in &request.leave {
         let holds = kept_words(leave.holds.as_deref());
         let cut = leave.choice == Choice::Cut;
-        let only_test = || only_test_to_come(&view.targets, now_ms).filter(|_| cut);
+        let only_test = || only_test_to_come(&course.targets, now_ms).filter(|_| cut);
         let target = turn.target.clone().or_else(only_test);
         tx.execute(
             "INSERT INTO choices(turn_no, item, target, choice, holds, at_ms) VALUES(?1, ?2, ?3, ?4, ?5, ?6)",
@@ -769,16 +764,16 @@ fn record(
     let conn = store::open(workspace)?;
     let rows = Rows::read(&conn, FOREVER)?;
     let marks = adapt::read(&rows, None);
-    let view = record_view(workspace, &marks).unwrap_or_default();
-    let book = Book::of(&conn, &rows, &view, now_ms);
+    let course = Course::load(workspace, &marks);
+    let book = Book::of(&conn, &rows, &course, now_ms);
     let unplaced = place_items(&book, &mut request)?;
     let request = &request;
     let target = match kept_words(request.target.as_deref()).and(request.target.clone()) {
-        Some(target) if view.targets.is_empty() || view.target(Some(&target)).is_some() => {
+        Some(target) if course.targets.is_empty() || course.target(Some(&target)).is_some() => {
             Some(target)
         }
         Some(target) => {
-            let slugs: Vec<&str> = view.targets.iter().map(|target| &*target.slug).collect();
+            let slugs: Vec<&str> = course.targets.iter().map(|target| &*target.slug).collect();
             return Err(format!(
                 "turn: no target {target} on the course map; the map has {}",
                 slugs.join(", ")
@@ -813,7 +808,7 @@ fn record(
         adds_to: unsent.map(|turn| turn.no),
         now_ms,
     };
-    let mut committed = write(&conn, &view, rows, sent)?;
+    let mut committed = write(&conn, &course, rows, sent)?;
     let carried_on = hosts::process_host_identity()
         .filter(|found| found.stored_session_id() == host.host_thread_id)
         .filter(|found| hosts::still_to_be(workspace, found, hosts::TAUGHT).unwrap_or(false));
@@ -831,11 +826,11 @@ fn record(
         cuts,
         ..
     } = &committed;
-    let view = match answers.is_empty() && corrected.is_empty() && cuts.is_empty() {
-        true => view,
-        false => record_view(workspace, &adapt::read(&rows, None)).unwrap_or_default(),
+    let course = match answers.is_empty() && corrected.is_empty() && cuts.is_empty() {
+        true => course,
+        false => Course::load(workspace, &adapt::read(&rows, None)),
     };
-    let book = Book::of(&conn, &rows, &view, now_ms);
+    let book = Book::of(&conn, &rows, &course, now_ms);
     let schedule = Schedule::of(&book, committed.target.as_deref());
     let mut out = facts::result(&schedule, &committed, request);
     adapt::after_turn(workspace, &schedule, &committed, request, &mut out);

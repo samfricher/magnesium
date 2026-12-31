@@ -4,7 +4,7 @@ use chrono::NaiveDate;
 use serde_json::{Value, json};
 
 use super::book::Book;
-use crate::course_map::{RecordTarget, RecordView};
+use crate::course_map::{File, Item, ItemKind, Map, RecordTarget};
 
 const AFTER_THE_PLAN: usize = usize::MAX;
 const REF_WORDS: [(&str, &str); 11] = [
@@ -27,7 +27,7 @@ pub(super) type Tried = BTreeMap<String, First>;
 #[derive(Clone, Debug)]
 pub(crate) struct Untried {
     pub(crate) item: String,
-    pub(crate) kind: String,
+    pub(crate) kind: Option<ItemKind>,
     pub(crate) idea: Option<String>,
     pub(crate) by: Option<String>,
     pub(crate) block: Option<(i64, String)>,
@@ -62,39 +62,6 @@ fn number_in_ref(reference: &str) -> Option<Number> {
     number.contains('.').then(|| (class, number.to_owned()))
 }
 
-fn kind<'a>(view: &'a RecordView, item: &str) -> &'a str {
-    view.item_kinds.get(item).map_or("", String::as_str)
-}
-
-pub(crate) fn is_problem(kind: &str) -> bool {
-    matches!(kind, "exercise" | "example" | "question")
-}
-
-pub(super) fn is_idea(kind: &str) -> bool {
-    matches!(kind, "idea" | "foundation")
-}
-
-fn is_form(kind: &str) -> bool {
-    matches!(kind, "form" | "bridge")
-}
-
-pub(crate) fn asks_what_it_uses(kind: &str) -> bool {
-    is_problem(kind) || matches!(kind, "task" | "bridge")
-}
-
-fn above<'a>(view: &'a RecordView, item: &'a str) -> impl Iterator<Item = &'a str> {
-    let parent = |id: &&str| view.places.get(*id)?.parent.as_deref();
-    std::iter::successors(parent(&item), parent)
-}
-
-pub(crate) fn idea_of(view: &RecordView, form: &str) -> Option<String> {
-    if kind(view, form) != "form" {
-        return None;
-    }
-    let mut above = above(view, form);
-    above.find(|id| !is_form(kind(view, id))).map(str::to_owned)
-}
-
 fn ends_there(name: &str, rest: &str) -> bool {
     let after_a_digit = name.ends_with(|c: char| c.is_ascii_digit());
     let mut next = rest.chars();
@@ -107,31 +74,32 @@ fn ends_there(name: &str, rest: &str) -> bool {
 }
 
 struct Names<'a> {
-    view: &'a RecordView,
+    map: &'a Map,
     by_reference: BTreeMap<String, Option<&'a str>>,
     by_number: BTreeMap<Number, Vec<&'a str>>,
 }
 
 impl<'a> Names<'a> {
-    fn of(view: &'a RecordView) -> Self {
+    fn of(map: &'a Map) -> Self {
         let mut by_reference: BTreeMap<String, Option<&str>> = BTreeMap::new();
         let mut by_number: BTreeMap<Number, Vec<&str>> = BTreeMap::new();
-        for (item, place) in &view.places {
-            let reference = place.reference.as_deref().unwrap_or("").trim();
+        for item in &map.items {
+            let id = &*item.id;
+            let reference = item.r#ref.as_deref().unwrap_or("").trim();
             if !reference.is_empty() {
                 by_reference
                     .entry(reference.to_lowercase())
                     .and_modify(|only| *only = None)
-                    .or_insert(Some(item));
+                    .or_insert(Some(id));
             }
-            if is_problem(kind(view, item))
-                && let Some(number) = number_in_ref(&place.title.trim().to_lowercase())
+            if item.kind.is_problem()
+                && let Some(number) = number_in_ref(&map.title(id).trim().to_lowercase())
             {
-                by_number.entry(number).or_default().push(item);
+                by_number.entry(number).or_default().push(id);
             }
         }
         Self {
-            view,
+            map,
             by_reference,
             by_number,
         }
@@ -144,8 +112,8 @@ impl<'a> Names<'a> {
             if !ends_there(name, rest) {
                 continue;
             }
-            if let Some((item, _)) = self.view.places.get_key_value(name) {
-                return vec![item];
+            if let Some(item) = self.map.item(name) {
+                return vec![&item.id];
             }
             if let Some(Some(item)) = self.by_reference.get(name) {
                 return vec![item];
@@ -163,8 +131,8 @@ fn note(tried: &mut Tried, item: &str, first: First) {
 }
 
 pub(super) fn tried(book: &Book) -> Tried {
-    let view = book.view;
-    let names = Names::of(view);
+    let map = &*book.course.map;
+    let names = Names::of(map);
     let mut tried = Tried::new();
     for (answer, part) in book.marks() {
         if answer.guess || part.mark == super::turn::Mark::Blank {
@@ -179,29 +147,30 @@ pub(super) fn tried(book: &Book) -> Tried {
             }
         }
     }
-    let whole = |item: &str| asks_what_it_uses(kind(view, item));
+    let whole = |item: &str| map.asks_what_it_uses(item);
     let direct = tried.iter().filter(|(item, _)| whole(item));
     let mut through: Vec<(String, First)> = direct.map(|(item, at)| (item.clone(), *at)).collect();
     let mut seen: BTreeSet<(String, First)> = BTreeSet::new();
     while let Some((item, first)) = through.pop() {
-        for used in view.uses(&item) {
+        for used in map.uses(&item) {
             note(&mut tried, used, first);
-            if whole(used) && seen.insert((used.clone(), first)) {
-                through.push((used.clone(), first));
+            if whole(used) && seen.insert((used.to_owned(), first)) {
+                through.push((used.to_owned(), first));
             }
         }
     }
     tried
 }
 
-fn course_places(view: &RecordView, course: &[String]) -> BTreeMap<String, usize> {
+fn course_places(map: &Map, course: &[String]) -> BTreeMap<String, usize> {
     let mut files: BTreeMap<&str, usize> = BTreeMap::new();
     let mut keyed: Vec<((usize, u32, usize), &String)> = Vec::with_capacity(course.len());
     for (at, item) in course.iter().enumerate() {
-        let on = || std::iter::once(&**item).chain(above(view, item));
-        let places = || on().map_while(|id| view.places.get(id));
-        let file = places().find_map(|place| place.file.as_deref());
-        let start = places().find_map(|place| place.start);
+        let on = std::iter::once(&**item).chain(map.above(item));
+        let on: Vec<&Item> = on.filter_map(|id| map.item(id)).collect();
+        let file = on.iter().find_map(|item| map.file_of(item));
+        let file = file.map(|file| &*file.path);
+        let start = on.iter().find_map(|item| item.anchor_start);
         let next = files.len();
         let file = file.map_or(usize::MAX, |file| *files.entry(file).or_insert(next));
         keyed.push(((file, start.unwrap_or(u32::MAX), at), item));
@@ -222,45 +191,43 @@ impl Askable {
     }
 }
 
-pub(crate) fn askable(view: &RecordView, target: &RecordTarget, cut: &BTreeSet<&str>) -> Askable {
-    let course = view.course.get(&target.slug).into_iter().flatten();
-    let scope: Vec<String> = course
+pub(crate) fn askable(map: &Map, target: &RecordTarget, cut: &BTreeSet<&str>) -> Askable {
+    let scope: Vec<String> = target
+        .in_order
+        .iter()
         .filter(|item| !target.cut.contains(*item) && !cut.contains(&***item))
         .cloned()
         .collect();
-    let places = course_places(view, &scope);
+    let places = course_places(map, &scope);
     let mut split: BTreeSet<&str> = BTreeSet::new();
     let mut with_problems: BTreeSet<&str> = BTreeSet::new();
     for item in &scope {
-        let own = kind(view, item);
-        let parent = above(view, item).next();
-        let over = parent.map_or("", |parent| kind(view, parent));
-        let same = is_problem(own) && is_problem(over)
-            || own == "form" && (is_idea(over) || is_form(over))
-            || is_idea(own) && is_idea(over);
+        let parent = map.item(item).and_then(|item| item.parent.as_deref());
+        let same = parent.is_some_and(|over| {
+            map.is_problem(item) && map.is_problem(over)
+                || map.is(item, ItemKind::Form) && (map.is_idea(over) || map.is_form(over))
+                || map.is_idea(item) && map.is_idea(over)
+        });
         split.extend(parent.filter(|_| same));
-        if is_problem(own) {
-            with_problems.extend(view.uses(item).iter().map(String::as_str));
+        if map.is_problem(item) {
+            with_problems.extend(map.uses(item));
             with_problems.extend(parent);
         }
     }
-    let with_forms: BTreeSet<String> = scope
-        .iter()
-        .filter_map(|item| idea_of(view, item))
-        .collect();
+    let ideas = scope.iter().filter_map(|item| map.idea_of(item));
+    let with_forms: BTreeSet<&str> = ideas.collect();
     let stood_for = |item: &str| {
-        let uses = view.uses(item).iter();
-        let mut ideas = uses.filter(|used| is_idea(kind(view, used))).peekable();
-        view.uses(item).iter().any(|used| is_form(kind(view, used)))
+        let mut ideas = map.uses(item).filter(|used| map.is_idea(used)).peekable();
+        map.uses(item).any(|used| map.is_form(used))
             || (ideas.peek().is_some() && ideas.all(|idea| with_forms.contains(idea)))
     };
     let mut items: Vec<String> = scope
         .iter()
         .filter(|item| !split.contains(item.as_str()))
-        .filter(|item| match kind(view, item) {
-            own if is_form(own) => true,
-            own if is_idea(own) => !with_problems.contains(item.as_str()),
-            own => is_problem(own) && !stood_for(item),
+        .filter(|item| {
+            map.is_form(item)
+                || map.is_idea(item) && !with_problems.contains(item.as_str())
+                || map.is_problem(item) && !stood_for(item)
         })
         .cloned()
         .collect();
@@ -269,31 +236,25 @@ pub(crate) fn askable(view: &RecordView, target: &RecordTarget, cut: &BTreeSet<&
 }
 
 pub(super) fn list(
-    view: &RecordView,
+    map: &Map,
     target: &RecordTarget,
     askable: &Askable,
     tried: &Tried,
 ) -> Vec<Untried> {
-    let blocks = view.ahead.get(&target.slug).map_or(&[][..], Vec::as_slice);
-    let mut children: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
-    for (item, place) in &view.places {
-        if let Some(parent) = &place.parent {
-            children.entry(parent).or_default().push(item);
-        }
-    }
+    let blocks = &target.ahead;
     let mut set: BTreeMap<&str, (usize, usize, Option<&str>)> = BTreeMap::new();
     let mut near: BTreeMap<&str, usize> = BTreeMap::new();
     for (rank, block) in blocks.iter().enumerate() {
         for (at, task) in block.tasks.iter().enumerate() {
             set.entry(task).or_insert((rank, at, None));
             near.entry(task).or_insert(rank);
-            let mut asks = vec![task];
+            let mut asks = vec![&**task];
             let mut seen = BTreeSet::new();
             while let Some(item) = asks.pop() {
-                for used in view.uses(item) {
+                for used in map.uses(item) {
                     set.entry(used).or_insert((rank, at, Some(task)));
                     near.entry(used).or_insert(rank);
-                    if is_form(kind(view, used)) && seen.insert(used) {
+                    if map.is_form(used) && seen.insert(used) {
                         asks.push(used);
                     }
                 }
@@ -302,24 +263,22 @@ pub(super) fn list(
         for section in block.sections.iter() {
             set.entry(section)
                 .or_insert((rank, block.tasks.len(), None));
-            let mut under = vec![section.as_str()];
-            while let Some(item) = under.pop() {
+            for item in map.under(section) {
                 near.entry(item).or_insert(rank);
-                under.extend(children.get(item).into_iter().flatten());
             }
         }
     }
     let near_by_use = |item: &str| {
-        let uses = view.uses(item).iter();
+        let uses = map.uses(item);
         near.get(item)
-            .or_else(|| near.get(&*idea_of(view, item)?))
-            .or_else(|| uses.filter_map(|used| near.get(&**used)).max())
+            .or_else(|| near.get(map.idea_of(item)?))
+            .or_else(|| uses.filter_map(|used| near.get(used)).max())
             .copied()
     };
-    let new = |item: &str, idea, by: Option<&str>, rank: Option<usize>, place| Untried {
+    let new = |item: &str, by: Option<&str>, rank: Option<usize>, place| Untried {
         item: item.to_owned(),
-        kind: kind(view, item).to_owned(),
-        idea,
+        kind: map.kind(item),
+        idea: map.idea_of(item).map(str::to_owned),
         by: by.map(str::to_owned),
         block: rank.map(|rank| (blocks[rank].n, blocks[rank].title.clone())),
         place,
@@ -337,14 +296,13 @@ pub(super) fn list(
         };
         let by = planned.and_then(|(_, _, by)| *by);
         let rank = planned.map(|(rank, ..)| *rank);
-        let one = new(item, idea_of(view, item), by, rank, place);
+        let one = new(item, by, rank, place);
         found.push(((key.0, key.1, place), one));
     }
     for (rank, block) in blocks.iter().enumerate() {
         for (at, task) in block.tasks.iter().enumerate() {
-            let own = kind(view, task);
             let mut others = found.iter();
-            if !(own == "task" || is_problem(own))
+            if !(map.is(task, ItemKind::Task) || map.is_problem(task))
                 || others.any(|(_, other)| other.item == *task || other.by.as_ref() == Some(task))
                 || tried.contains_key(task)
                 || target.cut.contains(task)
@@ -353,7 +311,7 @@ pub(super) fn list(
             }
             let place = askable.places.get(task).copied();
             let place = place.unwrap_or(usize::MAX - blocks.len() + rank);
-            found.push(((rank, at, 0), new(task, None, None, Some(rank), place)));
+            found.push(((rank, at, 0), new(task, None, Some(rank), place)));
         }
     }
     found.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.item.cmp(&b.1.item)));
@@ -367,75 +325,66 @@ pub(super) fn first_tried_on(askable: &Askable, tried: &Tried, day: NaiveDate) -
     found.into_iter().map(|(_, item)| item.clone()).collect()
 }
 
-pub(crate) fn title(view: &RecordView, item: &str) -> String {
-    let place = view.places.get(item).map(|place| &place.title);
-    place.map_or(item, String::as_str).to_owned()
-}
-
-pub(crate) fn full_title(view: &RecordView, item: &str) -> String {
-    match idea_of(view, item) {
-        Some(idea) => format!("{}: {}", title(view, &idea), title(view, item)),
-        None => title(view, item),
+pub(crate) fn full_title(map: &Map, item: &str) -> String {
+    match map.idea_of(item) {
+        Some(idea) => format!("{}: {}", map.title(idea), map.title(item)),
+        None => map.title(item),
     }
 }
 
-fn section_of<'a>(view: &'a RecordView, item: &'a str) -> Option<&'a str> {
-    let is_section = |id: &str| kind(view, id) == "section";
-    if let Some(section) = above(view, item).find(|id| is_section(id)) {
+fn section_of<'a>(map: &'a Map, item: &'a str) -> Option<&'a str> {
+    let mut above = map.above(item).into_iter();
+    if let Some(section) = above.find(|id| map.is(id, ItemKind::Section)) {
         return Some(section);
     }
-    let own = view.places.get(item)?;
-    let (file, start) = (own.file.as_ref()?, own.start?);
-    let places = view.places.values();
-    let parents: BTreeSet<&String> = places.filter_map(|place| place.parent.as_ref()).collect();
-    let mut around: Vec<(u32, &str)> = Vec::new();
-    for (id, place) in &view.places {
-        let Some((from, to)) = place.start.zip(place.end.or(place.start)) else {
-            continue;
-        };
-        let here = place.file.as_ref() == Some(file) && (from..=to).contains(&start);
-        if here && parents.contains(id) && is_section(id) {
-            around.push((to - from, id));
-        }
-    }
-    around.into_iter().min().map(|(_, id)| id)
+    let own = map.item(item)?;
+    let start = own.anchor_start?;
+    let around = map.in_file(own.file.as_ref()?).filter_map(|item| {
+        let from = item.anchor_start?;
+        let to = item.anchor_end.unwrap_or(from);
+        let holds = item.kind == ItemKind::Section && map.children(&item.id).next().is_some();
+        (holds && (from..=to).contains(&start)).then_some((to - from, &*item.id))
+    });
+    around.min().map(|(_, id)| id)
 }
 
-pub(crate) fn to_json(view: &RecordView, target: &RecordTarget, found: &[Untried]) -> Value {
+pub(crate) fn to_json(map: &Map, target: &RecordTarget, found: &[Untried]) -> Value {
     let mut in_course_order: Vec<&Untried> = found.iter().collect();
     in_course_order.sort_by_key(|untried| untried.place);
     let row = |untried: &Untried| {
-        let mut uses = view.uses(&untried.item).iter();
-        let first_used = || uses.find_map(|used| section_of(view, used));
-        let section = section_of(view, &untried.item)
-            .or_else(|| (untried.kind == "task").then(first_used).flatten());
-        let mut place = view.places.get(&untried.item).cloned().unwrap_or_default();
+        let first_used = || {
+            let mut uses = map.uses(&untried.item);
+            uses.find_map(|used| section_of(map, used))
+        };
+        let section = section_of(map, &untried.item).or_else(|| {
+            (untried.kind == Some(ItemKind::Task))
+                .then(first_used)
+                .flatten()
+        });
         let idea = untried.idea.as_ref();
-        let above = idea
-            .and_then(|idea| view.places.get(idea))
-            .cloned()
-            .unwrap_or_default();
-        if place.file.is_none() || place.file == above.file {
-            place.start = place.start.or(above.start);
-        }
-        place.file = place.file.or(above.file);
-        let pdf = place
-            .file
-            .as_ref()
-            .is_some_and(|file| file.to_lowercase().ends_with(".pdf"));
+        let place = |id: &String| {
+            let item = map.item(id);
+            let file = item.and_then(|item| map.file_of(item));
+            (file, item.and_then(|item| item.anchor_start))
+        };
+        let (own, start) = place(&untried.item);
+        let (above, above_start) = idea.map_or((None, None), place);
+        let same = own.is_none_or(|own| above.is_some_and(|above| above.code == own.code));
+        let start = start.or(above_start.filter(|_| same));
+        let file = own.or(above);
         json!({
             "item": untried.item,
-            "title": title(view, &untried.item),
-            "idea": idea.map(|idea| title(view, idea)),
-            "section": section.map(|id| json!({"id": id, "title": title(view, id)})),
-            "file": place.file,
-            "page": place.start.filter(|_| pdf),
+            "title": map.title(&untried.item),
+            "idea": idea.map(|idea| map.title(idea)),
+            "section": section.map(|id| json!({"id": id, "title": map.title(id)})),
+            "file": file.map(|file| &file.path),
+            "page": start.filter(|_| file.is_some_and(File::pdf)),
             "coming_up": untried.block.as_ref().map(|(n, title)| json!({"n": n, "title": title})),
         })
     };
     json!({
         "count": found.len(),
-        "planned": view.ahead.get(&target.slug).is_some_and(|blocks| !blocks.is_empty()),
+        "planned": !target.ahead.is_empty(),
         "items": in_course_order.into_iter().map(row).collect::<Vec<_>>(),
     })
 }

@@ -4,7 +4,7 @@ use std::path::Path;
 use serde_json::{Value, json};
 
 use super::find::inside;
-use super::map::{Item, Map};
+use super::map::{Item, Map, Origin, Placed};
 use super::plan::Standing;
 use super::views::noted;
 use super::without_nulls;
@@ -63,18 +63,18 @@ pub(crate) fn beside_the_scope(
         let file = map.file(id).or_else(|| map.file_of(map.item(id)?));
         file.map(|file| file.path.as_str())
     };
-    let rows = |state: &'static str| {
+    let rows = |state: Placed| {
         let rows = standing.target.scope.iter();
         let rows = rows.filter(move |row| row.state == state);
         rows.filter_map(|row| path_of(&row.r#ref))
     };
-    let files_of = |ids: &[&str], state: &'static str| {
+    let files_of = |ids: &[&str], state: Placed| {
         let paths = ids.iter().filter_map(|id| path_of(id));
         paths.chain(rows(state)).collect::<BTreeSet<_>>()
     };
-    let cut = files_of(&scoped.cut, "cut");
-    let put_in = files_of(&scoped.items, "in");
-    let named: BTreeSet<&str> = rows("in").collect();
+    let cut = files_of(&scoped.cut, Placed::Cut);
+    let put_in = files_of(&scoped.items, Placed::In);
+    let named: BTreeSet<&str> = rows(Placed::In).collect();
     let folders: BTreeSet<Option<&Path>> = named.iter().map(|p| Path::new(p).parent()).collect();
     let stem = |path: &str| Path::new(path).with_extension("");
     let stems: BTreeSet<_> = named.iter().map(|path| stem(path)).collect();
@@ -103,7 +103,7 @@ pub(crate) fn beside_the_scope(
         files.map(|file| &*file.path).collect::<BTreeSet<_>>()
     };
     let read = with_items(|_| true);
-    let sectioned = with_items(|item| item.origin == "extracted");
+    let sectioned = with_items(|item| item.origin == Origin::Extracted);
     let mut unread = cut_too;
     unread.retain(|file| by_eye(file) && !read.contains(file.path.as_str()));
 

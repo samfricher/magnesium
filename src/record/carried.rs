@@ -355,7 +355,7 @@ pub(super) fn text(book: &Book, thread: &str, room: usize) -> String {
     }
     let mut out = opening;
     for item in task.iter().flat_map(|task| &task.items).take(ITEMS) {
-        let line = format!("- {}: {}", book.view.named(item), phrase(book, item));
+        let line = format!("- {}: {}", book.course.map.named(item), phrase(book, item));
         if cost(&line) > left {
             break;
         }

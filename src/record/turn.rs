@@ -1,11 +1,10 @@
 use chrono::NaiveDate;
-use rusqlite::ToSql;
-use rusqlite::types::{FromSql, FromSqlError, FromSqlResult, ToSqlOutput, ValueRef};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-pub(crate) use crate::course_map::word as wire;
 use crate::message::HostContext;
+use crate::sql::stored_as_its_name;
+pub(crate) use crate::sql::wire;
 
 pub(crate) const PLANNER_BRIEF_BYTES: usize = 8000;
 pub(super) const IF_FROM_MEMORY: &str = "Right. It counts as a pass if you did it from memory.";
@@ -82,23 +81,6 @@ pub(crate) enum Choice {
     SetAside,
     Cut,
     Back,
-}
-
-macro_rules! stored_as_its_name {
-    ($($kind:ty),*) => {$(
-        impl ToSql for $kind {
-            fn to_sql(&self) -> rusqlite::Result<ToSqlOutput<'_>> {
-                Ok(wire(self).into())
-            }
-        }
-
-        impl FromSql for $kind {
-            fn column_result(value: ValueRef<'_>) -> FromSqlResult<Self> {
-                serde_json::from_value(value.as_str()?.into())
-                    .map_err(|error| FromSqlError::Other(error.into()))
-            }
-        }
-    )*};
 }
 
 stored_as_its_name!(

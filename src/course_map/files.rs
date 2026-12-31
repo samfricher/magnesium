@@ -5,7 +5,7 @@ use serde_json::json;
 
 use super::find::{inside, kept_private};
 use super::folder::{is_a_page_of, page_code};
-use super::map::{File, Item};
+use super::map::{File, Item, Origin};
 use super::store::fail;
 use super::write::{MAX_TITLE, Writing, clean_text};
 use crate::retrieval::{ManifestRow, SectionFact};
@@ -67,12 +67,10 @@ impl Writing<'_> {
         let (row, sections) = found.unzip();
         let sections = sections.unwrap_or_default();
         let readable = row.as_ref().is_some_and(|r| r.index_status == "indexed");
-        let anchor_kind = row.as_ref().and_then(anchor_kind);
         self.map.files.push(File {
             code: code.clone(),
             path: path.to_owned(),
             content_sha256: row.and_then(|row| row.content_sha256),
-            anchor_kind: anchor_kind.map(str::to_owned),
             readable,
         });
         let (made, _) = self.sync_sections(&code, &sections, ByPath::new());
@@ -112,7 +110,6 @@ impl Writing<'_> {
         }
         if let Some(file) = self.map.files.iter_mut().find(|file| file.code == code) {
             file.readable = true;
-            file.anchor_kind = anchor_kind(&row).map(str::to_owned);
             file.content_sha256 = row.content_sha256;
         }
         let earlier = self.extracted_paths(code);
@@ -182,8 +179,7 @@ impl Writing<'_> {
                             id: id.clone(),
                             file: Some(code.to_owned()),
                             parent: parent.clone(),
-                            kind: "section".to_owned(),
-                            origin: "extracted".to_owned(),
+                            origin: Origin::Extracted,
                             title: part.clone(),
                             ..Item::default()
                         });
@@ -209,7 +205,7 @@ impl Writing<'_> {
         }
         for (id, kind) in super::headings::become_items(&self.map, code, &made) {
             if let Some(item) = self.map.item_mut(&id) {
-                item.kind = kind.to_owned();
+                item.kind = kind;
             }
         }
         (made.len(), kept)
@@ -217,7 +213,7 @@ impl Writing<'_> {
 
     fn extracted_paths(&self, code: &str) -> ByPath {
         let mut paths = ByPath::new();
-        let extracted = |item: &&Item| item.origin == "extracted";
+        let extracted = |item: &&Item| item.origin == Origin::Extracted;
         for item in self.map.in_file(code).filter(extracted) {
             let above = self.map.above(&item.id).into_iter();
             let mut path = above
@@ -234,7 +230,7 @@ impl Writing<'_> {
 
     fn renumber_file(&mut self, code: &str) {
         let mut items = self.map.in_file(code).collect::<Vec<_>>();
-        items.sort_by_key(|item| (item.origin != "extracted", item.position, &item.id));
+        items.sort_by_key(|item| (item.origin != Origin::Extracted, item.position, &item.id));
         items.reverse();
         let ids: BTreeSet<&str> = items.iter().map(|item| &*item.id).collect();
         let under = |parent: Option<&str>| {
@@ -290,7 +286,7 @@ impl Writing<'_> {
         let mut items = self.map.in_file(code);
         let here = Path::new(&file.path);
         let (false, Some(folder), Some(stem)) = (
-            items.any(|item| item.origin == "extracted"),
+            items.any(|item| item.origin == Origin::Extracted),
             here.parent(),
             here.file_stem(),
         ) else {
@@ -315,14 +311,6 @@ impl Writing<'_> {
             }
         }
         Ok(None)
-    }
-}
-
-fn anchor_kind(row: &ManifestRow) -> Option<&'static str> {
-    match row.source_kind.as_str() {
-        "pdf" => Some("page"),
-        "text" => Some("line"),
-        _ => None,
     }
 }
 

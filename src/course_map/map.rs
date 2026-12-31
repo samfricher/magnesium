@@ -2,17 +2,46 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use rusqlite::Connection;
+use serde::{Deserialize, Serialize};
 
-use super::request::{ForecastWrite, Quote};
+use super::A_GUESS_WITH_REPAIR;
+use super::request::{ForecastWrite, ItemKind, KnowledgeType, OpensWith, Quote};
 use super::store::{Json, Table, fill, table};
-use crate::sql::Sql;
+use crate::sql::{Sql, stored_as_its_name};
 use crate::workspace::shown_path;
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Origin {
+    Extracted,
+    #[default]
+    #[serde(other)]
+    Read,
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Placed {
+    #[default]
+    In,
+    Cut,
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Owed {
+    #[default]
+    Task,
+    Form,
+    Section,
+}
+
+stored_as_its_name!(Origin, Placed, Owed);
 
 table! { "files" File {
     code: String,
     path: String,
     content_sha256: Option<String>,
-    anchor_kind: Option<String>,
     readable: bool,
 } }
 
@@ -20,11 +49,11 @@ table! { "items" Item {
     id: String,
     file: Option<String>,
     parent: Option<String>,
-    kind: String,
-    origin: String,
+    kind: ItemKind,
+    origin: Origin,
     title: String,
     r#ref: Option<String>,
-    knowledge_type: Option<String>,
+    knowledge_type: Option<KnowledgeType>,
     note: Option<String>,
     anchor_start: Option<u32>,
     anchor_end: Option<u32>,
@@ -70,7 +99,7 @@ table! { "study_rules" StudyRule {
 table! { "scope" ScopeRow {
     target: String,
     r#ref: String,
-    state: String,
+    state: Placed,
     position: i64,
     reason: Option<String>,
     confirmed: bool,
@@ -83,7 +112,7 @@ table! { "blocks" Block {
     sections: Json<Vec<String>>,
     tasks: Json<Vec<String>>,
     minutes: Option<i64>,
-    opens_with: Option<String>,
+    opens_with: Option<OpensWith>,
     note: Option<String>,
     done: Option<String>,
     spent: Option<i64>,
@@ -113,7 +142,7 @@ table! { "rolled" Rolled {
 table! { "left_out" LeftOut {
     target: String,
     item: String,
-    what: String,
+    what: Owed,
     from_block: String,
     at_ms: i64,
 } }
@@ -392,22 +421,56 @@ impl Map {
         self.items.iter().filter(inside)
     }
 
-    pub(crate) fn kind(&self, id: &str) -> &str {
-        self.item(id).map_or("", |item| &item.kind)
+    pub(crate) fn kind(&self, id: &str) -> Option<ItemKind> {
+        self.item(id).map(|item| item.kind)
+    }
+
+    pub(crate) fn is(&self, id: &str, kind: ItemKind) -> bool {
+        self.kind(id) == Some(kind)
     }
 
     pub(crate) fn is_form(&self, id: &str) -> bool {
-        matches!(self.kind(id), "form" | "bridge")
+        self.kind(id).is_some_and(ItemKind::is_form)
+    }
+
+    pub(crate) fn is_idea(&self, id: &str) -> bool {
+        self.kind(id).is_some_and(ItemKind::is_idea)
+    }
+
+    pub(crate) fn is_problem(&self, id: &str) -> bool {
+        self.kind(id).is_some_and(ItemKind::is_problem)
+    }
+
+    pub(crate) fn asks_what_it_uses(&self, id: &str) -> bool {
+        self.kind(id).is_some_and(ItemKind::asks_what_it_uses)
+    }
+
+    pub(crate) fn named(&self, id: &str) -> String {
+        match self.item(id) {
+            Some(item) => format!("{id} ({})", item.title),
+            None => id.to_owned(),
+        }
+    }
+
+    pub(crate) fn minutes_for(&self, task: &str) -> Option<f64> {
+        let told = self.takes.get(task)?;
+        Some(*told as f64 * A_GUESS_WITH_REPAIR)
+    }
+
+    pub(crate) fn alike(&self, a: &str, b: &str) -> bool {
+        self.confusable
+            .get(a)
+            .is_some_and(|alike| alike.contains(b))
     }
 
     pub(crate) fn title(&self, id: &str) -> String {
         let Some(item) = self.item(id) else {
             return id.to_owned();
         };
-        let word = match item.kind.as_str() {
-            "exercise" => "Exercise",
-            "question" => "Question",
-            "example" => "Example",
+        let word = match item.kind {
+            ItemKind::Exercise => "Exercise",
+            ItemKind::Question => "Question",
+            ItemKind::Example => "Example",
             _ => return item.title.clone(),
         };
         let reference = item.r#ref.as_deref().unwrap_or_default();
@@ -456,51 +519,57 @@ impl Map {
     }
 
     pub(crate) fn counted(&self, id: &str) -> bool {
-        let split: &[&str] = match self.kind(id) {
-            "idea" | "foundation" | "form" | "bridge" => &["idea", "form", "foundation"],
-            "exercise" | "question" | "example" => &["exercise", "question", "example"],
-            _ => return false,
+        let Some(kind) = self.kind(id) else {
+            return false;
         };
-        !self
-            .children(id)
-            .any(|child| split.contains(&self.kind(child)))
+        let taught = |kind: ItemKind| kind.is_idea() || kind.is_form();
+        let splits = |child: &str| {
+            let child = self.kind(child).filter(|child| *child != ItemKind::Bridge);
+            child.is_some_and(|child| match kind.is_problem() {
+                true => child.is_problem(),
+                false => taught(child),
+            })
+        };
+        (kind.is_problem() || taught(kind)) && !self.children(id).any(splits)
     }
 
     pub(crate) fn has_forms(&self, id: &str) -> bool {
-        self.children(id).any(|child| self.kind(child) == "form")
+        self.children(id)
+            .any(|child| self.is(child, ItemKind::Form))
+    }
+
+    pub(crate) fn idea_of<'a>(&'a self, form: &str) -> Option<&'a str> {
+        let above = self.is(form, ItemKind::Form).then(|| self.above(form))?;
+        above.into_iter().find(|parent| !self.is_form(parent))
     }
 
     pub(crate) fn ideas_behind<'a>(&'a self, form: &'a str) -> Vec<&'a str> {
-        let idea_of = |form| {
-            let mut above = self.above(form).into_iter();
-            above.find(|parent| !self.is_form(parent))
-        };
-        if self.kind(form) == "form" {
-            return idea_of(form).into_iter().collect();
-        }
-        if self.kind(form) != "bridge" {
-            return Vec::new();
+        if !self.is(form, ItemKind::Bridge) {
+            return self.idea_of(form).into_iter().collect();
         }
         let parent = self.item(form).and_then(|item| item.parent.as_deref());
-        let parent = parent.filter(|id| matches!(self.kind(id), "idea" | "form" | "foundation"));
+        let parent = parent.filter(|id| self.is_idea(id) || self.is(id, ItemKind::Form));
         let mut ideas = Vec::new();
         for used in self.uses(form).chain(parent) {
-            let of_a_form = (self.kind(used) == "form").then(|| idea_of(used)).flatten();
-            let idea = of_a_form.unwrap_or(used);
-            if self.kind(idea) != "task" && !ideas.contains(&idea) {
+            let idea = self.idea_of(used).unwrap_or(used);
+            if !self.is(idea, ItemKind::Task) && !ideas.contains(&idea) {
                 ideas.push(idea);
             }
         }
         ideas
     }
 
-    pub(crate) fn knowledge_type(&self, id: &str) -> Option<&str> {
-        let own = |id: &str| self.item(id)?.knowledge_type.as_deref();
-        let of_the_idea = || match self.kind(id) {
-            "form" => own(self.ideas_behind(id).first()?),
-            _ => None,
-        };
-        own(id).or_else(of_the_idea)
+    pub(crate) fn knowledge_type(&self, id: &str) -> Option<KnowledgeType> {
+        let own = |id: &str| self.item(id)?.knowledge_type;
+        own(id).or_else(|| own(self.idea_of(id)?))
+    }
+
+    pub(crate) fn knowledge(&self, id: &str) -> Option<&'static str> {
+        Some(match self.knowledge_type(id)? {
+            KnowledgeType::Fact => "fact",
+            KnowledgeType::Skill => "skill",
+            KnowledgeType::Causal => "causal model",
+        })
     }
 
     pub(crate) fn asks<'a>(&'a self, task: &'a str) -> Vec<&'a str> {
@@ -513,11 +582,7 @@ impl Map {
         let mut at = 0;
         while let Some(&id) = reached.get(at) {
             let used = self.uses(id).filter(|_| at == 0 || self.is_form(id));
-            let idea = match self.kind(id) {
-                "form" => self.ideas_behind(id),
-                _ => Vec::new(),
-            };
-            for next in used.chain(idea) {
+            for next in used.chain(self.idea_of(id)) {
                 if !reached.contains(&next) {
                     reached.push(next);
                 }
@@ -585,7 +650,7 @@ mod tests {
             let mut map = Map::default();
             map.add(Item {
                 id: "outline.q".into(),
-                kind: "question".into(),
+                kind: ItemKind::Question,
                 title: title.into(),
                 r#ref: Some(reference.into()),
                 ..Item::default()

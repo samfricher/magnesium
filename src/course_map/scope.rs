@@ -1,14 +1,13 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::map::{Item, Map, ScopeRow, Target};
-use super::request::SlotWrite;
+use super::map::{Item, Map, Origin, Placed, ScopeRow, Target};
+use super::request::{ItemKind, SlotWrite};
 use super::tenth;
-use crate::record::is_problem;
 
 pub(crate) struct Scoped<'a> {
     pub(crate) map: &'a Map,
     pub(crate) target: &'a Target,
-    states: BTreeMap<&'a str, &'a str>,
+    states: BTreeMap<&'a str, Placed>,
     pub(crate) items: Vec<&'a str>,
     pub(crate) cut: Vec<&'a str>,
     placed: BTreeSet<&'a str>,
@@ -20,7 +19,7 @@ impl<'a> Scoped<'a> {
         let mut scoped = Self {
             map,
             target,
-            states: states.map(|row| (&*row.r#ref, &*row.state)).collect(),
+            states: states.map(|row| (&*row.r#ref, row.state)).collect(),
             items: Vec::new(),
             cut: Vec::new(),
             placed: BTreeSet::new(),
@@ -33,10 +32,10 @@ impl<'a> Scoped<'a> {
             }
         }
         let mut seen = BTreeSet::new();
-        for row in target.scope.iter().filter(|row| row.state == "in") {
+        for row in target.scope.iter().filter(|row| row.state == Placed::In) {
             let inside = files.get(&*row.r#ref).cloned();
             for id in inside.unwrap_or_else(|| map.under(&row.r#ref)) {
-                if map.kind(id) == "task" || !seen.insert(id) {
+                if map.is(id, ItemKind::Task) || !seen.insert(id) {
                     continue;
                 }
                 if scoped.state_is_cut(id) {
@@ -52,7 +51,7 @@ impl<'a> Scoped<'a> {
         scoped.cut.extend(cut);
         scoped.placed = scoped.items.iter().copied().collect();
         let bridges = every().filter(|id| {
-            map.kind(id) == "bridge"
+            map.is(id, ItemKind::Bridge)
                 && !scoped.holds(id)
                 && !scoped.leaves_out(id)
                 && map.uses.contains_key(*id)
@@ -71,11 +70,11 @@ impl<'a> Scoped<'a> {
     fn state_is_cut(&self, id: &str) -> bool {
         let file = self.map.item(id).and_then(|item| item.file.as_deref());
         let mut places = std::iter::once(id).chain(self.map.above(id)).chain(file);
-        places.find_map(|place| self.states.get(place)) == Some(&"cut")
+        places.find_map(|place| self.states.get(place)) == Some(&Placed::Cut)
     }
 
     pub(crate) fn leaves_out(&self, id: &str) -> bool {
-        self.map.kind(id) != "task" && self.state_is_cut(id)
+        !self.map.is(id, ItemKind::Task) && self.state_is_cut(id)
     }
 
     pub(crate) fn is_cut(&self, id: &str) -> bool {
@@ -85,16 +84,20 @@ impl<'a> Scoped<'a> {
     }
 
     pub(crate) fn cuts(&self) -> impl Iterator<Item = &'a ScopeRow> + use<'a> {
-        self.target.scope.iter().filter(|row| row.state == "cut")
+        self.target
+            .scope
+            .iter()
+            .filter(|row| row.state == Placed::Cut)
     }
 
     pub(crate) fn is_spare(&self, id: &str) -> bool {
         let map = self.map;
-        let problem = |id: &str| matches!(map.kind(id), "exercise" | "example");
         let direct = |used: &str| {
-            problem(id) && !problem(used) && !matches!(map.kind(used), "question" | "task")
+            !map.is(id, ItemKind::Question)
+                && !map.is_problem(used)
+                && !map.is(used, ItemKind::Task)
         };
-        (problem(id) || map.kind(id) == "question")
+        map.is_problem(id)
             && map
                 .uses(id)
                 .any(|used| self.holds(used) && (map.is_form(used) || direct(used)))
@@ -110,7 +113,7 @@ impl<'a> Scoped<'a> {
                 .filter(|id| map.item(id).is_some() && !self.leaves_out(id))
                 .map(|id| {
                     let mut inside = map.under(id);
-                    if crate::record::asks_what_it_uses(map.kind(id)) {
+                    if map.asks_what_it_uses(id) {
                         inside.extend(map.uses(id));
                     }
                     (id, inside)
@@ -148,8 +151,10 @@ impl<'a> Scoped<'a> {
         let map = self.map;
         let tops = self.items.iter().copied().filter(|id| {
             let parent = map.item(id).and_then(|item| item.parent.as_deref());
-            matches!(map.kind(id), "section" | "reading" | "idea")
-                && parent.is_none_or(|parent| !self.holds(parent))
+            matches!(
+                map.kind(id),
+                Some(ItemKind::Section | ItemKind::Reading | ItemKind::Idea)
+            ) && parent.is_none_or(|parent| !self.holds(parent))
         });
         let mut rows = tops
             .map(|id| Weight::new(map, id))
@@ -161,7 +166,7 @@ impl<'a> Scoped<'a> {
             }
         }
         let hit = |id: &str| {
-            let bridges = map.uses(id).filter(|used| map.kind(used) == "bridge");
+            let bridges = map.uses(id).filter(|used| map.is(used, ItemKind::Bridge));
             let behind = bridges.flat_map(|bridge| map.ideas_behind(bridge));
             let touched = std::iter::once(id).chain(map.uses(id)).chain(behind);
             let hit = touched.filter_map(|id| holders.get(id)).flatten().copied();
@@ -178,9 +183,12 @@ impl<'a> Scoped<'a> {
             .collect::<BTreeSet<_>>();
         let whole = |item: &Item| {
             let parent = map.item(item.parent.as_deref()?)?;
-            is_problem(&parent.kind).then_some(parent)
+            parent.kind.is_problem().then_some(parent)
         };
-        let exercises = map.items.iter().filter(|item| item.kind == "exercise");
+        let exercises = map
+            .items
+            .iter()
+            .filter(|item| item.kind == ItemKind::Exercise);
         for item in exercises.filter(|item| whole(item).is_none()) {
             let listed = self.holds(&item.id)
                 || (!self.leaves_out(&item.id)
@@ -189,9 +197,14 @@ impl<'a> Scoped<'a> {
                 rows[at].listed += 1;
             }
         }
-        let questions = map.items.iter().filter(|item| item.kind == "question");
+        let questions = map
+            .items
+            .iter()
+            .filter(|item| item.kind == ItemKind::Question);
         let marked = |id: &str| {
-            let above = map.item(id).filter(|above| above.kind == "question");
+            let above = map
+                .item(id)
+                .filter(|above| above.kind == ItemKind::Question);
             above.is_some_and(|above| above.marks.is_some())
         };
         for question in questions.filter(|item| !map.above(&item.id).into_iter().any(marked)) {
@@ -275,7 +288,8 @@ impl<'a> Weight<'a> {
             let pages = span.map_or(1, |(end, start)| end.saturating_sub(start) + 1);
             (pages, "pages")
         } else {
-            let of_the_file = |id: &&&str| map.item(id).is_some_and(|i| i.origin == "extracted");
+            let of_the_file =
+                |id: &&&str| map.item(id).is_some_and(|i| i.origin == Origin::Extracted);
             let headings = inside.iter().filter(of_the_file).count();
             (headings.max(1) as u32, "headings")
         };
@@ -304,19 +318,25 @@ fn share_out(map: &Map, rows: &mut [Weight<'_>], whole_paper: f64) {
     let sure = of(placed, whole_paper);
     let told_by = [listed, paper].iter().filter(|told| **told > 0.0).count();
 
-    let holds = |row: &Weight<'_>, kinds: &[&str]| {
-        let mut inside = row.inside.iter();
-        inside.any(|id| kinds.contains(&map.kind(id)))
+    let holds = |row: &Weight<'_>, what: fn(ItemKind) -> bool| {
+        let mut inside = row.inside.iter().filter_map(|id| map.kind(id));
+        inside.any(what)
     };
-    let ideas = ["idea", "foundation", "form"];
-    let taught = rows.iter().any(|row| holds(row, &ideas));
+    let teaches = |kind: ItemKind| kind.is_idea() || kind == ItemKind::Form;
+    let tests = |kind| {
+        matches!(
+            kind,
+            ItemKind::Bridge | ItemKind::Exercise | ItemKind::Question
+        )
+    };
+    let taught = rows.iter().any(|row| holds(row, teaches));
     let asks = |row: &Weight<'_>| {
         !taught
             || row.listed > 0
             || row.paper_marks > 0.0
             || row.expected > 0.0
-            || holds(row, &ideas)
-            || holds(row, &["bridge", "exercise", "question"])
+            || holds(row, teaches)
+            || holds(row, tests)
     };
     let asked = rows.iter().filter(|row| asks(row));
     let material: f64 = asked.clone().map(|row| f64::from(row.material)).sum();

@@ -1,7 +1,6 @@
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Deref;
-use std::sync::LazyLock;
 
 use chrono::NaiveDate;
 use rusqlite::{Connection, Result, Transaction};
@@ -10,7 +9,7 @@ use super::noticed::{self, Form, Row};
 use super::rules;
 use super::state::{self, History, ItemState, Moves};
 use super::turn::{AnswerKind, Choice, ErrorKind, Help, Mark, Posed, SourceState, Sureness};
-use crate::course_map::{RecordTarget, RecordView};
+use crate::course_map::Course;
 use crate::sql::{Sql, rows_of};
 use crate::study_day::SITTING_GAP_MS;
 
@@ -91,8 +90,6 @@ rows_of! {
     }
 }
 
-pub(super) static NO_MAP: LazyLock<RecordView> = LazyLock::new(RecordView::default);
-
 pub(crate) struct Rows {
     version: i64,
     pub(crate) moves: Moves,
@@ -109,7 +106,7 @@ pub(crate) struct Rows {
 
 pub(crate) struct Book<'a> {
     pub(crate) conn: &'a Connection,
-    pub(crate) view: &'a RecordView,
+    pub(crate) course: &'a Course,
     pub(crate) now: i64,
     pub(crate) today: NaiveDate,
     pub(crate) since: i64,
@@ -301,10 +298,10 @@ fn version(conn: &Connection) -> Result<i64> {
 }
 
 impl<'a> Book<'a> {
-    pub(super) fn of(conn: &'a Connection, rows: &'a Rows, view: &'a RecordView, now: i64) -> Self {
+    pub(super) fn of(conn: &'a Connection, rows: &'a Rows, course: &'a Course, now: i64) -> Self {
         Self {
             conn,
-            view,
+            course,
             now,
             today: crate::study_day::local_day(now),
             since: sitting_start(&rows.turns, now),
@@ -333,7 +330,7 @@ impl<'a> Book<'a> {
         let mut named = BTreeSet::new();
         items
             .into_iter()
-            .flat_map(|item| self.view.uses(item))
+            .flat_map(|item| self.course.map.uses(item))
             .filter_map(|used| {
                 let ItemState {
                     missed_since,
@@ -399,27 +396,4 @@ pub(super) fn sitting_start(turns: &[Turn], now: i64) -> i64 {
         start = turn.at;
     }
     start
-}
-
-impl RecordView {
-    pub(crate) fn target(&self, slug: Option<&str>) -> Option<&RecordTarget> {
-        self.targets
-            .iter()
-            .find(|target| Some(&*target.slug) == slug)
-    }
-
-    pub(crate) fn named(&self, item: &str) -> String {
-        match self.items.get(item) {
-            Some(title) => format!("{item} ({title})"),
-            None => item.to_owned(),
-        }
-    }
-
-    pub(crate) fn has_no_map(&self) -> bool {
-        self.items.is_empty()
-    }
-
-    pub(crate) fn uses(&self, item: &str) -> &[String] {
-        self.uses.get(item).map_or(&[], Vec::as_slice)
-    }
 }

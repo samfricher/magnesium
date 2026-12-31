@@ -129,7 +129,7 @@ pub(crate) fn errors(book: &Book) -> Value {
     let latest = slips.iter().take(5).map(|(answer, part)| {
         json!({
             "item": part.item,
-            "title": book.view.items.get(&part.item),
+            "title": book.course.map.item(&part.item).map(|item| &item.title),
             "note": part.note,
             "day": answer.day.to_string(),
         })
@@ -141,7 +141,8 @@ pub(crate) fn errors(book: &Book) -> Value {
 pub(crate) fn errors_line(book: &Book) -> Option<String> {
     let (slips, gaps, unsaid) = errors_in(book);
     let latest = slips.iter().take(3).map(|(_, part)| {
-        let name = book.view.items.get(&part.item).unwrap_or(&part.item);
+        let item = book.course.map.item(&part.item);
+        let name = item.map_or(&part.item, |item| &item.title);
         match &part.note {
             Some(note) => format!("{name} ({note})"),
             None => name.clone(),

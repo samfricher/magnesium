@@ -7,7 +7,7 @@ use super::commit::Committed;
 use super::facts::{clip, named};
 use super::schedule::Schedule;
 use super::turn::{Mark, PLANNER_BRIEF_BYTES, TurnRequest};
-use crate::course_map::{Plan, PlanFacts};
+use crate::course_map::{PlanFacts, replan_asked};
 use crate::workspace::Workspace;
 
 const NAMED: usize = 8;
@@ -59,7 +59,7 @@ pub(crate) fn read(rows: &Rows, without_turn: Option<i64>) -> PlanEvidence {
 }
 
 fn tasks(book: &Book, ids: &[String]) -> String {
-    named(ids, NAMED, ", ", |id| book.view.named(id))
+    named(ids, NAMED, ", ", |id| book.course.map.named(id))
 }
 
 fn lines_for(book: &Book, facts: &PlanFacts) -> Vec<String> {
@@ -102,10 +102,11 @@ fn written_since_last_turn(book: &Book, committed: &Committed, facts: &PlanFacts
     before.is_some_and(|before| facts.written_ms > Some(before))
 }
 
-pub(crate) fn sitting_lines(workspace: &Workspace, schedule: &Schedule) -> Vec<String> {
+pub(crate) fn sitting_lines(schedule: &Schedule) -> Vec<String> {
     let facts = || {
         let slug = schedule.slug.as_deref()?;
-        Plan::load(workspace)?.facts(slug, &read(schedule.book, None))
+        let marks = read(schedule.book, None);
+        schedule.book.course.plan_facts(slug, &marks)
     };
     facts()
         .map(|facts| lines_for(schedule.book, &facts))
@@ -241,10 +242,10 @@ pub(crate) fn after_turn(
     out: &mut Value,
 ) {
     let book = schedule.book;
-    let Some((slug, plan)) = committed.target.as_deref().zip(Plan::load(workspace)) else {
+    let Some(slug) = committed.target.as_deref() else {
         return;
     };
-    let Some(facts) = plan.facts(slug, &read(book, None)) else {
+    let Some(facts) = book.course.plan_facts(slug, &read(book, None)) else {
         return;
     };
     if let Some(lines) = out.get_mut("state").and_then(Value::as_array_mut) {
@@ -260,7 +261,9 @@ pub(crate) fn after_turn(
         out["plan_written"] = json!(said.join(" "));
     }
     if !committed.answers.is_empty()
-        && let Some(earlier) = plan.facts(slug, &read(book, Some(committed.turn_no)))
+        && let Some(earlier) = book
+            .course
+            .plan_facts(slug, &read(book, Some(committed.turn_no)))
     {
         let mut newly = facts.skipped.clone();
         newly.retain(|task| !earlier.skipped.contains(task));
@@ -290,6 +293,6 @@ pub(crate) fn after_turn(
             "note": if window { REPLAN_BY_WINDOW } else { REPLAN_BY_TUTOR },
             "started_by": format!("the runtime: {why}, so the plan for what is left is being written again, in a new order where one serves better. {now}"),
         });
-        plan.replan_asked(slug, book.now);
+        replan_asked(workspace, slug, book.now);
     }
 }

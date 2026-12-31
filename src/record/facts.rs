@@ -105,7 +105,7 @@ fn cut_words(chosen: &Chosen) -> String {
 }
 
 pub(crate) fn task_words(book: &Book, task: &Task, with_knowledge: bool) -> String {
-    let item = |item: &String| match book.view.knowledge(item).filter(|_| with_knowledge) {
+    let item = |item: &String| match book.course.map.knowledge(item).filter(|_| with_knowledge) {
         Some(kind) => format!("{item} [{kind}]"),
         None => item.clone(),
     };
@@ -134,7 +134,7 @@ fn steps_to_watch(book: &Book, task: &Task) -> Option<String> {
 
 fn known(book: &Book, item: &str) -> String {
     let phrase = phrase(book, item);
-    match book.view.knowledge(item) {
+    match book.course.map.knowledge(item) {
         Some(kind) => format!("{kind}; {phrase}"),
         None => phrase,
     }
@@ -162,7 +162,7 @@ fn latest_misses(book: &Book) -> Vec<String> {
             1 => String::new(),
             _ => format!(", missed {times} times"),
         };
-        let name = book.view.named(&part.item);
+        let name = book.course.map.named(&part.item);
         format!(
             "- {name}, {}{times}: {}",
             book.when(answer.at),
@@ -338,7 +338,7 @@ pub(crate) fn state_lines(schedule: &Schedule, thread: &str) -> Vec<String> {
     let book = schedule.book;
     let (requests, older_requests) = standing::opening(book.conn);
     let mut lines: Vec<String> = requests.into_iter().chain(target_line(schedule)).collect();
-    if book.view.has_no_map() {
+    if book.course.map.items.is_empty() {
         lines.push(OWN_IDS.into());
     }
     lines.extend(opening_lines(book));
@@ -384,16 +384,16 @@ fn cut_with_no_test_named(schedule: &Schedule, choices: &[&Chosen]) -> Vec<Strin
     let Some(target) = schedule.target else {
         return Vec::new();
     };
-    let view = schedule.book.view;
+    let map = &schedule.book.course.map;
     let in_scope = |item: &String| {
-        target.scope.is_empty() || target.scope.contains(item) || !view.items.contains_key(item)
+        target.scope.is_empty() || target.scope.contains(item) || map.item(item).is_none()
     };
     let mut lines: Vec<String> = choices
         .iter()
         .filter(|chosen| chosen.choice == Choice::Cut && chosen.target.is_none())
         .filter(|chosen| !target.cut.contains(&chosen.home) && in_scope(&chosen.home))
         .take(LISTED)
-        .map(|chosen| format!("- {}: {}", view.named(&chosen.home), cut_words(chosen)))
+        .map(|chosen| format!("- {}: {}", map.named(&chosen.home), cut_words(chosen)))
         .collect();
     if !lines.is_empty() {
         lines.insert(0, format!(
@@ -522,12 +522,13 @@ fn risks(schedule: &Schedule, committed: &Committed, request: &TurnRequest) -> V
     let marks = committed.answers.iter().flat_map(|answer| &answer.marks);
     let missed = marks
         .filter(|part| part.verdict.outcome == "missed" && !part.verdict.is_slip())
-        .filter_map(|part| book.view.used_by.get(&part.item));
+        .flat_map(|part| book.course.map.used_by(&part.item));
     let mut seen = BTreeSet::new();
-    set.chain(missed.flatten())
+    set.map(String::as_str)
+        .chain(missed)
         .filter(|item| seen.insert(*item))
         .filter_map(|item| {
-            let unsure = book.unsure_under([&**item]);
+            let unsure = book.unsure_under([item]);
             (!unsure.is_empty()).then(|| {
                 let rests_on = schedule.rests_on(&unsure);
                 format!("{item} {rests_on}: check that first, or open this with a worked example")

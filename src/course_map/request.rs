@@ -3,10 +3,7 @@ use std::collections::BTreeMap;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-pub(crate) fn word(named: impl Serialize) -> String {
-    let word = serde_json::to_value(named).unwrap_or_default();
-    word.as_str().unwrap_or_default().to_owned()
-}
+use crate::sql::stored_as_its_name;
 
 #[derive(Clone, Copy, Debug, Deserialize, JsonSchema, PartialEq)]
 #[serde(rename_all = "snake_case")]
@@ -25,9 +22,12 @@ pub(crate) enum KnowledgeType {
     Causal,
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, JsonSchema, PartialEq, Serialize)]
+#[derive(
+    Clone, Copy, Debug, Default, Deserialize, JsonSchema, PartialEq, Eq, PartialOrd, Ord, Serialize,
+)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum ItemKind {
+    #[default]
     Section,
     Idea,
     Form,
@@ -39,6 +39,34 @@ pub(crate) enum ItemKind {
     Foundation,
     Task,
 }
+
+impl ItemKind {
+    pub(crate) const fn is_problem(self) -> bool {
+        matches!(self, Self::Exercise | Self::Question | Self::Example)
+    }
+
+    pub(crate) const fn is_idea(self) -> bool {
+        matches!(self, Self::Idea | Self::Foundation)
+    }
+
+    pub(crate) const fn is_form(self) -> bool {
+        matches!(self, Self::Form | Self::Bridge)
+    }
+
+    pub(crate) const fn asks_what_it_uses(self) -> bool {
+        self.is_problem() || matches!(self, Self::Task | Self::Bridge)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, JsonSchema, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum OpensWith {
+    Worked,
+    Test,
+    Paper,
+}
+
+stored_as_its_name!(ItemKind, KnowledgeType, OpensWith);
 
 #[derive(Clone, Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -211,7 +239,7 @@ pub(crate) struct BlockWrite {
     pub(crate) takes: Vec<u32>,
     pub(crate) minutes: Option<u32>,
     #[schemars(description = "worked (guided steps), test (problem first) or paper.")]
-    pub(crate) opens_with: Option<String>,
+    pub(crate) opens_with: Option<OpensWith>,
     pub(crate) note: Option<String>,
     #[schemars(description = "YYYY-MM-DD.")]
     pub(crate) done: Option<String>,

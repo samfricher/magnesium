@@ -4,6 +4,7 @@ use std::path::{Component, Path, PathBuf};
 use rusqlite::{Connection, params};
 use serde_json::{Value, json};
 
+use super::map::Map;
 use crate::retrieval::query_words;
 use crate::sql::Sql;
 use crate::workspace::Workspace;
@@ -120,23 +121,18 @@ pub(crate) fn found_on_the_map(
     told.collect()
 }
 
-pub(crate) fn nearest_items(
-    items: &BTreeMap<String, String>,
-    name: &str,
-    at_most: usize,
-) -> Vec<String> {
+pub(crate) fn nearest_items(map: &Map, name: &str, at_most: usize) -> Vec<String> {
     let words = words_of(name);
     if words.is_empty() {
         return Vec::new();
     }
     let last = |id: &'_ str| id.rfind('.').map_or(0, |dot| dot + 1);
-    let named = items
-        .iter()
-        .map(|(id, title)| (title.as_str(), &id[last(id)..]));
+    let items = map.items.iter();
+    let named = items.map(|item| (&*item.title, &item.id[last(&item.id)..]));
     let sql = "SELECT rowid FROM said WHERE said MATCH ?1 ORDER BY bm25(said), rowid LIMIT ?2";
     let found: Vec<i64> = index_of(named)
         .and_then(|index| index.values(sql, params![any_of(&words), at_most as i64]))
         .unwrap_or_default();
-    let ids = items.keys().collect::<Vec<_>>();
-    found.iter().map(|at| ids[*at as usize].clone()).collect()
+    let found = found.iter().map(|at| &map.items[*at as usize]);
+    found.map(|item| item.id.clone()).collect()
 }

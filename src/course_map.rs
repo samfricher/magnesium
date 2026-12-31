@@ -28,14 +28,14 @@ use evidence::Evidence;
 pub(crate) use files::relative_path;
 pub(crate) use find::{found_on_the_map, nearest_items};
 pub(crate) use for_record::{
-    Plan, PlanFacts, RecordTarget, RecordView, cut_from_lesson, record_view,
+    Course, PlanFacts, RecordTarget, Topic, cut_from_lesson, replan_asked,
 };
 use map::ScopeRow;
-pub(crate) use map::{Map, Target};
+pub(crate) use map::{File, Item, Map, Target};
 pub(crate) use pages::many;
 use plan::Standing;
 use request::MapAction;
-pub(crate) use request::{CourseMapRequest, word};
+pub(crate) use request::{CourseMapRequest, ItemKind, OpensWith};
 use rusqlite::Connection;
 pub(crate) use scope::{Scoped, Slot};
 pub(crate) use store::Json;
@@ -107,8 +107,7 @@ struct Open<'a> {
     workspace: &'a Workspace,
     index: PathBuf,
     conn: Connection,
-    map: Map,
-    view: RecordView,
+    course: Course,
 }
 
 impl<'a> Open<'a> {
@@ -116,9 +115,8 @@ impl<'a> Open<'a> {
         Self {
             workspace,
             index: source_index_path(workspace.root()),
-            view: RecordView::of(&map),
+            course: Course::of(map),
             conn,
-            map,
         }
     }
 
@@ -128,7 +126,7 @@ impl<'a> Open<'a> {
     }
 
     fn evidence(&self, target: Option<&str>) -> Result<Evidence<'_>, String> {
-        Evidence::on_file(self.workspace, &self.map, Some(&self.view), target)
+        Evidence::on_file(self.workspace, &self.course, target)
     }
 }
 
@@ -228,7 +226,7 @@ fn write(
 
     let open = Open::new(workspace, conn, map);
     let (pages, problems) = pages::write_pages(&open);
-    let mut value = report.to_json(open.map.revision);
+    let mut value = report.to_json(open.course.map.revision);
     value["pages"] = json!(pages);
     if !problems.is_empty() {
         value["page_warnings"] = json!(problems);
@@ -258,7 +256,7 @@ fn write(
             }
         };
         let nothing = Target::default();
-        let target = open.map.target(slug).unwrap_or(&nothing);
+        let target = open.course.map.target(slug).unwrap_or(&nothing);
         let standing = Standing::new(&evidence, target);
         value["coverage"] = views::target_counts(&standing);
         if request.blocks.is_some() {
@@ -293,7 +291,13 @@ fn nearest<'a>(targets: impl Iterator<Item = &'a Target>) -> Option<&'a Target> 
 
 pub(crate) fn notice_clause(workspace: &Workspace) -> Option<String> {
     let open = Open::existing(workspace).ok()??;
-    let target = nearest(open.map.targets.iter().filter(|t| !t.scope.is_empty()))?;
+    let target = nearest(
+        open.course
+            .map
+            .targets
+            .iter()
+            .filter(|t| !t.scope.is_empty()),
+    )?;
     let evidence = open.evidence(Some(&target.slug)).ok()?;
     let counts = views::target_counts(&Standing::new(&evidence, target));
     let line = counts_line(&target.slug, &counts);
@@ -310,16 +314,15 @@ fn counts_line(name: &str, counts: &Value) -> String {
 pub(crate) fn for_window(workspace: &Workspace, wanted: Option<&str>) -> Result<Value, String> {
     workspace.id().map_err(|error| error.to_string())?;
     let open = Open::existing(workspace)?;
-    let targets = open.iter().flat_map(|open| &open.map.targets);
+    let targets = open.iter().flat_map(|open| &open.course.map.targets);
     let known = targets.clone().find(|known| Some(&*known.slug) == wanted);
     let Some((open, target)) = open
         .as_ref()
         .zip(known.or_else(|| nearest(targets.clone())))
     else {
-        let nothing = Map::default();
-        let map = open.as_ref().map_or(&nothing, |open| &open.map);
-        let view = open.as_ref().map(|open| &open.view);
-        let evidence = Evidence::on_file(workspace, map, view, None)?;
+        let nothing = Course::default();
+        let course = open.as_ref().map_or(&nothing, |open| &open.course);
+        let evidence = Evidence::on_file(workspace, course, None)?;
         return Ok(json!({"map": "none", "noticed_beside": views::noticed_beside(&evidence)}));
     };
     let evidence = open.evidence(Some(&target.slug))?;

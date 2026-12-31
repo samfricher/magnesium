@@ -8,11 +8,9 @@ use super::evidence::{Counts, Evidence, NEVER_ASKED};
 use super::folder::beside_the_scope;
 use super::map::{Block, Item, LeftOut, Map, ScopeRow, Target};
 use super::plan::{Standing, words};
+use super::request::ItemKind;
 use super::scope::{Scoped, Weight, share_basis};
-use super::{
-    A_GUESS_WITH_REPAIR, Open, cuts_not_agreed, days_left, in_group, tenth, today, unconfirmed,
-    without_nulls,
-};
+use super::{Open, cuts_not_agreed, days_left, in_group, tenth, today, unconfirmed, without_nulls};
 use crate::record::schedule::{HELP_AFTER, HOURS_AT_MOST, NO_PACE_MINUTES};
 
 pub(crate) const EVERYTHING: usize = usize::MAX;
@@ -61,10 +59,9 @@ fn minutes_a_task(evidence: &Evidence<'_>) -> f64 {
 }
 
 fn needed(standing: &Standing<'_>, tasks: &[String], usual: f64) -> i64 {
-    let takes = tasks.iter().map(|task| {
-        let guess = standing.map.takes.get(task);
-        guess.map_or(usual, |minutes| *minutes as f64 * A_GUESS_WITH_REPAIR)
-    });
+    let takes = tasks
+        .iter()
+        .map(|task| standing.map.minutes_for(task).unwrap_or(usual));
     takes.sum::<f64>().round() as i64
 }
 
@@ -89,7 +86,7 @@ pub(crate) fn coverage_by_top<'a>(standing: &Standing<'a>) -> Vec<(&'a str, Coun
         let group = match &item.file {
             Some(file) => file.as_str(),
             None if !counted => continue,
-            None if item.kind == "bridge" && item.parent.is_none() => BRIDGES,
+            None if item.kind == ItemKind::Bridge && item.parent.is_none() => BRIDGES,
             None => map.above(id).last().copied().unwrap_or(id),
         };
         in_group(&mut groups, group).extend(counted.then_some(*id));
@@ -172,7 +169,7 @@ fn forms_value(standing: &Standing<'_>, full: bool) -> Value {
     if forms.all.is_empty() && forms.without.is_empty() {
         return Value::Null;
     }
-    let of_kind = |kind: &str| forms.all.keys().filter(|id| map.kind(id) == kind).count();
+    let of_kind = |kind| forms.all.keys().filter(|id| map.is(id, kind)).count();
     let missing = forms.missing();
     let way = |id: &&str| {
         let state = forms.all[id].state();
@@ -190,8 +187,8 @@ fn forms_value(standing: &Standing<'_>, full: bool) -> Value {
         })
     };
     without_nulls(json!({
-        "forms": of_kind("form"),
-        "bridges": of_kind("bridge"),
+        "forms": of_kind(ItemKind::Form),
+        "bridges": of_kind(ItemKind::Bridge),
         "tried": forms.all.values().filter(|form| form.tried).count(),
         "cut": forms.all.values().filter(|form| form.cut).count(),
         "no_task": missing,
@@ -324,7 +321,7 @@ fn time_check(standing: &Standing<'_>, assumed: Option<i64>) -> Value {
 fn listed_exercises(standing: &Standing<'_>, shown: usize) -> Value {
     let (map, scoped) = (standing.map, &standing.scoped);
     let mut left = scoped.items.clone();
-    left.retain(|id| map.kind(id) == "exercise");
+    left.retain(|id| map.is(id, ItemKind::Exercise));
     if left.is_empty() {
         return Value::Null;
     }
@@ -369,7 +366,7 @@ pub(crate) fn target_view(
     slug: &str,
     shown: usize,
 ) -> Value {
-    let map = &open.map;
+    let map = &*open.course.map;
     let Some(target) = map.target(slug) else {
         return json!({"target": slug, "map": "none", "note": format!("No target {slug} on the map yet. Write its facts and scope first.")});
     };
@@ -497,7 +494,7 @@ fn checks(standing: &Standing<'_>, assumed: Option<i64>) -> Value {
     let map = standing.map;
     let tasks = standing.open_blocks().flat_map(|block| words(&block.tasks));
     let tasks = tasks.filter_map(|task| map.item(task));
-    let no_words = tasks.filter(|item| item.file.is_none() && item.kind != "task");
+    let no_words = tasks.filter(|item| item.file.is_none() && item.kind != ItemKind::Task);
     let no_words = no_words.map(|item| json!({"task": item.id, "title": item.title}));
     let skipped = standing.ahead().skipped.into_iter();
     let skipped =
@@ -547,7 +544,7 @@ fn everything(open: &Open<'_>, standing: &Standing<'_>) -> Value {
         value
     };
     let items = standing.scoped.items.iter().filter_map(|id| map.item(id));
-    let after_answers = open.view.clone().after_answers(map, &evidence.marks);
+    let after_answers = open.course.clone().after_answers(&evidence.marks);
     let mut value = json!({
         "items": items.map(item).collect::<Vec<_>>(),
         "noticed_beside": noticed_beside(evidence),

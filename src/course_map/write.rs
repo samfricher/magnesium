@@ -5,16 +5,17 @@ use serde_json::{Value, json};
 
 use super::evidence::Evidence;
 use super::map::{
-    Block, Carry, Item, LeftOut, Map, Rolled, Schedule, ScopeRow, StudyRule, Trace, relink,
+    Block, Carry, Item, LeftOut, Map, Origin, Placed, Rolled, Schedule, ScopeRow, StudyRule, Trace,
+    relink,
 };
 use super::plan::{Standing, words};
 use super::request::{
     BlockWrite, CarryWrite, CourseMapRequest, ForecastWrite, ItemKind, ItemWrite, LinkWrite, Quote,
-    ScopeState, ScopeWrite, SlotWrite, TargetFacts, TraceWrite, word,
+    ScopeState, ScopeWrite, SlotWrite, TargetFacts, TraceWrite,
 };
 use super::store::Json;
 use crate::record::store::open_read;
-use crate::record::{PlanEvidence, day_in, is_problem};
+use crate::record::{PlanEvidence, day_in};
 use crate::sql::Sql;
 use crate::workspace::Workspace;
 
@@ -107,9 +108,9 @@ fn valid_day(text: &str) -> Result<String, String> {
     day.ok_or_else(|| format!("done {text:?} must be a date as YYYY-MM-DD"))
 }
 
-fn paper_marks(marks: Option<f64>, kind: &str) -> Result<Option<f64>, String> {
+fn paper_marks(marks: Option<f64>, kind: ItemKind) -> Result<Option<f64>, String> {
     match marks {
-        Some(_) if kind != "question" => {
+        Some(_) if kind != ItemKind::Question => {
             Err("marks are for a question of an earlier test: kind question".into())
         }
         Some(marks) if !marks.is_finite() || marks < 0.0 => {
@@ -355,11 +356,10 @@ impl Writing<'_> {
         let given = self.or_fault(anchors(item.anchor_start, item.anchor_end));
         let whole = parent.as_deref().and_then(|parent| self.map.item(parent));
         let whole = whole
-            .filter(|whole| item.file.is_none() && given.0.is_none() && is_problem(&whole.kind));
+            .filter(|whole| item.file.is_none() && given.0.is_none() && whole.kind.is_problem());
         let (anchor_start, anchor_end) =
             whole.map_or(given, |whole| (whole.anchor_start, whole.anchor_end));
-        let kind = word(kind);
-        let marks = self.or_fault(paper_marks(item.marks, &kind));
+        let marks = self.or_fault(paper_marks(item.marks, kind));
         let mapped = file.as_deref().and_then(|code| self.map.file(code));
         let content_sha256 = mapped.and_then(|file| file.content_sha256.clone());
         let position = self.make_room(file.as_deref(), parent.as_deref());
@@ -370,10 +370,10 @@ impl Writing<'_> {
             file,
             parent,
             kind,
-            origin: "read".to_owned(),
+            origin: Origin::Read,
             title,
             r#ref: reference,
-            knowledge_type: item.knowledge_type.map(word),
+            knowledge_type: item.knowledge_type,
             note: cleaned(item.note.as_deref(), MAX_NOTE),
             anchor_start,
             anchor_end,
@@ -428,9 +428,9 @@ impl Writing<'_> {
         let title = cleaned(write.title.as_deref(), MAX_TITLE);
         let renamed = title.as_ref().and_then(|title| {
             let item = self.map.item(&id)?;
-            (*title != item.title).then_some(&*item.origin)
+            (*title != item.title).then_some(item.origin)
         });
-        if renamed == Some("extracted") {
+        if renamed == Some(Origin::Extracted) {
             return Err(format!(
                 "{id} takes its title from the file's own heading; add an item inside it instead"
             ));
@@ -448,17 +448,14 @@ impl Writing<'_> {
             self.stand_in_file(&id, reference)?;
         }
         let item = self.map.item_mut(&id).expect("needed above");
-        item.kind = write.kind.map_or_else(|| item.kind.clone(), word);
-        item.knowledge_type = write
-            .knowledge_type
-            .map(word)
-            .or(item.knowledge_type.take());
+        item.kind = write.kind.unwrap_or(item.kind);
+        item.knowledge_type = write.knowledge_type.or(item.knowledge_type);
         item.title = title.unwrap_or_else(|| item.title.clone());
         if write.note.is_some() {
             item.note = cleaned(write.note.as_deref(), MAX_NOTE);
         }
         if write.marks.is_some() {
-            item.marks = paper_marks(write.marks, &item.kind)?;
+            item.marks = paper_marks(write.marks, item.kind)?;
         }
         if write.anchor_start.is_some() || write.anchor_end.is_some() {
             (item.anchor_start, item.anchor_end) = anchors(write.anchor_start, write.anchor_end)?;
@@ -476,7 +473,7 @@ impl Writing<'_> {
             }
             self.map.arrange();
         }
-        let alone = |item: &Item| item.kind == "form" && item.parent.is_none();
+        let alone = |item: &Item| item.kind == ItemKind::Form && item.parent.is_none();
         if self.map.item(&id).is_some_and(alone) {
             return Err(FORM_NEEDS_ITS_IDEA.into());
         }
@@ -501,7 +498,7 @@ impl Writing<'_> {
         let content_sha256 = file.and_then(|file| file.content_sha256.clone());
         let item = self.map.item(id);
         let moves = item.is_some_and(|item| item.file.as_ref() != Some(&code));
-        if moves && item.is_some_and(|item| item.origin == "extracted") {
+        if moves && item.is_some_and(|item| item.origin == Origin::Extracted) {
             return Err(format!(
                 "{id} is a heading of its own file, so it cannot stand in another"
             ));
@@ -687,16 +684,16 @@ impl Writing<'_> {
             let last = scope.iter().map(|row| row.position).max().unwrap_or(0);
             let at = scope.iter().position(|kept| kept.r#ref == reference);
             let earlier = at.map(|at| scope.remove(at));
-            let new = |state: &str| ScopeRow {
+            let new = |state| ScopeRow {
                 target: slug.to_owned(),
                 r#ref: reference.clone(),
-                state: state.to_owned(),
+                state,
                 position: last + 1,
                 ..ScopeRow::default()
             };
             scope.extend(match row.state {
                 ScopeState::Clear => None,
-                ScopeState::In => Some(new("in")),
+                ScopeState::In => Some(new(Placed::In)),
                 ScopeState::Cut => {
                     let reason = cleaned(row.reason.as_deref(), MAX_NOTE)
                         .ok_or("a cut needs reason: what is cut, by its content, and why")?;
@@ -704,11 +701,11 @@ impl Writing<'_> {
                         reason: Some(reason),
                         confirmed: row.confirmed.unwrap_or(false),
                         position: earlier.map_or(last + 1, |earlier| earlier.position),
-                        ..new("cut")
+                        ..new(Placed::Cut)
                     })
                 }
                 ScopeState::Confirm => {
-                    let cut = earlier.filter(|earlier| earlier.state == "cut");
+                    let cut = earlier.filter(|earlier| earlier.state == Placed::Cut);
                     let cut =
                         cut.ok_or_else(|| format!("{reference} has no cut to confirm for {slug}"))?;
                     Some(ScopeRow {
@@ -726,18 +723,6 @@ impl Writing<'_> {
     fn block(&mut self, n: i64, write: &BlockWrite) -> Result<Block, String> {
         let title = cleaned(Some(&write.title), MAX_TITLE)
             .ok_or_else(|| format!("block {n} needs a title"))?;
-        let opens_with = write
-            .opens_with
-            .as_deref()
-            .map(|opens| clean_text(opens, 40));
-        let ways = ["test", "worked", "paper"];
-        if let Some(opens) = &opens_with
-            && !ways.contains(&opens.as_str())
-        {
-            return Err(format!(
-                "opens_with {opens:?} is not one of test, worked, paper"
-            ));
-        }
         let tasks = self.all_named(&write.tasks);
         if !write.takes.is_empty() && write.takes.len() != write.tasks.len() {
             return Err(format!(
@@ -758,7 +743,7 @@ impl Writing<'_> {
             done: write.done.as_deref().map(valid_day).transpose()?,
             sections: Json(self.all_named(&write.sections)),
             minutes: write.minutes.map(i64::from),
-            opens_with,
+            opens_with: write.opens_with,
             note: write.note.as_deref().map(|note| clean_text(note, MAX_NOTE)),
             spent: write.spent.map(i64::from),
             ..Block::default()
@@ -858,7 +843,7 @@ impl Writing<'_> {
                 n: last + 1,
                 title: clean_text(&format!("Not done yet: {}", closed.title), MAX_TITLE),
                 minutes: closed.minutes.map(|_| 0),
-                opens_with: closed.opens_with.clone(),
+                opens_with: closed.opens_with,
                 ..Block::default()
             });
             blocks.len() - 1

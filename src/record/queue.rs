@@ -1,8 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use super::schedule::ItemPlan;
-use super::untried::{Untried, idea_of, is_idea};
-use crate::course_map::{RecordTarget, RecordView, Slot};
+use super::untried::Untried;
+use crate::course_map::{Map, OpensWith, RecordTarget, Slot, Topic};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum Why {
@@ -100,16 +100,16 @@ pub(crate) struct Costs {
 }
 
 pub(super) struct Topics<'a> {
-    view: &'a RecordView,
+    map: &'a Map,
     target: Option<&'a RecordTarget>,
 }
 
 impl<'a> Topics<'a> {
-    pub(super) const fn of(view: &'a RecordView, target: Option<&'a RecordTarget>) -> Self {
-        Self { view, target }
+    pub(super) const fn of(map: &'a Map, target: Option<&'a RecordTarget>) -> Self {
+        Self { map, target }
     }
 
-    fn known(&self) -> Option<&'a BTreeMap<String, String>> {
+    fn known(&self) -> Option<&'a BTreeMap<String, Topic>> {
         let topics = self.target.map(|target| &target.topics)?;
         (!topics.is_empty()).then_some(topics)
     }
@@ -119,24 +119,26 @@ impl<'a> Topics<'a> {
     }
 
     pub(super) fn share(&self, item: &str) -> f64 {
-        let share = self.target.and_then(|target| target.shares.get(item));
-        share.copied().unwrap_or(0.0)
+        let topic = self.target.and_then(|target| target.topics.get(item));
+        topic.map_or(0.0, |topic| topic.share)
     }
 
     fn home(&self, item: &str) -> Home {
-        let direct = |item: &str| {
-            self.known()
-                .unwrap_or(&self.view.sections)
-                .get(item)
-                .cloned()
+        let direct = |item: &str| match self.known() {
+            Some(topics) => topics.get(item).map(|topic| topic.id.clone()),
+            None => {
+                let own = self.map.item(item).map(|item| &*item.id);
+                let top = self.map.above(item).last().copied();
+                top.or(own).map(str::to_owned)
+            }
         };
         let through_use = || {
-            let uses = self.view.uses(item).iter();
+            let uses = self.map.uses(item);
             uses.filter_map(|used| Some((self.share(used), direct(used)?)))
                 .max_by(|a, b| a.0.total_cmp(&b.0))
         };
         let topic = direct(item)
-            .or_else(|| direct(&idea_of(self.view, item)?))
+            .or_else(|| direct(self.map.idea_of(item)?))
             .or_else(|| through_use().map(|(_, topic)| topic));
         Home::Topic(topic.unwrap_or_else(|| match self.known() {
             Some(_) => String::new(),
@@ -162,7 +164,7 @@ impl<'a> Topics<'a> {
     }
 
     pub(super) fn marks(&self, home: &Home) -> f64 {
-        let shared = |target: &RecordTarget| target.shares.values().any(|share| *share > 0.0);
+        let shared = |target: &RecordTarget| target.topics.values().any(|topic| topic.share > 0.0);
         match home {
             Home::Slot(n) => self.slots()[*n].share,
             Home::Topic(topic) if self.target.is_some_and(shared) => self.share(topic),
@@ -179,7 +181,7 @@ impl<'a> Topics<'a> {
             }
             Home::Topic(topic) => self
                 .target
-                .and_then(|target| target.beyond_forecast.get(topic).copied())
+                .and_then(|target| Some(target.topics.get(topic)?.beyond_forecast))
                 .unwrap_or_else(|| self.marks(home)),
         }
     }
@@ -187,16 +189,16 @@ impl<'a> Topics<'a> {
     fn rests_on(&self) -> BTreeMap<Home, BTreeSet<Home>> {
         let mut found: BTreeMap<Home, BTreeSet<Home>> = BTreeMap::new();
         for (item, topic) in self.known().into_iter().flatten() {
-            if !is_idea(self.view.item_kinds.get(item).map_or("", String::as_str)) {
+            if !self.map.is_idea(item) {
                 continue;
             }
-            for used in self.view.uses(item) {
+            for used in self.map.uses(item) {
                 let under = self.known().and_then(|topics| topics.get(used));
-                if let Some(under) = under.filter(|under| *under != topic) {
+                if let Some(under) = under.filter(|under| under.id != topic.id) {
                     found
-                        .entry(Home::Topic(topic.clone()))
+                        .entry(Home::Topic(topic.id.clone()))
                         .or_default()
-                        .insert(Home::Topic(under.clone()));
+                        .insert(Home::Topic(under.id.clone()));
                 }
             }
         }
@@ -242,12 +244,11 @@ impl Waiting<'_> {
     }
 
     fn lists(&self) -> Lists {
-        let Topics { view, target } = self.topics;
-        let blocks = target.and_then(|target| view.ahead.get(&target.slug));
+        let Topics { map, target } = self.topics;
         let paper_of = |one: &Untried| {
             let (n, _) = one.block.as_ref()?;
-            let block = blocks?.iter().find(|block| block.n == *n)?;
-            (block.opens_with.as_deref() == Some("paper")).then_some(block)
+            let block = target.as_ref()?.ahead.iter().find(|block| block.n == *n)?;
+            (block.opens_with == Some(OpensWith::Paper)).then_some(block)
         };
         let mut fresh: Vec<Entry> = Vec::new();
         let mut papers: Vec<Entry> = Vec::new();
@@ -256,7 +257,7 @@ impl Waiting<'_> {
             let paper = paper_of(one);
             let (list, minutes) = match paper {
                 Some(paper) => (&mut papers, paper.minutes.map(|minutes| minutes as f64)),
-                None => (&mut fresh, view.takes.get(set).copied()),
+                None => (&mut fresh, map.minutes_for(set)),
             };
             let same = |entry: &Entry| match paper {
                 Some(_) => entry.block == one.block,
@@ -291,7 +292,7 @@ impl Waiting<'_> {
                 Some(form) => {
                     entry.tries.contains(&form.item) && (plan.held() || entry.tries.len() > 1)
                 }
-                None => view.uses(&entry.item).iter().any(|used| used == item),
+                None => map.uses(&entry.item).any(|used| used == item),
             });
             if let Some(task) = inside {
                 task.carries.push(item.to_owned());
@@ -332,14 +333,14 @@ impl Waiting<'_> {
         fresh.retain(|entry| !entry.tries.is_empty() || !entry.carries.is_empty());
         for entry in fresh.iter_mut().chain(&mut later) {
             self.place(entry);
-            let idea = |item: &String| idea_of(view, item).unwrap_or_else(|| item.clone());
+            let idea = |item: &String| map.idea_of(item).unwrap_or(item).to_owned();
             entry.teaches = entry.tries.iter().map(idea).collect();
         }
         for entry in fresh.iter_mut().chain(&mut again) {
-            let needs = entry.teaches.iter().flat_map(|idea| view.uses(idea));
+            let needs = entry.teaches.iter().flat_map(|idea| map.uses(idea));
             entry.needs = needs
                 .filter(|idea| !entry.teaches.contains(*idea))
-                .cloned()
+                .map(str::to_owned)
                 .collect();
         }
         Lists {
@@ -356,9 +357,9 @@ impl Waiting<'_> {
         let missed = entry.carries.iter().filter(|item| self.missed(item));
         let mut homes: Vec<Home> = others.chain(missed).map(|item| topics.home(item)).collect();
         if homes.is_empty() || entry.tries.contains(&entry.item) {
-            let used = topics.view.uses(&entry.item).iter();
+            let used = topics.map.uses(&entry.item);
             let under: BTreeSet<Home> = used
-                .chain([&entry.item])
+                .chain([&*entry.item])
                 .map(|item| topics.home(item))
                 .collect();
             for home in under {
@@ -522,7 +523,7 @@ pub(super) fn line_up(waiting: &Waiting, mut opened: BTreeSet<Home>) -> Vec<Entr
         }
         out.push(entry);
     }
-    out = beside_what_they_are_confused_with(out.into(), topics.view);
+    out = beside_what_they_are_confused_with(out.into(), topics.map);
     let last_opening = out.iter().rposition(|entry| entry.opening);
     let after = last_opening.map_or(0, |at| at + 1);
     let between = out.iter().filter(|entry| entry.opening).count().max(4);
@@ -598,16 +599,12 @@ fn lowest(
     at
 }
 
-fn beside_what_they_are_confused_with(mut left: VecDeque<Entry>, view: &RecordView) -> Vec<Entry> {
+fn beside_what_they_are_confused_with(mut left: VecDeque<Entry>, map: &Map) -> Vec<Entry> {
     let mut out = Vec::with_capacity(left.len());
     while let Some(entry) = left.pop_front() {
-        let others = view
-            .confusable
-            .get(&entry.item)
-            .filter(|_| entry.is_check());
-        let partner = others.and_then(|others| {
-            let mut left = left.iter();
-            left.position(|one| one.is_check() && others.contains(&one.item))
+        let mut others = left.iter();
+        let partner = others.position(|one| {
+            entry.is_check() && one.is_check() && map.alike(&entry.item, &one.item)
         });
         out.push(entry);
         out.extend(partner.and_then(|at| left.remove(at)));

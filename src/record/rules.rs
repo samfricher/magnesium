@@ -104,7 +104,7 @@ pub(super) const ASKED: &str = "SELECT i.item, i.task_no, coalesce(
 impl Past {
     pub(super) fn of(book: &Book) -> Self {
         let mut past = Self {
-            own_ids: book.view.has_no_map(),
+            own_ids: book.course.map.items.is_empty(),
             moves: book.moves.clone(),
             tasks: book.tasks.iter().map(|task| (task.no, task.turn)).collect(),
             ..Self::default()

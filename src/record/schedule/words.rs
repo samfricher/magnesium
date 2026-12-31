@@ -7,10 +7,10 @@ use super::super::evidence;
 use super::super::facts::{named, written_openings};
 use super::super::queue::{Entry, Why};
 use super::super::turn::{Help, Mark, wire};
-use super::super::untried::{self, Untried, full_title, idea_of, title};
+use super::super::untried::{self, Untried, full_title};
 use super::{ItemPlan, Schedule, Sitting, order};
 use crate::closing::{Closing, FirstTried};
-use crate::course_map::many;
+use crate::course_map::{ItemKind, many};
 use crate::record::book::Unsure;
 
 const LATER_NAMED: usize = 5;
@@ -19,7 +19,10 @@ const IN_LINE: usize = 2;
 const RECHECK: &str = "asked again today because the test is close: a right answer now is practice, not a pass, and it is not asked again today";
 
 fn untried_count(untried: &[Untried]) -> String {
-    let forms = untried.iter().filter(|one| one.kind == "form").count();
+    let forms = untried
+        .iter()
+        .filter(|one| one.kind == Some(ItemKind::Form))
+        .count();
     let problems = many(untried.len() - forms, "problem");
     match (forms, untried.len() - forms) {
         (0, _) => problems,
@@ -76,7 +79,9 @@ impl Schedule<'_> {
     pub(crate) fn rests_on(&self, unsure: &[Unsure]) -> String {
         let of = |missed: bool, why: &str| {
             let names = unsure.iter().filter(|one| one.missed == missed);
-            let names: Vec<String> = names.map(|one| self.book.view.named(one.item)).collect();
+            let names: Vec<String> = names
+                .map(|one| self.book.course.map.named(one.item))
+                .collect();
             (!names.is_empty()).then(|| format!("{}, {why}", names.join(" and ")))
         };
         let missed = of(true, "missed with no pass since");
@@ -126,7 +131,7 @@ impl Schedule<'_> {
 
     fn how_to_ask(&self, plan: &ItemPlan, untried_form: Option<&str>) -> Option<String> {
         let form = untried_form.map(|form| {
-            let name = title(self.book.view, form);
+            let name = self.book.course.map.title(form);
             format!("in the form never tried, {form} ({name})")
         });
         let taught = plan.has_gap() || plan.last_was_a_gap();
@@ -142,13 +147,19 @@ impl Schedule<'_> {
 
     fn asked_words(&self, entry: &Entry, written: Option<&str>) -> String {
         let plan = &self.items[&*entry.item];
-        let mut words = vec![self.book.view.named(&entry.item)];
+        let mut words = vec![self.book.course.map.named(&entry.item)];
         let asked = self.how_to_ask(plan, entry.form.as_deref());
         words.extend(asked.map(|how| match &entry.form_in {
             Some(task) => format!("{how}, which {task} asks"),
             None => how,
         }));
-        words.extend(self.book.view.knowledge(&entry.item).map(str::to_owned));
+        words.extend(
+            self.book
+                .course
+                .map
+                .knowledge(&entry.item)
+                .map(str::to_owned),
+        );
         words.extend(written.map(|task| format!("its task and key are written as {task}")));
         words.extend(likely_words(entry));
         words.push(self.pass_words(plan));
@@ -167,7 +178,7 @@ impl Schedule<'_> {
             format!(
                 "and inside it, {}, {} ({}{})",
                 if plan.held() { "also due" } else { "again" },
-                self.book.view.named(item),
+                self.book.course.map.named(item),
                 self.pass_words(plan),
                 last.unwrap_or_default()
             )
@@ -176,7 +187,7 @@ impl Schedule<'_> {
     }
 
     fn new_words(&self, entry: &Entry) -> String {
-        let view = self.book.view;
+        let map = &self.book.course.map;
         let id = |item: &str| item.to_owned();
         if !entry.paper.is_empty() {
             let block = entry.block.as_ref();
@@ -186,9 +197,9 @@ impl Schedule<'_> {
             let tasks = named(&entry.paper, TASKS_NAMED, ", ", id);
             return format!("the whole paper in one sitting,{name}: {tasks}");
         }
-        let own = title(view, &entry.item);
-        let mut words = vec![match idea_of(view, &entry.item) {
-            Some(idea) => format!("{} ({own}; a form of {})", entry.item, title(view, &idea)),
+        let own = map.title(&entry.item);
+        let mut words = vec![match map.idea_of(&entry.item) {
+            Some(idea) => format!("{} ({own}; a form of {})", entry.item, map.title(idea)),
             None => format!("{} ({own})", entry.item),
         }];
         let others = entry.tries.iter().filter(|item| **item != entry.item);
@@ -258,7 +269,7 @@ impl Schedule<'_> {
             any,
             " Ask each again or due whole, with no method named, and in a structure the learner has not met (posed new_setting) unless the entry says how.",
         );
-        let is_form = |item: &String| idea_of(self.book.view, item).is_some();
+        let is_form = |item: &String| self.book.course.map.idea_of(item).is_some();
         let in_a_form = |entry: &Entry| entry.form.is_some() || entry.tries.iter().any(is_form);
         say(
             sitting.entries.iter().any(in_a_form),
@@ -296,7 +307,7 @@ impl Schedule<'_> {
             ..
         } = &sitting;
         let due = checks.len() + carried + later.len() + self.repeats.len();
-        let name = |item: &str| self.book.view.named(item);
+        let name = |item: &str| self.book.course.map.named(item);
         let mut lines = Vec::new();
         if on_list > 0 {
             lines.push(format!(
@@ -400,8 +411,10 @@ impl Schedule<'_> {
             return None;
         }
         let name = |item: &str| {
-            let title = self.book.view.items.get(item);
-            title.cloned().unwrap_or_else(|| item.to_owned())
+            let title = self.book.course.map.item(item);
+            title
+                .map(|item| item.title.clone())
+                .unwrap_or_else(|| item.to_owned())
         };
         let mut closing = Closing {
             today,
@@ -426,8 +439,8 @@ impl Schedule<'_> {
         }
         closing.next = next.into_iter().collect();
         if let Some(askable) = &self.askable {
-            let view = self.book.view;
-            let titles = |item: &String| full_title(view, item);
+            let map = &self.book.course.map;
+            let titles = |item: &String| full_title(map, item);
             let first = untried::first_tried_on(askable, &untried::tried(self.book), today);
             let up_next = self.queue.iter().find(|entry| !entry.is_check());
             closing.first_tried = FirstTried {
@@ -440,8 +453,8 @@ impl Schedule<'_> {
     }
 
     pub(crate) fn to_json(&self) -> Value {
-        let (book, view) = (self.book, self.book.view);
-        let titled = |item: &String| full_title(view, item);
+        let (book, map) = (self.book, &self.book.course.map);
+        let titled = |item: &String| full_title(map, item);
         let day = |day: NaiveDate| day.to_string();
         let sitting = self.sitting();
         let mut ranked: Vec<&ItemPlan> = self.on_list().collect();
@@ -455,7 +468,7 @@ impl Schedule<'_> {
             let wanted = plan.on_list() && !self.leaves_out(plan);
             json!({
                 "item": plan.item,
-                "title": view.items.get(plan.item),
+                "title": map.item(plan.item).map(|item| &item.title),
                 "due": wanted.then(|| day(plan.due)),
                 "pass_days": state.passes.iter().map(|(at, new)| json!({"day": day(*at), "new_setting": new})).collect::<Vec<_>>(),
                 "due_now": plan.due_on(book.today) && wanted,
@@ -499,7 +512,7 @@ impl Schedule<'_> {
             "unchecked": self.unchecked().map(|unchecked| json!({
                 "never_passed": unchecked.never_passed,
                 "fit": unchecked.fit,
-                "cannot": unchecked.cannot.iter().map(|item| json!({"item": item, "title": view.items.get(item)})).collect::<Vec<_>>(),
+                "cannot": unchecked.cannot.iter().map(|item| json!({"item": item, "title": map.item(item).map(|item| &item.title)})).collect::<Vec<_>>(),
             })),
             "ranked": ranked.into_iter().map(row).collect::<Vec<_>>(),
             "items": self.items.values().map(row).collect::<Vec<_>>(),

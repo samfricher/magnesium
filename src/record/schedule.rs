@@ -8,7 +8,7 @@ use super::queue::{self, Costs, Entry, Home, Why};
 use super::state::{History, ItemState, Kind};
 use super::turn::{Choice, Help, Mark, day_in};
 use super::untried::{self, Askable, Untried};
-use crate::course_map::{RecordTarget, RecordView};
+use crate::course_map::{Map, RecordTarget};
 use crate::study_day::SITTING_GAP_MS;
 
 mod words;
@@ -62,15 +62,15 @@ fn forecast(memory: Option<&Memory>, today: NaiveDate, then: NaiveDate) -> Forec
     }
 }
 
-fn carriers(view: &RecordView, item: &str) -> Vec<(String, u8)> {
-    let mut found: Vec<(String, u8)> = Vec::new();
-    let mut edge = vec![item.to_owned()];
+fn carriers<'a>(map: &'a Map, item: &'a str) -> Vec<(&'a str, u8)> {
+    let mut found: Vec<(&str, u8)> = Vec::new();
+    let mut edge = vec![item];
     for links in 1..=CARRY_LINKS {
         let mut next = Vec::new();
-        for by in edge.iter().filter_map(|at| view.used_by.get(at)).flatten() {
-            if by != item && !found.iter().any(|(seen, _)| seen == by) {
-                found.push((by.clone(), links));
-                next.push(by.clone());
+        for by in edge.iter().flat_map(|at| map.used_by(at)) {
+            if by != item && !found.iter().any(|(seen, _)| *seen == by) {
+                found.push((by, links));
+                next.push(by);
             }
         }
         edge = next;
@@ -79,12 +79,14 @@ fn carriers(view: &RecordView, item: &str) -> Vec<(String, u8)> {
 }
 
 fn credit_of(book: &Book, item: &str, memory: &Memory) -> i64 {
-    let days = |(by, links): (String, u8)| {
-        let passed = book.items().get(&by)?.state.answer_passed?;
+    let days = |(by, links): (&str, u8)| {
+        let passed = book.items().get(by)?.state.answer_passed?;
         let since = (passed - memory.day).num_days() as f64;
         Some((since * CARRY_SHARE.powi(i32::from(links))).floor() as i64)
     };
-    let carried = carriers(book.view, item).into_iter().filter_map(days);
+    let carried = carriers(&book.course.map, item)
+        .into_iter()
+        .filter_map(days);
     carried.max().unwrap_or(0).max(0)
 }
 
@@ -108,7 +110,6 @@ pub(crate) struct ItemPlan<'a> {
     pub(crate) ready_ms: i64,
     pub(crate) ready: bool,
     pub(crate) rests_on: Vec<Unsure<'a>>,
-    pub(crate) confusable: &'a [String],
     pub(crate) missed_days: usize,
 }
 
@@ -364,7 +365,7 @@ pub(crate) fn current_target(book: &Book, thread: Option<&str>) -> Option<String
     if let Some(own) = thread.and_then(|thread| last(Some(thread))) {
         return Some(own);
     }
-    let targets = book.view.targets.as_slice();
+    let targets = book.course.targets.as_slice();
     let to_come = |target: &&RecordTarget| test_day(Some(target), book.now).is_some();
     let only = only_test_to_come(targets, book.now);
     let Some(slug) = last(None) else {
@@ -374,7 +375,7 @@ pub(crate) fn current_target(book: &Book, thread: Option<&str>) -> Option<String
         });
     };
     let over = |target: &RecordTarget| target.at.is_some() && !to_come(&target);
-    if !book.view.target(Some(&slug)).is_some_and(over) {
+    if !book.course.target(Some(&slug)).is_some_and(over) {
         return Some(slug);
     }
     let soonest = targets
@@ -426,9 +427,9 @@ fn choices<'a>(book: &'a Book, target: Option<&RecordTarget>) -> BTreeMap<&'a st
 
 impl<'a> Schedule<'a> {
     pub(crate) fn of(book: &'a Book<'a>, slug: Option<&str>) -> Self {
-        let (view, now) = (book.view, book.now);
-        let target = view.target(slug);
-        let others = view
+        let (course, now) = (book.course, book.now);
+        let target = course.target(slug);
+        let others = course
             .targets
             .iter()
             .filter(|other| Some(&*other.slug) != slug);
@@ -467,8 +468,8 @@ impl<'a> Schedule<'a> {
                 .iter()
                 .filter(|(_, chosen)| chosen.choice == Choice::Cut);
             let cut: BTreeSet<&str> = cut.map(|(item, _)| *item).collect();
-            let askable = untried::askable(view, target, &cut);
-            schedule.untried = untried::list(view, target, &askable, &untried::tried(book));
+            let askable = untried::askable(&course.map, target, &cut);
+            schedule.untried = untried::list(&course.map, target, &askable, &untried::tried(book));
             schedule.askable = Some(askable);
         }
         let given_away = book.touches.iter().filter(|touch| {
@@ -491,12 +492,12 @@ impl<'a> Schedule<'a> {
         chosen: Option<&Chosen>,
         minutes: f64,
     ) -> Option<ItemPlan<'a>> {
-        let (view, moves) = (self.book.view, &self.book.moves);
+        let (map, moves) = (&*self.book.course.map, &self.book.moves);
         let (now, today) = (self.book.now, self.book.today);
-        let on_map = view.items.contains_key(item);
+        let on_map = map.item(item).is_some();
         let known =
-            state.last.is_some() || state.shown_gap.is_some() && (on_map || view.items.is_empty());
-        if !known || moves.gone(item) || (!on_map && view.retired.contains(item)) {
+            state.last.is_some() || state.shown_gap.is_some() && (on_map || map.items.is_empty());
+        if !known || moves.gone(item) || (!on_map && map.retired.contains(item)) {
             return None;
         }
         let passes = &state.passes;
@@ -579,7 +580,7 @@ impl<'a> Schedule<'a> {
                 due.max(today + Duration::days(1))
             };
         }
-        let topics = queue::Topics::of(view, self.target);
+        let topics = queue::Topics::of(map, self.target);
         let share = topics.share(item);
         let weight = topics.marks(&Home::Topic(item.to_owned()));
         let answered = state
@@ -609,7 +610,7 @@ impl<'a> Schedule<'a> {
                 .rev()
                 .filter(|(answer, _)| answer.at == last_at)
                 .find_map(|(_, part)| clipped(part.fix_note.as_ref().or(part.note.as_ref())?)),
-            form_of: untried::idea_of(view, item),
+            form_of: map.idea_of(item).map(str::to_owned),
             last_at,
             share,
             recheck,
@@ -618,7 +619,6 @@ impl<'a> Schedule<'a> {
             ready_ms,
             ready: recheck || aside || now >= ready_ms,
             rests_on: self.book.unsure_under([item]),
-            confusable: view.confusable.get(item).map_or(&[], Vec::as_slice),
             missed_days: misses()
                 .filter(missed_since)
                 .map(|(answer, _)| answer.day)
@@ -672,10 +672,11 @@ impl<'a> Schedule<'a> {
     }
 
     fn line_up(&mut self, put_off: &BTreeSet<String>) {
-        let Book { view, today, .. } = self.book;
+        let Book { course, today, .. } = self.book;
+        let map = &*course.map;
         let askable = self.askable.as_ref();
         let whole = |plan: &ItemPlan| askable.is_none_or(|list| list.has(plan.item));
-        let topics = queue::Topics::of(view, self.target);
+        let topics = queue::Topics::of(map, self.target);
         let homes = |keep: &dyn Fn(&ItemPlan) -> bool| {
             topics.homes_of(
                 self.on_list()
@@ -762,9 +763,7 @@ impl<'a> Schedule<'a> {
         };
         let confused = |pair: &&[Entry]| {
             pair.iter().all(Entry::is_check)
-                && self.items[&*pair[0].item]
-                    .confusable
-                    .contains(&pair[1].item)
+                && self.book.course.map.alike(&pair[0].item, &pair[1].item)
         };
         Sitting {
             checks: checks_in(entries),

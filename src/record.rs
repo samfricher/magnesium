@@ -28,11 +28,11 @@ use std::process::ExitCode;
 use rusqlite::{Connection, TransactionBehavior};
 use serde_json::{Value, json};
 
-use book::{Book, NO_MAP, Rows, Task};
+use book::{Book, Rows, Task};
 use schedule::{Schedule, current_target};
 use store::{Done, fail};
 
-use crate::course_map::{RecordView, record_view};
+use crate::course_map::Course;
 use crate::message::{HostContext, NewMessage};
 use crate::sql::Sql;
 use crate::study_day::now_ms;
@@ -46,29 +46,27 @@ pub(crate) use log::{
 pub(crate) use search::RecordRequest;
 use store::path;
 pub(crate) use turn::{Dispute, SourceState, TurnRequest, day_in, thread_key};
-pub(crate) use untried::{asks_what_it_uses, is_problem};
 
 const TASK_WORDS: usize = 600;
 
 fn read_in<T>(
     conn: &Connection,
-    view: Option<&RecordView>,
+    course: &Course,
     now_ms: i64,
     then: impl FnOnce(&Book) -> T,
 ) -> Done<T> {
     let rows = Rows::read(conn, now_ms)?;
-    let view = view.unwrap_or(&NO_MAP);
-    Ok(then(&Book::of(conn, &rows, view, now_ms)))
+    Ok(then(&Book::of(conn, &rows, course, now_ms)))
 }
 
 fn read_with<T>(
     workspace: &Workspace,
-    view: Option<&RecordView>,
+    course: &Course,
     now_ms: i64,
     then: impl FnOnce(&Book) -> T,
 ) -> Done<Option<T>> {
     let conn = store::open_read(workspace)?;
-    conn.map(|conn| read_in(&conn, view, now_ms, then))
+    conn.map(|conn| read_in(&conn, course, now_ms, then))
         .transpose()
 }
 
@@ -77,51 +75,53 @@ fn read<T>(workspace: &Workspace, now_ms: i64, then: impl FnOnce(&Book) -> T) ->
         return Ok(None);
     };
     let rows = Rows::read(&conn, now_ms)?;
-    let view = record_view(workspace, &adapt::read(&rows, None)).unwrap_or_default();
-    Ok(Some(then(&Book::of(&conn, &rows, &view, now_ms))))
+    let course = Course::load(workspace, &adapt::read(&rows, None));
+    Ok(Some(then(&Book::of(&conn, &rows, &course, now_ms))))
 }
 
 pub(crate) fn evidence(
     workspace: &Workspace,
-    view: Option<&RecordView>,
+    course: &Course,
     target: Option<&str>,
     now_ms: i64,
 ) -> Result<Option<RecordEvidence>, String> {
-    let found = read_with(workspace, view, now_ms, |book| evidence::read(book, target));
+    let found = read_with(workspace, course, now_ms, |book| {
+        evidence::read(book, target)
+    });
     Ok(found?)
 }
 
 pub(crate) fn plan_evidence(workspace: &Workspace) -> Result<Option<PlanEvidence>, String> {
-    let found = read_with(workspace, None, now_ms(), |book| adapt::read(book, None));
+    let found = read_with(workspace, &Course::default(), now_ms(), |book| {
+        adapt::read(book, None)
+    });
     Ok(found?)
 }
 
-pub(crate) fn beside_the_map(workspace: &Workspace, view: &RecordView, slug: &str) -> Value {
+pub(crate) fn beside_the_map(workspace: &Workspace, course: &Course, slug: &str) -> Value {
     let now_ms = now_ms();
     let told = |book: &Book| {
         let schedule = Schedule::of(book, Some(slug));
-        let named = |item: &String| json!({"item": item, "title": untried::title(view, item)});
+        let named = |item: &String| json!({"item": item, "title": course.map.title(item)});
         let carrying = schedule.sitting().entries.into_iter().filter_map(|entry| {
             let carries = entry.carries.iter().filter(|item| **item != entry.item);
             let carries: Vec<Value> = carries.map(named).collect();
-            let title = untried::title(view, &entry.item);
+            let title = course.map.title(&entry.item);
             (!carries.is_empty())
                 .then(|| json!({"task": entry.item, "title": title, "carries": carries}))
         });
-        let target = view.target(Some(slug));
+        let target = course.target(Some(slug));
         json!({
-            "not_tried": target.map(|target| untried::to_json(view, target, &schedule.untried)),
+            "not_tried": target.map(|target| untried::to_json(&course.map, target, &schedule.untried)),
             "sureness": evidence::sureness(book),
             "carrying": carrying.collect::<Vec<_>>(),
             "errors": evidence::errors(book),
         })
     };
-    let kept = read_with(workspace, Some(view), now_ms, told)
-        .ok()
-        .flatten();
+    let kept = read_with(workspace, course, now_ms, told).ok().flatten();
     kept.unwrap_or_else(|| {
         let empty = store::in_memory();
-        let found = empty.and_then(|empty| read_in(&empty, Some(view), now_ms, told));
+        let found = empty.and_then(|empty| read_in(&empty, course, now_ms, told));
         found.unwrap_or_default()
     })
 }
@@ -202,10 +202,10 @@ pub(crate) fn handle_record(cwd: &Path, request: RecordRequest) -> Result<Value,
     search::handle(&Workspace::needed_at(cwd)?, &request)
 }
 
-fn opening_lines(workspace: &Workspace, book: &Book, thread: &str) -> Vec<String> {
+fn opening_lines(book: &Book, thread: &str) -> Vec<String> {
     let schedule = Schedule::of(book, current_target(book, Some(thread)).as_deref());
     let mut lines = facts::state_lines(&schedule, thread);
-    lines.extend(adapt::sitting_lines(workspace, &schedule));
+    lines.extend(adapt::sitting_lines(&schedule));
     lines
 }
 
@@ -214,7 +214,7 @@ pub(crate) fn state_text(workspace: &Workspace, host: &HostContext, now_ms: i64)
         let thread = thread_key(host);
         let mut lines = match book.turns.is_empty() {
             true => Vec::new(),
-            false => opening_lines(workspace, book, &thread),
+            false => opening_lines(book, &thread),
         };
         if !lines.is_empty() {
             lines.splice(1..1, open_task_words(book, &thread));
@@ -307,7 +307,7 @@ fn lesson_in(book: &Book, thread: Option<&str>) -> Option<Value> {
 
 fn asked_again_today(book: &Book, target: Option<&str>, task: &Task) -> bool {
     let posed_ms = book.turn(task.turn).at;
-    let rechecked = read_in(book.conn, Some(book.view), posed_ms, |then| {
+    let rechecked = read_in(book.conn, book.course, posed_ms, |then| {
         let schedule = Schedule::of(then, target);
         let mut plans = task
             .items

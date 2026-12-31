@@ -1,15 +1,15 @@
 use chrono::Datelike;
 
-use super::map::{Map, Target};
+use super::map::{Map, Placed, Target};
 use super::plan::{Forms, Standing, TaskState};
-use super::request::word;
+use super::request::ItemKind;
 use super::scope::{Scoped, share_basis};
 use super::store::fail;
 use super::views::{coverage_by_top, group_title};
 use super::{Open, days_left, today};
 use crate::adapter::sha256_hex;
 use crate::record::day_in;
-use crate::sql::Sql;
+use crate::sql::{Sql, wire};
 use crate::workspace::{CONTROL_DIR, reject_symlink_components};
 
 pub(crate) fn ticked<T: AsRef<str>>(ids: impl IntoIterator<Item = T>) -> String {
@@ -56,7 +56,7 @@ fn forms_line(map: &Map, forms: &Forms<'_>) -> String {
     if forms.all.is_empty() {
         return String::new();
     }
-    let bridges = forms.all.keys().filter(|id| map.kind(id) == "bridge");
+    let bridges = forms.all.keys().filter(|id| map.is(id, ItemKind::Bridge));
     let bridges = bridges.count();
     format!(
         "Ways the ideas are asked: {} and {}. Tried: {}. Cut: {}. Never tried and in no open block: {}.\n\n",
@@ -97,8 +97,8 @@ fn item_line(standing: &Standing<'_>, forms: &Forms<'_>, id: &str) -> Option<Str
         "  ".repeat(map.above(id).len()),
         map.title(id)
     );
-    let kind = Some(item.kind.as_str()).filter(|kind| *kind != "section");
-    let about = kind.into_iter().chain(item.knowledge_type.as_deref());
+    let kind = (item.kind != ItemKind::Section).then(|| wire(item.kind));
+    let about = kind.into_iter().chain(item.knowledge_type.map(wire));
     let about = about.collect::<Vec<_>>().join(", ");
     if !about.is_empty() {
         line += &format!(" ({about})");
@@ -172,7 +172,7 @@ fn map_page(standing: &Standing<'_>) -> String {
         }
         text.extend(item_line(standing, &forms, id));
     }
-    let rows = target.scope.iter().filter(|row| row.state == "in");
+    let rows = target.scope.iter().filter(|row| row.state == Placed::In);
     shown.extend(rows.map(|row| row.r#ref.as_str()));
     let other = map
         .files
@@ -218,7 +218,7 @@ fn test_to_expect(target: &Target) -> String {
     let mut text = "A prediction from how this instructor has tested before, not a promise. It decides what comes first; everything else in scope is still asked.\n\n".to_owned();
     if !forecast.slots.is_empty() {
         let rows = forecast.slots.iter().map(|slot| {
-            let (title, sure, why) = (cell(&slot.title), word(slot.sure), cell(&slot.why));
+            let (title, sure, why) = (cell(&slot.title), wire(slot.sure), cell(&slot.why));
             format!("{title} | {} | {sure} | {why}", slot.marks)
         });
         text += &table("What it asks | Marks | How sure | Why", rows);
@@ -257,7 +257,7 @@ fn blocks(standing: &Standing<'_>) -> String {
             "{} | {} | {} | {} | {} | {} | {status} | {:.1} h",
             block.n,
             cell(block.label()),
-            block.opens_with.as_deref().unwrap_or_default(),
+            block.opens_with.map(wire).unwrap_or_default(),
             named(&block.sections),
             named(&block.tasks),
             block.minutes.map(|m| m.to_string()).unwrap_or_default(),
@@ -299,7 +299,9 @@ fn left_out(standing: &Standing<'_>) -> String {
         let title = standing.map.title(&row.item);
         format!(
             "`{}` {title} ({}, from \"{}\")",
-            row.item, row.what, row.from_block
+            row.item,
+            wire(row.what),
+            row.from_block
         )
     });
     "An earlier version of the plan owed these. They were never answered, nobody cut them, and no open block holds them.\n\n".to_owned()
@@ -341,8 +343,8 @@ fn every_item(standing: &Standing<'_>, forms: &Forms<'_>) -> String {
     let items = items.filter(|id| map.counted(id) || map.has_forms(id));
     let rows = items.filter_map(|id| {
         let kind = match map.kind(id) {
-            "form" => "Form: ",
-            "bridge" => "Bridge: ",
+            Some(ItemKind::Form) => "Form: ",
+            Some(ItemKind::Bridge) => "Bridge: ",
             _ => "",
         };
         let place = match map.above(id).last() {
@@ -503,7 +505,7 @@ fn write_page(open: &Open<'_>, page: &str, text: &str) -> Result<Option<String>,
 pub(crate) fn write_pages(open: &Open<'_>) -> (Vec<String>, Vec<String>) {
     let mut pages = Vec::new();
     let mut problems = Vec::new();
-    for target in &open.map.targets {
+    for target in &open.course.map.targets {
         let evidence = match open.evidence(Some(&target.slug)) {
             Ok(evidence) => evidence,
             Err(error) => {
