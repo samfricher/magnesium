@@ -145,7 +145,13 @@ impl Bench {
     }
 
     fn reply(&mut self) -> String {
-        self.until("end of turn", |event| *event == AgentEvent::Settled);
+        let from = self.seen.len();
+        let over = |event: &AgentEvent| matches!(event, AgentEvent::TurnEnded { .. });
+        let rests =
+            |event: &AgentEvent| matches!(event, AgentEvent::Settled | AgentEvent::TurnStarted);
+        while self.until("end of turn", rests) == AgentEvent::TurnStarted
+            && !self.seen[from..].iter().any(over)
+        {}
         let done = self.seen.iter().filter_map(|event| match event {
             AgentEvent::TextDone { text } => Some(text.as_str()),
             _ => None,
@@ -544,6 +550,37 @@ fn a_message_sent_while_the_tutor_answers_a_planning_report_is_not_filed_with_th
     let kept: Vec<_> = turns.iter().map(|turn| &*turn.learner).collect();
     assert_eq!(kept, ["PLANNING", "", "mine"]);
     assert!(turns[1].tutor.starts_with("word0"), "{}", turns[1].tutor);
+}
+
+#[test]
+fn a_planning_report_waits_until_the_turn_before_it_has_shown_its_task() {
+    let mut bench = Bench::with("STAND_IN_PLANNER_WAITS=1", HOUR);
+    bench.open(None);
+    bench.say("PLANNING");
+    bench.send("SLOW");
+    let posed_at_ms = chrono::Utc::now().timestamp_millis();
+    let open = json!({"text": "What is 2 + 2?", "posed_at_ms": posed_at_ms, "check": false});
+    bench.record(
+        "lesson",
+        json!({"lesson": {"goal": "Sums", "open_task": open}}),
+    );
+    bench.touch("planner-saves");
+    bench.until("words", |e| matches!(e, AgentEvent::TextDelta { .. }));
+    fs::write(bench.folder.join(".magnesium/slow"), "").unwrap();
+    bench.until("end of turn", |e| matches!(e, AgentEvent::TurnEnded { .. }));
+    bench.seen.clear();
+    bench.touch("planner-goes");
+    let told = |event: &AgentEvent| matches!(event, AgentEvent::OpenTask { posed: false, .. });
+    bench.until("the task after the report", told);
+    bench.until("rest", |e| *e == AgentEvent::Settled);
+    let order = bench.seen.iter().filter_map(|event| match event {
+        AgentEvent::OpenTask { posed, .. } => Some(if *posed { "posed" } else { "still open" }),
+        AgentEvent::TurnStarted => Some("report told"),
+        AgentEvent::Settled => Some("settled"),
+        _ => None,
+    });
+    let order: Vec<_> = order.collect();
+    assert_eq!(order, ["posed", "report told", "still open", "settled"]);
 }
 
 #[test]

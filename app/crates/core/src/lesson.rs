@@ -526,7 +526,7 @@ impl Lesson {
     }
 
     fn on_block(self: &Arc<Self>, block: Block) {
-        if self.state().reply.maps.landed(&block) {
+        if self.state().reply.maps.landed(&block) && *lock(&self.on_page) {
             self.desk.map_written(&self.folder);
         }
         match block {
@@ -572,7 +572,8 @@ impl Lesson {
         {
             self.compare(&mut lock(&self.marks), rows);
         }
-        if let Some(Brief { target, brief, by }) = said.planning {
+        let wanted = said.planning.filter(|_| *lock(&self.on_page));
+        if let Some(Brief { target, brief, by }) = wanted {
             self.plan(&target, &brief, by.as_deref() != Some("runtime"));
         }
     }
@@ -595,13 +596,14 @@ impl Lesson {
         let (desk, lesson) = (Arc::clone(&self.desk), Arc::clone(self));
         let mapped = move || desk.map_written(&lesson.folder);
         let lesson = Arc::clone(self);
-        self.planning
-            .begin(run, brief, mapped, move || lesson.tell_what_was_unheard());
+        self.planning.begin(run, brief, mapped, move || {
+            lesson.tell_what_was_unheard(&mut lock(&lesson.marks));
+        });
     }
 
-    fn tell_what_was_unheard(&self) {
+    fn tell_what_was_unheard(&self, marks: &mut Marks) -> bool {
         let Ok(_no_message_is_going) = self.starting.try_lock() else {
-            return;
+            return false;
         };
         let was_left = self
             .id()
@@ -609,16 +611,20 @@ impl Lesson {
         let on_page = lock(&self.on_page);
         let mut state = self.state();
         if was_left || !*on_page || !state.ready || state.turn != Phase::Idle {
-            return;
+            return false;
         }
+        let sent_ms = now_ms();
         let report = lock(&self.planning.unheard).first().cloned();
         let process = state.process.as_ref();
         let told = report.filter(|report| process.is_some_and(|it| it.say(report).is_ok()));
-        if told.is_some() {
-            state.telling = told;
-            state.turn = Phase::Running;
-            (self.desk.out)(AgentEvent::TurnStarted);
+        if told.is_none() {
+            return false;
         }
+        marks.sent_ms = sent_ms;
+        state.telling = told;
+        state.turn = Phase::Running;
+        (self.desk.out)(AgentEvent::TurnStarted);
+        true
     }
 
     fn on_step(&self, step: &Value) -> Value {
@@ -731,10 +737,10 @@ impl Lesson {
                 self.notice((NoticeKind::Other, text));
             }
         }
-        if ok && !interrupted {
-            self.tell_what_was_unheard();
+        let goes_on = ok && !interrupted && self.tell_what_was_unheard(&mut marks);
+        if !goes_on {
+            self.emit(AgentEvent::Settled);
         }
-        self.emit(AgentEvent::Settled);
     }
 
     fn keep_the_half(&self, sent: Option<&Sent>, half: Option<String>) {

@@ -227,11 +227,13 @@ export function Session({ tab }: { tab: SessionTab }) {
     note(String(problem));
     if (shell.busy !== tab.key) dispatch({ type: "released" });
     if (back && placeOf(place).sent?.ms === back.ms) comesBack(back);
+    if (atRest && tab.session) onSession(tab.key, null);
   });
   const went = (sending: Promise<void>, back: Sent | null) => sending.catch((problem: unknown) => failed(problem, back, !inLesson));
 
   const topic = () => upNext(plan)?.title ?? displayName(home?.name ?? folderName(folder));
-  const startOnNext = () => void went(begin({ ms: Date.now(), learner: `Let's work on ${topic()}.`, said: "opening" }, topic()), null);
+  const unlessBusy = (start: () => Promise<void>) => (busy ? note("The tutor is still answering. Start again when it finishes.") : void went(start(), null));
+  const startOnNext = () => unlessBusy(() => begin({ ms: Date.now(), learner: `Let's work on ${topic()}.`, said: "opening" }, topic()));
   const startAgain = async (text: string, atUsualEffort: boolean) => {
     dispatch({ type: "dismiss", text });
     const first = turns[0]?.learner ?? "";
@@ -439,7 +441,7 @@ export function Session({ tab }: { tab: SessionTab }) {
   const links = { folder, linksOpen: memory.linksOpen, onSource, onNote: note };
   const line = { place, busy, files, onEdit: edit, onSend };
   const takesKeys = active && !covered && !asking && (!inLesson || !reading.away);
-  const notices = <Notices notices={session.notices} onDismiss={(text) => dispatch({ type: "dismiss", text })} onStartAgain={(text, usual) => void went(startAgain(text, usual), null)} onSignIn={signIn} onPickModel={() => toggleMenu(models.id)} />;
+  const notices = <Notices notices={session.notices} onDismiss={(text) => dispatch({ type: "dismiss", text })} onStartAgain={(text, usual) => unlessBusy(() => startAgain(text, usual))} onSignIn={signIn} onPickModel={() => toggleMenu(models.id)} />;
   const resting = restingOn(home, plan, folderName(folder));
   const layout = [active && "in-front", panel && "with-panel", expanded && "expanded", expanded && beside.docs.lessonFront && "lesson-front"].filter(Boolean).join(" ");
 

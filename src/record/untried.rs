@@ -40,7 +40,12 @@ fn numbered(text: &str) -> Option<(Number<'_>, Option<char>)> {
     };
     let past = |c: char| !c.is_ascii_digit() && c != '.';
     let number = rest.split(past).next()?;
-    let mut after = rest[number.len()..].trim_start_matches('(').chars();
+    let after = &rest[number.len()..];
+    let mut after = after
+        .trim_start()
+        .strip_prefix('(')
+        .unwrap_or(after)
+        .chars();
     let letter = after.next().filter(|c| c.is_alphabetic());
     let letter = letter.filter(|_| !after.next().is_some_and(char::is_alphanumeric));
     let number = number.trim_end_matches('.');
@@ -91,7 +96,8 @@ impl<'a> Names<'a> {
         let mut names = ends.rev().map(|end| reference.split_at(end));
         let own = names.find_map(|(name, rest)| {
             let item = self.map.item(name).map(|item| &*item.id);
-            item.or_else(|| *self.by_reference.get(name)?)
+            let is_whole = rest.is_empty() || name.contains(|c: char| c.is_ascii_digit());
+            item.or_else(|| *self.by_reference.get(name).filter(|_| is_whole)?)
                 .filter(|_| ends_there(name, rest))
         });
         let by_number = || {

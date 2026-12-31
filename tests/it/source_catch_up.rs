@@ -97,13 +97,16 @@ fn a_damaged_index_is_built_again() {
     fs::write(&path, bytes).unwrap();
     let mut client = McpClient::spawn(&environment, &[]);
     client.initialize();
-    eventually("the lessons are found again", || {
+    let mut search = || {
         let request = json!({"query": "spaced retrieval note 7"});
-        let found = client.call_value(2, "search_sources", request);
-        let is_found = found["hits"][0]["path"] == "notes/lesson-007.md";
-        assert!(is_found || found["still_reading"].is_string(), "{found}");
-        is_found
+        client.call_value(2, "search_sources", request)
+    };
+    let first = search();
+    assert!(first["still_reading"].is_string(), "{first}");
+    eventually("the lessons are read again with nothing more asked", || {
+        indexed(&environment, "notes/lesson-%") == LESSONS
     });
+    assert_eq!(search()["hits"][0]["path"], "notes/lesson-007.md");
     client.close_cleanly();
     let found: String = open_index(&environment)
         .query_row("PRAGMA quick_check(1)", [], |row| row.get(0))

@@ -16,6 +16,7 @@ use crate::workspace::Workspace;
 pub(crate) struct Course {
     pub(crate) map: Rc<Map>,
     pub(crate) targets: Vec<RecordTarget>,
+    pub(crate) unread: Option<String>,
 }
 
 #[derive(Clone)]
@@ -82,12 +83,19 @@ impl Course {
                 .map(|target| RecordTarget::of(&map, target))
                 .collect(),
             map: Rc::new(map),
+            unread: None,
         }
     }
 
     pub(crate) fn load(workspace: &Workspace, marks: &PlanEvidence) -> Self {
-        let kept = store::load(workspace).ok().flatten();
-        kept.map_or_else(Self::default, |(_, map)| Self::of(map).after_answers(marks))
+        match store::load(workspace) {
+            Ok(Some((_, map))) => Self::of(map).after_answers(marks),
+            Ok(None) => Self::default(),
+            Err(why) => Self {
+                unread: Some(why),
+                ..Self::default()
+            },
+        }
     }
 
     pub(crate) fn target(&self, slug: Option<&str>) -> Option<&RecordTarget> {

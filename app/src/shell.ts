@@ -320,7 +320,7 @@ export function claim(key: string): void {
   change({ live: key });
 }
 
-export function onSession(key: string, session: string): void {
+export function onSession(key: string, session: string | null): void {
   const tab = tabOf(key);
   if (tab && isSession(tab)) {
     movePlace(placeKey(tab.folder, tab.session, key), placeKey(tab.folder, session, key));

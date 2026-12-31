@@ -328,11 +328,11 @@ button.next:hover { color: color-mix(in srgb, var(--text) 82%, var(--ink)); }
   transform: translateX(-50%);
   width: min(620px, calc(100vw - 32px));
   max-height: 74vh;
-  display: flex;
   flex-direction: column;
   overflow: hidden;
   animation: layer-in 120ms ease-out;
 }
+.layer[open] { display: flex; }
 @keyframes layer-in {
   from { opacity: 0; transform: translate(-50%, -4px); }
 }

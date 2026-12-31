@@ -71,8 +71,8 @@ pub fn full_command(program: &Path) -> Command {
 
 pub fn command(program: &Path) -> Command {
     let mut command = Command::new(program);
-    let beside = program.parent().map(Path::to_path_buf);
-    let path = env::join_paths(env::split_paths(&*QUICK_PATH).chain(beside));
+    let beside = program.parent().map(Path::to_path_buf).into_iter();
+    let path = env::join_paths(beside.chain(env::split_paths(&*QUICK_PATH)));
     command.env("PATH", path.as_ref().unwrap_or(&QUICK_PATH));
     command.env_remove("CLAUDECODE");
     command.env_remove("CLAUDE_CODE_ENTRYPOINT");
@@ -121,18 +121,25 @@ pub fn written(file: &mut File) -> io::Result<String> {
     Ok(String::from_utf8_lossy(&bytes).into_owned())
 }
 
-pub fn wait_or_kill(child: &mut Child, limit: Duration) -> Option<ExitStatus> {
+pub fn within<T>(limit: Duration, mut look: impl FnMut() -> Option<T>) -> Option<T> {
     let started = Instant::now();
     while started.elapsed() < limit {
-        if let Some(status) = child.try_wait().ok()? {
-            return Some(status);
+        if let Some(found) = look() {
+            return Some(found);
         }
         let nap = started.elapsed() / 8;
         thread::sleep(nap.clamp(Duration::from_millis(1), Duration::from_millis(100)));
     }
-    let _ = child.kill();
-    let _ = child.wait();
     None
+}
+
+pub fn wait_or_kill(child: &mut Child, limit: Duration) -> Option<ExitStatus> {
+    let status = within(limit, || child.try_wait().ok().flatten());
+    if status.is_none() {
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+    status
 }
 
 #[cfg(test)]

@@ -1,6 +1,7 @@
 use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
 use std::process::{ChildStdout, Command};
+use std::sync::mpsc::{RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -127,22 +128,25 @@ impl Run {
         )
     }
 
-    fn watch(&self, process: &Arc<Process>) {
+    fn watch(&self, process: &Arc<Process>) -> Sender<()> {
         let Time {
             limit,
             warned_before,
         } = self.time;
-        let process = Arc::downgrade(process);
+        let process = Arc::clone(process);
+        let (running, ended) = channel::<()>();
         thread::spawn(move || {
-            thread::sleep(limit.saturating_sub(warned_before));
-            let Some(process) = process.upgrade() else {
+            let outlasts = |time| ended.recv_timeout(time) == Err(RecvTimeoutError::Timeout);
+            if !outlasts(limit.saturating_sub(warned_before)) {
                 return;
-            };
+            }
             let left = minutes(warned_before);
             let _ = process.say(&format!("Time is nearly up: the window stops this run in {left}. Start nothing new. Finish the write you are making, save what you have, and send your report now, saying what is done and what is left for another planning run."));
-            thread::sleep(warned_before);
-            process.kill();
+            if outlasts(warned_before) {
+                process.kill();
+            }
         });
+        running
     }
 
     fn report(&self, process: &Process, out: ChildStdout, mapped: impl Fn()) -> String {
@@ -251,7 +255,7 @@ impl Planning {
             }
         };
         let _ = process.say(&run.prompt(brief));
-        run.watch(&process);
+        let running = run.watch(&process);
         *now = Some(Going {
             asked: run.asked,
             process: Arc::clone(&process),
@@ -259,6 +263,7 @@ impl Planning {
         let planning = Arc::clone(self);
         thread::spawn(move || {
             let report = run.report(&process, out, mapped);
+            drop(running);
             lock(&planning.now).take_if(|now| Arc::ptr_eq(&now.process, &process));
             if run.asked {
                 planning.hear(&report);

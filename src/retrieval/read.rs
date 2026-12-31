@@ -30,13 +30,11 @@ pub(super) fn read(policy: &Policy, relative: &Path) -> Option<Reading> {
     let metadata = fs::symlink_metadata(&path).ok().filter(Metadata::is_file)?;
     let bytes = match by_kind(relative, metadata.len()) {
         Some(reason) => Err(reason),
+        None if reject_symlink_components(&path, &policy.root).is_err() => Err(LeftOut::Link),
         None => fs::read(&path).or(Err(LeftOut::Unreadable)),
     };
     let read = match bytes {
         Err(reason) => Err(State::LeftOut(reason)),
-        Ok(_) if reject_symlink_components(&path, &policy.root).is_err() => {
-            Err(State::LeftOut(LeftOut::Link))
-        }
         Ok(bytes) => catch_unwind(|| passages_in(relative, bytes)).unwrap_or_else(|_| {
             let why = "the reader for this kind of file failed on it";
             Err(State::Failed(why.to_owned()))

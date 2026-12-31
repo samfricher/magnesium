@@ -70,9 +70,7 @@ impl Process {
     }
 
     pub(crate) fn kill(&self) {
-        if let Ok(mut child) = self.child.try_lock() {
-            let _ = child.kill();
-        }
+        let _ = lock(&self.child).kill();
     }
 
     pub(crate) fn end_in(
@@ -101,8 +99,33 @@ impl Process {
 
     pub(crate) fn ended(&self, wait: Duration) -> (Option<ExitStatus>, String) {
         self.hang_up();
-        let status = paths::wait_or_kill(&mut lock(&self.child), wait);
+        let status = paths::within(wait, || lock(&self.child).try_wait().ok().flatten());
+        if status.is_none() {
+            self.kill();
+            let _ = lock(&self.child).wait();
+        }
         let complaints = paths::written(&mut lock(&self.complaints));
         (status, complaints.unwrap_or_default())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Instant;
+
+    use super::*;
+
+    #[test]
+    fn a_process_that_is_being_waited_for_can_still_be_killed() {
+        let mut command = Command::new("/bin/sleep");
+        command.arg("60");
+        let (process, _out) = Process::start(command).unwrap();
+        let began = Instant::now();
+        thread::scope(|all| {
+            all.spawn(|| process.ended(Duration::from_secs(20)));
+            thread::sleep(Duration::from_millis(300));
+            process.kill();
+        });
+        assert!(began.elapsed() < Duration::from_secs(5));
     }
 }

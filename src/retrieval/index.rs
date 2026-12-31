@@ -13,6 +13,7 @@ use super::Result;
 use super::policy::{LeftOut, Policy, by_kind, is_pdf};
 use super::read::{Reading, read};
 use super::text::{lists_pages, path_words, plain_letters, searched_words};
+use super::worker::wake;
 use crate::sql::{Sql, rows_of};
 use crate::workspace::{
     apply_sync_policy, open_private_lock, private_database, reject_symlink_components, shown_path,
@@ -117,20 +118,28 @@ impl Index {
                 .and_then(rusqlite::Error::sqlite_error_code);
             match code {
                 Some(ErrorCode::NotADatabase | ErrorCode::DatabaseCorrupt) => {
-                    Self::start_again(path)?;
-                    attempt()
+                    match Self::start_again(path, &work)? {
+                        Some(done) => Ok(done),
+                        None => attempt(),
+                    }
                 }
                 _ => Err(error),
             }
         })
     }
 
-    fn start_again(path: &Path) -> Result<()> {
+    fn start_again<T>(path: &Path, work: impl Fn(&Self) -> Result<T>) -> Result<Option<T>> {
         let _one_at_a_time = Self::lock(path)?;
         let index = Self::connect(path)?;
+        let made = index.version().is_ok_and(|version| version == VERSION);
+        if let Some(done) = made.then(|| work(&index).ok()).flatten() {
+            return Ok(Some(done));
+        }
         index.create()?;
         let root = path.ancestors().nth(3).unwrap_or(path);
-        index.look(&Policy::read(root)?)
+        index.look(&Policy::read(root)?)?;
+        wake(root);
+        Ok(None)
     }
 
     fn lock(path: &Path) -> Result<File> {
@@ -246,7 +255,14 @@ impl Index {
             return self.keep(unread, &reading);
         }
         let transaction = self.write()?;
-        self.forget(&unread.path)?;
+        let is_the_same = self.value(
+            "SELECT EXISTS(SELECT 1 FROM files
+             WHERE path = ?1 AND size = ?2 AND modified = ?3 AND state = ?4)",
+            params![unread.path, unread.size, unread.modified, State::Waiting],
+        )?;
+        if is_the_same {
+            self.forget(&unread.path)?;
+        }
         transaction.commit()
     }
 

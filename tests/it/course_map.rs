@@ -680,22 +680,24 @@ fn a_new_plan_that_drops_a_course_question_never_answered_says_so() {
     let first = block(
         "Estimators",
         40,
-        &["outline.x1", "outline.x2", "outline.q1"],
+        &["outline.x1", "outline.x2", "outline.q1", "outline.bias.q2"],
     );
     let planned = study.write(json!({
         "items": [
             {"kind": "exercise", "title": "Bias of the maximum", "ref": "x1"},
             {"kind": "exercise", "title": "Bias of the minimum", "ref": "x2"},
             {"kind": "question", "title": "Last year's question 1", "ref": "q1"},
+            {"kind": "question", "parent": "outline.bias", "title": "Last year's question 2", "ref": "q2"},
             {"kind": "task", "title": "The minimum again", "ref": "d9"}],
         "links": [{"item": "task.d9", "uses": ["outline.x2"]}],
         "blocks": [first]}));
     assert!(planned.get("warnings").is_none(), "{planned}");
     study.answer("outline.x1", &[("outline.bias", "right")]);
-    let blocks = json!([block("Estimators", 20, &["task.d9"])]);
+    let blocks = json!([block("Estimators", 20, &["task.d9", "task.d1"])]);
     let dropped = study.write(json!({"blocks": blocks}));
     let warned = text(&dropped["warnings"]);
     assert!(warned.contains("Last year's question 1 (outline.q1)"));
+    assert!(warned.contains("Last year's question 2 (outline.bias.q2)"));
     assert!(!warned.contains("outline.x"), "{warned}");
 }
 
@@ -711,8 +713,15 @@ fn a_block_closed_in_a_new_plan_hands_on_what_was_never_done() {
     assert_eq!(each(moved, "task"), ["task.d1", "task.d2"], "{closed}");
     let schedule = study.read()["schedule"].clone();
     assert_eq!(schedule[0]["tasks"], json!(["task.d3"]), "{schedule}");
-    let next = json!(["task.d1", "task.d2", "task.d4"]);
-    assert_eq!(schedule[1]["tasks"], next, "{schedule}");
+    let next = ["task.d1", "task.d2", "task.d4"];
+    assert_eq!(schedule[1]["tasks"], json!(next), "{schedule}");
+
+    let blocks = json!([
+        block("Estimators", 10, &["task.d3"]),
+        block("Consistency", 30, &next)
+    ]);
+    let again = study.write(json!({"blocks": blocks}));
+    assert!(again.get("rolled_forward").is_none(), "{again}");
 }
 
 #[test]
@@ -1028,7 +1037,8 @@ fn a_lesson_goes_on_beside_a_map_this_version_cannot_read_and_leaves_it_as_it_is
             "{unreadable}: {warned}"
         );
         let answer = json!({"message": "answer", "answers": [{"items": [{"item": "task.d1", "mark": "right"}], "help": "none", "posed": "as_source"}]});
-        v2::tool(&study.e, lessons::THREAD, "turn", answer);
+        let told = v2::tool(&study.e, lessons::THREAD, "turn", answer).to_string();
+        assert!(told.contains("course map cannot be read"), "{told}");
         let kept = v2::rows(&study.e, "SELECT mark FROM marks WHERE item = 'task.d1'");
         assert_eq!(kept, [["right"]], "{unreadable}");
         assert_eq!(std::fs::read(&map).unwrap(), before);

@@ -759,21 +759,20 @@ impl Writing<'_> {
     }
 
     fn roll_forward(&mut self, slug: &str, n: i64) {
-        let evidence = Evidence::of_marks(&self.map, self.marks);
-        let Some(target) = self.map.target(slug) else {
+        let blocks = self.map.target(slug).into_iter().flat_map(|on| &on.blocks);
+        let mut done = blocks.filter(|block| block.done.is_some());
+        let Some(closed) = done.find(|block| block.n == n).cloned() else {
             return;
         };
-        let mut done = target.blocks.iter().filter(|block| block.done.is_some());
-        let Some(closed) = done.find(|block| block.n == n).cloned() else {
+        self.count_what_was_answered(slug, &closed);
+        let evidence = Evidence::of_marks(&self.map, self.marks);
+        let Some(target) = self.map.target(slug) else {
             return;
         };
         let standing = Standing::new(&evidence, target);
         let open = standing.open_blocks();
         let elsewhere: BTreeSet<&str> = open.flat_map(|block| words(&block.tasks)).collect();
-        let mut owed = standing.still_owed(&closed);
-        owed.retain(|task| {
-            target.planned.get(*task) != Some(&self.now_ms) || evidence.answered_at(task).is_none()
-        });
+        let owed = standing.still_owed(&closed);
         let moving = owed.iter().filter(|task| !elsewhere.contains(*task));
         let moving: Vec<(String, String)> = moving
             .map(|task| ((*task).to_owned(), self.map.title(task)))
@@ -824,6 +823,21 @@ impl Writing<'_> {
         }
     }
 
+    fn count_what_was_answered(&mut self, slug: &str, closed: &Block) {
+        let evidence = Evidence::of_marks(&self.map, self.marks);
+        let answered = closed.tasks.iter().filter_map(|task| {
+            let at = evidence.answered_at(task)?;
+            Some((task.clone(), at - 1))
+        });
+        let answered: Vec<_> = answered.collect();
+        let planned = &mut self.map.target_mut(slug).planned;
+        for (task, before) in answered {
+            if planned.get(&task) == Some(&self.now_ms) {
+                planned.insert(task, before);
+            }
+        }
+    }
+
     fn questions_owed(&self, slug: &str) -> Vec<(String, String)> {
         let map = &self.map;
         let evidence = Evidence::of_marks(map, self.marks);
@@ -852,7 +866,8 @@ impl Writing<'_> {
         let dropped = owed.iter().filter(|(id, _)| {
             let moved = self.report.moved.iter().find(|(from, _)| from == id);
             let id = moved.map_or(id, |(_, to)| to);
-            let near = map.under(id).into_iter().chain(map.above(id));
+            let above = map.above(id).into_iter().filter(|id| map.is_problem(id));
+            let near = map.under(id).into_iter().chain(above);
             !scoped.is_cut(id) && !near.into_iter().any(|id| set.contains(id))
         });
         let dropped = dropped.map(|(id, title)| format!("{title} ({id})"));

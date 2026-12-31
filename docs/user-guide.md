@@ -63,7 +63,6 @@ You can also say:
 | "cold redo" | Asks what is due, from a blank page |
 | "new mock" | Writes a paper at the level of the test |
 | "re-time today" | Fits today to your hours |
-| "fix my plan files" | Repairs plan lines that cannot be read |
 | "rebuild" | Writes the plan again from the start |
 
 The plan, the map, the drills and the papers are in `Study/<test>/`, such as `Study/midterm-1/`. Keep the `KEY` files closed until you have sent your answers. When a block has taken twice its time, Magnesium writes the plan again by itself, without interrupting the lesson. Work you never did in a finished block moves to the next one. If a new plan leaves out a course exercise or past question that the old one set, the planner is told, so that it puts the question back or cuts it by name.

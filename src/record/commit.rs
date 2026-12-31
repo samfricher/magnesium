@@ -803,6 +803,7 @@ fn record(
         .filter(|found| hosts::still_to_be(workspace, found, hosts::TAUGHT).unwrap_or(false));
     committed.first |= carried_on.is_some();
     committed.warnings.extend(unplaced);
+    committed.warnings.extend(course.unread.clone());
     cut_from_plans(workspace, &mut committed);
     let closing = match request.end_sitting {
         true => super::closing(workspace, now_ms),

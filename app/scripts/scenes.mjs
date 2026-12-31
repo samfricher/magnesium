@@ -323,6 +323,11 @@ const failsToStart = async (on) => {
   await on.send("the slope of the line");
   await on.page.getByText("could not be reached").waitFor();
   assert.equal(await line(on).innerText(), "the slope of the line", "the words come back to the line");
+  let kept = [];
+  on.answers.set_window_state = ({ value }) => void (kept = value.tabs);
+  await menu("plan")(on);
+  await on.page.waitForTimeout(1500);
+  assert.equal(kept.at(-1)?.session, null, "the lesson that never began is not kept");
   const again = on.page.waitForRequest((request) => /"cmd":"send/.test(request.postData()));
   await line(on).press("Enter");
   await again;
@@ -358,6 +363,17 @@ const refusesWhileBusy = async (on) => {
   const again = on.page.waitForRequest((request) => /"cmd":"send/.test(request.postData()));
   await line(on).press("Enter");
   await again;
+};
+const startsDuringAReply = async (on) => {
+  let opened = 0;
+  on.answers.open_session = () => void (opened += 1);
+  await on.send("why divide?");
+  await on.say({ type: "turn_started" });
+  await on.say({ type: "text_delta", text: "Because the line " });
+  await menu("new-session")(on);
+  await front(on, '[data-drive="start-session"]').click();
+  await on.page.getByText("still answering").waitFor();
+  assert.equal(opened, 0, "the reply under way keeps the tutor");
 };
 const drawsDiagrams = async (on) => {
   await on.send("Draw the cycle");
@@ -520,6 +536,7 @@ const SCENES = {
   "page-keys": lesson(erasesNothing),
   "start-fails": fresh(failsToStart),
   "refused-while-busy": answered(refusesWhileBusy),
+  "start-while-busy": answered(startsDuringAReply),
   "start-again-fails": answered(startsAgainInVain),
   diagram: lesson(drawsDiagrams),
   "model-list-reading-up": answered(readsUp, seesMore, seesModels),
@@ -550,4 +567,4 @@ export const VIEWS = [
   ...["s2-answer", "panel", "model-lesson"].map((scene) => ({ name: `${scene}-narrow`, scene, size: NARROW })),
   { name: "symbols-no-hints", scene: "symbols", size: WIDE, prefs: { hints: false } },
 ];
-export const SMOKE = ["s1-cold", "s2-answer", "s2-answer-large", "s2-answer-narrow", "workspace", "new-session", "panel-large", "panel-narrow", "long-lesson", "settings", "symbols", "symbols-no-hints", "start-fails", "start-again-fails", "refused-while-busy", "two-lessons", "page-keys", "diagram", "model-list-reading-up", "links-closed", "document-picker"];
+export const SMOKE = ["s1-cold", "s2-answer", "s2-answer-large", "s2-answer-narrow", "workspace", "new-session", "panel-large", "panel-narrow", "long-lesson", "settings", "symbols", "symbols-no-hints", "start-fails", "start-again-fails", "start-while-busy", "refused-while-busy", "two-lessons", "page-keys", "diagram", "model-list-reading-up", "links-closed", "document-picker"];
