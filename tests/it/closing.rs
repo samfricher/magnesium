@@ -40,14 +40,6 @@ fn a_sitting_the_learner_ends_tells_the_tutor_what_it_earned() {
         read["closing"]["lines"],
         json!(BOTH.split('\n').collect::<Vec<_>>())
     );
-    assert!(read["sitting"]["ended_ms"].is_i64(), "{read}");
-    l.says("one more thing");
-    let read = l.read(&["closing"]);
-    assert_eq!(
-        read["sitting"]["ended_ms"],
-        Value::Null,
-        "the sitting goes on"
-    );
 }
 
 #[test]

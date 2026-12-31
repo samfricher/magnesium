@@ -350,9 +350,11 @@ pub(crate) fn keep_prompt(
     host: &HostContext,
     message: &NewMessage,
     now_ms: i64,
-) -> Result<String, String> {
+) -> Result<bool, String> {
     let conn = store::open(workspace)?;
-    log::capture_prompt(&conn, host, message, now_ms)
+    let begins = log::sitting_begins(&conn, now_ms)?;
+    log::capture_prompt(&conn, host, message, now_ms)?;
+    Ok(begins)
 }
 
 pub(crate) fn turn_facts(

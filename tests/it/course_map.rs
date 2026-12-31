@@ -353,9 +353,7 @@ fn the_window_shows_the_map_of_the_nearest_test_ahead_or_of_the_one_asked_for() 
         study.call(json!({"action": "write", "target": target, "facts": facts}));
     }
     let shown = |asked: &str| {
-        let map = study
-            .e
-            .json(&["_internal", "map", &format!("--target={asked}")]);
+        let map = study.e.json(&["map", &format!("--target={asked}")]);
         assert_eq!(map["targets"].as_array().unwrap().len(), 3, "{map}");
         map["label"].clone()
     };

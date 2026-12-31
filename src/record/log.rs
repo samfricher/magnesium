@@ -6,7 +6,7 @@ use crate::message::{
     ASIDE, DELIVERY, HostContext, Metadata, NewMessage, Origin, Speaker, TEXT_BYTES, WindowSaid,
 };
 use crate::sql::{Sql, rows_of};
-use crate::study_day::{local_day, now_ms};
+use crate::study_day::{SITTING_GAP_MS, local_day, now_ms};
 use crate::workspace::Workspace;
 
 const ALREADY_KEPT: &str = "event_key_conflict";
@@ -56,6 +56,13 @@ pub(crate) fn metadata(conn: &Connection, event: &str) -> Option<Metadata> {
 pub(crate) fn lesson_begun(conn: &Connection, host: &HostContext) -> Result<bool, String> {
     let begun = "SELECT EXISTS(SELECT 1 FROM turns WHERE thread = ?1)";
     conn.value(begun, [thread_key(host)]).map_err(fail)
+}
+
+pub(crate) fn sitting_begins(conn: &Connection, now_ms: i64) -> Result<bool, String> {
+    let last = "SELECT captured_ms FROM messages WHERE speaker = 'learner'
+                 ORDER BY message_no DESC LIMIT 1";
+    let last = conn.row::<(i64,)>(last, []).map_err(fail)?;
+    Ok(last.is_none_or(|(at,)| now_ms - at >= SITTING_GAP_MS))
 }
 
 pub(crate) fn last_day(conn: &Connection, thread: &str) -> Option<chrono::NaiveDate> {

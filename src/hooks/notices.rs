@@ -85,12 +85,10 @@ fn prompt_notice(
     now_ms: i64,
 ) -> Result<String, String> {
     let message = learner_message(native_capture::event_key(turn), text);
-    let map = crate::sittings::learner_wrote(workspace, now_ms)
-        .unwrap_or(false)
+    let on = lesson_on(workspace, context)?;
+    let map = crate::record::keep_prompt(workspace, context, &message, now_ms)?
         .then(|| crate::course_map::notice_clause(workspace))
         .flatten();
-    let on = lesson_on(workspace, context)?;
-    crate::record::keep_prompt(workspace, context, &message, now_ms)?;
     if !on {
         return Ok(NOT_BEGUN.to_owned() + &map.unwrap_or_default());
     }

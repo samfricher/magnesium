@@ -3,8 +3,6 @@ use std::process::ExitCode;
 use chrono::NaiveDate;
 use serde_json::json;
 
-use crate::workspace::Workspace;
-
 const LINE_CHARS: usize = 64;
 const NAMES_IN_LINE: usize = 3;
 
@@ -120,19 +118,11 @@ pub(crate) fn clip_at_word(name: &str, room: usize) -> String {
     kept.trim_end_matches([',', ';', ':']).to_owned()
 }
 
-pub(crate) fn end_sitting(workspace: &Workspace, now_ms: i64) -> Option<Closing> {
-    crate::sittings::end(workspace, now_ms).ok()?;
-    crate::record::closing(workspace, now_ms)
-}
-
 pub(crate) fn print_closing() -> ExitCode {
     crate::record::by_hand(|workspace, now_ms| {
         workspace.id().map_err(|error| error.to_string())?;
         let closing = crate::record::closing(workspace, now_ms);
-        Ok(json!({
-            "sitting": {"ended_ms": crate::sittings::ended_ms(workspace).ok().flatten()},
-            "closing": closing.map(|closing| json!({"lines": closing.lines()})),
-        }))
+        Ok(json!({"closing": closing.map(|closing| json!({"lines": closing.lines()}))}))
     })
 }
 

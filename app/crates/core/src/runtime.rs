@@ -91,7 +91,7 @@ pub fn marks(folder: &Path) -> Option<Vec<Mark>> {
 
 pub fn course_map(folder: &Path, target: Option<String>) -> Result<Value, String> {
     let named = target.map(|target| format!("--target={target}"));
-    let args = ["_internal".to_owned(), "map".to_owned()];
+    let args = ["map".to_owned()];
     asked(folder, &args.into_iter().chain(named).collect::<Vec<_>>())
 }
 

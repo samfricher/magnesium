@@ -800,7 +800,7 @@ fn record(
     committed.warnings.extend(unplaced);
     cut_from_plans(workspace, &mut committed);
     let closing = match request.end_sitting {
-        true => crate::closing::end_sitting(workspace, now_ms),
+        true => super::closing(workspace, now_ms),
         false => None,
     };
     let rows = Rows::read(&conn, now_ms)?;

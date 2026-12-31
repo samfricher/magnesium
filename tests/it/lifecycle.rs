@@ -67,7 +67,7 @@ fn every_hook_ends_within_its_limit_while_every_store_of_the_folder_is_locked() 
         let took = started.elapsed();
         assert!(took < Duration::from_secs(limit), "{event} took {took:?}");
     };
-    let locks = ["record.sqlite", "sittings.sqlite", "map.sqlite"].map(|name| {
+    let locks = ["record.sqlite", "map.sqlite"].map(|name| {
         assert!(e.control(name).exists(), "{name}");
         let conn = rusqlite::Connection::open(e.control(name)).unwrap();
         conn.execute_batch("BEGIN EXCLUSIVE").unwrap();
