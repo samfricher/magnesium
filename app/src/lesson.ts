@@ -184,7 +184,6 @@ export function reduce(state: SessionState, action: Action): SessionState {
       return turns.length === 0 ? state : { ...state, earlier: [...turns, ...state.earlier] };
     }
     case "marks": {
-      if (state.open) return state;
       const found = new Map(action.turns.map((turn) => [turn.ms, turn.marks]));
       const withMarks = <T extends LessonTurn>(turn: T): T => (!turn.marks && found.get(turn.ms) ? { ...turn, marks: found.get(turn.ms) } : turn);
       return { ...state, earlier: state.earlier.map(withMarks), live: state.live?.status === "idle" ? withMarks(state.live) : state.live };

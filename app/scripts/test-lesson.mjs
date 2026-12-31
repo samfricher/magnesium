@@ -42,6 +42,14 @@ const ended = { type: "turn_ended", ok: true, interrupted: false, error: null };
 }
 
 {
+  const kept = { ms: 1, learner: "x = 2", tutor: "Right.", interrupted: false };
+  const marks = [{ id: "e1:slope", mark: "right" }];
+  const opened = reduce(reduce(emptySession, { type: "shown", turns: [kept], task: null }), { type: "reopened" });
+  const later = reduce(send(opened, { ms: 2, learner: "next" }), { type: "marks", turns: [{ ...kept, marks }] });
+  assert.deepEqual(turnsOf(later).map((turn) => turn.marks), [marks, undefined], "marks read after the learner has already sent still reach their turns");
+}
+
+{
   const check = { text: "a check", check: true };
   const practice = { text: "a task", check: false };
   const off = turnMemory(check, null, false);

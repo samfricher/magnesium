@@ -117,6 +117,7 @@ export const AnswerLine = forwardRef<EditorView | null, Props>(function AnswerLi
     const made = new EditorView({
       parent: host.current,
       doc: latest.current.value,
+      selection: { anchor: latest.current.value.length },
       extensions: [
         Prec.highest(
           EditorView.domEventHandlers({

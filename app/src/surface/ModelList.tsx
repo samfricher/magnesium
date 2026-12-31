@@ -54,12 +54,14 @@ export function useModels(at: ModelAt): ModelMenu {
   const [changing, setChanging] = useState(false);
   const [refused, setRefused] = useState<string | null>(null);
 
+  const known = useStable(() => api.sessionModels(at));
   const read = async () => {
-    const now = await api.sessionModels(at).catch(() => null);
+    const now = await known().catch(() => null);
+    if (!now) return;
     setChoice(now);
-    if (!now || now.models.length > 0 || asking) return;
+    if (now.models.length > 0 || asking) return;
     setAsking(true);
-    await api.askModels().then(() => api.sessionModels(at)).then(setChoice, () => {});
+    await api.askModels().then(known).then(setChoice, () => {});
     setAsking(false);
   };
   useEffect(() => void read(), [at.folder, at.session, at.live]);

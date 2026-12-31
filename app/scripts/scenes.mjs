@@ -1,3 +1,6 @@
+import assert from "node:assert/strict";
+import { setTimeout as sleep } from "node:timers/promises";
+
 const FOLDER = "/Users/you/Study/Biochemistry";
 const DAY = 86_400_000;
 const ago = (days, minutes = 0) => Date.now() - days * DAY + minutes * 60_000;
@@ -303,6 +306,135 @@ const keepsThePlace = async (on) => {
   await readsBack(60)(on);
 };
 
+const front = (on, what) => on.page.locator(`.in-front ${what}`);
+const line = (on) => front(on, '[data-drive="composer"]');
+const inWindow = async (on, what) => {
+  const { width, height } = on.page.viewportSize();
+  const box = await front(on, what).boundingBox();
+  assert.ok(box && box.x >= 0 && box.y >= 0 && box.x + box.width <= width && box.y + box.height <= height, `${what} is out of sight: ${JSON.stringify(box)}`);
+};
+
+const failsToStart = async (on) => {
+  on.answers.send_new_lesson = async () => {
+    await on.say({ type: "ready", session_id: "begun", problems: [], plugin_missing: false });
+    await sleep(100);
+    throw "The tutor could not be reached.";
+  };
+  await on.send("the slope of the line");
+  await on.page.getByText("could not be reached").waitFor();
+  assert.equal(await line(on).innerText(), "the slope of the line", "the words come back to the line");
+  const again = on.page.waitForRequest((request) => /"cmd":"send/.test(request.postData()));
+  await line(on).press("Enter");
+  await again;
+};
+const startsAgainInVain = async (on) => {
+  await on.say({ type: "notice", kind: "record_unopened", text: "The record could not be opened." });
+  on.answers.open_session = () => {
+    throw "Claude Code is not on this Mac.";
+  };
+  await front(on, '[data-drive="start-again"]').click();
+  await on.page.getByText("is not on this Mac").waitFor();
+  assert.equal(await front(on, ".turn").count(), 3, "the lesson stays on the page");
+};
+const drawsDiagrams = async (on) => {
+  await on.send("Draw the cycle");
+  await on.say({ type: "turn_started" });
+  const writes = async (text) => {
+    await on.say({ type: "text_delta", text });
+    await on.page.waitForTimeout(300);
+  };
+  for (const text of ["One turn:\n\n```mermaid\ngraph LR\n  E[Enzyme] --> ES[Com", "plex]\n", "  ES --> P[Prod", "uct]\n"]) await writes(text);
+  await on.page.waitForTimeout(1500);
+  assert.equal(await front(on, ":is(.diagram, .undrawn)").count(), 0, "half a diagram is not drawn");
+  await writes("```\n\nThe enzyme ");
+  const drawn = await front(on, ".diagram svg").elementHandle();
+  await writes("comes back.");
+  assert.ok(await drawn.evaluate((svg) => svg.isConnected), "a drawn diagram stays while the reply goes on");
+};
+const readsUp = async (on) => {
+  await on.page.setViewportSize({ width: 1040, height: 520 });
+  await front(on, '[data-drive="answer"]').click();
+  await on.page.keyboard.type("4 x 0.5");
+  await front(on, ".surface").evaluate((view) => view.scrollTo(0, 0));
+  await front(on, ".foot.away").waitFor();
+};
+const seesMore = async (on) => {
+  await front(on, ".answer-card .plus").click();
+  await on.page.waitForTimeout(300);
+  await inWindow(on, ".answer-card .plus-menu");
+  await on.page.keyboard.press("Escape");
+};
+const seesModels = async (on) => {
+  await on.page.keyboard.press("Meta+Shift+J");
+  await on.page.waitForTimeout(300);
+  await inWindow(on, ".model-list");
+  await on.page.keyboard.press("Escape");
+  await on.page.keyboard.type(" =");
+  assert.equal(await front(on, '[data-drive="answer"]').innerText(), "4 x 0.5 =", "the keys go back to the answer");
+  await on.page.keyboard.press("Meta+Shift+J");
+};
+const findsSymbols = async (on) => {
+  await inWindow(on, '[data-drive="maths-find"]');
+  await on.page.keyboard.type("alpha");
+  await on.page.keyboard.press("Enter");
+  assert.match(await line(on).innerText(), /α|alpha/);
+  await on.page.keyboard.type("\\");
+  await inWindow(on, '[data-drive="maths-find"]');
+};
+const closesLinks = async (on) => {
+  const cited = front(on, ".tutor a").filter({ hasText: "Week 4" }).first();
+  assert.equal(await cited.getAttribute("tabindex"), "0");
+  await front(on, '[data-drive="from-memory"]').click();
+  assert.equal(await cited.evaluate((link) => (link.focus(), document.activeElement === link)), false, "a closed link takes no focus");
+  assert.equal(await cited.evaluate((link) => getComputedStyle(link).textDecorationLine), "none", "a closed link does not look like one");
+};
+const secondTakesTheTutor = async (on) => {
+  const sent = [];
+  let open = "";
+  on.answers.open_session = async ({ session }) => {
+    await sleep(800);
+    open = session;
+  };
+  on.answers.send = ({ text }) => void sent.push([open, text]);
+  await on.type("words for the first");
+  await on.page.keyboard.press("Enter");
+  await on.page.locator('[data-drive="tab-2"]').click();
+  await on.type("words for the second");
+  await on.page.keyboard.press("Enter");
+  await on.page.waitForTimeout(2500);
+  await on.page.locator('[data-drive="tab-3"]').click();
+  assert.deepEqual([sent, await line(on).innerText()], [[["demo-0", "words for the second"]], "words for the first"]);
+};
+const erasesNothing = async (on) => {
+  await on.type("half a thought");
+  await on.page.evaluate(() => document.activeElement.blur());
+  await on.page.keyboard.press("Meta+Backspace");
+  assert.equal(await line(on).innerText(), "half a thought");
+};
+const picksADocument = async (on) => {
+  let stopped = 0;
+  on.answers.interrupt = () => void (stopped += 1);
+  await on.send("Why is the intercept the reciprocal?");
+  await on.say({ type: "turn_started" });
+  await on.page.keyboard.press("Meta+Shift+O");
+  const picker = on.page.locator(".layer");
+  await picker.waitFor();
+  await on.page.keyboard.press("Meta+P");
+  await on.page.keyboard.press("Meta+W");
+  await on.page.waitForTimeout(200);
+  assert.ok(await picker.isVisible(), "keys do nothing behind it");
+  await on.page.evaluate(() => document.activeElement.blur());
+  await on.page.keyboard.press("Escape");
+  await picker.waitFor({ state: "detached" });
+  assert.equal(stopped, 0, "Escape closes the menu and leaves the reply");
+  await on.page.keyboard.press("Meta+Shift+O");
+  await picker.waitFor();
+  await menu("plan")(on);
+  await picker.waitFor({ state: "detached" });
+  await on.page.keyboard.press("Meta+P");
+  await front(on, ".side").waitFor();
+};
+
 const SCENES = {
   "s1-cold": atHome,
   "s1-cold-first": { ...atHome, workspaces: () => [] },
@@ -326,7 +458,7 @@ const SCENES = {
   "first-more": fresh(click("more")),
   "line-more": answered(click("more")),
   "line-more-typing": answered(typed, click("more")),
-  symbols: lesson(menu("symbols")),
+  symbols: lesson(menu("symbols"), findsSymbols),
   attach: lesson(menu("attach")),
   "model-list": fresh(...listsModels),
   "model-list-waiting": { ...fresh(...listsModels), ...runningOn(fable, { waiting: ["Opus 5.6", "Sonnet 5.6"] }) },
@@ -361,6 +493,14 @@ const SCENES = {
     await on.say({ type: "notice", kind: "model_unavailable", text: "Opus 4.6 isn’t available to you. Pick another model, then send your message again." });
     await on.say({ type: "turn_ended", ok: false, interrupted: false, error: null });
   }),
+  "two-lessons": { ...lesson(secondTakesTheTutor), ...ofThree },
+  "page-keys": lesson(erasesNothing),
+  "start-fails": fresh(failsToStart),
+  "start-again-fails": answered(startsAgainInVain),
+  diagram: lesson(drawsDiagrams),
+  "model-list-reading-up": answered(readsUp, seesMore, seesModels),
+  "links-closed": fresh(goesOn, closesLinks),
+  "document-picker": lesson(picksADocument),
   "not-set-up": {
     ...inCourse,
     home: () => ({ ...HOME, state: "not_set_up", message: "This space isn’t set up for Magnesium yet. Setting it up adds a hidden folder for the record of your answers and leaves your own files as they are." }),
@@ -384,5 +524,6 @@ export const VIEWS = [
     { name: `${scene}-large`, scene, size: WIDE, prefs: { size: 25 } },
   ]),
   ...["s2-answer", "panel", "model-lesson"].map((scene) => ({ name: `${scene}-narrow`, scene, size: NARROW })),
+  { name: "symbols-no-hints", scene: "symbols", size: WIDE, prefs: { hints: false } },
 ];
-export const SMOKE = ["s1-cold", "s2-answer", "s2-answer-large", "s2-answer-narrow", "workspace", "new-session", "panel-large", "panel-narrow", "long-lesson", "settings", "symbols"];
+export const SMOKE = ["s1-cold", "s2-answer", "s2-answer-large", "s2-answer-narrow", "workspace", "new-session", "panel-large", "panel-narrow", "long-lesson", "settings", "symbols", "symbols-no-hints", "start-fails", "start-again-fails", "two-lessons", "page-keys", "diagram", "model-list-reading-up", "links-closed", "document-picker"];

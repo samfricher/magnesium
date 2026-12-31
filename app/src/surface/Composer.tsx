@@ -1,4 +1,4 @@
-import { forwardRef, memo, useEffect, useId, useImperativeHandle, useMemo, useRef, useState } from "react";
+import { forwardRef, memo, useEffect, useId, useImperativeHandle, useMemo, useRef, useState, type ReactNode } from "react";
 import type { EditorView } from "@codemirror/view";
 
 import type { Draft } from "../draft";
@@ -10,7 +10,7 @@ import { selectedRange } from "../selection";
 import { AnswerLine, focusLine, putWords } from "./AnswerLine";
 import { MathsFinder, MathsWords } from "./MathsHelp";
 import { keepKeys, MemorySwitch, type MemoryControl } from "./MemorySwitch";
-import { ModelList, type ModelMenu } from "./ModelList";
+import type { ModelMenu } from "./ModelList";
 import { Popup, toggleMenu } from "./Popup";
 import type { FilesOnTheWay } from "./useAttaching";
 import { fileName } from "../words";
@@ -100,13 +100,13 @@ export const Composer = memo(
       toggleMenu(menu);
       run();
     };
-    const row = (id: keyof typeof ICONS, label: string, end: string, run: () => void) => (
+    const row = (id: keyof typeof ICONS, label: string, end: ReactNode, run: () => void) => (
       <button type="button" role="menuitem" className="line-menu-row" data-nav data-drive={id} onClick={chosen(run)}>
         <svg className="line-menu-icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
           <path d={ICONS[id]} />
         </svg>
         <span className="line-menu-label">{label}</span>
-        <span className="line-menu-key">{end}</span>
+        <span className="line-menu-end">{end}</span>
       </button>
     );
     const plus = (
@@ -117,11 +117,10 @@ export const Composer = memo(
           </svg>
         </button>
         <Popup id={menu} className="plus-menu" role="menu" label="More">
-          {row("attach", "Photo or file", keyFor("attach"), () => files.pick(role))}
+          {row("attach", "Photo or file", <span className="keys">{keyFor("attach")}</span>, () => files.pick(role))}
           {models && row("model", "Model", `${models.name ?? ""} ›`, () => toggleMenu(models.id))}
-          {role !== "rest" && row("symbols", "Find a symbol", keyFor("symbols"), symbols)}
+          {role !== "rest" && row("symbols", "Find a symbol", <span className="keys">{keyFor("symbols")}</span>, symbols)}
         </Popup>
-        {models && <ModelList {...models} />}
       </>
     );
     const tool = { type: "button", tabIndex: card ? 0 : undefined, onMouseDown: keepKeys } as const;

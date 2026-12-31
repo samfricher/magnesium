@@ -251,7 +251,7 @@ const COMMANDS: Record<string, (arg?: string) => unknown> = {
   about: () => openSettings("about"),
   "keys-help": () => openSettings("keys"),
   commands: () => change({ overlay: state.overlay?.kind === "commands" ? null : { kind: "commands" } }),
-  plan: () => change({ panel: !state.panel }),
+  plan: () => change({ panel: !state.panel, overlay: null }),
   bigger: () => resize(state.prefs.size + 1),
   smaller: () => resize(state.prefs.size - 1),
   "actual-size": () => resize(17),

@@ -26,8 +26,8 @@
 .prose li { margin: 0.2em 0; }
 .prose li::marker { color: var(--quiet); }
 .prose strong { font-weight: 600; }
-.prose a { color: inherit; text-decoration: underline; text-decoration-color: var(--faint); text-underline-offset: 3px; }
-.prose a:hover { text-decoration-color: var(--ink); }
+.prose a[href] { color: inherit; text-decoration: underline; text-decoration-color: var(--faint); text-underline-offset: 3px; }
+.prose a[href]:hover { text-decoration-color: var(--ink); }
 .prose code.path { cursor: pointer; }
 .prose blockquote { margin: 0 0 0.85em; padding-left: 1em; border-left: 1px solid var(--faint); color: var(--quiet); }
 .prose hr { border: 0; border-top: 1px solid var(--faint); margin: 1.4em 0; }
