@@ -20,6 +20,7 @@ struct Input {
     session_id: String,
     transcript_path: Option<PathBuf>,
     cwd: PathBuf,
+    agent_id: Option<String>,
     #[serde(flatten)]
     event: Event,
 }
@@ -59,6 +60,9 @@ pub(crate) fn run() -> ExitCode {
         }
         return ExitCode::SUCCESS;
     };
+    if input.agent_id.is_some() {
+        return ExitCode::SUCCESS;
+    }
     crate::locks::wait_at_most(Duration::from_secs(5));
     match Workspace::discover(&input.cwd) {
         Ok(Some(workspace)) => match handle(&input, &workspace) {

@@ -208,7 +208,7 @@ fn turns_follow_the_conversation_claude_code_clears_or_resumes_over_its_own_prot
 }
 
 #[test]
-fn the_marks_claude_code_puts_around_a_paste_are_not_kept_as_the_learners_words() {
+fn what_claude_code_adds_or_a_helper_agent_is_told_is_not_kept_as_the_learners_words() {
     let e = TestEnvironment::study();
     let pasted = |id: &str, inner: &str| {
         format!("\n\n<pasted_content id=\"{id}\">\n{inner}\n</pasted_content id=\"{id}\">\n")
@@ -223,6 +223,8 @@ fn the_marks_claude_code_puts_around_a_paste_are_not_kept_as_the_learners_words(
     ] {
         v2::prompt(&e, "whole", None, &text);
     }
+    let helper = json!({"session_id": "whole", "prompt": "Check the proof.", "agent_id": "a1"});
+    run_hook(&e, "UserPromptSubmit", helper);
     let kept = v2::rows(&e, "SELECT text FROM messages ORDER BY message_no").concat();
     let own = "My own <pasted_content id=\"1\"> stays";
     assert_eq!(kept, [code, code, "Also\n\nX = 1\n\nwhy?", own]);
