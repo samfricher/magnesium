@@ -170,19 +170,21 @@ def use_tool(name, tool_input, answer=None):
 
 def wait_for(path):
     while not os.path.exists(path):
+        if os.getppid() == 1:
+            sys.exit()
         time.sleep(0.05)
 
 
 def save_plan(tool, *blocks):
-    with open("plan.json", "w", encoding="utf-8") as handle:
-        json.dump({"plans": [{"target": "midterm-2", "days_left": 5, "blocks": [{"title": title} for title in blocks]}]}, handle)
+    with open(".magnesium/home.json", "w", encoding="utf-8") as handle:
+        json.dump({"active": True, "plans": [{"target": "midterm-2", "days_left": 5, "blocks": [{"title": title, "done": False} for title in blocks]}]}, handle)
     use_tool(tool, {"action": "write"}, "{}")
 
 
 if "--agent" in args:
     sys.stdin.readline()
-    if os.path.exists("plan.json"):
-        wait_for("planner-saves")
+    if os.environ.get("STAND_IN_PLANNER_WAITS"):
+        wait_for(os.path.join(STATE, "planner-saves"))
         save_plan("mcp__magnesium__course_map", "Lines")
     if os.environ.get("STAND_IN_PLANNER_WAITS"):
         wait_for(os.path.join(STATE, "planner-goes"))
@@ -322,14 +324,13 @@ def turn(text):
         use_tool("Bash" if "PRINTED" in text else OWN + "turn", {}, json.dumps({"planning": {"target": "midterm-2", "brief": "Plan it.", "by": "tutor"}}))
     elif "MAPPED" in text:
         save_plan(OWN + "course_map", "Lines", "Practice")
-        wait_for("seen-plan")
-    elif "MARKED" in text:
-        for said, mark in (("recorded", "wrong"), ("corrected", "right")):
-            with open("marks.json", "w", encoding="utf-8") as handle:
-                json.dump({"attempts": [{"attempt_id": "a:1", "answered_at": "2099-12-01 10:00", "label": "Bayes",
-                                         "mark": mark, "help": "none", "cold": True, "corrected": said == "corrected"}]}, handle)
-            use_tool(OWN + "turn", {}, json.dumps({said: [f"bayes {mark}"]}))
-            wait_for(f"seen-{mark}")
+        wait_for(os.path.join(STATE, "seen-plan"))
+    elif os.path.exists(os.path.join(STATE, "marks.json")):
+        opened_record = True
+        os.replace(os.path.join(STATE, "marks.json"), ".magnesium/attempts.json")
+        use_tool(OWN + "turn", {}, json.dumps({"recorded": []}))
+        if "WAITS" in text:
+            wait_for(os.path.join(STATE, "seen-mark"))
     elif not opened_record and "UNOPENED" not in text:
         opened_record = True
         use_tool(OWN + "turn", {"message": text}, "{}")
@@ -364,8 +365,6 @@ def control(request):
         running["model"] = next(row["resolvedModel"] for row in MODELS if request["model"] in (row["value"], row["resolvedModel"]))
     if subtype == "apply_flag_settings":
         running["effort"] = request["settings"]["effortLevel"] or "medium"
-    if subtype == "get_settings":
-        return {"applied": running}
     return {}
 
 

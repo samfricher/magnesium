@@ -1,10 +1,7 @@
-use std::collections::HashSet;
-use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use serde::{Deserialize, Serialize};
 
-use crate::models::ModelOption;
 use crate::runtime::Mark;
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -24,10 +21,6 @@ pub enum AgentEvent {
         text: String,
     },
     TextDropped,
-    CutOff {
-        half: String,
-        filed: Option<String>,
-    },
     Working {
         doing: Option<String>,
     },
@@ -57,8 +50,7 @@ pub enum AgentEvent {
         text: String,
     },
     Exited {
-        expected: bool,
-        detail: Option<String>,
+        detail: String,
     },
     PlanChanged,
     Marked {
@@ -77,15 +69,7 @@ pub enum AgentEvent {
     Closing {
         lines: Vec<String>,
     },
-    RecordWritten {
-        marks: bool,
-        sitting_ended: bool,
-    },
-    MapWritten,
     Settled,
-    Models {
-        models: Option<Vec<ModelOption>>,
-    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -97,16 +81,17 @@ pub enum SourceSeen {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Signals {
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub answer: bool,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub line: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub source: Option<SourceSeen>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub dispute: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub picture: Option<String>,
 }
 
@@ -164,7 +149,7 @@ pub struct Choice {
     pub description: Option<String>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Decision {
     AllowOnce,
@@ -172,7 +157,7 @@ pub enum Decision {
     Refuse,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Deserialize)]
 pub struct Answer {
     pub question: String,
     pub chosen: Vec<String>,
@@ -192,31 +177,6 @@ pub enum Permissions {
     #[default]
     Auto,
     Ask,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
-pub struct Account {
-    pub installed: bool,
-    pub signed_in: bool,
-    pub problem: Option<String>,
-}
-
-#[derive(Clone, Debug)]
-pub struct StartOptions {
-    pub folder: PathBuf,
-    pub lesson: Option<String>,
-    pub resume: Option<String>,
-    pub allowed: HashSet<String>,
-    pub payment: Payment,
-    pub model: Option<String>,
-    pub effort: Option<String>,
-    pub permissions: Permissions,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub struct Applied {
-    pub model: String,
-    pub effort: Option<String>,
 }
 
 pub type EventSink = Arc<dyn Fn(AgentEvent) + Send + Sync>;

@@ -1,6 +1,6 @@
 use std::ffi::OsStr;
 use std::fs::{self, File};
-use std::io::{ErrorKind, Read};
+use std::io::{self, ErrorKind, Read};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
@@ -18,7 +18,7 @@ const IMAGES: [&str; 9] = [
 const DOCUMENTS: [&str; 11] = [
     "pdf", "png", "jpg", "jpeg", "gif", "webp", "md", "tex", "txt", "csv", "html",
 ];
-const MAX_BYTES: u64 = 200 * 1024 * 1024;
+pub(crate) const MAX_BYTES: u64 = 200 * 1024 * 1024;
 const A_KEY: &str = "That looks like an answer key, so the window leaves it closed.";
 
 fn extension(path: &Path) -> String {
@@ -35,50 +35,52 @@ fn safe_name(text: &OsStr) -> String {
     }
 }
 
-fn claim(dir: &Path, stem: &str, ext: &str) -> Result<PathBuf, String> {
-    let mut candidate = dir.join(format!("{stem}.{ext}"));
+pub(crate) fn unwritable(error: impl std::fmt::Display) -> String {
+    format!("This space could not be written to: {error}.")
+}
+
+pub(crate) fn claim<T>(
+    dir: &Path,
+    (stem, ext): (&str, &str),
+    between: char,
+    make: fn(PathBuf) -> io::Result<T>,
+) -> Result<PathBuf, String> {
+    let mut candidate = dir.join(format!("{stem}{ext}"));
     let mut n = 1;
     loop {
-        match File::create_new(&candidate) {
+        match make(candidate.clone()) {
             Ok(_) => return Ok(candidate),
             Err(e) if e.kind() == ErrorKind::AlreadyExists => n += 1,
-            Err(e) => return Err(format!("This space could not be written to: {e}.")),
+            Err(e) => return Err(unwritable(e)),
         }
-        candidate = dir.join(format!("{stem}-{n}.{ext}"));
+        candidate = dir.join(format!("{stem}{between}{n}{ext}"));
     }
 }
 
-fn copy_to(source: &Path, dir: &Path, stem: &str, ext: &str) -> Result<PathBuf, String> {
-    let target = claim(dir, stem, ext)?;
-    fs::copy(source, &target).map_err(|e| {
-        let _ = fs::remove_file(&target);
-        format!("The file could not be copied: {e}.")
-    })?;
-    Ok(target)
-}
-
-fn keep(root: &Path, group: &str, name: &Path, source: &Path) -> Result<String, String> {
-    if size(source)? > MAX_BYTES {
-        return Err("That file is larger than 200 MB.".into());
-    }
+fn keep(
+    root: &Path,
+    group: &str,
+    name: &Path,
+    write: impl FnOnce(&Path) -> io::Result<()>,
+) -> Result<String, String> {
     let relative = Path::new("Study/handed-in")
         .join(safe_name(group.as_ref()))
         .join(crate::clock::now().format("%Y-%m-%d").to_string());
     let dir = root.join(&relative);
-    fs::create_dir_all(&dir).map_err(|e| format!("This space could not be written to: {e}."))?;
+    fs::create_dir_all(&dir).map_err(unwritable)?;
     let stem = safe_name(name.file_stem().unwrap_or_default());
     let ext = extension(name);
-    let target = if ext == "pdf" {
-        copy_to(source, &dir, &stem, "pdf")?
-    } else {
-        let target = claim(&dir, &stem, "jpg")?;
-        if shrink(source, &target) {
-            target
-        } else {
-            let _ = fs::remove_file(&target);
-            copy_to(source, &dir, &stem, &ext)?
-        }
-    };
+    let kept = |ext: &str| claim(&dir, (&stem, ext), '-', File::create_new);
+    let mut target = kept(if ext == "pdf" { ".pdf" } else { ".jpg" })?;
+    write(&target).map_err(|e| {
+        let _ = fs::remove_file(&target);
+        format!("The file could not be kept: {e}.")
+    })?;
+    if ext != "pdf" && !shrink(&target) {
+        let whole = kept(&format!(".{ext}"))?;
+        fs::rename(&target, &whole).map_err(unwritable)?;
+        target = whole;
+    }
     Ok(relative.join(named(&target)).to_string_lossy().into_owned())
 }
 
@@ -90,7 +92,12 @@ pub fn hand_in(root: &Path, group: &str, source: &Path) -> Result<String, String
     if !can_be_handed_in(&extension(source)) {
         return Err("Attach a photo or a PDF.".into());
     }
-    keep(root, group, source, source)
+    if size(source)? > MAX_BYTES {
+        return Err("That file is larger than 200 MB.".into());
+    }
+    keep(root, group, source, |target| {
+        fs::copy(source, target).map(drop)
+    })
 }
 
 pub fn hand_in_bytes(root: &Path, group: &str, name: &str, bytes: &[u8]) -> Result<String, String> {
@@ -98,71 +105,50 @@ pub fn hand_in_bytes(root: &Path, group: &str, name: &str, bytes: &[u8]) -> Resu
     if !can_be_handed_in(&extension(&name)) {
         name.set_extension("png");
     }
-    let pasted = claim(&std::env::temp_dir(), "magnesium-paste", &extension(&name))?;
-    let result = fs::write(&pasted, bytes)
-        .map_err(|e| format!("The image could not be kept: {e}."))
-        .and_then(|()| keep(root, group, &name, &pasted));
-    let _ = fs::remove_file(&pasted);
-    result
+    keep(root, group, &name, |target| fs::write(target, bytes))
 }
 
-fn shrink(source: &Path, target: &Path) -> bool {
-    let Some(sips) = paths::find_program("sips") else {
-        return false;
-    };
-    let mut command = Command::new(sips);
+fn shrink(picture: &Path) -> bool {
+    let small = picture.with_extension("part");
+    let mut command = Command::new("/usr/bin/sips");
     command
-        .args(["-s", "format", "jpeg", "-s", "formatOptions", "80"])
-        .args(["-Z", "2200"])
-        .arg(source)
-        .arg("--out")
-        .arg(target);
-    paths::run(command, Duration::from_secs(60)).is_ok()
-        && fs::metadata(target).is_ok_and(|kept| kept.is_file() && kept.len() > 0)
+        .args("-s format jpeg -s formatOptions 80 -Z 2200 --out".split(' '))
+        .args([&*small, picture]);
+    paths::answer(command, "", Duration::from_secs(60)).is_ok()
+        && fs::rename(small, picture).is_ok()
 }
 
 fn without_a_folder_put_in_front(root: &Path, given: &Path) -> Option<PathBuf> {
-    let parts: Vec<&OsStr> = given
-        .components()
-        .map(|part| match part {
-            std::path::Component::Normal(name) => Some(name),
-            _ => None,
-        })
-        .collect::<Option<_>>()?;
-    let called = |at: usize, name: Option<&OsStr>| {
+    let parts: Vec<&OsStr> = given.iter().collect();
+    let called = |at: usize, name: &OsStr| {
         parts
             .get(at)
-            .zip(name)
-            .is_some_and(|(part, name)| part.eq_ignore_ascii_case(name))
+            .is_some_and(|part| part.eq_ignore_ascii_case(name))
     };
-    let own = usize::from(called(0, root.file_name()));
-    let study = if called(own, Some(OsStr::new("Study"))) {
+    let own = usize::from(called(0, root.file_name()?));
+    let study = if called(own, OsStr::new("Study")) {
         2
     } else {
         0
     };
-    (1..=own + study)
-        .filter(|skipped| *skipped < parts.len())
-        .find_map(|skipped| {
-            let rest: PathBuf = parts[skipped..].iter().collect();
-            let named = skipped + usize::from(parts.len() - skipped > 1);
-            let folder: PathBuf = parts[..named].iter().collect();
-            let place = root.join(rest);
-            (!root.join(folder).exists() && place.is_file()).then_some(place)
-        })
+    (1..parts.len().min(own + study + 1)).find_map(|skipped| {
+        let rest: PathBuf = parts[skipped..].iter().collect();
+        let first = rest.iter().next().filter(|_| skipped + 1 < parts.len());
+        let front: PathBuf = parts[..skipped].iter().copied().chain(first).collect();
+        let place = root.join(rest);
+        (!root.join(front).exists() && place.is_file()).then_some(place)
+    })
 }
 
 pub fn inside(root: &Path, path: &str) -> Result<PathBuf, String> {
     let given = Path::new(path.trim());
-    let joined = root.join(given);
-    let joined = if joined.exists() {
-        joined
-    } else {
-        without_a_folder_put_in_front(root, given).unwrap_or(joined)
-    };
-    let resolved = joined
-        .canonicalize()
-        .map_err(|_| "That file does not exist.".to_owned())?;
+    let there = root.join(given).canonicalize().ok();
+    let there = there.or_else(|| {
+        without_a_folder_put_in_front(root, given)?
+            .canonicalize()
+            .ok()
+    });
+    let resolved = there.ok_or("That file does not exist.")?;
     let root = root.canonicalize().map_err(|e| e.to_string())?;
     if !resolved.starts_with(&root) {
         return Err("That file is outside this space.".into());
@@ -199,12 +185,7 @@ pub fn open(root: &Path, path: &str) -> Result<(), String> {
 }
 
 pub fn hand_to_system(target: &OsStr) -> Result<(), String> {
-    let opener = if cfg!(target_os = "macos") {
-        "open"
-    } else {
-        "xdg-open"
-    };
-    let mut child = Command::new(opener)
+    let mut child = Command::new("open")
         .arg(target)
         .spawn()
         .map_err(|e| format!("It could not be opened: {e}."))?;
@@ -227,9 +208,17 @@ const MAX_TEXT_BYTES: u64 = 1024 * 1024;
 const MAX_PDF_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_IMAGE_BYTES: u64 = 20 * 1024 * 1024;
 
-#[derive(Clone, Debug, Default, Serialize)]
+#[derive(Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Kind {
+    Pdf,
+    Text,
+    Image,
+}
+
+#[derive(Serialize)]
 pub struct Source {
-    pub kind: &'static str,
+    pub kind: Kind,
     pub text: Option<String>,
     pub truncated: bool,
     pub image: Option<String>,
@@ -255,13 +244,8 @@ fn size(file: &Path) -> Result<u64, String> {
 
 fn decoded(bytes: &[u8]) -> String {
     let wide = |from: fn([u8; 2]) -> u16| {
-        let units: Vec<u16> = bytes[2..]
-            .as_chunks()
-            .0
-            .iter()
-            .map(|&pair| from(pair))
-            .collect();
-        String::from_utf16_lossy(&units)
+        let units = bytes[2..].as_chunks().0.iter().map(|pair| from(*pair));
+        String::from_utf16_lossy(&units.collect::<Vec<u16>>())
     };
     match bytes {
         [0xff, 0xfe, ..] => wide(u16::from_le_bytes),
@@ -272,36 +256,26 @@ fn decoded(bytes: &[u8]) -> String {
 
 pub fn source(root: &Path, path: &str) -> Result<Source, String> {
     let file = shareable(root, path)?;
-    let ext = extension(&file);
-    let mut source = Source::default();
-    match ext.as_str() {
-        "pdf" => {
-            if size(&file)? > MAX_PDF_BYTES {
-                return Err("That PDF is larger than 64 MB.".into());
-            }
-            source.kind = "pdf";
-        }
-        "png" | "jpg" | "jpeg" | "gif" | "webp" => {
-            source.kind = "image";
-            source.image = Some(picture(&file)?);
-        }
+    let (kind, text, image) = match &*extension(&file) {
+        "pdf" if size(&file)? > MAX_PDF_BYTES => return Err("That PDF is larger than 64 MB.".into()),
+        "pdf" => (Kind::Pdf, None, None),
+        "png" | "jpg" | "jpeg" | "gif" | "webp" => (Kind::Image, None, Some(picture(&file)?)),
         ext if TEXT_SOURCES.contains(&ext) || CODE_SOURCES.contains(&ext) => {
             let mut bytes = Vec::new();
             File::open(&file)
                 .and_then(|file| file.take(MAX_TEXT_BYTES).read_to_end(&mut bytes))
                 .map_err(|e| e.to_string())?;
-            source.kind = "text";
-            source.text = Some(decoded(&bytes));
-            source.truncated = size(&file)? > MAX_TEXT_BYTES;
+            (Kind::Text, Some(decoded(&bytes)), None)
         }
-        _ => {
-            return Err(
-                "The window shows PDFs, text, code and images beside a lesson. Other files stay closed."
-                    .into(),
-            );
-        }
-    }
-    Ok(source)
+        _ => return Err("The window shows PDFs, text, code and images beside a lesson. Other files stay closed.".into()),
+    };
+    let truncated = text.is_some() && size(&file)? > MAX_TEXT_BYTES;
+    Ok(Source {
+        kind,
+        text,
+        truncated,
+        image,
+    })
 }
 
 pub fn source_pdf(root: &Path, path: &str) -> Result<Vec<u8>, String> {
@@ -491,7 +465,7 @@ mod tests {
             "Study/final/papers/2025/A.pdf",
             "Other/Materials/Week 5/slides.md",
         ] {
-            let refused = source(&root, cited).unwrap_err();
+            let refused = source(&root, cited).err().unwrap();
             assert_eq!(refused, "That file does not exist.", "{cited}");
         }
         for (cited, found) in [

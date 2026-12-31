@@ -1,5 +1,3 @@
-#![cfg(unix)]
-
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -26,11 +24,11 @@ fn built_program() -> PathBuf {
 
 fn found_by_the_tutor(program: &Path, folder: &Path, query: &str) -> Vec<String> {
     let asked = json!({"query": query, "limit": 5}).to_string();
-    let mut command = runtime::command(program);
+    let mut command = paths::command(program);
     command
         .current_dir(folder)
         .args(["adapter", "call", "search_sources"]);
-    let said = paths::run_with(command, &asked, Duration::from_secs(60)).unwrap();
+    let said = paths::answer(command, &asked, Duration::from_secs(60)).unwrap();
     let found: Value = serde_json::from_str(&said).unwrap();
     let hits = found["hits"].as_array().unwrap().iter();
     hits.map(|hit| hit["path"].as_str().unwrap().to_owned())
