@@ -6,7 +6,8 @@ use serde_json::{Value, json};
 use crate::support::TestEnvironment;
 use crate::support::mcp::McpClient;
 use crate::support::sources::{
-    Course, PdfLine, eventually, open_index, pdf_with, source_test_guard, write_source,
+    Course, PdfLine, eventually, open_index, pdf_that_takes_minutes, pdf_with, source_test_guard,
+    write_source,
 };
 
 const LESSONS: usize = 200;
@@ -99,7 +100,9 @@ fn a_damaged_index_is_built_again() {
     eventually("the lessons are found again", || {
         let request = json!({"query": "spaced retrieval note 7"});
         let found = client.call_value(2, "search_sources", request);
-        found["hits"][0]["path"] == "notes/lesson-007.md"
+        let is_found = found["hits"][0]["path"] == "notes/lesson-007.md";
+        assert!(is_found || found["still_reading"].is_string(), "{found}");
+        is_found
     });
     client.close_cleanly();
     let found: String = open_index(&environment)
@@ -122,13 +125,32 @@ fn a_file_added_during_a_lesson_is_known_to_the_very_next_call() {
     course.close();
 }
 
+#[test]
+fn small_files_are_read_at_once_beside_pdfs_that_take_minutes() {
+    let book = pdf_that_takes_minutes();
+    let small = pdf_with(
+        &[vec![PdfLine {
+            size: 10,
+            y: 700,
+            text: "a walrus slide",
+        }]],
+        &[],
+    );
+    let mut course = Course::new(&[("slides.pdf", &small)]);
+    for name in ["one.pdf", "two.pdf", "three.pdf"] {
+        course.write(name, &book);
+    }
+    assert_eq!(course.inspect("slides.pdf")["text"], "a walrus slide\n");
+    course.write("late.md", "a late walrus\n");
+    assert_eq!(course.inspect("late.md")["text"], "a late walrus\n");
+    course.close();
+}
+
 #[cfg(unix)]
 #[test]
 fn closing_the_server_stops_the_pdf_it_is_reading() {
     use std::process::{Command, Stdio};
     use std::time::{Duration, Instant};
-
-    use crate::support::sources::pdf_that_takes_minutes;
 
     let mut course = Course::new(&[("textbook.pdf", &pdf_that_takes_minutes())]);
     course.write("notes.md", "walrus\n");

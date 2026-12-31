@@ -1,15 +1,19 @@
 use std::borrow::Cow;
+use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::LazyLock;
 
+use encoding_rs::WINDOWS_1252;
 use regex::{Captures, Regex};
 use serde_json::Value;
 
 use super::policy::has_extension;
+use crate::workspace::hex;
 
 const MOST_BYTES: usize = 16 * 1024;
 const MOST_LINES: usize = 120;
 const LONGEST_TITLE: usize = 256;
+const LONGEST_OPERATOR: usize = 4;
 
 fn pattern(pattern: &str) -> Regex {
     Regex::new(pattern).expect("the pattern is valid")
@@ -21,7 +25,8 @@ static PAGE_ENTRY: LazyLock<Regex> =
     LazyLock::new(|| pattern(r"(?m)^.*[^\W\d_]{3}.*[, ]\d+(?:[-–, ]+\d+)*\s*$"));
 static MARKDOWN_TITLE: LazyLock<Regex> =
     LazyLock::new(|| pattern(r"^ {0,3}(#{1,6})[ \t]+(.*?)[ \t]*#*[ \t]*(?:\{[#.][^}]*\})?\s*$"));
-static FENCE: LazyLock<Regex> = LazyLock::new(|| pattern(r"^\s*(```|~~~)"));
+static FENCE: LazyLock<Regex> = LazyLock::new(|| pattern(r"(?s)^\s*(`{3,}|~{3,})(.*)$"));
+static OPERATOR: LazyLock<Regex> = LazyLock::new(|| pattern(r"[!#$%&*+./<=>@\\^|~:-]{2,}"));
 static LATEX_TITLE: LazyLock<Regex> = LazyLock::new(|| {
     pattern(concat!(
         r"^[^%]*?\\(?:(part|chapter|section|subsection|subsubsection|paragraph)\*?(?:\[[^\]]*\])?",
@@ -45,12 +50,32 @@ pub(crate) fn one_line(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-pub(super) fn plain_letters(text: &str) -> Cow<'_, str> {
+pub(crate) fn plain_letters(text: &str) -> Cow<'_, str> {
     const PLAIN: [&str; 7] = ["ff", "fi", "fl", "ffi", "ffl", "st", "st"];
     LIGATURE.replace_all(text, |found: &Captures| {
         let letter = found[0].chars().next().unwrap_or('\u{fb00}');
         PLAIN[letter as usize - 0xfb00]
     })
+}
+
+pub(crate) fn operators(text: &str) -> BTreeSet<&str> {
+    let runs = OPERATOR.find_iter(text);
+    let runs = runs.map(|run| run.as_str().trim_end_matches('.'));
+    runs.filter(|run| (2..=LONGEST_OPERATOR).contains(&run.len()))
+        .filter(|run| run.contains(|letter| !"-./#".contains(letter)))
+        .collect()
+}
+
+pub(super) fn operator_word(operator: &str) -> String {
+    format!("operator{}", hex(operator.as_bytes()))
+}
+
+pub(super) fn searched_words(body: &str) -> String {
+    let operators = operators(body).into_iter().map(operator_word);
+    std::iter::once(plain_letters(body).into_owned())
+        .chain(operators)
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 pub(super) fn lists_pages(page: &str) -> bool {
@@ -67,7 +92,9 @@ pub(super) fn path_words(path: &str) -> String {
 }
 
 pub(super) fn text_of(path: &Path, bytes: Vec<u8>) -> Option<String> {
-    let text = String::from_utf8(bytes).ok()?;
+    let text = String::from_utf8(bytes)
+        .or_else(|error| windows_text(error.as_bytes()).ok_or(error))
+        .ok()?;
     let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
     if text.contains('\0') {
         None
@@ -78,6 +105,12 @@ pub(super) fn text_of(path: &Path, bytes: Vec<u8>) -> Option<String> {
     } else {
         Some(text.to_owned())
     }
+}
+
+fn windows_text(bytes: &[u8]) -> Option<String> {
+    let (text, _) = WINDOWS_1252.decode_without_bom_handling(bytes);
+    let is_text = |letter: char| letter.is_whitespace() || !letter.is_control();
+    text.chars().all(is_text).then(|| text.into_owned())
 }
 
 fn web_page(html: &str) -> String {
@@ -98,9 +131,14 @@ fn notebook(json: &str) -> Option<String> {
             Value::Array(lines) => lines.iter().filter_map(Value::as_str).collect(),
             source => source.as_str().unwrap_or_default().to_owned(),
         };
+        let fence = if source.contains("```") {
+            "~~~~"
+        } else {
+            "```"
+        };
         match cell["cell_type"].as_str() {
             Some("markdown") => format!("{source}\n\n"),
-            _ => format!("```\n{source}\n```\n\n"),
+            _ => format!("{fence}\n{source}\n{fence}\n\n"),
         }
     });
     Some(cells.collect())
@@ -123,11 +161,23 @@ fn latex_title(line: &str) -> Option<(usize, String)> {
     Some((level.unwrap_or(usize::MAX), found[2].to_owned()))
 }
 
+fn fence_after<'a>(open: Option<&'a str>, line: &'a str) -> Option<&'a str> {
+    let Some((_, [run, rest])) = FENCE.captures(line).map(|found| found.extract()) else {
+        return open;
+    };
+    match open {
+        None if run.starts_with('~') || !rest.contains('`') => Some(run),
+        Some(open) if run.starts_with(open) && rest.trim().is_empty() => None,
+        _ => open,
+    }
+}
+
 pub(super) fn cut(path: &Path, text: &str) -> Vec<Passage> {
     let marked = [
         "md", "markdown", "mdx", "qmd", "rmd", "html", "htm", "ipynb",
     ];
-    let title_of: TitleOf = if has_extension(path, &marked) {
+    let is_marked = has_extension(path, &marked);
+    let title_of: TitleOf = if is_marked {
         markdown_title
     } else if has_extension(path, &["tex"]) {
         latex_title
@@ -137,10 +187,12 @@ pub(super) fn cut(path: &Path, text: &str) -> Vec<Passage> {
     let lines = short_lines(text);
     let mut passages = Vec::new();
     let mut above: Vec<(usize, String)> = Vec::new();
-    let (mut start, mut in_code) = (0, false);
+    let (mut start, mut fence) = (0, None);
     for (at, (_, line)) in lines.iter().enumerate() {
-        in_code ^= FENCE.is_match(line);
-        let title = title_of(line).filter(|(_, title)| !in_code && !title.is_empty());
+        if is_marked {
+            fence = fence_after(fence, line);
+        }
+        let title = title_of(line).filter(|(_, title)| fence.is_none() && !title.is_empty());
         if let Some((level, title)) = title {
             cut_section(&lines[start..at], &above, &mut passages);
             above.retain(|(higher, _)| *higher < level);

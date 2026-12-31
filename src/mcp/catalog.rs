@@ -33,7 +33,7 @@ pub(crate) fn get_tool(name: &str) -> Option<Tool> {
             schema_of::<crate::adapter::InstructionRequest>(),
         ),
         "search_sources" => (
-            "Search this folder's PDFs and text files, code included, by a question, plain words or a name from code. Returns paths and page/line anchors to inspect with sources, and on_the_map: map items whose title or note holds most of the words. Pictures, office files, scans and ignored files are skipped.".to_owned(),
+            "Search this folder's PDFs and text files, code included, by a question, plain words, a name or operator from code, or an exact \"phrase\" in double quotes. Returns paths and page/line anchors to inspect with sources, and on_the_map: map items whose title or note holds most of the words. Pictures, office files, scans and ignored files are skipped.".to_owned(),
             schema_of::<crate::adapter::SearchRequest>(),
         ),
         "sources" => (

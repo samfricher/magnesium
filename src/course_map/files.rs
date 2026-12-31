@@ -64,7 +64,7 @@ impl Writing<'_> {
             .unwrap_or_default();
         let (row, sections) = found.unzip();
         let sections = sections.unwrap_or_default();
-        let readable = row.as_ref().is_some_and(|row| row.sha256().is_some());
+        let readable = row.as_ref().is_some_and(ListedFile::readable);
         self.map.files.push(File {
             code: code.clone(),
             path: path.to_owned(),
@@ -99,7 +99,7 @@ impl Writing<'_> {
             return Ok(());
         };
         if let Some(file) = self.map.files.iter_mut().find(|file| file.code == code) {
-            file.readable = true;
+            file.readable = row.readable();
             file.content_sha256 = Some(sha256.to_owned());
         }
         let earlier = self.extracted_paths(code);

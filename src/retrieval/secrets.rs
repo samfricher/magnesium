@@ -18,8 +18,8 @@ static MARK: LazyLock<Regex> = LazyLock::new(|| {
 });
 static NAMED: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(concat!(
-        r#"(?im)(?:^[ \t]*|")(password|passwd|api[_-]key|secret|(?:secret|client)[_-](?:key|secret)"#,
-        r#"|token|access[_-]token)"?\s*(?::=|=>|[:=])"#,
+        r#"(?im)(?:^([ \t>*+-]*)|")(password|passwd|api[_-]key|secret|(?:secret|client)[_-](?:key|secret)"#,
+        r#"|token|access[_-]token)["*]*\s*(?::=|=>|[:=])"#,
     ))
     .expect("the pattern is valid")
 });
@@ -31,7 +31,10 @@ static TYPE_OR_BLANK: LazyLock<Regex> = LazyLock::new(|| {
 });
 
 pub(super) fn has_secret(path: &Path, text: &str, passages: &[Passage]) -> bool {
-    let titled = |passage: &Passage| passage.title.as_deref().is_some_and(in_text);
+    let titled = |passage: &Passage| {
+        let title = passage.title.as_deref().unwrap_or_default();
+        title.split(" > ").any(in_text)
+    };
     in_text(text)
         || passages
             .iter()
@@ -44,15 +47,19 @@ fn in_text(text: &str) -> bool {
         || NAMED.captures_iter(text).any(|found| {
             let given = &text[found.get_match().end()..];
             let given = &given[..given.floor_char_boundary(LONGEST_VALUE)];
-            is_secret(&found[1].to_lowercase(), given)
+            let is_listed = found
+                .get(1)
+                .is_some_and(|lead| !lead.as_str().trim().is_empty());
+            is_secret(&found[2].to_lowercase(), is_listed, given)
         })
 }
 
-fn is_secret(name: &str, given: &str) -> bool {
+fn is_secret(name: &str, is_listed: bool, given: &str) -> bool {
     if given.starts_with([':', '=']) {
         return false;
     }
-    let value = given.trim_start().lines().next().unwrap_or_default();
+    let value = given.trim_start_matches(|c: char| c == '*' || c.is_whitespace());
+    let value = value.lines().next().unwrap_or_default();
     let value = value.split_once(" = ").map_or(value, |(_, given)| given);
     let bearer = |start: &str| start.eq_ignore_ascii_case("bearer ");
     let value = match value.split_at_checked(7) {
@@ -66,7 +73,7 @@ fn is_secret(name: &str, given: &str) -> bool {
         None => value.split_whitespace().next().unwrap_or_default(),
     };
     let word = word.trim_end_matches([',', ';', ')']);
-    let is_a_course_word = matches!(name, "secret" | "token");
+    let is_a_course_word = is_listed || matches!(name, "secret" | "token");
     let random = looks_random(word);
     let is_code = quote.is_none()
         && (TYPE_OR_BLANK.is_match(word)
@@ -88,7 +95,8 @@ fn looks_random(word: &str) -> bool {
 
 fn is_a_key(line: &str) -> bool {
     let line = line.trim().trim_matches(['`', '"', '\'']);
-    let allowed = |c: char| c.is_ascii_alphanumeric() || "-_+/=.".contains(c);
+    let signed = line.starts_with("eyJ") && line.split('.').count() == 3;
+    let allowed = |c: char| c.is_ascii_alphanumeric() || "-_+/=".contains(c) || signed && c == '.';
     line.chars().all(allowed)
         && line.chars().filter(char::is_ascii_alphanumeric).count() >= SHORTEST_KEY
 }
@@ -146,6 +154,9 @@ mod tests {
             "token: bearer eyJhbGciOiJIUzI1NiJ9.e30.abc",
             "token = 'a,b1c2d3e4f5'",
             "-----BEGIN X25519 PRIVATE KEY-----",
+            "- password: hunter2",
+            "* **Password:** hunter2",
+            "> **API_KEY**: 9f8e7d6c5b4a",
         ] {
             assert!(in_text(held), "{held}");
         }
@@ -188,6 +199,8 @@ mod tests {
             "token: [CLS] the first token of every sequence",
             "password: string | undefined;",
             "password=$DB_PASSWORD",
+            "- password: The password for the account",
+            "- **Password**: something you know",
         ] {
             assert!(!in_text(ordinary), "{ordinary}");
         }

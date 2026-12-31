@@ -5,7 +5,9 @@ use serde_json::{Value, json};
 
 use super::helpers::resolve_workspace;
 use super::types::{AnchorKind, SearchRequest};
-use crate::retrieval::{State, catch_up, is_pdf, list_files, query_words, search};
+use crate::retrieval::{
+    State, catch_up, is_pdf, list_files, operators, plain_letters, query_words, search,
+};
 use crate::workspace::source_index_path;
 
 const MOST_HITS: usize = 64;
@@ -32,7 +34,8 @@ pub(crate) fn handle_search(cwd: &Path, request: &SearchRequest) -> Result<Value
     catch_up(workspace.root(), None).map_err(|error| error.to_string())?;
     let hits = search(&index, &request.query, Path::new(folder), limit)
         .map_err(|error| error.to_string())?;
-    let words = query_words(&request.query);
+    let mut words = query_words(&request.query);
+    words.extend(operators(&request.query).into_iter().map(str::to_owned));
     let hits: Vec<_> = hits
         .iter()
         .map(|hit| {
@@ -89,7 +92,7 @@ fn snippet<'a>(body: &'a str, words: &[String]) -> &'a str {
         &body[start..end.map_or(body.len(), |(end, _)| start + end)]
     };
     let held = |start: &usize| {
-        let text = from(*start).to_lowercase();
+        let text = plain_letters(from(*start)).to_lowercase();
         stems.iter().filter(|stem| text.contains(*stem)).count()
     };
     let mut starts = vec![0];

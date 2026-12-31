@@ -88,6 +88,29 @@ fn a_pdf_with_text_is_read_whatever_its_name_and_a_scan_is_not() {
 }
 
 #[test]
+fn only_a_pdf_is_called_a_scan_and_a_missing_folder_is_not_called_outside() {
+    let e = TestEnvironment::study();
+    let page = b"<html><body>\n<h1>Tides</h1><p>two a day</p></body></html>";
+    let files: &[(&str, &[u8], Option<&str>)] = &[
+        ("page.html", page, None),
+        ("notes.md", b"\n# Tides\n\ntwo a day\n", None),
+        ("marks.csv", b"caf\xe9,3\n", None),
+        ("no pages.pdf", &pdf(&[]), Some("scanned")),
+        ("one scan.pdf", &pdf(&["Tides", ""]), Some("partly_scanned")),
+    ];
+    for (name, bytes, _) in files {
+        add(&e, name, bytes);
+    }
+    let mut paths = files.iter().map(|(name, ..)| *name).collect::<Vec<_>>();
+    paths.push("no such folder/notes.md");
+    let found = searchable(&e, &e.workspace, &paths);
+    let found: Vec<_> = found.iter().map(|file| file["reason"].as_str()).collect();
+    let mut expected: Vec<_> = files.iter().map(|(.., reason)| *reason).collect();
+    expected.push(Some("missing"));
+    assert_eq!(found, expected);
+}
+
+#[test]
 fn a_note_named_for_a_key_that_holds_one_is_left_out() {
     let e = TestEnvironment::study();
     add(&e, "answer key.md", b"# Key\nsk9Qm2xV7bLt4RwZ8nYp3KdHc6\n");

@@ -11,12 +11,15 @@ use serde::{Deserialize, Serialize};
 
 use super::Result;
 use super::policy::{LeftOut, Policy, by_kind, is_pdf};
-use super::text::{Passage, lists_pages, path_words, plain_letters};
-use crate::sql::Sql;
-use crate::workspace::{apply_sync_policy, open_private_lock, private_database, shown_path};
+use super::read::{Reading, read};
+use super::text::{lists_pages, path_words, plain_letters, searched_words};
+use crate::sql::{Sql, rows_of};
+use crate::workspace::{
+    apply_sync_policy, open_private_lock, private_database, reject_symlink_components, shown_path,
+};
 
 const APPLICATION: i64 = 0x4d47_5358;
-const VERSION: i64 = 100;
+const VERSION: i64 = 101;
 const LOCK_WAIT: Duration = Duration::from_secs(10);
 
 const SCHEMA: &str = "
@@ -83,6 +86,14 @@ impl Stamp {
     }
 }
 
+rows_of! {
+    struct Unread {
+        path: String,
+        size: i64,
+        modified: i64,
+    }
+}
+
 pub(crate) struct Index(Connection);
 
 impl Deref for Index {
@@ -106,7 +117,7 @@ impl Index {
                 .and_then(rusqlite::Error::sqlite_error_code);
             match code {
                 Some(ErrorCode::NotADatabase | ErrorCode::DatabaseCorrupt) => {
-                    Self::connect(path)?.create()?;
+                    Self::start_again(path)?;
                     attempt()
                 }
                 _ => Err(error),
@@ -114,14 +125,26 @@ impl Index {
         })
     }
 
+    fn start_again(path: &Path) -> Result<()> {
+        let _one_at_a_time = Self::lock(path)?;
+        let index = Self::connect(path)?;
+        index.create()?;
+        let root = path.ancestors().nth(3).unwrap_or(path);
+        index.look(&Policy::read(root)?)
+    }
+
+    fn lock(path: &Path) -> Result<File> {
+        let lock = path.with_file_name("create.lock");
+        reject_symlink_components(&lock, path.parent().unwrap_or(path))?;
+        let lock = open_private_lock(&lock)?;
+        lock.lock()?;
+        Ok(lock)
+    }
+
     pub(super) fn open(path: &Path) -> Result<Self> {
         let index = Self::connect(path)?;
         if index.version()? < VERSION {
-            let _one_at_a_time = {
-                let lock = open_private_lock(&path.with_file_name("create.lock"))?;
-                lock.lock()?;
-                lock
-            };
+            let _one_at_a_time = Self::lock(path)?;
             if index.version()? < VERSION {
                 index.create()?;
             }
@@ -218,28 +241,35 @@ impl Index {
         Ok(())
     }
 
-    pub(super) fn keep(
-        &self,
-        id: i64,
-        path: &str,
-        stamp: Stamp,
-        state: &State,
-        passages: &[Passage],
-    ) -> rusqlite::Result<()> {
+    pub(super) fn read_file(&self, policy: &Policy, unread: &Unread) -> rusqlite::Result<()> {
+        if let Some(reading) = read(policy, Path::new(&unread.path)) {
+            return self.keep(unread, &reading);
+        }
         let transaction = self.write()?;
-        let still_waiting = self
-            .prepare_cached(
-                "UPDATE files SET size = ?2, modified = ?3, state = ?4
-                 WHERE id = ?1 AND state = ?5",
-            )?
-            .execute(params![
-                id,
-                stamp.size,
-                stamp.modified,
-                state,
+        self.forget(&unread.path)?;
+        transaction.commit()
+    }
+
+    fn keep(&self, unread: &Unread, reading: &Reading) -> rusqlite::Result<()> {
+        let path = &unread.path;
+        let transaction = self.write()?;
+        let still_waiting: Vec<i64> = self.values(
+            "UPDATE files SET size = ?4, modified = ?5, state = ?6
+             WHERE path = ?1 AND size = ?2 AND modified = ?3 AND state = ?7 RETURNING id",
+            params![
+                path,
+                unread.size,
+                unread.modified,
+                reading.stamp.size,
+                reading.stamp.modified,
+                reading.state,
                 State::Waiting
-            ])?;
-        for passage in passages.iter().filter(|_| still_waiting == 1) {
+            ],
+        )?;
+        let kept = still_waiting
+            .iter()
+            .flat_map(|id| reading.passages.iter().map(move |passage| (id, passage)));
+        for (id, passage) in kept {
             self.prepare_cached(
                 "INSERT INTO passages(file, first, last, title, body, lists_pages)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
@@ -260,7 +290,7 @@ impl Index {
                 self.last_insert_rowid(),
                 path_words(path),
                 title,
-                plain_letters(&passage.body)
+                searched_words(&passage.body)
             ])?;
         }
         transaction.commit()
@@ -286,4 +316,50 @@ fn walk(policy: &Policy) -> Result<Vec<(PathBuf, Metadata)>> {
         }
     }
     Ok(files)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::path::Path;
+
+    use super::{Index, State, Unread};
+    use crate::retrieval::policy::Policy;
+    use crate::retrieval::read::read;
+    use crate::sql::Sql;
+    use crate::workspace::source_index_path;
+
+    #[test]
+    fn what_was_read_is_kept_only_on_the_file_and_the_edit_it_was_read_from() {
+        let root = std::env::temp_dir().join(crate::ids::new_id("index-test").unwrap());
+        fs::create_dir_all(root.join(".magnesium/index")).unwrap();
+        let write = |name: &str, text: &str| fs::write(root.join(name), text).unwrap();
+        let policy = Policy::read(&root).unwrap();
+        let index = Index::open(&source_index_path(&policy.root)).unwrap();
+        let waiting = || -> Unread {
+            index.look(&policy).unwrap();
+            let sql = "SELECT path, size, modified FROM files WHERE state = ?1";
+            index.row(sql, [State::Waiting]).unwrap().unwrap()
+        };
+        let bodies = || -> Vec<String> { index.values("SELECT body FROM passages", []).unwrap() };
+
+        write("old.md", "an old otter\n");
+        let old = waiting();
+        let old_text = read(&policy, Path::new("old.md")).unwrap();
+        fs::remove_file(root.join("old.md")).unwrap();
+        write("new.md", "a new newt\n");
+        let new = waiting();
+        index.keep(&old, &old_text).unwrap();
+        assert_eq!(bodies(), [""; 0], "another file's words");
+
+        let new_text = read(&policy, Path::new("new.md")).unwrap();
+        write("new.md", "an edited newt\n");
+        let edited = waiting();
+        index.keep(&new, &new_text).unwrap();
+        assert_eq!(bodies(), [""; 0], "words from before the edit");
+
+        index.read_file(&policy, &edited).unwrap();
+        assert_eq!(bodies(), ["an edited newt\n"]);
+        fs::remove_dir_all(root).unwrap();
+    }
 }

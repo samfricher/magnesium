@@ -8,9 +8,8 @@ use std::time::{Duration, Instant};
 use serde_json::json;
 
 use super::Result;
-use super::index::{Index, State};
+use super::index::{Index, State, Unread};
 use super::policy::Policy;
-use super::read::read;
 use crate::request::OperationCancellation;
 use crate::sql::Sql;
 use crate::workspace::{open_private_lock, reject_symlink_components, source_index_path};
@@ -83,7 +82,16 @@ pub(crate) fn catch_up(root: &Path, path: Option<&str>) -> Result<()> {
             wake(root);
         }
         while waiting()? && Instant::now() < ends && !OperationCancellation::none().is_cancelled() {
-            thread::sleep(TICK);
+            let notes_first: Option<Unread> = index.row(
+                "SELECT path, size, modified FROM files
+                 WHERE state = ?1 AND path NOT LIKE '%.pdf'
+                 ORDER BY path IS ?2 DESC, modified DESC LIMIT 1",
+                (State::Waiting, path),
+            )?;
+            match notes_first {
+                Some(note) => index.read_file(&policy, &note)?,
+                None => thread::sleep(TICK),
+            }
         }
         Ok(())
     })
@@ -104,18 +112,16 @@ fn read_waiting(root: &Path, retry_failed: bool) -> Result<bool> {
             let again = "UPDATE files SET state = ?1 WHERE state LIKE '{\"failed\"%'";
             index.execute(again, [State::Waiting])?;
         }
-        let waiting: Vec<(i64, String)> = index.rows(
-            "SELECT id, path FROM files WHERE state = ?1 ORDER BY size",
+        let waiting: Vec<Unread> = index.rows(
+            "SELECT path, size, modified FROM files WHERE state = ?1 ORDER BY size DESC",
             [State::Waiting],
         )?;
         let queue = Mutex::new(waiting);
         let next = || queue.lock().unwrap_or_else(PoisonError::into_inner).pop();
         let reader = || {
             let index = Index::open(&path)?;
-            while let Some((id, path)) = next() {
-                if let Some(read) = read(&policy, Path::new(&path)) {
-                    index.keep(id, &path, read.stamp, &read.state, &read.passages)?;
-                }
+            while let Some(unread) = next() {
+                index.read_file(&policy, &unread)?;
             }
             Ok(())
         };

@@ -22,7 +22,7 @@ pub(crate) use policy::{
 };
 pub(crate) use search::{query_words, search};
 pub(crate) use searchable::run as run_searchable;
-pub(crate) use text::one_line;
+pub(crate) use text::{one_line, operators, plain_letters};
 pub(crate) use worker::{
     background_indexing_on, catch_up, run_index, start_background_index, wake,
 };
