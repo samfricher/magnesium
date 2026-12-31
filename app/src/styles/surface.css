@@ -473,7 +473,7 @@ button.next:hover { color: color-mix(in srgb, var(--text) 82%, var(--ink)); }
 .model-effort-name::after { content: ":"; }
 .model-fold .row-label { font: 400 0.824rem/1.5 var(--app); color: var(--quiet); }
 .model-note { margin: 0.35rem 1.1rem 0.1rem calc(1.35rem + var(--hang)); font: 400 0.72rem/1.45 var(--app); color: var(--quiet); text-wrap: balance; }
-.model-note[role="alert"] { color: var(--text); }
+.model-note[role="alert"] { position: sticky; bottom: -0.45rem; padding-bottom: 0.45rem; color: var(--text); background: var(--raised); }
 :root[data-input="key"] .model-list .row:focus-visible { outline: none; background: var(--tint); }
 :root[data-input="key"] .segment:focus-visible,
 :root[data-input="key"] .segment input:focus-visible + span { outline: none; text-decoration: underline; text-decoration-color: var(--ink); text-decoration-style: dotted; text-underline-offset: 4px; }
@@ -697,7 +697,7 @@ button.maths-word:is(:hover, .on) { background: var(--ink-soft); }
   position: sticky;
   bottom: 0;
   z-index: 2;
-  margin: 0 calc(-1 * var(--hang) + 1px) -0.7rem;
+  margin: -0.6rem calc(-1 * var(--hang) + 1px) -0.7rem;
   padding: 0.6rem calc(var(--hang) - 1px) 0.7rem;
   border-radius: 0 0 12px 12px;
   background: var(--raised);
