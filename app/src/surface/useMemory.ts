@@ -29,7 +29,9 @@ export function useMemory(folder: string, place: string, session: SessionState, 
     if (looking) tellLooked(folder);
   }, [looking, text, folder]);
 
-  const turn = useStable((next: boolean) => void (task && keep(turnMemory(task, kept, next))));
+  const turn = useStable((next: boolean) => {
+    if (task) keep(turnMemory(task, kept, next));
+  });
   const control = useMemo<MemoryControl | null>(() => (text === null ? null : { on, practice, turn }), [text === null, on, practice]);
   return { control, covers, linksOpen: linksOpenBeside(session, on), source: sourceOf(task, kept) };
 }

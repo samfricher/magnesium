@@ -4,13 +4,14 @@ import { createRoot } from "react-dom/client";
 import { App } from "./App";
 import { api } from "./bridge";
 import { start } from "./shell";
+import { closest } from "./stable";
 import "./styles/surface.css";
 import "./styles/prose.css";
 import "./styles/window.css";
 import "./styles/side.css";
 
 const root = document.documentElement;
-const inLine = (event: Event) => event.target instanceof Element && event.target.closest(".line.lesson") !== null;
+const inLine = (event: Event) => closest(event, ".line.lesson") !== null;
 const stopTyping = () => delete root.dataset.typing;
 
 root.dataset.input = "pointer";
@@ -29,8 +30,8 @@ window.addEventListener(
 
 const REACHABLE = 'button, a[href], [role="button"], summary';
 
-const reach = (element: Element) => {
-  if (element.matches(REACHABLE) && !element.matches("[tabindex], button:disabled")) element.setAttribute("tabindex", "0");
+const reach = (node: Node) => {
+  if (node instanceof Element && node.matches(REACHABLE) && !node.matches("[tabindex], button:disabled")) node.setAttribute("tabindex", "0");
 };
 const reachAll = (node: Node) => {
   if (node instanceof Element) [node, ...node.querySelectorAll(REACHABLE)].forEach(reach);
@@ -39,7 +40,7 @@ const reachAll = (node: Node) => {
 reachAll(root);
 new MutationObserver((changes) => {
   for (const { type, target, addedNodes } of changes) {
-    if (type === "attributes") reach(target as Element);
+    if (type === "attributes") reach(target);
     else addedNodes.forEach(reachAll);
   }
 }).observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ["disabled", "href", "role"] });
@@ -60,7 +61,7 @@ class Kept extends Component<{ children: ReactNode }, { failed: string | null }>
 }
 
 void start().then(() =>
-  createRoot(document.getElementById("root")!).render(
+  createRoot(document.querySelector("#root") ?? document.body).render(
     <Kept>
       <App />
     </Kept>,

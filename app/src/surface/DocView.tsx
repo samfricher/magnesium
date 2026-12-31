@@ -5,6 +5,7 @@ import { drawDiagrams, useDark } from "../diagrams";
 import type { OpenDoc } from "../docs";
 import { openPdf, type Pdf } from "../pdf";
 import { renderMarkdown } from "../render";
+import { closest, onPage } from "../stable";
 import { useTimer } from "../timer";
 import type { Source } from "../types";
 import { CITED_FROM_TOP, citedRange, shownOnce } from "./cited";
@@ -19,7 +20,7 @@ export type DocHandle = { zoom: (by: 1 | -1 | 0) => void; focus: () => void };
 export type DocState = { zoom: number | null; refused: boolean };
 
 function onLink(event: React.MouseEvent) {
-  const link = (event.target as Element).closest("a");
+  const link = closest(event.nativeEvent, "a");
   if (!link) return;
   event.preventDefault();
   const href = link.getAttribute("href") ?? "";
@@ -32,29 +33,29 @@ function FlowDoc({ source, doc, folder, find, onPlace }: { source: Source; doc: 
   const dark = useDark();
   const page = useMemo(() => (/\.(md|markdown)$/i.test(doc.path) ? renderMarkdown(source.text ?? "") : null), [source]);
   const toPlace = () => {
-    const el = box.current!;
+    const el = onPage(box);
     if (el.scrollTop === 0) el.scrollTop = doc.scroll * Math.max(0, el.scrollHeight - el.clientHeight);
   };
   useLayoutEffect(toPlace, []);
   useEffect(() => {
     if (page === null) return;
-    loadImages(box.current!, folder, doc.path.split("/").slice(0, -1).join("/"));
+    loadImages(onPage(box), folder, doc.path.slice(0, Math.max(0, doc.path.lastIndexOf("/"))));
   }, [page]);
-  useEffect(() => drawDiagrams(box.current!), [page, dark]);
+  useEffect(() => drawDiagrams(onPage(box)), [page, dark]);
   useLayoutEffect(() => {
-    const el = box.current!;
+    const el = onPage(box);
     const range = find && citedRange(el, find.text);
     if (!range) return;
-    CSS.highlights?.set(CITED_NAME, new Highlight(range));
+    CSS.highlights.set(CITED_NAME, new Highlight(range));
     if (!shownOnce.has(find)) {
       shownOnce.add(find);
       el.scrollTop += range.getBoundingClientRect().top - el.getBoundingClientRect().top - el.clientHeight * CITED_FROM_TOP;
     }
-    return () => void CSS.highlights?.delete(CITED_NAME);
+    return () => void CSS.highlights.delete(CITED_NAME);
   }, [find]);
   const onScroll = () =>
     saveSoon(() => {
-      const el = box.current!;
+      const el = onPage(box);
       const most = el.scrollHeight - el.clientHeight;
       onPlace({ scroll: most > 0 ? Math.min(1, Math.max(0, el.scrollTop / most)) : 0 });
     }, SAVE_MS);
@@ -83,41 +84,41 @@ type Props = {
   onReady: () => void;
 };
 
+type Shown = { kind: "opening" } | { kind: "failed"; why: string } | { kind: "pdf"; pdf: Pdf } | { kind: "flow"; source: Source };
+
 export function DocView({ doc, folder, goTo, find, onPlace, onNote, onState, onReady }: Props) {
-  const [shown, setShown] = useState<{ source?: Source; pdf?: Pdf; failed?: string }>({});
-  const { source, pdf, failed } = shown;
+  const [shown, setShown] = useState<Shown>({ kind: "opening" });
   const cited = find?.path === doc.path ? find : null;
 
   useEffect(() => {
     let left = false;
-    let opened: Pdf | undefined;
-    void (async () => {
-      try {
-        const source = await api.source(doc.path, folder);
-        if (!left && source.kind === "pdf") opened = await openPdf(await api.sourcePdf(doc.path, folder));
-        if (left) return void opened?.destroy();
-        if (!opened) onState({ zoom: null, refused: false });
-        setShown({ source, pdf: opened });
-      } catch (problem) {
-        if (left) return;
-        const failed = String(problem).replace(/^Error: /, "");
-        setShown({ failed });
-        onState({ zoom: null, refused: /answer key/i.test(failed) });
-      }
-    })();
+    const read = async (): Promise<Shown> => {
+      const source = await api.source(doc.path, folder);
+      return source.kind === "pdf" ? { kind: "pdf", pdf: await openPdf(await api.sourcePdf(doc.path, folder)) } : { kind: "flow", source };
+    };
+    const reading = read().catch((problem: unknown): Shown => ({ kind: "failed", why: String(problem).replace(/^Error: /, "") }));
+    void reading.then((found) => {
+      if (left) return;
+      setShown(found);
+      if (found.kind !== "pdf") onState({ zoom: null, refused: found.kind === "failed" && /answer key/i.test(found.why) });
+    });
     return () => {
       left = true;
-      void opened?.destroy();
+      void reading.then((found) => (found.kind === "pdf" ? found.pdf.destroy() : undefined));
     };
   }, []);
-
-  const ready = pdf !== undefined || source !== undefined;
   useEffect(() => {
-    if (ready) onReady();
-  }, [ready]);
+    if (shown.kind === "pdf" || shown.kind === "flow") onReady();
+  }, [shown]);
 
-  if (failed !== undefined) return <p className="doc-note">{failed}</p>;
-  if (pdf) return <PdfDoc pdf={pdf} doc={doc} goTo={goTo} find={cited} onPlace={onPlace} onNote={onNote} onZoom={(zoom) => onState({ zoom, refused: false })} />;
-  if (source) return <FlowDoc source={source} doc={doc} folder={folder} find={cited} onPlace={onPlace} />;
-  return <p className="doc-note">Opening…</p>;
+  switch (shown.kind) {
+    case "opening":
+      return <p className="doc-note">Opening…</p>;
+    case "failed":
+      return <p className="doc-note">{shown.why}</p>;
+    case "pdf":
+      return <PdfDoc pdf={shown.pdf} doc={doc} goTo={goTo} find={cited} onPlace={onPlace} onNote={onNote} onZoom={(zoom) => onState({ zoom, refused: false })} />;
+    case "flow":
+      return <FlowDoc source={shown.source} doc={doc} folder={folder} find={cited} onPlace={onPlace} />;
+  }
 }

@@ -1,8 +1,8 @@
-export function readJson<T>(name: string): T | null {
+export function readJson<T extends object>(name: string, usual: T): T {
   try {
-    return JSON.parse(window.localStorage.getItem(name) ?? "null") as T | null;
+    return { ...usual, ...JSON.parse(window.localStorage.getItem(name) ?? "{}") };
   } catch {
-    return null;
+    return usual;
   }
 }
 
@@ -18,7 +18,8 @@ export function keptUnder<Value extends object>(name: string, most: number, blan
   let rows: Record<string, Row> | null = null;
   let timer: number | undefined;
   const listeners = new Set<() => void>();
-  const read = () => Object.entries(readJson<{ by: Record<string, Row> }>(name)?.by ?? {}).map(([key, row]) => [key, { ...blank, ...row }]);
+  const nothing: { by: Record<string, Row> } = { by: {} };
+  const read = () => Object.entries(readJson(name, nothing).by).map(([key, row]) => [key, { ...blank, ...row }]);
   const all = (): Record<string, Row> => (rows ??= Object.fromEntries(read()));
   const flush = () => {
     window.clearTimeout(timer);

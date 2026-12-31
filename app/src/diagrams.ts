@@ -73,7 +73,7 @@ export function drawDiagrams(root: HTMLElement, unfinished: Element | null = nul
   if (root.clientWidth > 0) roomSeen = root.clientWidth - 32;
   root.querySelectorAll<HTMLElement>("pre:has(> code.language-mermaid), .diagram").forEach((was) => {
     if (was === unfinished) return;
-    const source = was.dataset.source ?? was.textContent ?? "";
+    const source = was.dataset.source ?? was.textContent;
     const key = `${isDark()}:${source}`;
     const drawing = kept.get(key) ?? drawn(source, roomSeen).catch(() => null);
     kept.set(key, drawing);

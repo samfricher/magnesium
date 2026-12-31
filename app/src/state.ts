@@ -15,6 +15,8 @@ export type Checking = Added & { folder: string; lesson?: string };
 
 export type LessonNow = { open: boolean; begun: boolean; asking: boolean; covered: boolean };
 
+export type Saved = { tabs: Tab[]; active: number; panel: boolean; checking?: Checking[]; seen_ms: number };
+
 type State = {
   setup: Setup | null;
   about: About | null;
@@ -36,7 +38,6 @@ type State = {
   readAgain: number;
   checking: Checking[];
   drawn: boolean;
-  idle: boolean;
 };
 
 export const state: State = {
@@ -60,7 +61,6 @@ export const state: State = {
   readAgain: 0,
   checking: [],
   drawn: false,
-  idle: false,
 };
 
 const listeners = new Set<() => void>();

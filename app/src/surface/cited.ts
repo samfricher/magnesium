@@ -7,9 +7,9 @@ export const shownOnce = new WeakSet<Cited>();
 
 export function citedRange(within: Element, words: string): Range | null {
   const walk = document.createTreeWalker(within, NodeFilter.SHOW_TEXT);
-  const nodes: Text[] = [];
-  while (walk.nextNode()) nodes.push(walk.currentNode as Text);
-  const found = citedIn(nodes.map((node) => node.data), words);
+  const nodes: Node[] = [];
+  while (walk.nextNode()) nodes.push(walk.currentNode);
+  const found = citedIn(nodes.map((node) => node.nodeValue ?? ""), words);
   if (!found) return null;
   const [first, last] = [nodes[found.first.piece], nodes[found.last.piece]];
   if (!first || !last) return null;

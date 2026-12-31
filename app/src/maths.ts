@@ -539,7 +539,8 @@ const bare = (node: N): N => (node.t === "group" && node.open !== "[" && node.a.
 const lastOf = (node: N): N => (node.t === "mul" ? lastOf(node.b) : node);
 const zeroLed = (number: string): string => number.replace(/^\./, "0.");
 
-const tex = (node: N): string => (TEX[node.t] as (node: N) => string)(node);
+const draw = <K extends keyof Nodes>(kind: K, node: Nodes[K]): string => TEX[kind](node);
+const tex = (node: N): string => draw(node.t, node);
 const inside = (node: N): string => tex(bare(node));
 const braced = (before: string, node: N | undefined): string => (node ? `${before}{${inside(node)}}` : "");
 const TEX_OPS = table({ "+-": "\\pm", "∪": "\\cup", "∩": "\\cap", "%": "\\%", "°": "^{\\circ}" });
@@ -748,7 +749,7 @@ export function wordsFor(taskTex: string[]): { tex: string; type: string }[] {
   for (const name of said) if (GREEK[name]) found.push({ tex: `\\${name}`, type: name });
   for (const type of TAUGHT) {
     const { tex: shown } = putFor(type);
-    const name = /^\\begin/.test(shown) ? "matrix" : (/^\\([a-z]+)/.exec(shown)?.[1] ?? "");
+    const name = shown.startsWith("\\begin") ? "matrix" : (/^\\([a-z]+)/.exec(shown)?.[1] ?? "");
     if (said.includes(name)) found.push({ tex: shown, type });
   }
   for (const [, letter, long, short = ""] of all.matchAll(/(?:^|[^\\A-Za-z])([A-Za-z])_(?:\{([A-Za-z0-9]+)\}|([A-Za-z0-9]))/g)) {

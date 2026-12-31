@@ -1,4 +1,4 @@
-export type Spot = { piece: number; from: number; to: number };
+type Spot = { piece: number; from: number; to: number };
 export type Found = { first: Spot; last: Spot; words: number; whole: boolean };
 
 const FEWEST = 8;

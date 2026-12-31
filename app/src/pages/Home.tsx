@@ -1,8 +1,8 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 
 import { api } from "../bridge";
 import { checkAgain, findFolders, goWorkspace, mostRecent, newFolder, pickFolder, signIn } from "../shell";
-import { readAheadSpace } from "../space";
+import { onPage } from "../stable";
 import { useShell } from "../state";
 import type { Setup } from "../types";
 import { displayName } from "../words";
@@ -31,7 +31,7 @@ function setupStep(setup: Setup | null, signingIn: boolean): Step | null {
       choices: [{ label: "Open Anthropic’s install page", run: () => api.openUrl(INSTALL_PAGE) }, again],
     };
   if (account.signed_in) return null;
-  return { next: "Sign in to Claude Code", where: signingIn ? "Waiting for the sign-in to finish in your browser." : account.problem!, choices: [{ label: "Sign in", run: signIn }, again] };
+  return { next: "Sign in to Claude Code", where: signingIn ? "Waiting for the sign-in to finish in your browser." : (account.problem ?? "Lessons use your own Claude Code account."), choices: [{ label: "Sign in", run: signIn }, again] };
 }
 
 function SetupPart({ step, focus }: { step: Step; focus: boolean }) {
@@ -101,18 +101,12 @@ export function HomePage({ focus }: { focus: boolean }) {
   const lead = mostRecent(spaces)?.folder;
   const here = spaces.find((space) => space.folder === chosen)?.folder ?? lead;
   const hung = useMargin(column, ".home-scroll", [spaces.length, step !== null]);
-  const rows = () => Array.from(column.current!.querySelectorAll<HTMLElement>("[data-row]"));
+  const rows = () => Array.from(onPage(column).querySelectorAll<HTMLElement>("[data-row]"));
 
   useLayoutEffect(() => {
-    if (!focus || step || column.current!.contains(document.activeElement)) return;
+    if (!focus || step || onPage(column).contains(document.activeElement)) return;
     (rows().find((row) => row.dataset.folder === here) ?? rows()[0])?.focus({ preventScroll: true });
   }, [focus, step !== null, spaces.length, here]);
-
-  useEffect(() => {
-    if (!lead || step) return;
-    const idle = window.setTimeout(() => readAheadSpace(lead), 120);
-    return () => window.clearTimeout(idle);
-  }, [lead, step !== null]);
 
   return (
     <div className="page home-page home-scroll" data-page="home">
@@ -134,11 +128,7 @@ export function HomePage({ focus }: { focus: boolean }) {
                       data-row=""
                       data-folder={folder}
                       data-drive={`workspace-${displayName(name)}`}
-                      onFocus={() => {
-                        setChosen(folder);
-                        readAheadSpace(folder);
-                      }}
-                      onPointerEnter={() => readAheadSpace(folder)}
+                      onFocus={() => setChosen(folder)}
                       onClick={() => goWorkspace(folder)}
                     >
                       {open && <span className="open-dot" aria-hidden="true" />}

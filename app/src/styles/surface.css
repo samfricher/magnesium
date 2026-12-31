@@ -310,14 +310,7 @@ button.next:hover { color: color-mix(in srgb, var(--text) 82%, var(--ink)); }
 }
 .veil p { font: 400 0.882rem/1.4 var(--app); color: var(--ink); }
 
-.scrim {
-  position: fixed;
-  inset: 0;
-  background: color-mix(in srgb, var(--ground) 62%, transparent);
-  z-index: 20;
-}
-
-.layer { z-index: 21; }
+.layer::backdrop { background: color-mix(in srgb, var(--ground) 62%, transparent); }
 .layer,
 .popup {
   background: var(--raised);
@@ -327,7 +320,9 @@ button.next:hover { color: color-mix(in srgb, var(--text) 82%, var(--ink)); }
 }
 
 .layer {
-  position: fixed;
+  margin: 0;
+  padding: 0;
+  color: inherit;
   inset: 12vh auto auto 50%;
   transform: translateX(-50%);
   width: min(620px, calc(100vw - 32px));

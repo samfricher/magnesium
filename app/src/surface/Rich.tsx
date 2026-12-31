@@ -32,7 +32,7 @@ export function loadImages(root: HTMLElement, folder: string, within = "") {
   });
 }
 
-export async function openLink(href: string, folder: string): Promise<void> {
+async function openLink(href: string, folder: string): Promise<void> {
   if (/^https?:\/\//i.test(href)) await api.openUrl(href);
   else if (isLocalHref(href)) await api.openFile(localPath(href), folder);
 }

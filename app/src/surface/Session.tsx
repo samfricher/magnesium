@@ -1,6 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
-import { FIRST_PAGE, homeOf, pageOf, planOf, take } from "../ahead";
 import { askInShort, askOf } from "../ask";
 import { api } from "../bridge";
 import { fitPanelWidth, sessionDocsKey, useDocs } from "../docs";
@@ -12,7 +11,7 @@ import { liftMath } from "../render";
 import { onCopyMaths, passageIn, selectedRange } from "../selection";
 import { claim, folderName, handles, onBusy, onSession, onShowPanel, onTitle, setupWait, signIn, tabTitle, tellLesson } from "../shell";
 import type { SourceRef } from "../sources";
-import { useStable } from "../stable";
+import { closest, composing, leaveFocus, useStable } from "../stable";
 import { useShell } from "../state";
 import type { AgentEvent, Answer, Decision, Home, Mark, Plan } from "../types";
 import { displayName, firstWords, markWords, passDaySpoken, passWords, planDiff } from "../words";
@@ -49,6 +48,7 @@ export type SessionHandle = {
 
 type Going = Pick<LessonTurn, "ms" | "learner" | "said" | "question" | "signals">;
 
+const FIRST_PAGE = 6;
 const MARKS_WAIT_MS = 2000;
 
 const said = (problem: unknown) => String(problem).replace(/^Error: /, "");
@@ -95,6 +95,7 @@ export function Session({ tab }: { tab: SessionTab }) {
   const answering = sent?.role === "answer" || (live?.said === "answer" && (replying || !told));
   const cardUp = inLesson && task !== null && !answering && !asking;
   const front: Role = !inLesson ? "rest" : cardUp && side === "answer" ? "answer" : "chat";
+  const frontDraft = () => placeOf(place)[front === "answer" ? "answer" : "line"];
   const frontBox = () => (front === "answer" ? answerBox : lineBox).current;
   const toFront = useStable(() => frontBox()?.focus());
 
@@ -107,8 +108,8 @@ export function Session({ tab }: { tab: SessionTab }) {
   const beside = useDocsBeside({ docsKey, root: box, active, visible: panel, covered: hidden, show: onShowPanel, toPage: toFront });
   const expanded = panel && beside.docs.expanded && (beside.docs.lessonFront || !hidden);
 
-  const refreshHome = (asked: Promise<Home> = api.home(folder)) => asked.then(setHome, (problem: unknown) => note(String(problem)));
-  const refreshPlan = useStable((asked: Promise<Plan> = api.plan(folder)) => asked.then((fresh) => setPlans((was) => ({ first: was?.first ?? fresh, now: fresh })), () => {}));
+  const refreshHome = () => api.home(folder).then(setHome, (problem: unknown) => note(String(problem)));
+  const refreshPlan = useStable(() => api.plan(folder).then((fresh) => setPlans((was) => ({ first: was?.first ?? fresh, now: fresh })), () => {}));
   const plan = plans?.now ?? null;
   const changed = useMemo(() => plans && planDiff(plans.first, plans.now), [plans]);
 
@@ -158,27 +159,25 @@ export function Session({ tab }: { tab: SessionTab }) {
 
   useEffect(() => {
     let alive = true;
+    const here = () => alive;
     const before = placeOf(place).sent;
     const openKept = async (id: string) => {
       const marking = api.marks(folder).catch(() => null);
       void refreshHome();
       void refreshPlan();
-      const page = await take(pageOf(folder, id));
-      if (!alive) return;
+      const page = await api.lessonPage(folder, id, null, FIRST_PAGE).catch(() => ({ from: 0, turns: [] }));
+      if (!here()) return;
       kept.open(id, page);
       setPhase("lesson");
       const marks = (await marking) ?? [];
-      if (before) {
-        const fresh = keptAmong(before, page.turns) ? page : await api.lessonPage(folder, id, null, FIRST_PAGE).catch(() => page);
-        if (!alive) return;
-        if (keptAmong(before, fresh.turns)) forgetSent();
-        else if (!markedAlready(before, marks)) comesBack(before);
-      }
-      if (alive) kept.markAll(marks);
+      if (!here()) return;
+      if (before && keptAmong(before, page.turns)) forgetSent();
+      else if (before && !markedAlready(before, marks)) comesBack(before);
+      kept.markAll(marks);
     };
     const rest = async () => {
-      await Promise.all([refreshHome(take(homeOf(folder))), refreshPlan(take(planOf(folder)))]);
-      if (!alive) return;
+      await Promise.all([refreshHome(), refreshPlan()]);
+      if (!here()) return;
       if (before) comesBack(before);
       setPhase("rest");
     };
@@ -269,8 +268,7 @@ export function Session({ tab }: { tab: SessionTab }) {
     if (cardUp && !holdsWords(placeOf(place).line)) setSide("answer");
   }, [cardUp, task?.text]);
   useLayoutEffect(() => {
-    const at = document.activeElement;
-    if (!active && at instanceof HTMLElement && box.current?.contains(at)) at.blur();
+    if (!active) leaveFocus(box.current);
   }, [active]);
 
   const { open } = session;
@@ -360,11 +358,9 @@ export function Session({ tab }: { tab: SessionTab }) {
     }
   };
   const escape = (): boolean => {
-    const at = document.activeElement;
     if (panel && beside.toLesson()) return true;
-    if (replying) interrupt();
-    else if (inLesson && at instanceof HTMLElement && at.closest(".line")) at.blur();
-    else return false;
+    if (!replying) return inLesson && leaveFocus(box.current, ".line");
+    interrupt();
     return true;
   };
   useLayoutEffect(() => {
@@ -396,13 +392,14 @@ export function Session({ tab }: { tab: SessionTab }) {
   );
 
   const onKey = useStable((event: KeyboardEvent) => {
-    const { key, metaKey, ctrlKey, altKey, shiftKey, target } = event;
+    const { key, metaKey, ctrlKey, altKey, shiftKey } = event;
+    const pressed = metaKey || ctrlKey;
     if (event.defaultPrevented || covered || asking || actionOf(event)) return;
-    if (target instanceof Element && target.closest("input, textarea, [contenteditable], [popover], .layer, .card")) return;
-    const pastes = (metaKey || ctrlKey) && !altKey && !shiftKey && key.toLowerCase() === "v";
-    const erases = key === "Backspace" && holdsWords(placeOf(place)[front === "answer" ? "answer" : "line"]);
-    const enters = key === "Enter" && !(target instanceof Element && target.closest("button, a, summary, [role='button']"));
-    const types = !metaKey && !ctrlKey && ((key.length === 1 && key !== " ") || event.isComposing || event.keyCode === 229 || key === "Dead");
+    if (closest(event, "input, textarea, [contenteditable], [popover], .layer, .card")) return;
+    const pastes = pressed && !altKey && !shiftKey && key.toLowerCase() === "v";
+    const erases = key === "Backspace" && holdsWords(frontDraft());
+    const enters = key === "Enter" && !closest(event, "button, a, summary, [role='button']");
+    const types = !pressed && (/^(?:\S|Dead)$/u.test(key) || composing(event));
     if (!pastes && !erases && !enters && !types) return;
     const picked = selectedRange();
     const passage = picked && (types || enters) && view.current?.contains(picked.commonAncestorContainer) ? passageIn(picked) : "";
@@ -419,8 +416,7 @@ export function Session({ tab }: { tab: SessionTab }) {
   }, [active, inLesson]);
   const onScroll = () => {
     reading.onScroll();
-    const at = document.activeElement;
-    if (reading.away && at instanceof HTMLElement && at.closest(".foot .field") && !holdsWords(placeOf(place)[front === "answer" ? "answer" : "line"])) at.blur();
+    if (reading.away && !holdsWords(frontDraft())) leaveFocus(box.current, ".foot .field");
   };
   const toTask = useStable(() => {
     setSide("answer");

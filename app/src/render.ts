@@ -40,7 +40,7 @@ const HOLD_LIMIT = 400;
 const token = (index: number) => `MGMATH${index}ENDMG`;
 const TOKEN = /MGMATH(\d+)ENDMG/g;
 
-export function replacePieces(src: string, put: (whole: string, found: Record<string, string | undefined>, at: number) => string): string {
+function replacePieces(src: string, put: (whole: string, found: Record<string, string | undefined>, at: number) => string): string {
   const square = src.lastIndexOf("\\]");
   const round = src.lastIndexOf("\\)");
   let text = "";
@@ -50,7 +50,7 @@ export function replacePieces(src: string, put: (whole: string, found: Record<st
     pieces.lastIndex = at;
     const found = pieces.exec(src);
     if (!found) return text + src.slice(at);
-    text += src.slice(at, found.index) + put(found[0], found.groups!, found.index);
+    text += src.slice(at, found.index) + put(found[0], found.groups ?? {}, found.index);
     at = pieces.lastIndex;
   }
 }
@@ -98,7 +98,7 @@ function remembered<T>(most: number, make: (key: string) => T): (key: string, ke
     if (had !== undefined) return had;
     const made = make(key);
     if (!keep) return made;
-    if (kept.size >= most) kept.delete(kept.keys().next().value as string);
+    if (kept.size >= most) kept.clear();
     kept.set(key, made);
     return made;
   };
@@ -176,7 +176,7 @@ function clean(html: string, math: Formula[], allowed: Config): string {
     });
   }
   lifted = math;
-  return DOMPurify.sanitize(html, allowed) as string;
+  return DOMPurify.sanitize(html, allowed);
 }
 
 function renderPart(src: string): string {
@@ -242,11 +242,11 @@ export function markSources(root: ParentNode, opens: (path: string) => boolean):
     link.className = open ? "source" : "source-shut";
     if (open) link.setAttribute("href", href);
     else link.removeAttribute("href");
-    const words = (link.textContent ?? "").trim();
+    const words = link.textContent.trim();
     if ([href, source.path, href.split("#")[0]].includes(words) || (FILE.test(words) && words.includes("/"))) link.textContent = docTitle(source.path);
   });
   root.querySelectorAll<HTMLElement>(":not(pre) > code").forEach((code) => {
-    const path = code.dataset.href ?? (code.textContent ?? "").trim();
+    const path = code.dataset.href ?? code.textContent.trim();
     if (path.length >= 200 || !FILE.test(path)) return;
     if (code.dataset.href === undefined) code.textContent = code.title = docTitle(path);
     code.dataset.href = path;

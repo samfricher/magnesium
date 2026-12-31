@@ -9,7 +9,7 @@ import { note } from "../state";
 import { Line } from "../surface/Line";
 import { Rich } from "../surface/Rich";
 import type { LoggedMessage, NoticedLine } from "../types";
-import { shortDay } from "../words";
+import { fileName, shortDay } from "../words";
 import { More, useFirst } from "./Margin";
 
 const NOTICED_SHOWN = 5;
@@ -37,7 +37,7 @@ function Message({ folder, event, day }: { folder: string; event: string; day: s
         <p className="map-message-files">
           {attached.files.map((file) => (
             <button key={file} type="button" className="map-link" onClick={() => openBeside(folder, file)}>
-              {file.split("/").pop()}
+              {fileName(file)}
             </button>
           ))}
         </p>

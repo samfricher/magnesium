@@ -21,7 +21,7 @@ fi
 [ -d node_modules ] || { [ "$PART" = --rust ] && [ -d dist ]; } || npm ci
 
 if wants --pages; then
-  npx tsc --noEmit & TYPES=$!
+  npx tsc --noEmit && npx oxlint src & TYPES=$!
   npx vite build --logLevel warn & BUILD=$!
   node --test --test-reporter=spec scripts/test-*.mjs
   wait "$TYPES"

@@ -13,6 +13,7 @@ import { keepKeys, MemorySwitch, type MemoryControl } from "./MemorySwitch";
 import { ModelList, type ModelMenu } from "./ModelList";
 import { Popup, toggleMenu } from "./Popup";
 import type { FilesOnTheWay } from "./useAttaching";
+import { fileName } from "../words";
 
 export type ComposerHandle = { focus: () => void; symbols: () => void };
 
@@ -42,8 +43,6 @@ const ICONS = {
   symbols: "M11.8 3.5H4.5l3.6 4.5-3.6 4.5h7.3",
 };
 const LABELS: Record<Role, string> = { rest: "Start, or say what to work on", answer: "Your answer", chat: "Say something to the tutor" };
-
-const fileName = (path: string) => path.split("/").pop() ?? path;
 
 export const Composer = memo(
   forwardRef<ComposerHandle, Props>(function Composer(props, ref) {

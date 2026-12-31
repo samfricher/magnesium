@@ -1,12 +1,9 @@
 import { useEffect, useId, useRef, type ReactNode } from "react";
 
-import { DEFAULTS, keyName, KEYS, type Prefs } from "../prefs";
+import { DEFAULTS, keyName, KEYS } from "../prefs";
 import { checkAgain, choosePayment, choosePermissions, prefer, signIn } from "../shell";
 import { useShell } from "../state";
 import { Line } from "../surface/Line";
-import type { Payment, Permissions } from "../types";
-
-type Options = Record<string, string>;
 
 function Setting({ name, id, className = "", children }: { name: string; id?: string; className?: string; children: ReactNode }) {
   const made = useId();
@@ -20,15 +17,15 @@ function Setting({ name, id, className = "", children }: { name: string; id?: st
   );
 }
 
-type ChoiceProps = { name: string; options: Options; value: string; onPick: (value: string) => void; children?: ReactNode };
+type ChoiceProps<Value> = { name: string; options: [Value, string][]; value: Value; onPick: (value: Value) => void; children?: ReactNode };
 
-function Choice({ name, options, value, onPick, children }: ChoiceProps) {
+function Choice<Value extends string | number | boolean>({ name, options, value, onPick, children }: ChoiceProps<Value>) {
   const group = useId();
   return (
     <Setting name={name}>
       <span className="segments" role="radiogroup" aria-label={name}>
-        {Object.entries(options).map(([each, label]) => (
-          <label key={each} className={`segment${each === value ? " chosen" : ""}`}>
+        {options.map(([each, label]) => (
+          <label key={label} className={`segment${each === value ? " chosen" : ""}`}>
             <input type="radio" className="visually-hidden" name={group} checked={each === value} onChange={() => onPick(each)} />
             <span>{label}</span>
           </label>
@@ -51,9 +48,9 @@ function Lessons() {
       {setup && (
         <Choice
           name="Before the tutor uses a tool"
-          options={{ auto: "Claude Code decides", ask: "Ask me" }}
+          options={[["auto", "Claude Code decides"], ["ask", "Ask me"]]}
           value={setup.permissions}
-          onPick={(permissions) => choosePermissions(permissions as Permissions)}
+          onPick={choosePermissions}
         >
           <span className="setting-note">
             {setup.permissions === "auto"
@@ -63,7 +60,7 @@ function Lessons() {
         </Choice>
       )}
       {setup && (
-        <Choice name="Paid with" options={{ plan: "Your Claude plan", api_key: "An API key" }} value={setup.payment} onPick={(payment) => void choosePayment(payment as Payment)}>
+        <Choice name="Paid with" options={[["plan", "Your Claude plan"], ["api_key", "An API key"]]} value={setup.payment} onPick={(payment) => void choosePayment(payment)}>
           <span className="setting-note">
             {setup.account.problem ?? "Claude Code is signed in."}
             {!setup.account.signed_in && (
@@ -133,7 +130,7 @@ export function SettingsPage() {
               </button>
             )}
           </Setting>
-          <Choice name="Line width" options={{ 56: "Narrow", 66: "Medium", 78: "Wide" }} value={String(prefs.measure)} onPick={(measure) => prefer({ measure: Number(measure) })}>
+          <Choice name="Line width" options={[[56, "Narrow"], [66, "Medium"], [78, "Wide"]]} value={prefs.measure} onPick={(measure) => prefer({ measure })}>
             <PrefSlider pref="measure" least={40} most={110} aria-label="Line width in characters" />
             <span className="setting-value">{prefs.measure} characters</span>
           </Choice>
@@ -143,8 +140,8 @@ export function SettingsPage() {
               <Line text={"$V_{max}$ = 4 µM/s"} />
             </span>
           </p>
-          <Choice name="Light or dark" options={{ system: "Like the Mac", light: "Light", dark: "Dark" }} value={prefs.scheme} onPick={(scheme) => prefer({ scheme: scheme as Prefs["scheme"] })} />
-          <Choice name="Lines that name keys" options={{ shown: "Shown", hidden: "Hidden" }} value={prefs.hints ? "shown" : "hidden"} onPick={(hints) => prefer({ hints: hints === "shown" })} />
+          <Choice name="Light or dark" options={[["system", "Like the Mac"], ["light", "Light"], ["dark", "Dark"]]} value={prefs.scheme} onPick={(scheme) => prefer({ scheme })} />
+          <Choice name="Lines that name keys" options={[[true, "Shown"], [false, "Hidden"]]} value={prefs.hints} onPick={(hints) => prefer({ hints })} />
         </Section>
 
         <Section id="keys" head="Keys">

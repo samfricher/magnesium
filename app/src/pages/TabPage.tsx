@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
 
+import { leaveFocus } from "../stable";
 import { tabId } from "./Tabs";
 
 export function TabPage({ tab, front, children }: { tab: string; front: boolean; children: ReactNode }) {
@@ -8,11 +9,9 @@ export function TabPage({ tab, front, children }: { tab: string; front: boolean;
   const leftOn = useRef<HTMLElement | null>(null);
 
   useLayoutEffect(() => {
-    const page = box.current!;
-    if (!front) {
-      leftOn.current = lastIn.current;
-      if (page.contains(document.activeElement)) (document.activeElement as HTMLElement).blur();
-    }
+    if (front) return;
+    leftOn.current = lastIn.current;
+    leaveFocus(box.current);
   }, [front]);
 
   useEffect(() => {

@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from "react";
 
 import { keptUnder } from "./kept";
-import { materialTitle } from "./words";
+import { fileName, materialTitle } from "./words";
 
 export type OpenDoc = { path: string; page: number; zoom: "fit" | number; scroll: number };
 
@@ -24,7 +24,7 @@ export function stepZoom(now: number, by: 1 | -1): number {
 export const isPaper = (path: string): boolean => /(^|\/)papers?\//i.test(path);
 
 export function docTitle(path: string): string {
-  const file = path.split("/").pop() ?? path;
+  const file = fileName(path);
   return isPaper(path) ? file.replace(/(?!^)\.[a-z0-9]{1,5}$/i, "") : materialTitle(file);
 }
 

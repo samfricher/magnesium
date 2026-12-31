@@ -2,6 +2,7 @@ import { api } from "./bridge";
 import { docCommandsOff, docsOf, NONE_OPEN, onDocs, sessionDocsKey, workspaceDocsKey, type Docs } from "./docs";
 import { actionOf, type KeyAction } from "./prefs";
 import { frontTab, goWorkspace, handles, press, saveOpen, spacePanel, tabTitle } from "./shell";
+import { composing } from "./stable";
 import { onChange, state } from "./state";
 import type { MenuSpec } from "./types";
 import { displayName } from "./words";
@@ -69,7 +70,7 @@ export function keepWindowTold(): () => void {
 }
 
 export function onKey(event: KeyboardEvent): void {
-  if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
+  if (event.defaultPrevented || composing(event)) return;
   const tab = frontTab();
   const action = actionOf(event);
   const now = (act: () => void) => {
@@ -89,6 +90,8 @@ export function onKey(event: KeyboardEvent): void {
   }
   if (event.key !== "Escape") return;
   if (tab.kind === "session" && handles[tab.key]?.escape()) event.preventDefault();
-  if (tab.kind === "home" && tab.folder) now(() => spacePanel.run?.("escape") || goWorkspace(null));
+  if (tab.kind !== "home" || !tab.folder) return;
+  event.preventDefault();
+  if (spacePanel.run?.("escape") !== true) goWorkspace(null);
 }
 

@@ -14,7 +14,7 @@ export const PlanPanel = memo(function PlanPanel({ plan, changed, children }: { 
         <p className="panel-note">Reading the plan…</p>
       ) : (
         <>
-          {(plan.title || plan.exam_date) && (
+          {(plan.title ?? plan.exam_date) !== null && (
             <header className="panel-head">
               <span className="panel-title">
                 <Line text={plan.title ?? "The plan"} />

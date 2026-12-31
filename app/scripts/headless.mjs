@@ -389,5 +389,5 @@ await check("a setting is kept after the app starts again", async () => {
 });
 
 console.log(`${passed.length} checks passed`);
-rmSync(work, { recursive: true, force: true });
+rmSync(work, { recursive: true, force: true, maxRetries: 10 });
 process.exit(0);

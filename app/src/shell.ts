@@ -3,10 +3,10 @@ import { moveDocs, sessionDocsKey } from "./docs";
 import { NO_DRAFT, together } from "./draft";
 import { applyPrefs, keepPlace, movePlace, panelWidthKept, placeKey, placeOf, savePrefs, type Prefs } from "./prefs";
 import { widenPanel } from "./space";
-import { attempt, change, note, state, type Checking, type HomeTab, type LessonNow, type Tab } from "./state";
+import { attempt, change, note, state, type Checking, type HomeTab, type LessonNow, type Saved, type Tab } from "./state";
 import type { SessionHandle, SessionTab } from "./surface/Session";
 import type { Account, Added, AgentEvent, MenuChoice, Payment, Permissions, Setup, Workspace } from "./types";
-import { displayName } from "./words";
+import { displayName, fileName } from "./words";
 
 const NEW_TITLE = "New session";
 const PAGES_QUIET_MS = 1500;
@@ -27,7 +27,7 @@ const tabOf = (key: string) => state.tabs.find((tab) => tab.key === key);
 
 export const frontTab = (): Tab => tabOf(state.active) ?? state.tabs[0] ?? { key: "", kind: "home", folder: null };
 
-export const folderName = (folder: string) => displayName(state.spaces.find((each) => each.folder === folder)?.name ?? folder.split("/").pop()!);
+export const folderName = (folder: string) => displayName(state.spaces.find((each) => each.folder === folder)?.name ?? fileName(folder));
 
 export function tabTitle(tab: Tab): string {
   if (tab.kind === "settings") return "Settings";
@@ -35,10 +35,8 @@ export function tabTitle(tab: Tab): string {
   return tab.title || (tab.session ? "A session" : NEW_TITLE);
 }
 
-export function mostRecent(spaces: Workspace[]): Workspace | undefined {
-  const studied = spaces.filter((space) => space.latest);
-  return studied.sort((a, b) => b.latest!.opened_ms - a.latest!.opened_ms)[0] ?? spaces[0];
-}
+const studiedMs = (space: Workspace) => space.latest?.opened_ms ?? 0;
+export const mostRecent = (spaces: Workspace[]): Workspace | undefined => [...spaces].sort((a, b) => studiedMs(b) - studiedMs(a))[0];
 
 export function prefer(more: Partial<Prefs>): void {
   change({ prefs: { ...state.prefs, ...more } });
@@ -52,19 +50,13 @@ async function loadSpaces(): Promise<void> {
 }
 
 let pagesTimer: number | undefined;
-let pagesOf: string | null | undefined;
 
-function readPagesAgain(folder: string | null = null): void {
+function readPagesSoon(): void {
   window.clearTimeout(pagesTimer);
-  pagesOf = undefined;
-  void loadSpaces();
-  if (folder === null || state.tabs.some((tab) => isHome(tab) && tab.folder === folder)) change({ readAgain: state.readAgain + 1 });
-}
-
-function readPagesSoon(folder: string | null): void {
-  window.clearTimeout(pagesTimer);
-  pagesOf = pagesOf === undefined || pagesOf === folder ? folder : null;
-  pagesTimer = window.setTimeout(() => readPagesAgain(pagesOf), PAGES_QUIET_MS);
+  pagesTimer = window.setTimeout(() => {
+    void loadSpaces();
+    change({ readAgain: state.readAgain + 1 });
+  }, PAGES_QUIET_MS);
 }
 
 let lastHome = "";
@@ -79,7 +71,7 @@ export function activate(key: string): void {
   if (isSession(tab) && tab.session) void api.touchSession(tab.folder, tab.session).catch(() => {});
   if (!isHome(tab)) return;
   lastHome = key;
-  if (moved) readPagesAgain();
+  if (moved) void loadSpaces();
 }
 
 function addTab(tab: Tab): void {
@@ -88,18 +80,22 @@ function addTab(tab: Tab): void {
   activate(tab.key);
 }
 
-const editTab = (key: string, more: Partial<HomeTab> | Partial<SessionTab>) =>
-  change({ tabs: state.tabs.map((tab) => (tab.key === key ? ({ ...tab, ...more } as Tab) : tab)) });
+const swapTab = (was: Tab, now: Tab) => change({ tabs: state.tabs.map((tab) => (tab === was ? now : tab)) });
+
+function editSession(key: string, more: Partial<SessionTab>): void {
+  const tab = tabOf(key);
+  if (tab && isSession(tab)) swapTab(tab, { ...tab, ...more });
+}
 
 export function showSpace(folder: string | null, into?: HomeTab): void {
   if (!into) return addTab({ key: newKey(), kind: "home", folder });
-  editTab(into.key, { folder });
+  swapTab(into, { ...into, folder });
   activate(into.key);
 }
 
 export function goWorkspace(folder: string | null): void {
   const homes = state.tabs.filter(isHome);
-  const open = folder !== null && homes.find((tab) => tab.folder === folder);
+  const open = folder === null ? undefined : homes.find((tab) => tab.folder === folder);
   if (!open) return showSpace(folder, homes.find((tab) => tab.key === state.active) ?? homes.find((tab) => tab.key === lastHome) ?? homes.at(-1));
   if (open.key !== state.active) activate(open.key);
 }
@@ -118,7 +114,7 @@ function addSession(folder: string, more: Partial<SessionTab> = {}): string {
 
 function folderInFront(): string | undefined {
   const tab = frontTab();
-  return (tab.kind !== "settings" && tab.folder) || state.spaces[0]?.folder;
+  return (tab.kind === "settings" ? null : tab.folder) ?? state.spaces[0]?.folder;
 }
 
 export function newSession(folder = folderInFront()): void {
@@ -215,7 +211,7 @@ export const forgetFolder = (folder: string) =>
     goWorkspace(null);
   });
 
-const noteIn = (lesson?: string) => (lesson && handles[lesson]?.note) || note;
+const noteIn = (lesson = "") => handles[lesson]?.note ?? note;
 
 let lastSearch: Promise<Added | null> = Promise.resolve(null);
 
@@ -276,7 +272,8 @@ export function run(command: string, arg?: string | null): void {
   else if (isHome(tab)) spacePanel.run?.(command);
 }
 
-const keptAccount = (account: Account) => state.setup && change({ setup: { ...state.setup, account } });
+const keepSetup = (more: Partial<Setup>) => state.setup && change({ setup: { ...state.setup, ...more } });
+const keptAccount = (account: Account) => keepSetup({ account });
 
 export async function checkAgain(): Promise<void> {
   change({ setup: await api.setup() });
@@ -298,12 +295,12 @@ export const signIn = () =>
   });
 
 export async function choosePayment(payment: Payment): Promise<void> {
-  change({ setup: { ...state.setup!, payment } });
+  keepSetup({ payment });
   keptAccount(await api.setPayment(payment));
 }
 
 export function choosePermissions(permissions: Permissions): void {
-  change({ setup: { ...state.setup!, permissions } });
+  keepSetup({ permissions });
   void api.setPermissions(permissions).catch(note);
 }
 
@@ -329,11 +326,11 @@ export function onSession(key: string, session: string): void {
     movePlace(placeKey(tab.folder, tab.session, key), placeKey(tab.folder, session, key));
     moveDocs(sessionDocsKey(tab.folder, tab.session, key), sessionDocsKey(tab.folder, session, key));
   }
-  editTab(key, { session });
+  editSession(key, { session });
   void loadSpaces();
 }
 
-export const onTitle = (key: string, title: string) => editTab(key, { title });
+export const onTitle = (key: string, title: string) => editSession(key, { title });
 
 export function onShowPanel(): void {
   change({ panel: true });
@@ -343,9 +340,8 @@ export function onShowPanel(): void {
 const CHANGES_PAGES = ["turn_ended", "marked", "plan_changed", "closing", "exited"];
 
 function heard(event: AgentEvent): void {
-  const tab = state.live ? tabOf(state.live) : undefined;
   if (state.live) handles[state.live]?.event(event);
-  if (CHANGES_PAGES.includes(event.type)) readPagesSoon(tab?.kind === "session" ? tab.folder : null);
+  if (CHANGES_PAGES.includes(event.type)) readPagesSoon();
   if (event.type === "notice" && event.kind === "sign_in") void api.account().then(keptAccount, () => {});
 }
 
@@ -367,8 +363,6 @@ function dropped(paths: string[]): void {
   if (!folder) note("Open a space, then drop its files on its page.");
   else void addMaterial(folder, () => api.addMaterial(paths, folder));
 }
-
-type Saved = { tabs: Tab[]; active: number; panel: boolean; checking?: Checking[]; seen_ms: number };
 
 const SAVED_AGAIN_MS = 5 * 60 * 1000;
 let savedAs = "";
@@ -422,7 +416,7 @@ export async function start(): Promise<void> {
   void api.onDrop(dropped, (dragging) => change({ dragging }));
   const [asked, saved, spaces] = await Promise.all([
     api.initialFolder(),
-    api.windowState().catch(() => null) as Promise<Saved | null>,
+    api.windowState().catch(() => null),
     api.workspaces().catch(() => []),
     api.onEvent(heard),
     api.onMenu(chosen),

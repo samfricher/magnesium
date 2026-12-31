@@ -6,7 +6,7 @@ import { history, historyKeymap, insertNewline, standardKeymap } from "@codemirr
 
 import { largeTex, readLine, texSpans } from "../maths";
 import { renderPlain } from "../render";
-import { useLatest } from "../stable";
+import { composing, useLatest } from "../stable";
 
 type Props = {
   value: string;
@@ -121,7 +121,7 @@ export const AnswerLine = forwardRef<EditorView | null, Props>(function AnswerLi
         Prec.highest(
           EditorView.domEventHandlers({
             keydown(event, view) {
-              if (event.isComposing || event.keyCode === 229) return false;
+              if (composing(event)) return false;
               latest.current.onKey(event, view);
               return event.defaultPrevented;
             },

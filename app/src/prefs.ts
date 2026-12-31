@@ -43,7 +43,7 @@ export const DEFAULTS: Prefs = { size: 17, measure: 66, scheme: "system", hints:
 
 const PREFS = "mg.prefs.2";
 
-export const loadPrefs = (): Prefs => ({ ...DEFAULTS, ...readJson<Partial<Prefs>>(PREFS) });
+export const loadPrefs = (): Prefs => readJson(PREFS, DEFAULTS);
 export const savePrefs = (prefs: Prefs): void => writeJson(PREFS, prefs);
 
 export function applyPrefs(prefs: Prefs): void {
@@ -81,7 +81,7 @@ const PANEL = "mg.panel";
 
 export function panelWidthKept(): number {
   const usual = Math.round(15.5 * parseFloat(getComputedStyle(document.documentElement).fontSize));
-  return readJson<{ width: number }>(PANEL)?.width ?? usual;
+  return readJson(PANEL, { width: usual }).width;
 }
 
 export const keepPanelWidth = (width: number): void => writeJson(PANEL, { width });

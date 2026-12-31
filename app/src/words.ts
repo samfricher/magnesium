@@ -4,6 +4,8 @@ export function displayName(name: string): string {
   return name.replace(/[-_]+/g, " ").trim() || name;
 }
 
+export const fileName = (path: string): string => path.slice(path.lastIndexOf("/") + 1);
+
 const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const LONG_DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 export const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -118,8 +120,8 @@ const IN_FOLDER = new RegExp(String.raw`(?:\.\./)*\b(?:Study|\.magnesium)(?:/${S
 export function withoutPaths(text: string): string {
   return text
     .replace(/\b(?:in|to) Study\/materials(?=[.\s]|$)/g, (found) => `${found.split(" ")[0]} the material`)
-    .replace(ABSOLUTE, (path) => path.split("/").pop() ?? path)
-    .replace(IN_FOLDER, (path) => path.split("/").pop() ?? path);
+    .replace(ABSOLUTE, fileName)
+    .replace(IN_FOLDER, fileName);
 }
 
 export function materialTitle(name: string): string {

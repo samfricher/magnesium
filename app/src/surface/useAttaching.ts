@@ -4,6 +4,7 @@ import { api } from "../bridge";
 import type { Role } from "../lesson";
 import { addMaterial } from "../shell";
 import { useStable } from "../stable";
+import { fileName } from "../words";
 
 const KINDS = /\.(jpe?g|png|heic|heif|tiff?|webp|bmp|pdf)$/i;
 const groupOf = (role: Role) => (role === "answer" ? "working" : "attached");
@@ -41,7 +42,7 @@ export function useAttaching({ folder, tab, front, onSaved, onMissed, onNote }: 
     if (saved.length < files.length) onMissed(role);
     setSaving((now) => now.filter((_, at) => at !== now.indexOf(role)));
   });
-  const savePaths = (role: Role, paths: string[]) => save(role, paths.map((path) => ({ name: path.split("/").pop() ?? path, keep: () => api.attach(path, groupOf(role), folder) })));
+  const savePaths = (role: Role, paths: string[]) => save(role, paths.map((path) => ({ name: fileName(path), keep: () => api.attach(path, groupOf(role), folder) })));
   const pick = useStable((role: Role) => void api.pickFiles().then((paths) => savePaths(role, paths), (problem: unknown) => onNote(String(problem))));
   const paste = useStable((role: Role, pictures: File[]) => {
     void save(role, pictures.map((file) => ({ name: pastedName(file), keep: () => api.attachBytes(pastedName(file), file, groupOf(role), folder) })));

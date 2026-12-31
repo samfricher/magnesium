@@ -5,7 +5,7 @@ import { splitAttached, splitQuote, type Card, type LessonTurn, type Live, type 
 import { largeTex } from "../maths";
 import { renderPlain } from "../render";
 import type { Answer, Decision, Mark, Question } from "../types";
-import { firstWords, markWords, withoutPaths } from "../words";
+import { fileName, firstWords, markWords, withoutPaths } from "../words";
 import { Line } from "./Line";
 import { keepKeys } from "./MemorySwitch";
 import { Rich } from "./Rich";
@@ -61,7 +61,7 @@ function Learner({ turn, showQuestion, onMark }: LearnerProps) {
       {files.length > 0 && (
         <p className="sent-files" data-role="sent-files">
           {working ? "with your work: " : "with "}
-          {files.map((file) => file.split("/").pop()).join(", ")}
+          {files.map(fileName).join(", ")}
         </p>
       )}
       {!wrote && mark && (
