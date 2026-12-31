@@ -263,8 +263,9 @@ fn unwritten_checks(schedule: &Schedule) -> Option<String> {
     let book = schedule.book;
     let written = written_openings(book);
     let covered = |item: &String| written.iter().any(|task| task.asks(item));
-    let mut bare = schedule.sitting().checks;
-    bare.retain(|item| !covered(item));
+    let checks = schedule.sitting().iter().filter(|entry| entry.is_check());
+    let checks = checks.map(|entry| entry.item.clone());
+    let bare: Vec<String> = checks.filter(|item| !covered(item)).collect();
     let whose = if bare.len() == 1 {
         "its own"
     } else {

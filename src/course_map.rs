@@ -27,10 +27,8 @@ use crate::workspace::{Workspace, source_index_path};
 use evidence::Evidence;
 pub(crate) use files::relative_path;
 pub(crate) use find::{found_on_the_map, nearest_items};
-pub(crate) use for_record::{
-    Course, PlanFacts, RecordTarget, Topic, cut_from_lesson, replan_asked,
-};
-pub(crate) use map::{File, Item, Map, Target};
+pub(crate) use for_record::{Course, PlanFacts, RecordTarget, cut_from_lesson, replan_asked};
+pub(crate) use map::{File, Map, Target};
 pub(crate) use pages::many;
 use plan::Standing;
 use request::MapAction;

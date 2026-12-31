@@ -79,7 +79,7 @@ def said_at(folder: Path, binary: Path, moment_ms: int) -> dict[str, float]:
         out = subprocess.run([str(Path(binary).resolve()), "schedule", "--json"], cwd=root / "folder", env=env, capture_output=True, text=True, timeout=300)
         if out.returncode:
             raise SystemExit(f"{binary} could not read {folder} as it stood: {(out.stderr or out.stdout).strip()[:400]}")
-        return {row["item"]: row["forecast"]["recall_today"] for row in json.loads(out.stdout)["items"] if (row.get("forecast") or {}).get("recall_today") is not None}
+        return {row["item"]: row["recall_today"] for row in json.loads(out.stdout)["items"] if row.get("recall_today") is not None}
     finally:
         shutil.rmtree(root, ignore_errors=True)
 

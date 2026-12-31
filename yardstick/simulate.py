@@ -77,8 +77,8 @@ class Study:
     def pick(self, plan: dict) -> tuple[str, list[str], str, str] | None:
         sitting = plan["sitting"]
         if self.scenario.only_checks:
-            left = [c for c in sitting["checks"] if c not in self.done_here]
-            return self.check(sitting, left[0]) if left else None
+            left = [e for e in sitting["queue"] if e["why"] != "new" and e["item"] not in self.done_here]
+            return self.check(left[0]) if left else None
         for entry in sitting["queue"]:
             if entry["item"] in self.done_here or self.stopped and entry["why"] == "due":
                 continue
@@ -86,19 +86,15 @@ class Study:
                 return entry["item"], entry["paper"], "as_source", "paper"
             if entry["why"] == "new":
                 return entry["item"], asks_of(self.items, entry["item"], entry["carries"]), "as_source", "new"
-            return self.check(sitting, entry["item"])
+            return self.check(entry)
         for ref in self.planned:
             if ref not in self.done_here and ref not in self.met:
                 return ref, asks_of(self.items, ref), "as_source", "new"
-        for item in [] if self.stopped else [*sitting["checks"], *sitting["repeats"]]:
-            if item not in self.done_here:
-                return self.check(sitting, item)
         return None
 
-    def check(self, sitting: dict, item: str) -> tuple[str, list[str], str, str]:
-        form = sitting["asked_as"].get(item, item)
-        inside = next((entry["asked_in"] for entry in sitting["queue"] if entry["item"] == item and entry.get("asked_in")), None)
-        return inside or form, list(dict.fromkeys([item, form])), "new_setting", "check"
+    def check(self, entry: dict) -> tuple[str, list[str], str, str]:
+        form = entry["form"] or entry["item"]
+        return entry["asked_in"] or form, list(dict.fromkeys([entry["item"], form])), "new_setting", "check"
 
     def sitting(self, minutes: float):
         world, scenario = self.world, self.scenario
@@ -120,7 +116,7 @@ class Study:
             if chosen is None:
                 if not self.scenario.only_checks:
                     self.odd.append({"at": self.stamp(), "minutes_left": round((ends - world.at).total_seconds() / 60), "untried": plan["untried"]["count"],
-                                     "later": len(plan["sitting"]["later"])})
+                                     "later": plan["sitting"]["waiting"]})
                 break
             again, took = self.ask(*chosen, ends)
             if took is None:

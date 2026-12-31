@@ -158,7 +158,7 @@ fn a_cut_leaves_the_plan_a_set_aside_waits_for_the_next_sitting_and_either_can_c
     let scope = json!([{"ref": "outline.b1", "state": "in"}]);
     let later = format!("{} 09:00", first_day() + Days::new(60));
     l.tool("course_map", json!({"action": "write", "target": "n", "facts": {"label": "Final", "at": later}, "scope": scope}));
-    let other = l.read(&["schedule", "--target", "n"])["ranked"].to_string();
+    let other = l.read(&["schedule", "--target", "n"])["items"].to_string();
     assert!(
         other.contains("outline.b1"),
         "cut from one test only: {other}"
@@ -204,8 +204,10 @@ fn an_idea_is_asked_in_the_form_never_tried_and_two_look_alikes_come_back_to_bac
         l.answers_alone(item, "wrong");
     }
     l.days(1);
-    let sitting = l.read(&["schedule"])["sitting"].clone();
-    assert_eq!(sitting["asked_as"], json!({"outline.a": "outline.a.plain"}));
+    let queue = l.read(&["schedule"])["sitting"]["queue"].clone();
+    let mut queue = queue.as_array().unwrap().iter();
+    let asked = queue.find(|entry| entry["item"] == "outline.a").unwrap();
+    assert_eq!(asked["form"], "outline.a.plain");
     let told = l.starts();
     let pair = told
         .lines()

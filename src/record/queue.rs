@@ -1,613 +1,351 @@
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::schedule::ItemPlan;
 use super::untried::Untried;
-use crate::course_map::{Map, OpensWith, RecordTarget, Slot, Topic};
+use crate::course_map::{Map, OpensWith, RecordTarget, Slot};
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) enum Why {
-    Again,
-    #[default]
-    New,
-    Held,
+#[derive(Clone, Debug)]
+pub(crate) struct Form {
+    pub(crate) item: String,
+    pub(crate) inside: Option<String>,
 }
 
-impl Why {
-    pub(crate) const fn as_str(self) -> &'static str {
-        match self {
-            Self::Again => "again",
-            Self::New => "new",
-            Self::Held => "due",
+#[derive(Clone, Debug)]
+pub(crate) enum Ask {
+    Again(Option<Form>),
+    Due(Option<Form>),
+    New { tries: Vec<String> },
+    Paper { tasks: Vec<String> },
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct Entry {
+    pub(crate) item: String,
+    pub(crate) ask: Ask,
+    pub(crate) carries: Vec<String>,
+    pub(crate) block: Option<(i64, String)>,
+    pub(crate) first_pass: bool,
+    pub(crate) likely: Vec<String>,
+    pub(crate) minutes: f64,
+    need: f64,
+}
+
+impl Entry {
+    pub(crate) const fn why(&self) -> &'static str {
+        match self.ask {
+            Ask::Again(_) => "again",
+            Ask::Due(_) => "due",
+            Ask::New { .. } | Ask::Paper { .. } => "new",
         }
+    }
+
+    pub(crate) const fn is_check(&self) -> bool {
+        matches!(self.ask, Ask::Again(_) | Ask::Due(_))
+    }
+
+    pub(crate) const fn form(&self) -> Option<&Form> {
+        match &self.ask {
+            Ask::Again(form) | Ask::Due(form) => form.as_ref(),
+            Ask::New { .. } | Ask::Paper { .. } => None,
+        }
+    }
+
+    pub(crate) fn paper(&self) -> &[String] {
+        match &self.ask {
+            Ask::Paper { tasks } => tasks,
+            _ => &[],
+        }
+    }
+
+    pub(crate) fn tries(&self) -> &[String] {
+        match &self.ask {
+            Ask::New { tries } => tries,
+            _ => &[],
+        }
+    }
+
+    fn named(&self) -> impl Iterator<Item = &str> {
+        let form = self.form().into_iter();
+        let form = form.flat_map(|form| std::iter::once(&form.item).chain(&form.inside));
+        std::iter::once(&self.item)
+            .chain(self.tries())
+            .chain(self.paper())
+            .chain(&self.carries)
+            .chain(form)
+            .map(String::as_str)
+    }
+
+    pub(crate) fn asks(&self, item: &str) -> bool {
+        self.named().any(|asked| asked == item)
     }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) enum Home {
-    Topic(String),
+enum Home<'a> {
     Slot(usize),
+    Topic(&'a str),
 }
 
-impl Default for Home {
-    fn default() -> Self {
-        Self::Topic(String::new())
-    }
-}
-
-impl Home {
-    fn is_unknown(&self) -> bool {
-        matches!(self, Self::Topic(topic) if topic.is_empty())
-    }
-}
-
-type Level = BTreeMap<Home, usize>;
-
-#[derive(Clone, Debug, Default)]
-pub(crate) struct Entry {
-    pub(crate) item: String,
-    pub(crate) why: Why,
-    pub(crate) form: Option<String>,
-    pub(crate) form_in: Option<String>,
-    pub(crate) carries: Vec<String>,
-    pub(crate) tries: Vec<String>,
-    pub(crate) block: Option<(i64, String)>,
-    pub(crate) paper: Vec<String>,
-    pub(crate) first_pass: bool,
-    pub(crate) likely: Vec<String>,
-    pub(crate) minutes: f64,
-    home: Home,
-    homes: Vec<Home>,
-    need: f64,
-    opening: bool,
-    teaches: BTreeSet<String>,
-    needs: BTreeSet<String>,
-}
-
-impl Entry {
-    fn new(item: &str, why: Why, minutes: f64) -> Self {
-        Self {
-            item: item.to_owned(),
-            why,
-            minutes,
-            need: 1.0,
-            ..Self::default()
-        }
-    }
-
-    fn named(&self) -> impl Iterator<Item = &String> + Clone {
-        std::iter::once(&self.item)
-            .chain(&self.tries)
-            .chain(&self.carries)
-    }
-
-    pub(crate) fn asks(&self, item: &str) -> bool {
-        self.named()
-            .chain(&self.form)
-            .chain(&self.form_in)
-            .chain(&self.paper)
-            .any(|asked| asked == item)
-    }
-
-    pub(crate) fn is_check(&self) -> bool {
-        self.why != Why::New
-    }
-}
-
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct Costs {
-    pub(crate) check: f64,
-    pub(crate) fresh: f64,
-}
-
-pub(super) struct Topics<'a> {
+struct Homes<'a> {
     map: &'a Map,
     target: Option<&'a RecordTarget>,
 }
 
-impl<'a> Topics<'a> {
-    pub(super) const fn of(map: &'a Map, target: Option<&'a RecordTarget>) -> Self {
-        Self { map, target }
-    }
-
-    fn known(&self) -> Option<&'a BTreeMap<String, Topic>> {
-        let topics = self.target.map(|target| &target.topics)?;
-        (!topics.is_empty()).then_some(topics)
-    }
-
+impl<'a> Homes<'a> {
     fn slots(&self) -> &'a [Slot] {
         self.target.map_or(&[], |target| &target.slots)
     }
 
-    pub(super) fn share(&self, item: &str) -> f64 {
-        let topic = self.target.and_then(|target| target.topics.get(item));
-        topic.map_or(0.0, |topic| topic.share)
+    fn topic(&self, item: &'a str) -> Option<&'a str> {
+        let topics = self.target.map(|target| &target.topics);
+        let Some(topics) = topics.filter(|topics| !topics.is_empty()) else {
+            return Some(self.map.above(item).last().copied().unwrap_or(item));
+        };
+        let own = topics
+            .get(item)
+            .or_else(|| topics.get(self.map.idea_of(item)?));
+        let used = || {
+            let used = self.map.uses(item).filter_map(|used| topics.get(used));
+            used.max_by(|a, b| a.share.total_cmp(&b.share))
+        };
+        own.or_else(used).map(|topic| &*topic.id)
     }
 
-    fn home(&self, item: &str) -> Home {
-        let direct = |item: &str| match self.known() {
-            Some(topics) => topics.get(item).map(|topic| topic.id.clone()),
-            None => {
-                let own = self.map.item(item).map(|item| &*item.id);
-                let top = self.map.above(item).last().copied();
-                top.or(own).map(str::to_owned)
-            }
-        };
-        let through_use = || {
-            let uses = self.map.uses(item);
-            uses.filter_map(|used| Some((self.share(used), direct(used)?)))
-                .max_by(|a, b| a.0.total_cmp(&b.0))
-        };
-        let topic = direct(item)
-            .or_else(|| direct(self.map.idea_of(item)?))
-            .or_else(|| through_use().map(|(_, topic)| topic));
-        Home::Topic(topic.unwrap_or_else(|| match self.known() {
-            Some(_) => String::new(),
-            None => item.to_owned(),
-        }))
-    }
-
-    fn slots_of<'b>(&self, items: impl Iterator<Item = &'b str> + Clone) -> Vec<Home> {
+    fn of(&self, item: &'a str) -> impl Iterator<Item = Home<'a>> {
         let slots = self.slots().iter().enumerate();
-        slots
-            .filter(|(_, slot)| items.clone().any(|item| slot.asks.contains_key(item)))
-            .map(|(n, _)| Home::Slot(n))
-            .collect()
+        let slots = slots.filter(move |(_, slot)| slot.asks.contains_key(item));
+        let slots = slots.map(|(n, _)| Home::Slot(n));
+        slots.chain(self.topic(item).map(Home::Topic))
     }
 
-    pub(super) fn homes_of<'b>(&self, items: impl Iterator<Item = &'b str>) -> Level {
-        let mut begun = Level::new();
-        for item in items {
-            count(&mut begun, &[self.home(item)]);
-            count(&mut begun, &self.slots_of(std::iter::once(item)));
-        }
-        begun
-    }
-
-    pub(super) fn marks(&self, home: &Home) -> f64 {
-        let shared = |target: &RecordTarget| target.topics.values().any(|topic| topic.share > 0.0);
-        match home {
-            Home::Slot(n) => self.slots()[*n].share,
-            Home::Topic(topic) if self.target.is_some_and(shared) => self.share(topic),
-            Home::Topic(_) => 1.0,
-        }
-    }
-
-    fn at_stake(&self, home: &Home, entry: &Entry) -> f64 {
-        match home {
-            Home::Slot(n) => {
-                let asks = &self.slots()[*n].asks;
-                let likely = entry.named().filter_map(|item| asks.get(item).copied());
-                self.marks(home) * likely.max_by(f64::total_cmp).unwrap_or(1.0)
-            }
-            Home::Topic(topic) => self
-                .target
-                .and_then(|target| Some(target.topics.get(topic)?.beyond_forecast))
-                .unwrap_or_else(|| self.marks(home)),
-        }
-    }
-
-    fn rests_on(&self) -> BTreeMap<Home, BTreeSet<Home>> {
-        let mut found: BTreeMap<Home, BTreeSet<Home>> = BTreeMap::new();
-        for (item, topic) in self.known().into_iter().flatten() {
-            if !self.map.is_idea(item) {
+    fn stakes(&self, entry: &'a Entry) -> BTreeMap<Home<'a>, f64> {
+        let mut stakes: BTreeMap<Home, f64> = BTreeMap::new();
+        for item in entry.named() {
+            let Some(item) = self.map.item(item).map(|item| &*item.id) else {
                 continue;
-            }
-            for used in self.map.uses(item) {
-                let under = self.known().and_then(|topics| topics.get(used));
-                if let Some(under) = under.filter(|under| under.id != topic.id) {
-                    found
-                        .entry(Home::Topic(topic.id.clone()))
-                        .or_default()
-                        .insert(Home::Topic(under.id.clone()));
-                }
+            };
+            for home in self.of(item) {
+                let marks = match home {
+                    Home::Slot(n) => self.slots()[n].share * self.slots()[n].asks[item],
+                    Home::Topic(topic) => self
+                        .target
+                        .and_then(|target| target.topics.get(topic))
+                        .map_or(1.0, |topic| topic.beyond_forecast),
+                };
+                let most = stakes.entry(home).or_insert(marks);
+                *most = most.max(marks);
             }
         }
-        found
+        stakes
     }
 }
 
-fn count(level: &mut Level, homes: &[Home]) {
-    for home in homes {
-        *level.entry(home.clone()).or_insert(0) += 1;
+fn new_work(
+    map: &Map,
+    target: Option<&RecordTarget>,
+    untried: &[Untried],
+    usual: f64,
+) -> Vec<Entry> {
+    let mut found: Vec<Entry> = Vec::new();
+    for one in untried {
+        let set = one.to_set();
+        let block = one.block.as_ref().zip(target).and_then(|((n, _), target)| {
+            let mut ahead = target.ahead.iter();
+            ahead.find(|block| block.n == *n && block.opens_with == Some(OpensWith::Paper))
+        });
+        let same = |entry: &&mut Entry| match &entry.ask {
+            Ask::Paper { .. } => block.is_some() && entry.block == one.block,
+            _ => block.is_none() && entry.item == set,
+        };
+        match (
+            found.iter_mut().find(same).map(|entry| &mut entry.ask),
+            block,
+        ) {
+            (Some(Ask::New { tries }), _) => tries.push(one.item.clone()),
+            (Some(Ask::Paper { tasks }), _) if !tasks.iter().any(|task| task == set) => {
+                tasks.push(set.to_owned());
+            }
+            (Some(_), _) => {}
+            (None, paper) => found.push(Entry {
+                item: set.to_owned(),
+                ask: match paper {
+                    Some(_) => Ask::Paper {
+                        tasks: vec![set.to_owned()],
+                    },
+                    None => Ask::New {
+                        tries: vec![one.item.clone()],
+                    },
+                },
+                carries: Vec::new(),
+                block: one.block.clone(),
+                first_pass: false,
+                likely: Vec::new(),
+                minutes: paper
+                    .and_then(|block| block.minutes.map(|minutes| minutes as f64))
+                    .or_else(|| map.minutes_for(set))
+                    .unwrap_or(usual),
+                need: 1.0,
+            }),
+        }
     }
+    found
+}
+
+fn add_check(
+    map: &Map,
+    plan: &ItemPlan,
+    checks: &mut Vec<Entry>,
+    new: &mut Vec<Entry>,
+    usual: f64,
+) {
+    let uses_it = |task: &str| map.uses(task).any(|used| used == plan.item);
+    let asks_it = |tried: &String| map.idea_of(tried) == Some(plan.item);
+    let mut formed = checks.iter_mut();
+    let formed = formed.find(|entry| {
+        let form = entry.form();
+        form.is_some_and(|form| uses_it(form.inside.as_ref().unwrap_or(&form.item)))
+    });
+    if let Some(entry) = formed {
+        entry.carries.push(plan.item.to_owned());
+        return;
+    }
+    let mut single = None;
+    for (at, entry) in new.iter_mut().enumerate() {
+        let Ask::New { tries } = &entry.ask else {
+            continue;
+        };
+        let form = tries.iter().find(|tried| asks_it(tried));
+        if form.is_some() && tries.len() == 1 && entry.carries.is_empty() {
+            single = Some(at);
+            break;
+        }
+        if form.is_some() || uses_it(&entry.item) {
+            entry.carries.push(plan.item.to_owned());
+            return;
+        }
+    }
+    let taken = single.map(|at| new.remove(at));
+    let form = taken.as_ref().map(|entry| Form {
+        item: entry.tries()[0].clone(),
+        inside: (entry.item != entry.tries()[0]).then(|| entry.item.clone()),
+    });
+    let (ask, need) = match plan.held() {
+        true => (Ask::Due(form), 1.0 - plan.recall_then),
+        false => (Ask::Again(form), 1.0 / plan.missed_days.max(1) as f64),
+    };
+    checks.push(Entry {
+        item: plan.item.to_owned(),
+        ask,
+        carries: Vec::new(),
+        block: taken.and_then(|entry| entry.block),
+        first_pass: false,
+        likely: Vec::new(),
+        minutes: usual,
+        need,
+    });
 }
 
 pub(super) struct Waiting<'a> {
-    pub(super) topics: &'a Topics<'a>,
-    pub(super) asked_again: &'a [&'a ItemPlan<'a>],
+    pub(super) map: &'a Map,
+    pub(super) target: Option<&'a RecordTarget>,
+    pub(super) checks: Vec<&'a ItemPlan<'a>>,
     pub(super) untried: &'a [Untried],
-    pub(super) put_off: &'a BTreeSet<String>,
-    pub(super) held: Level,
-    pub(super) costs: Costs,
+    pub(super) put_off: BTreeSet<String>,
+    pub(super) met: Vec<&'a str>,
+    pub(super) done: Vec<&'a str>,
+    pub(super) usual: f64,
 }
 
-struct Lists {
-    fresh: Vec<Entry>,
-    later: Vec<Entry>,
-    again: Vec<Entry>,
-    papers: Vec<Entry>,
-}
-
-impl Waiting<'_> {
-    fn missed(&self, item: &str) -> bool {
-        let mut plans = self.asked_again.iter();
-        plans.any(|plan| plan.item == item && !plan.held())
+pub(super) fn line_up(waiting: &Waiting) -> Vec<Entry> {
+    let map = waiting.map;
+    let homes = Homes {
+        map,
+        target: waiting.target,
+    };
+    let mut new = new_work(map, waiting.target, waiting.untried, waiting.usual);
+    let later = |entry: &Entry| {
+        let mut asked = std::iter::once(&entry.item).chain(entry.tries());
+        asked.any(|item| waiting.put_off.contains(item))
+    };
+    let put_off: Vec<Entry> = new.extract_if(.., |entry| later(entry)).collect();
+    let mut all: Vec<Entry> = Vec::new();
+    for plan in &waiting.checks {
+        add_check(map, plan, &mut all, &mut new, waiting.usual);
     }
-
-    fn brings_back(&self, entry: &Entry) -> bool {
-        entry.carries.iter().any(|item| self.missed(item))
+    all.append(&mut new);
+    let stakes: Vec<BTreeMap<Home, f64>> = all.iter().map(|entry| homes.stakes(entry)).collect();
+    let mut opened: BTreeSet<Home> = waiting.met.iter().flat_map(|item| homes.of(item)).collect();
+    let mut given: BTreeMap<Home, u32> = BTreeMap::new();
+    for home in waiting.done.iter().flat_map(|item| homes.of(item)) {
+        *given.entry(home).or_default() += 1;
     }
-
-    fn puts_off(&self, entry: &Entry) -> bool {
-        let mut asked = std::iter::once(&entry.item).chain(&entry.tries);
-        asked.any(|item| self.put_off.contains(item))
-    }
-
-    fn lists(&self) -> Lists {
-        let Topics { map, target } = self.topics;
-        let paper_of = |one: &Untried| {
-            let (n, _) = one.block.as_ref()?;
-            let block = target.as_ref()?.ahead.iter().find(|block| block.n == *n)?;
-            (block.opens_with == Some(OpensWith::Paper)).then_some(block)
-        };
-        let mut fresh: Vec<Entry> = Vec::new();
-        let mut papers: Vec<Entry> = Vec::new();
-        for one in self.untried {
-            let set = one.to_set();
-            let paper = paper_of(one);
-            let (list, minutes) = match paper {
-                Some(paper) => (&mut papers, paper.minutes.map(|minutes| minutes as f64)),
-                None => (&mut fresh, map.minutes_for(set)),
-            };
-            let same = |entry: &Entry| match paper {
-                Some(_) => entry.block == one.block,
-                None => entry.item == set,
-            };
-            let at = list.iter().position(same).unwrap_or_else(|| {
-                let minutes = minutes.unwrap_or(self.costs.fresh);
-                list.push(Entry {
-                    block: one.block.clone(),
-                    ..Entry::new(set, Why::New, minutes)
-                });
-                list.len() - 1
-            });
-            list[at].tries.push(one.item.clone());
-            if paper.is_some() && !list[at].paper.iter().any(|task| task == set) {
-                list[at].paper.push(set.to_owned());
-            }
-        }
-        let (mut later, mut fresh): (Vec<Entry>, Vec<Entry>) =
-            fresh.into_iter().partition(|entry| self.puts_off(entry));
-        let kept_for_later: BTreeSet<String> =
-            later.iter().flat_map(|entry| entry.tries.clone()).collect();
-        let mut again: Vec<Entry> = Vec::new();
-        for plan in self.asked_again {
-            let item = plan.item;
-            let form = self
-                .untried
-                .iter()
-                .filter(|one| paper_of(one).is_none() && !kept_for_later.contains(&one.item))
-                .find(|one| one.idea.as_deref() == Some(item));
-            let inside = fresh.iter_mut().find(|entry| match form {
-                Some(form) => {
-                    entry.tries.contains(&form.item) && (plan.held() || entry.tries.len() > 1)
-                }
-                None => map.uses(&entry.item).any(|used| used == item),
-            });
-            if let Some(task) = inside {
-                task.carries.push(item.to_owned());
-                continue;
-            }
-            if let Some(form) = form {
-                for entry in &mut fresh {
-                    entry.tries.retain(|tried| *tried != form.item);
-                }
-            }
-            let (why, need) = if plan.held() {
-                (Why::Held, 1.0 - plan.forecast.then.unwrap_or(0.0))
-            } else {
-                (Why::Again, 1.0 / plan.missed_days.max(1) as f64)
-            };
-            let home = self.topics.home(item);
-            let mut homes = vec![home.clone()];
-            let asked = std::iter::once(item).chain(form.map(|form| &*form.item));
-            homes.extend(self.topics.slots_of(asked));
-            again.push(Entry {
-                form: form.map(|form| form.item.clone()),
-                form_in: form.and_then(|form| form.by.clone()),
-                block: form.and_then(|form| form.block.clone()),
-                need,
-                home,
-                homes,
-                teaches: BTreeSet::from([item.to_owned()]),
-                ..Entry::new(item, why, self.costs.check)
-            });
-        }
-        for entry in fresh.iter_mut().filter(|entry| entry.tries.is_empty()) {
-            let asked_in =
-                |one: &&mut Entry| one.form_in.as_ref().or(one.form.as_ref()) == Some(&entry.item);
-            if let Some(form) = again.iter_mut().find(asked_in) {
-                form.carries.append(&mut entry.carries);
-            }
-        }
-        fresh.retain(|entry| !entry.tries.is_empty() || !entry.carries.is_empty());
-        for entry in fresh.iter_mut().chain(&mut later) {
-            self.place(entry);
-            let idea = |item: &String| map.idea_of(item).unwrap_or(item).to_owned();
-            entry.teaches = entry.tries.iter().map(idea).collect();
-        }
-        for entry in fresh.iter_mut().chain(&mut again) {
-            let needs = entry.teaches.iter().flat_map(|idea| map.uses(idea));
-            entry.needs = needs
-                .filter(|idea| !entry.teaches.contains(*idea))
-                .map(str::to_owned)
-                .collect();
-        }
-        Lists {
-            fresh,
-            later,
-            again,
-            papers,
-        }
-    }
-
-    fn place(&self, entry: &mut Entry) {
-        let topics = self.topics;
-        let others = entry.tries.iter().filter(|item| **item != entry.item);
-        let missed = entry.carries.iter().filter(|item| self.missed(item));
-        let mut homes: Vec<Home> = others.chain(missed).map(|item| topics.home(item)).collect();
-        if homes.is_empty() || entry.tries.contains(&entry.item) {
-            let used = topics.map.uses(&entry.item);
-            let under: BTreeSet<Home> = used
-                .chain([&*entry.item])
-                .map(|item| topics.home(item))
-                .collect();
-            for home in under {
-                if !homes.contains(&home) {
-                    homes.push(home);
-                }
-            }
-        }
-        if !homes.iter().all(Home::is_unknown) {
-            homes.retain(|home| !home.is_unknown());
-        }
-        let most = homes
-            .iter()
-            .rev()
-            .max_by(|a, b| topics.marks(a).total_cmp(&topics.marks(b)));
-        entry.home = most.expect("an entry has a home").clone();
-        homes.extend(topics.slots_of(entry.named().map(String::as_str)));
-        entry.homes = homes;
-    }
-
-    fn topic_lines(&self, entries: impl Iterator<Item = Entry>) -> BTreeMap<Home, Vec<Entry>> {
-        let mut lines: BTreeMap<Home, [Vec<Entry>; 3]> = BTreeMap::new();
-        for entry in entries {
-            let first = entry.why == Why::New && !self.brings_back(&entry);
-            let part = if entry.need < 1.0 {
-                2
-            } else {
-                usize::from(first)
-            };
-            lines.entry(entry.home.clone()).or_default()[part].push(entry);
-        }
-        let in_turn = |[back, first, mut often]: [Vec<Entry>; 3]| {
-            let mut back = back.into_iter();
-            let mut first = likeliest_first(first, self.topics, &self.held).into_iter();
-            let mut line = Vec::new();
-            while back.len() + first.len() > 0 {
-                line.extend(back.next());
-                line.extend(first.next());
-            }
-            often.sort_by(|a, b| b.need.total_cmp(&a.need));
-            line.append(&mut often);
-            line
-        };
-        lines
-            .into_iter()
-            .map(|(topic, parts)| (topic, in_turn(parts)))
-            .collect()
-    }
-
-    fn tie(&self, entry: &Entry) -> (bool, usize) {
-        let rank = |item: &String| self.asked_again.iter().position(|plan| plan.item == *item);
-        let set = || {
-            self.untried
-                .iter()
-                .position(|one| one.to_set() == entry.item)
-        };
-        let place = rank(&entry.item)
-            .or_else(|| rank(entry.carries.first()?))
-            .or_else(set);
-        (
-            entry.why == Why::New && !self.brings_back(entry),
-            place.unwrap_or(usize::MAX),
-        )
-    }
-}
-
-fn worth(topics: &Topics, level: &Level, entry: &Entry) -> f64 {
-    let mut before: BTreeMap<&Home, usize> = BTreeMap::new();
-    let marks: f64 = entry
-        .homes
+    let idea = |item: &'_ String| map.idea_of(item).unwrap_or(item).to_owned();
+    let teaches: Vec<BTreeSet<String>> = all
         .iter()
-        .map(|home| {
-            let gone = level.get(home).copied().unwrap_or(0);
-            let earlier = before.entry(home).or_insert(0);
-            *earlier += 1;
-            let shared_by = match entry.why {
-                Why::Held => gone.max(1),
-                _ => gone + *earlier,
-            };
-            topics.at_stake(home, entry) / shared_by as f64
-        })
-        .sum();
-    marks * entry.need / entry.minutes.max(0.5)
-}
-
-pub(super) fn line_up(waiting: &Waiting, mut opened: BTreeSet<Home>) -> Vec<Entry> {
-    let topics = waiting.topics;
-    let mut level = waiting.held.clone();
-    let Lists {
-        fresh,
-        mut later,
-        again,
-        papers,
-    } = waiting.lists();
-    let (mut held, missed): (Vec<Entry>, Vec<Entry>) =
-        again.into_iter().partition(|entry| entry.why == Why::Held);
-    let mut lines = waiting.topic_lines(missed.into_iter().chain(fresh));
-    let under = topics.rests_on();
-    let mut out: Vec<Entry> = Vec::new();
-    loop {
-        let worth = |entry: &Entry| worth(topics, &level, entry);
-        let opens = |home: &Home| !home.is_unknown() && !opened.contains(home);
-        let opens_slot = |entry: &Entry| {
-            let mut homes = entry.homes.iter();
-            homes.any(|home| matches!(home, Home::Slot(_)) && opens(home))
-        };
-        let slot_waits = (0..topics.slots().len()).any(|n| opens(&Home::Slot(n)));
-        let opener = |line: &[Entry]| {
-            (0..line.len())
-                .rev()
-                .filter(|at| slot_waits && opens_slot(&line[*at]))
-                .max_by(|a, b| worth(&line[*a]).total_cmp(&worth(&line[*b])))
-        };
-        let best = lines
-            .iter()
-            .rev()
-            .filter_map(|(topic, line)| {
-                let opener = opener(line);
-                let entry = line.get(opener.unwrap_or(0))?;
-                let opening = opens(topic) || opener.is_some();
-                Some((opening, worth(entry), topic, entry))
-            })
-            .max_by(|a, b| {
-                a.0.cmp(&b.0)
-                    .then(a.1.total_cmp(&b.1))
-                    .then_with(|| waiting.tie(b.3).cmp(&waiting.tie(a.3)))
-            })
-            .map(|(opening, value, topic, _)| (opening, value, topic.clone()));
-        let kept = (0..held.len())
-            .rev()
-            .map(|at| (at, worth(&held[at])))
-            .max_by(|a, b| a.1.total_cmp(&b.1));
-        let mut entry = match (best, kept) {
-            (Some((opening, value, topic)), kept)
-                if opening || kept.is_none_or(|(_, held)| value >= held) =>
-            {
-                let topic = if opening {
-                    lowest(topic, &under, &lines, &opened)
-                } else {
-                    topic
-                };
-                let line = lines.entry(topic).or_default();
-                line.remove(opener(line).map_or(0, |at| what_it_rests_on(line, at)))
-            }
-            (_, Some((at, _))) => held.remove(at),
-            (_, None) => break,
-        };
-        let is_asked = entry.why != Why::Held;
-        entry.first_pass = is_asked && opens(&entry.home);
-        entry.opening = entry.first_pass || (is_asked && opens_slot(&entry));
-        entry.likely = topics
-            .slots()
-            .iter()
-            .enumerate()
-            .filter(|(n, _)| entry.homes.contains(&Home::Slot(*n)))
-            .map(|(_, slot)| slot.title.clone())
-            .collect();
-        if is_asked {
-            count(&mut level, &entry.homes);
-            opened.extend(entry.homes.iter().cloned());
-        }
-        out.push(entry);
-    }
-    out = beside_what_they_are_confused_with(out.into(), topics.map);
-    let last_opening = out.iter().rposition(|entry| entry.opening);
-    let after = last_opening.map_or(0, |at| at + 1);
-    let between = out.iter().filter(|entry| entry.opening).count().max(4);
-    for (nth, paper) in papers.into_iter().enumerate() {
-        out.insert((after + nth * between).min(out.len()), paper);
-    }
-    out.append(&mut later);
-    out
-}
-
-fn what_it_rests_on(line: &[Entry], mut at: usize) -> usize {
-    let mut seen = BTreeSet::from([at]);
-    let teaches = |under: usize, at: usize| !line[under].teaches.is_disjoint(&line[at].needs);
-    while let Some(under) =
-        (0..line.len()).find(|under| !seen.contains(under) && teaches(*under, at))
-    {
-        seen.insert(under);
-        at = under;
-    }
-    at
-}
-
-fn likeliest_first(mut left: Vec<Entry>, topics: &Topics, level: &Level) -> Vec<Entry> {
-    if topics.slots().is_empty() {
-        return left;
-    }
-    let mut level = level.clone();
-    let mut out = Vec::with_capacity(left.len());
+        .map(|entry| entry.tries().iter().map(idea).collect())
+        .collect();
+    let rests_on = |over: usize, under: usize| {
+        let mut needs = teaches[over].iter().flat_map(|idea| map.uses(idea));
+        needs.any(|used| !teaches[over].contains(used) && teaches[under].contains(used))
+    };
+    let mut left: Vec<usize> = (0..all.len()).collect();
+    let mut order: Vec<(usize, bool)> = Vec::with_capacity(all.len());
     while !left.is_empty() {
-        let at_stake = |entry: &Entry| -> f64 {
-            let slots = entry
-                .homes
-                .iter()
-                .filter(|home| matches!(home, Home::Slot(_)));
-            slots
-                .map(|slot| {
-                    let gone = level.get(slot).copied().unwrap_or(0);
-                    topics.at_stake(slot, entry) / (1 + gone) as f64
-                })
-                .sum()
+        let value = |at: usize| {
+            let opens = matches!(all[at].ask, Ask::Again(_) | Ask::New { .. })
+                && stakes[at].keys().any(|home| !opened.contains(home));
+            let marks = stakes[at].iter();
+            let marks = marks.map(|(home, marks)| {
+                marks / f64::from(1 + given.get(home).copied().unwrap_or_default())
+            });
+            let worth = marks.sum::<f64>() * all[at].need / all[at].minutes.max(0.5);
+            (opens, worth)
         };
-        let most = (0..left.len())
-            .rev()
-            .map(|at| (at, at_stake(&left[at])))
-            .max_by(|a, b| a.1.total_cmp(&b.1));
-        let entry = left.remove(most.map_or(0, |(at, _)| what_it_rests_on(&left, at)));
-        count(&mut level, &entry.homes);
-        out.push(entry);
-    }
-    out
-}
-
-fn lowest(
-    topic: Home,
-    under: &BTreeMap<Home, BTreeSet<Home>>,
-    lines: &BTreeMap<Home, Vec<Entry>>,
-    opened: &BTreeSet<Home>,
-) -> Home {
-    let below = |home: &Home| under.get(home).into_iter().flatten().rev();
-    let mut look: Vec<&Home> = below(&topic).collect();
-    let mut seen = BTreeSet::from([topic.clone()]);
-    let mut at = topic;
-    while let Some(next) = look.pop() {
-        if !seen.insert(next.clone()) {
-            continue;
+        let best = left.iter().rev().map(|at| (value(*at), *at));
+        let best = best.max_by(|(a, _), (b, _)| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
+        let Some((_, mut at)) = best else { break };
+        let mut seen = BTreeSet::from([at]);
+        while let Some(under) = left
+            .iter()
+            .find(|under| !seen.contains(*under) && rests_on(at, **under))
+        {
+            at = *under;
+            seen.insert(at);
         }
-        if !opened.contains(next) && lines.get(next).is_some_and(|line| !line.is_empty()) {
-            at = next.clone();
-            look.clear();
+        left.retain(|one| *one != at);
+        let topics = stakes[at]
+            .keys()
+            .filter(|home| matches!(home, Home::Topic(_)));
+        order.push((at, topics.clone().any(|home| !opened.contains(home))));
+        for home in stakes[at].keys() {
+            *given.entry(home.clone()).or_default() += 1;
+            opened.insert(home.clone());
         }
-        look.extend(below(next));
+        let alike = |other: &&usize| {
+            all[at].is_check()
+                && all[**other].is_check()
+                && map.alike(&all[at].item, &all[**other].item)
+        };
+        if let Some(pair) = left.iter().find(alike).copied() {
+            left.retain(|one| *one != pair);
+            order.push((pair, false));
+        }
     }
-    at
-}
-
-fn beside_what_they_are_confused_with(mut left: VecDeque<Entry>, map: &Map) -> Vec<Entry> {
-    let mut out = Vec::with_capacity(left.len());
-    while let Some(entry) = left.pop_front() {
-        let mut others = left.iter();
-        let partner = others.position(|one| {
-            entry.is_check() && one.is_check() && map.alike(&entry.item, &one.item)
-        });
-        out.push(entry);
-        out.extend(partner.and_then(|at| left.remove(at)));
-    }
-    out
+    let likely: Vec<Vec<String>> = stakes
+        .iter()
+        .map(|stakes| {
+            let slots = stakes.keys().filter_map(|home| match home {
+                Home::Slot(n) => Some(homes.slots()[*n].title.clone()),
+                Home::Topic(_) => None,
+            });
+            slots.collect()
+        })
+        .collect();
+    drop(stakes);
+    let line = order.into_iter().map(|(at, first)| Entry {
+        first_pass: first && !matches!(all[at].ask, Ask::Due(_)),
+        likely: likely[at].clone(),
+        ..all[at].clone()
+    });
+    line.chain(put_off).collect()
 }

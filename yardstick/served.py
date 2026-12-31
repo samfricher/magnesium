@@ -40,8 +40,8 @@ def picked(plan: dict, here: set[str], done: set[str], items: dict[str, dict]) -
             continue
         if entry["why"] == "new":
             return [(entry["item"], asks_of(items, entry["item"], entry["carries"]))], "new"
-        form = plan["sitting"]["asked_as"].get(entry["item"], entry["item"])
-        return [(entry.get("asked_in") or form, list(dict.fromkeys([entry["item"], form])))], "check"
+        form = entry["form"] or entry["item"]
+        return [(entry["asked_in"] or form, list(dict.fromkeys([entry["item"], form])))], "check"
     return None
 
 

@@ -103,7 +103,7 @@ pub(crate) fn beside_the_map(workspace: &Workspace, course: &Course, slug: &str)
     let told = |book: &Book| {
         let schedule = Schedule::of(book, Some(slug));
         let named = |item: &String| json!({"item": item, "title": course.map.title(item)});
-        let carrying = schedule.sitting().entries.into_iter().filter_map(|entry| {
+        let carrying = schedule.sitting().iter().filter_map(|entry| {
             let carries = entry.carries.iter().filter(|item| **item != entry.item);
             let carries: Vec<Value> = carries.map(named).collect();
             let title = course.map.title(&entry.item);
