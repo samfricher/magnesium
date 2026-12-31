@@ -25,7 +25,7 @@ fn connect(path: &Path) -> rusqlite::Result<Connection> {
 
 fn unreadable(why: impl std::fmt::Display) -> String {
     format!(
-        "this folder's course map cannot be read by this Magnesium, so it was left as it is ({why}). Another version wrote it, or it is damaged. To start a new map, move .magnesium/map.sqlite out of the folder and plan the course again."
+        "this folder's course map cannot be read by this Magnesium, so it was left as it is ({why}). Another version wrote it, or it is damaged. To start a new map, move map.sqlite out of the hidden .magnesium folder and plan the course again."
     )
 }
 
