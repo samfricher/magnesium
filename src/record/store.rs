@@ -160,12 +160,19 @@ pub(super) fn prepare(conn: Connection) -> Done<Connection> {
     )?;
     crate::workspace::apply_sync_policy(&conn)?;
     if made {
-        let has =
-            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('standing') WHERE name = 'no_checks')";
-        if !conn.value::<bool>(has, [])? {
-            conn.execute_batch(
+        let has = || {
+            conn.value::<bool>(
+                "SELECT EXISTS(SELECT 1 FROM pragma_table_info('standing') WHERE name = 'no_checks')",
+                [],
+            )
+        };
+        if !has()? {
+            let added = conn.execute_batch(
                 "ALTER TABLE standing ADD COLUMN no_checks INTEGER NOT NULL DEFAULT 0 CHECK (no_checks IN (0,1))",
-            )?;
+            );
+            if !has()? {
+                added?;
+            }
         }
     } else {
         create(&conn)?;

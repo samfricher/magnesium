@@ -101,10 +101,18 @@ static PAGE_CODE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)\.(css|scss|less|js|mjs|cjs|map|html?|json|xml|ya?ml)\b")
         .expect("the pattern is valid")
 });
-static CREDENTIAL_WORD: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)(?:^|[^a-z0-9])(credentials?|secrets?|tokens?|keys?)(?:[^a-z0-9]|$)")
-        .expect("the pattern is valid")
-});
+static GLOB_LETTER: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"[\[\]{}\\]").expect("the pattern is valid"));
+const CREDENTIAL_WORDS: &[&str] = &[
+    "credential",
+    "credentials",
+    "secret",
+    "secrets",
+    "token",
+    "tokens",
+    "key",
+    "keys",
+];
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -160,10 +168,16 @@ impl Policy {
             .map_err(|error| format!("cannot resolve the study folder: {error}"))?;
         let list = root.join(CONTROL_DIR).join("magnesiumignore");
         let mut ignored = GitignoreBuilder::new(&root);
-        if (list.exists() || list.is_symlink())
-            && let Some(error) = ignored.add(&list)
-        {
-            return Err(format!("cannot read magnesiumignore: {error}"));
+        if list.exists() || list.is_symlink() {
+            let list = std::fs::read_to_string(&list)
+                .map_err(|error| format!("cannot read magnesiumignore: {error}"))?;
+            for name in list.lines().map(str::trim) {
+                let name = name.strip_prefix("./").unwrap_or(name);
+                let name = GLOB_LETTER.replace_all(name, r"\$0");
+                ignored
+                    .add_line(None, &name)
+                    .map_err(|error| format!("cannot read magnesiumignore: {error}"))?;
+            }
         }
         let ignored = ignored.build().map_err(|error| error.to_string())?;
         Ok(Self { root, ignored })
@@ -233,20 +247,31 @@ pub(super) fn by_kind(path: &Path, size: u64) -> Option<LeftOut> {
     }
 }
 
-pub(super) fn word_in_name(path: &Path) -> Option<String> {
-    let stem = path.file_stem()?.to_string_lossy();
-    Some(CREDENTIAL_WORD.captures(&stem)?[1].to_lowercase())
+fn credential_words(path: &Path) -> Vec<String> {
+    let stem = path.file_stem().unwrap_or_default().to_string_lossy();
+    let stem = stem.to_lowercase();
+    let words = stem.split(|c: char| !c.is_ascii_alphanumeric());
+    words
+        .filter(|word| CREDENTIAL_WORDS.contains(word))
+        .map(str::to_owned)
+        .collect()
 }
 
 pub(super) fn is_a_note_on_keys(path: &Path) -> bool {
     has_extension(path, NOTE_EXTENSIONS)
-        && word_in_name(path).is_some_and(|word| word.starts_with("key"))
+        && credential_words(path)
+            .iter()
+            .any(|word| word.starts_with("key"))
 }
 
 pub(super) fn credential_word(path: &Path) -> Option<String> {
     let never = [&["pdf"], DOCUMENT_EXTENSIONS, IMAGE_EXTENSIONS];
-    let may_hold_one = !never.iter().any(|kinds| has_extension(path, kinds));
-    word_in_name(path).filter(|_| may_hold_one && !is_a_note_on_keys(path))
+    if never.iter().any(|kinds| has_extension(path, kinds)) {
+        return None;
+    }
+    let note = has_extension(path, NOTE_EXTENSIONS);
+    let mut words = credential_words(path).into_iter();
+    words.find(|word| !(note && word.starts_with("key")))
 }
 
 pub(crate) fn page_code_folder(path: &str) -> Option<String> {

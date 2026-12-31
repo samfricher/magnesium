@@ -676,7 +676,8 @@ impl Lesson {
             .chain(iter::once(unfinished));
         let tutor: Vec<String> = tutor.filter(|part| !part.trim().is_empty()).collect();
         drop(state);
-        if sent.is_some() || half.is_some() {
+        let told = sent.as_ref().is_some_and(|sent| sent.signals.is_some());
+        if told || half.is_some() {
             self.note(|note| note.cut_off = half);
         }
         self.emit(AgentEvent::TurnEnded {

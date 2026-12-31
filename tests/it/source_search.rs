@@ -73,6 +73,9 @@ fn course_files_are_read_and_private_generated_and_foreign_ones_are_left_out() {
         ("deep/skipped.log", marker, Some("magnesiumignore")),
         ("deep/a/b/last.md", marker, Some("magnesiumignore")),
         ("top.md", marker, Some("magnesiumignore")),
+        ("diary/day.md", marker, None),
+        ("Old [2] {b}/week.md", marker, None),
+        ("key-credentials.txt", marker, Some("sensitive")),
     ];
     let mut course = Course::new(read);
     for (path, bytes, _) in left_out {
@@ -82,7 +85,7 @@ fn course_files_are_read_and_private_generated_and_foreign_ones_are_left_out() {
     course.write("deep/kept.log", marker);
     course.write(
         ".magnesium/magnesiumignore",
-        "# not course text\ndrafts/\n*.log\n!kept.log\ndeep/**/last.md\n/top.md\n",
+        "# not course text\ndrafts/\n*.log\n!kept.log\ndeep/**/last.md\n/top.md\n ./diary/\nOld [2] {b}/\n",
     );
     let huge = fs::File::create(course.folder().join("huge.txt")).unwrap();
     huge.set_len(16 * 1024 * 1024 + 1).unwrap();

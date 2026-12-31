@@ -1,4 +1,5 @@
 use crate::support::lesson::Lesson;
+use crate::support::spawn_hook;
 use serde_json::{Value, json};
 
 fn wishes(l: &Lesson, change: &[&str]) -> Vec<Value> {
@@ -122,4 +123,29 @@ fn a_record_from_before_no_checks_was_stored_opens_with_its_requests() {
         (&kept[0]["no_checks"], &kept[1]["no_checks"]),
         (&json!(true), &json!(false))
     );
+}
+
+#[test]
+fn a_record_from_before_no_checks_was_stored_keeps_every_message_of_sessions_that_open_it_at_once()
+{
+    for _ in 0..8 {
+        let l = Lesson::new();
+        l.says("/magnesium:learn limits");
+        let record = rusqlite::Connection::open(l.e.control("record.sqlite")).unwrap();
+        let dropped = "ALTER TABLE standing DROP COLUMN no_checks";
+        record.execute_batch(dropped).unwrap();
+        let e = &*l.e;
+        let said = |n: usize| {
+            let input = json!({"session_id": format!("s{n}"), "prompt_id": "p", "prompt": format!("words {n}")});
+            spawn_hook(e, "UserPromptSubmit", input, &[])
+        };
+        std::thread::scope(|scope| {
+            for n in 0..4 {
+                scope.spawn(move || said(n));
+            }
+        });
+        let kept = "SELECT count(DISTINCT text) FROM messages WHERE text LIKE 'words %'";
+        let kept: i64 = record.query_row(kept, [], |row| row.get(0)).unwrap();
+        assert_eq!(kept, 4);
+    }
 }

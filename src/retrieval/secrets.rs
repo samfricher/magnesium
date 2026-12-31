@@ -7,18 +7,19 @@ use super::policy::is_a_note_on_keys;
 use super::text::Passage;
 
 const SHORTEST_KEY: usize = 24;
+const LONGEST_VALUE: usize = 4096;
 
 static MARK: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(concat!(
-        r"(?i)-----begin [a-z ]*private key-----|aws_secret_access_key=|github_token=",
+        r"(?i)-----begin [^\n]{0,40}private key-----|aws_secret_access_key=|github_token=",
         r"|github_pat_|ghp_|xox[bp]-|authorization: bearer ",
     ))
     .expect("the pattern is valid")
 });
-static ASSIGNED: LazyLock<Regex> = LazyLock::new(|| {
+static NAMED: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(concat!(
         r#"(?im)(?:^[ \t]*|")(password|passwd|api[_-]key|secret|(?:secret|client)[_-](?:key|secret)"#,
-        r#"|token|access[_-]token)"?\s*(?::=|=>|[:=])\s*([a-z]*"[^"\n]*"|[^:=\s][^,\n]*)"#,
+        r#"|token|access[_-]token)"?\s*(?::=|=>|[:=])"#,
     ))
     .expect("the pattern is valid")
 });
@@ -40,23 +41,31 @@ pub(super) fn has_secret(path: &Path, text: &str, passages: &[Passage]) -> bool 
 
 fn in_text(text: &str) -> bool {
     MARK.is_match(text)
-        || ASSIGNED
-            .captures_iter(text)
-            .any(|found| is_secret(&found[1].to_lowercase(), &found[2]))
+        || NAMED.captures_iter(text).any(|found| {
+            let given = &text[found.get_match().end()..];
+            let given = &given[..given.floor_char_boundary(LONGEST_VALUE)];
+            is_secret(&found[1].to_lowercase(), given)
+        })
 }
 
-fn is_secret(name: &str, value: &str) -> bool {
+fn is_secret(name: &str, given: &str) -> bool {
+    if given.starts_with([':', '=']) {
+        return false;
+    }
+    let value = given.trim_start().lines().next().unwrap_or_default();
     let value = value.split_once(" = ").map_or(value, |(_, given)| given);
-    let value = value.trim_start_matches("Bearer ");
+    let bearer = |start: &str| start.eq_ignore_ascii_case("bearer ");
+    let value = match value.split_at_checked(7) {
+        Some((start, rest)) if bearer(start) => rest,
+        _ => value,
+    };
     let literal = value.trim_start_matches(|c: char| c.is_ascii_alphabetic());
     let quote = literal.chars().next().filter(|c| "\"'`".contains(*c));
     let word = match quote {
         Some(quote) => literal[1..].split(quote).next().unwrap_or_default(),
         None => value.split_whitespace().next().unwrap_or_default(),
     };
-    let word = word
-        .trim_start_matches("Bearer ")
-        .trim_end_matches([',', ';', ')']);
+    let word = word.trim_end_matches([',', ';', ')']);
     let is_a_course_word = matches!(name, "secret" | "token");
     let random = looks_random(word);
     let is_code = quote.is_none()
@@ -132,6 +141,11 @@ mod tests {
             "password: str | None = \"hunter2\"",
             "secret = JBSWYDPEHPKPXPAB;",
             "secret: JBSWYDPEHPKPXPAB (2FA)",
+            "secret:\n  password: swordfish9",
+            "{\"secret\":{\"password\":\"hunter2\"}}",
+            "token: bearer eyJhbGciOiJIUzI1NiJ9.e30.abc",
+            "token = 'a,b1c2d3e4f5'",
+            "-----BEGIN X25519 PRIVATE KEY-----",
         ] {
             assert!(in_text(held), "{held}");
         }

@@ -723,6 +723,7 @@ fn a_reply_is_shown_once_and_one_that_was_stopped_is_told_to_the_tutor_even_afte
     assert_eq!(drawn(&bench.seen), "Because $y$\nri");
     bench.manager.shut_down();
     bench.open(Some(&bench.lesson()));
+    bench.say("/magnesium:papers for Monday");
     let asked = json!({"text": "go on", "signals": {}});
     bench.ask("send", asked).unwrap();
     bench.next_reply();

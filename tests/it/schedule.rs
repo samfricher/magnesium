@@ -448,3 +448,18 @@ fn work_named_by_its_number_or_its_part_is_not_set_again() {
         assert!(!line.contains(&done.to_owned()), "{line:?}");
     }
 }
+
+#[test]
+fn a_right_answer_on_a_real_test_that_was_helped_comes_back_sooner_than_one_done_alone() {
+    let due_after = |how: Value| {
+        let l = Lesson::new();
+        l.says("the quiz went well");
+        let test = json!({"kind": "test", "test": "Quiz 1", "sat_on": "2027-01-11"});
+        l.answers(with(with(marked("a", "right"), test), how));
+        l.due_in("a")
+    };
+    let alone = due_after(json!({}));
+    for how in [json!({"help": "hint"}), json!({"source": "open"})] {
+        assert!(due_after(how.clone()) < alone, "{how}");
+    }
+}

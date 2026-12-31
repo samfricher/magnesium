@@ -56,7 +56,7 @@ def build_version(args) -> int:
         for warm in ("target", "app/target"):
             if (REPO / warm).is_dir():
                 subprocess.run(["cp", "-cR", str(REPO / warm), str(root / warm)], check=False)
-        for old in (root / "target/release/magnesium", root / "app/target/debug/mg-headless"):
+        for old in (root / "target/release/magnesium", root / "app/target/debug/magnesium", root / "app/target/debug/mg-headless"):
             old.unlink(missing_ok=True)
     if Version("", root).missing():
         subprocess.run(["cargo", "build", "--release", "--locked"], cwd=root, check=True)

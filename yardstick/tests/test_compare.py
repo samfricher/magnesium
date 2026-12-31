@@ -95,7 +95,7 @@ class Settling(unittest.TestCase):
         self.assertIn("| Curious | Side case: looks worse |", text)
 
 
-FACT = {"median_wait_s": 12.0, "longest_wait_s": 30.0, "failed_replies": 1, "formulas_not_drawn": ["x"], "pictures_failed": [], "wider_than_the_page": [], "window_errors": [], "next_after": "", "answers_recorded": [{"marks": {"a": "right"}, "clean": True}, {"marks": {}, "clean": False}]}
+FACT = {"median_wait_s": 12.0, "longest_wait_s": 30.0, "failed_replies": 1, "formulas_not_drawn": ["x"], "wider_than_the_page": [], "window_errors": [], "next_after": "", "answers_recorded": [{"marks": {"a": "right"}, "clean": True}, {"marks": {}, "clean": False}]}
 
 
 class Reports(unittest.TestCase):
