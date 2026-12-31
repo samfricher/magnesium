@@ -62,6 +62,13 @@ const lesson = () => {
 }
 
 {
+  const { view, grow } = lesson();
+  view.at -= 120;
+  grow(60);
+  assert.equal(view.at, 380, "a reader who scrolls as the page grows is left there too");
+}
+
+{
   const { view, scroll, before } = lesson();
   scroll(-200);
   before(700);

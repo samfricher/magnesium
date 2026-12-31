@@ -43,6 +43,7 @@ export function readingSpot(viewOf: () => HTMLElement | null) {
     settle: () => {
       const view = shown();
       if (!view) return;
+      following &&= view.scrollTop >= seen || fromFootOf(view) < AT_FOOT;
       if (following) view.scrollTop = view.scrollHeight;
       else hold(view);
       look(view);
