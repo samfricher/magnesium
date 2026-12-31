@@ -1,37 +1,46 @@
 use crate::support::lesson::{Lesson, marked, task, with};
 use serde_json::{Value, json};
 
-fn study(l: &Lesson, item: &str, mark: &str) -> String {
+fn study(l: &Lesson, item: &str, mark: &str) {
     l.says("the next one");
     l.asks(&[item]);
     l.replies("Do it.");
     l.says("here it is");
     l.answers(marked(item, mark));
-    l.replies("Marked.")
+    l.replies("Marked.");
 }
 
-fn ends(l: &Lesson) -> String {
+fn ends(l: &Lesson) -> Value {
     l.says("that's enough for today");
-    l.turn(json!({"message": "talk", "end_sitting": true}));
-    l.replies("Good place to stop.")
+    let told = l.turn(json!({"message": "talk", "end_sitting": true}));
+    l.replies("Good place to stop.");
+    told["closing"].clone()
+}
+
+fn shows(closing: &Value, lines: &str) {
+    assert!(closing.as_str().unwrap().ends_with(lines), "{closing}");
 }
 
 const EARNED: &str = "Earned today: a pass on a.\nCan count from Fri 15 Jan: a.";
 const BOTH: &str = "Earned today: a pass on a.\nCan count from tomorrow: b.";
 
 #[test]
-fn a_sitting_the_learner_ends_shows_what_it_earned_once_under_that_reply() {
+fn a_sitting_the_learner_ends_tells_the_tutor_what_it_earned() {
     let l = Lesson::new();
-    l.says("/magnesium:learn");
+    l.says("hello");
     l.turn(json!({"message": "talk"}));
     l.replies("What shall we start with?");
-    assert_eq!(ends(&l), "", "nothing was marked");
-    assert_eq!(study(&l, "a", "right"), "", "nobody ended the sitting");
-    assert_eq!(ends(&l), EARNED);
-    assert_eq!(l.replies("Good place to stop."), "", "once");
+    assert_eq!(ends(&l), Value::Null, "nothing was marked");
+    study(&l, "a", "right");
+    shows(&ends(&l), EARNED);
     study(&l, "b", "wrong");
-    assert_eq!(ends(&l), BOTH);
-    assert_eq!(l.prints(&["closing"]), format!("{BOTH}\n"));
+    shows(&ends(&l), BOTH);
+    let read = l.read(&["closing"]);
+    assert_eq!(
+        read["closing"]["lines"],
+        json!(BOTH.split('\n').collect::<Vec<_>>())
+    );
+    assert!(read["sitting"]["ended_ms"].is_i64(), "{read}");
     l.says("one more thing");
     let read = l.read(&["closing"]);
     assert_eq!(
@@ -39,25 +48,18 @@ fn a_sitting_the_learner_ends_shows_what_it_earned_once_under_that_reply() {
         Value::Null,
         "the sitting goes on"
     );
-    assert_eq!(l.replies("Go on."), "");
 }
 
 #[test]
-fn an_answer_sent_with_the_goodbye_is_in_the_closing_lines_and_an_end_talked_past_is_dropped() {
+fn an_answer_sent_with_the_goodbye_is_in_the_closing_lines() {
     let l = Lesson::new();
-    l.says("/magnesium:learn");
+    l.says("hello");
     l.asks(&["a"]);
     l.replies("Do it.");
     l.says("it is 2, and that's me done");
     let answers = [marked("a", "right")];
-    l.turn(json!({"message": "answer", "end_sitting": true, "answers": answers}));
-    l.says("actually, one more");
-    assert_eq!(
-        l.replies("Go on."),
-        "",
-        "the learner went on before any reply"
-    );
-    assert_eq!(ends(&l), EARNED);
+    let told = l.turn(json!({"message": "answer", "end_sitting": true, "answers": answers}));
+    shows(&told["closing"], EARNED);
 }
 
 #[test]

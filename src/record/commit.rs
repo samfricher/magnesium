@@ -26,6 +26,7 @@ const REPLAYED: &str =
     "This turn was already recorded exactly as sent, and nothing was added. Do not send it again.";
 const NO_REPLY: &str = "This turn records no reply yet. If your reply explains, hints at or works an item, or sets a task other than the open one, send turn again with reply, and with answers for marks not sent yet, before you write it.";
 const CLOSING: &str = "Under your reply, Magnesium shows the learner what the record says they earned today and when each item can count next. Do not say it yourself. Set no task and ask no question: close in a line.";
+const CLOSING_HERE: &str = "End your reply with these lines as they are: what the record says the learner earned today, and when each item can count next. Set no task and ask no question.";
 const PLANNER_BY_WINDOW: &str = "The window starts the planning run with this brief and brings its report back to you as a message from the planner. Teach meanwhile, as the guidance says.";
 const PLANNER_BY_TUTOR: &str =
     "Start the magnesium:planner agent with this brief, then reply as usual.";
@@ -183,7 +184,6 @@ fn posed_how(answer: &AnswerRecord, open: Option<&Task>, on: Option<&Task>) -> D
 }
 
 fn capture(
-    workspace: &Workspace,
     conn: &Connection,
     host: &HostContext,
     request: &TurnRequest,
@@ -196,12 +196,6 @@ fn capture(
         reported,
     };
     let learner_text = request.learner_text.as_deref();
-    if let Some(ticket) = request.ticket.as_deref() {
-        let text = learner_text.ok_or(
-            "turn: a ticket comes with learner_text, the learner's message exactly as written",
-        )?;
-        crate::adapter::start_with_ticket(workspace, conn, host, ticket, text, now_ms)?;
-    }
     let mut waiting = log::waiting(conn, host)?;
     if !waiting.is_empty() {
         let newest = waiting.remove(0);
@@ -221,7 +215,7 @@ fn capture(
         text: words.to_owned(),
         metadata: Default::default(),
     };
-    let event = log::capture_opening(conn, host, &message, Origin::ModelReported, now_ms)?;
+    let event = log::capture(conn, host, &message, Origin::ModelReported, now_ms)?;
     Ok(of(event, Vec::new(), true))
 }
 
@@ -686,7 +680,7 @@ fn adds_to_message(request: &TurnRequest) -> bool {
     let any = |names: &[&str]| names.iter().any(|name| sent.contains(*name));
     any(&[
         "reply", "answers", "opening", "noticed", "standing", "correct",
-    ]) && !any(&["ticket", "leave", "dispute", "end_sitting"])
+    ]) && !any(&["leave", "dispute", "end_sitting"])
 }
 
 fn planning(conn: Option<&Connection>, request: &TurnRequest) -> Option<Value> {
@@ -806,7 +800,7 @@ fn record(
             others: log::waiting_before(&conn, host, event.as_deref())?,
             reported: false,
         },
-        None => capture(workspace, &conn, host, request, &id, now_ms)?,
+        None => capture(&conn, host, request, &id, now_ms)?,
     };
     let sent = Sent {
         thread: &thread,
@@ -826,8 +820,10 @@ fn record(
     committed.first |= carried_on.is_some();
     committed.warnings.extend(unplaced);
     cut_from_plans(workspace, &mut committed);
-    let closing =
-        request.end_sitting && crate::closing::end_sitting(workspace, &host.host_thread_id, now_ms);
+    let closing = match request.end_sitting {
+        true => crate::closing::end_sitting(workspace, now_ms),
+        false => None,
+    };
     let rows = Rows::read(&conn, now_ms)?;
     let Committed {
         answers,
@@ -842,12 +838,6 @@ fn record(
     let book = Book::of(&conn, &rows, &view, now_ms);
     let schedule = Schedule::of(&book, committed.target.as_deref());
     let mut out = facts::result(&schedule, &committed, request);
-    let told = carried_on.as_ref().is_some_and(|conversation| {
-        hosts::still_told(workspace, conversation, committed.target.as_deref(), now_ms)
-    });
-    if told && let Some(out) = out.as_object_mut() {
-        out.remove("state");
-    }
     adapt::after_turn(workspace, &schedule, &committed, request, &mut out);
     if let Some(lines) = out.get_mut("state").and_then(Value::as_array_mut)
         && committed.answers.is_empty()
@@ -872,8 +862,11 @@ fn record(
     if let Some(plan) = planning(Some(&conn), request) {
         out["planning"] = plan;
     }
-    if closing {
-        out["closing"] = json!(CLOSING);
+    if let Some(closing) = closing {
+        out["closing"] = json!(match window_surface() {
+            true => CLOSING.to_owned(),
+            false => format!("{CLOSING_HERE}\n{}", closing.lines().join("\n")),
+        });
     }
     Ok(out)
 }

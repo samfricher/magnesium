@@ -91,14 +91,6 @@ pub fn rows(environment: &TestEnvironment, sql: &str) -> Vec<Vec<String>> {
         .collect::<rusqlite::Result<_>>()
         .unwrap()
 }
-pub fn ticket(notice: &str) -> String {
-    notice
-        .split_once("ticket \"")
-        .and_then(|(_, rest)| rest.split_once('"'))
-        .unwrap_or_else(|| panic!("no ticket in {notice}"))
-        .0
-        .to_owned()
-}
 pub fn context(output: &Output) -> String {
     assert!(output.status.success(), "{output:?}");
     serde_json::from_slice::<Value>(&output.stdout).unwrap()["hookSpecificOutput"]["additionalContext"].as_str().unwrap().to_owned()

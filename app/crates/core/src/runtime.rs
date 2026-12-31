@@ -14,13 +14,9 @@ use crate::{paths, study};
 
 pub const PROGRAM_ENV: &str = "MAGNESIUM_APP_RUNTIME";
 pub const TOOL_SERVER: [&str; 2] = ["_internal", "mcp-server"];
-pub const SESSION_ON_ENV: &str = "MAGNESIUM_SESSION";
-pub const SESSION_ON: &str = "on";
 
 pub fn command(program: &Path) -> Command {
-    let mut command = paths::light_command(program);
-    command.env(SESSION_ON_ENV, SESSION_ON);
-    command
+    paths::light_command(program)
 }
 
 pub fn embedded() -> Option<PathBuf> {

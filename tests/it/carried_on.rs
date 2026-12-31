@@ -43,7 +43,6 @@ fn a_new_conversation_is_handed_the_open_task_its_key_and_what_was_said_and_only
     l.days(1);
     l.moves_to("second");
     let start = l.starts();
-    assert!(start.contains("Target: Midterm (m)"), "{start}");
     assert!(
         !start.contains("Solve $2x"),
         "it comes with the message: {start}"
@@ -74,7 +73,10 @@ fn a_new_conversation_is_handed_the_open_task_its_key_and_what_was_said_and_only
         told["guidance"].as_str().unwrap().starts_with("# Lesson"),
         "{told}"
     );
-    assert_eq!(told["state"], Value::Null, "the start said it: {told}");
+    assert!(
+        told["state"].to_string().contains("Target: Midterm (m)"),
+        "{told}"
+    );
     assert_eq!(l.outcome("outline.d1"), "pass");
     l.replies("Right.");
     let next = l.says("next\n\n(Study window)");

@@ -136,7 +136,6 @@ fn planner_args(helpers: &Helpers, target: &str) -> Vec<String> {
         "command": helpers.runtime,
         "args": runtime::TOOL_SERVER,
         "env": {
-            runtime::SESSION_ON_ENV: runtime::SESSION_ON,
             claude::SURFACE_ENV: claude::SURFACE,
         },
     }}});
@@ -177,7 +176,6 @@ fn run(
         .current_dir(&helpers.folder)
         .env("PWD", &helpers.folder)
         .env_remove("CLAUDE_CODE_SESSION_ID")
-        .env(runtime::SESSION_ON_ENV, runtime::SESSION_ON)
         .envs(ON_ITS_OWN)
         .args(planner_args(helpers, target))
         .stdin(Stdio::piped())

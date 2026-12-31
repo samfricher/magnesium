@@ -9,7 +9,7 @@ use std::path::Path;
 fn searchable(e: &TestEnvironment, folder: &Path, paths: &[&str]) -> Vec<Value> {
     let output = e
         .command_in(folder)
-        .args(["searchable", "--json", "--"])
+        .args(["searchable", "--"])
         .args(paths)
         .output()
         .unwrap();

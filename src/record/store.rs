@@ -10,14 +10,13 @@ pub(crate) const STORE_FILE: &str = "record.sqlite";
 pub(crate) const VERSION: i64 = 10;
 const WAIT: Duration = Duration::from_secs(5);
 const SCHEMA: &str = include_str!("schema.sql");
-const WRITTEN_ONCE: [&str; 20] = [
+const WRITTEN_ONCE: [&str; 19] = [
     "touches",
     "task_items",
     "answers",
     "answer_items",
     "notes",
     "choices",
-    "threads",
     "corrections",
     "disputes",
     "sitting_ends",

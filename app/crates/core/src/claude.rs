@@ -199,7 +199,6 @@ impl ClaudeCode {
             .current_dir(&options.folder)
             .env("PWD", &options.folder)
             .env(SURFACE_ENV, SURFACE)
-            .env(runtime::SESSION_ON_ENV, runtime::SESSION_ON)
             .env(CONNECTORS_ENV, "false")
             .env(SHELL_SETUP_ENV, NO_SHELL_SETUP)
             .env(TOOL_INPUT_AS_WRITTEN_ENV, "1")

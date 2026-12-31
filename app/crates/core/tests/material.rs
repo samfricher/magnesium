@@ -47,7 +47,7 @@ fn what_is_dropped_on_a_course_is_found_by_the_tutors_search_or_said_not_to_be()
     }
     let program = root.join("magnesium");
     let script = format!(
-        "#!/bin/sh\nexec env -i PATH=/usr/bin:/bin HOME='{}' MAGNESIUM_SESSION=on CLAUDE_CODE_SESSION_ID=material '{}' \"$@\"\n",
+        "#!/bin/sh\nexec env -i PATH=/usr/bin:/bin HOME='{}' CLAUDE_CODE_SESSION_ID=material '{}' \"$@\"\n",
         home.display(),
         built_program().display()
     );

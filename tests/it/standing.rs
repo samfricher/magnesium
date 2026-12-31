@@ -111,6 +111,7 @@ fn a_request_put_back_by_hand_still_keeps_review_checks_out() {
 fn requests_kept_before_no_checks_was_stored_are_told_again_and_only_a_new_one_adds_the_column() {
     let l = Lesson::new();
     l.says("/magnesium:learn limits");
+    l.turn(json!({"message": "talk"}));
     wishes(&l, &["--add", "use the course's notation"]);
     let path = l.e.control("record.sqlite");
     let record = rusqlite::Connection::open(path).unwrap();

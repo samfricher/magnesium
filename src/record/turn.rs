@@ -123,12 +123,8 @@ pub(crate) struct TurnRequest {
         description = "Learner message kind: answer (default when answers is non-empty), question, explain (asks for an explanation or worked solution), or talk (anything else)."
     )]
     pub(crate) message: Option<Message>,
-    #[schemars(
-        description = "Exact learner message; omit unless paired with ticket or uncaptured."
-    )]
+    #[schemars(description = "Exact learner message; omit unless it was not captured.")]
     pub(crate) learner_text: Option<String>,
-    #[schemars(description = "Native capture ticket from notice on lesson start.")]
-    pub(crate) ticket: Option<String>,
     #[schemars(
         description = "Task answers: one entry, or one per question (each with ref) for papers/tests."
     )]

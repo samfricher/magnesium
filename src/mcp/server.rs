@@ -12,7 +12,7 @@ use rmcp::{RoleServer, ServerHandler, ServiceExt};
 use serde_json::Value;
 
 use super::catalog::{TOOLS, get_tool};
-use crate::adapter::{self, Refusal};
+use crate::adapter;
 use crate::request::{OperationCancellation, enter_request_cancellation};
 use crate::retrieval;
 use crate::workspace::Workspace;
@@ -83,20 +83,17 @@ fn answer(name: &str, arguments: Value, cancellation: &OperationCancellation) ->
     enter_request_cancellation(cancellation);
     match invoke(name, arguments) {
         Ok(value) => CallToolResult::success(vec![ContentBlock::text(value.to_string())]).into(),
-        Err(Refusal::Off) => failed(adapter::OFF),
-        Err(Refusal::Failed(error)) => {
-            failed(format!("Magnesium could not invoke {name}: {error}"))
-        }
+        Err(error) => failed(format!("Magnesium could not invoke {name}: {error}")),
     }
 }
 
-fn invoke(name: &str, arguments: Value) -> Result<Value, Refusal> {
+fn invoke(name: &str, arguments: Value) -> Result<Value, String> {
     let cwd = std::env::current_dir().map_err(|error| error.to_string())?;
     if name != "context" {
         adapter::helpers::resolve_workspace(&cwd)?;
     }
     let workspace = Workspace::discover(&cwd).ok().flatten();
-    let host = adapter::gate(workspace.as_ref(), name)?;
+    let host = adapter::conversation(workspace.as_ref(), name)?;
     if let Some(workspace) = &workspace {
         rescan_once(workspace);
     }
@@ -117,9 +114,7 @@ fn rescan_once(workspace: &Workspace) {
 }
 
 pub(crate) fn run() -> ExitCode {
-    if let Ok(Some(workspace)) = Workspace::here()
-        && adapter::gate(Some(&workspace), "context").is_ok()
-    {
+    if let Ok(Some(workspace)) = Workspace::here() {
         rescan_once(&workspace);
     }
     let runtime = tokio::runtime::Builder::new_current_thread()

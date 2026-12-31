@@ -81,7 +81,7 @@ fn init_indexes_the_folder_before_any_search() {
     let output = environment
         .command()
         .env("MAGNESIUM_NO_BACKGROUND_INDEX", "0")
-        .args(["init", "--json"])
+        .args(["init"])
         .output()
         .unwrap();
     let report: Value = serde_json::from_slice(&output.stdout).unwrap();

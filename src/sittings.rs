@@ -1,4 +1,4 @@
-use rusqlite::{Connection, OpenFlags, Transaction, TransactionBehavior, params};
+use rusqlite::{Connection, OpenFlags, Transaction, TransactionBehavior};
 
 use crate::sql::Sql;
 use crate::study_day::SITTING_GAP_MS;
@@ -9,16 +9,9 @@ CREATE TABLE IF NOT EXISTS sitting(
   sitting_no INTEGER PRIMARY KEY,
   started_ms INTEGER NOT NULL,
   last_message_ms INTEGER NOT NULL,
-  ended_ms INTEGER,
-  ended_by TEXT,
-  shown_ms INTEGER
+  ended_ms INTEGER
 )";
 const LATEST: &str = "sitting_no = (SELECT max(sitting_no) FROM sitting)";
-
-pub(crate) struct Sitting {
-    pub(crate) ended_ms: Option<i64>,
-    pub(crate) ended_by: Option<String>,
-}
 
 fn error(error: impl std::fmt::Display) -> String {
     format!("sittings: {error}")
@@ -42,7 +35,7 @@ pub(crate) fn learner_wrote(workspace: &Workspace, now_ms: i64) -> Result<bool, 
     let goes_on = tx
         .execute(
             &format!(
-                "UPDATE sitting SET last_message_ms=?1, ended_ms=NULL, ended_by=NULL, shown_ms=NULL
+                "UPDATE sitting SET last_message_ms=?1, ended_ms=NULL
                  WHERE {LATEST} AND ?1 - last_message_ms < ?2"
             ),
             [now_ms, SITTING_GAP_MS],
@@ -59,38 +52,20 @@ pub(crate) fn learner_wrote(workspace: &Workspace, now_ms: i64) -> Result<bool, 
     Ok(goes_on == 0)
 }
 
-pub(crate) fn end(workspace: &Workspace, by: &str, now_ms: i64) -> Result<(), String> {
+pub(crate) fn end(workspace: &Workspace, now_ms: i64) -> Result<(), String> {
     open(workspace)?
         .execute(
-            &format!("UPDATE sitting SET ended_ms=?1, ended_by=?2 WHERE {LATEST}"),
-            params![now_ms, by],
+            &format!("UPDATE sitting SET ended_ms=?1 WHERE {LATEST}"),
+            [now_ms],
         )
         .map(|_| ())
         .map_err(error)
 }
 
-pub(crate) fn latest(workspace: &Workspace) -> Result<Option<Sitting>, String> {
+pub(crate) fn ended_ms(workspace: &Workspace) -> Result<Option<i64>, String> {
     if !workspace.control().join("sittings.sqlite").exists() {
         return Ok(None);
     }
-    let found = open(workspace)?
-        .row(
-            &format!("SELECT ended_ms, ended_by FROM sitting WHERE {LATEST}"),
-            [],
-        )
-        .map_err(error)?;
-    Ok(found.map(|(ended_ms, ended_by)| Sitting { ended_ms, ended_by }))
-}
-
-pub(crate) fn claim_end_shown(workspace: &Workspace, now_ms: i64) -> Result<bool, String> {
-    open(workspace)?
-        .execute(
-            &format!(
-                "UPDATE sitting SET shown_ms=?1
-                 WHERE {LATEST} AND coalesce(shown_ms, 0) < ended_ms"
-            ),
-            [now_ms],
-        )
-        .map(|changed| changed > 0)
-        .map_err(error)
+    let ended = format!("SELECT max(ended_ms) FROM sitting WHERE {LATEST}");
+    open(workspace)?.value(&ended, []).map_err(error)
 }

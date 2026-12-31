@@ -21,7 +21,7 @@ pub(crate) mod store;
 mod turn;
 mod untried;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::path::Path;
 use std::process::ExitCode;
 
@@ -202,17 +202,11 @@ pub(crate) fn handle_record(cwd: &Path, request: RecordRequest) -> Result<Value,
     search::handle(&Workspace::needed_at(cwd)?, &request)
 }
 
-pub(crate) struct Standing {
-    pub(crate) target: Option<String>,
-    pub(crate) lines: Vec<String>,
-}
-
-fn opening_lines(workspace: &Workspace, book: &Book, thread: &str) -> Standing {
-    let target = current_target(book, Some(thread));
-    let schedule = Schedule::of(book, target.as_deref());
+fn opening_lines(workspace: &Workspace, book: &Book, thread: &str) -> Vec<String> {
+    let schedule = Schedule::of(book, current_target(book, Some(thread)).as_deref());
     let mut lines = facts::state_lines(&schedule, thread);
     lines.extend(adapt::sitting_lines(workspace, &schedule));
-    Standing { target, lines }
+    lines
 }
 
 pub(crate) fn state_text(workspace: &Workspace, host: &HostContext, now_ms: i64) -> Option<String> {
@@ -220,7 +214,7 @@ pub(crate) fn state_text(workspace: &Workspace, host: &HostContext, now_ms: i64)
         let thread = thread_key(host);
         let mut lines = match book.turns.is_empty() {
             true => Vec::new(),
-            false => opening_lines(workspace, book, &thread).lines,
+            false => opening_lines(workspace, book, &thread),
         };
         if !lines.is_empty() {
             lines.splice(1..1, open_task_words(book, &thread));
@@ -229,12 +223,6 @@ pub(crate) fn state_text(workspace: &Workspace, host: &HostContext, now_ms: i64)
     });
     let lines = found.ok()??;
     (!lines.is_empty()).then(|| lines.join("\n"))
-}
-
-pub(crate) fn standing(workspace: &Workspace, host: &HostContext, now_ms: i64) -> Option<Standing> {
-    let lines = |book: &Book| opening_lines(workspace, book, &thread_key(host));
-    let found = read(workspace, now_ms, lines).ok()??;
-    (!found.lines.is_empty()).then_some(found)
 }
 
 pub(crate) fn carried(
@@ -282,7 +270,7 @@ fn lesson_in(book: &Book, thread: Option<&str>) -> Option<Value> {
         conn.value(last, []).ok()
     };
     let opened = |thread: &str| {
-        let known = "SELECT EXISTS(SELECT 1 FROM threads WHERE thread = ?1)";
+        let known = "SELECT EXISTS(SELECT 1 FROM messages WHERE thread = ?1)";
         conn.value(known, [thread]).unwrap_or(false)
     };
     let thread: String = match thread {
@@ -355,7 +343,7 @@ pub(crate) fn check_owner(workspace: &Workspace) -> Result<(), String> {
 }
 
 pub(crate) fn any_lesson(workspace: &Workspace) -> Result<bool, String> {
-    let any = "SELECT EXISTS(SELECT 1 FROM threads) OR EXISTS(SELECT 1 FROM messages)";
+    let any = "SELECT EXISTS(SELECT 1 FROM messages)";
     store::open(workspace)?.value(any, []).map_err(fail)
 }
 
@@ -384,15 +372,11 @@ pub(crate) fn turn_facts(
     kept.unwrap_or_else(|| facts::requests_fact(None, &[], room).into_iter().collect())
 }
 
-pub(crate) fn lesson_open(workspace: &Workspace, host: &HostContext) -> Result<bool, String> {
+pub(crate) fn lesson_begun(workspace: &Workspace, host: &HostContext) -> Result<bool, String> {
     match store::open_read(workspace)? {
-        Some(conn) => log::lesson_open(&conn, host),
+        Some(conn) => log::lesson_begun(&conn, host),
         None => Ok(false),
     }
-}
-
-pub(crate) fn open_lesson(workspace: &Workspace, host: &HostContext) -> Result<(), String> {
-    log::open_lesson(&store::open(workspace)?, host, now_ms())
 }
 
 pub(crate) fn closing(workspace: &Workspace, now_ms: i64) -> Option<crate::closing::Closing> {
@@ -461,34 +445,6 @@ pub(crate) fn standing_by_hand(
 
 pub(crate) fn attempts(workspace: &Workspace) -> Done<Vec<Value>> {
     Ok(read(workspace, now_ms(), attempts::rows)?.unwrap_or_default())
-}
-
-pub(crate) struct Conversation {
-    pub(crate) target: Option<String>,
-    pub(crate) last_ms: i64,
-    pub(crate) open_task: bool,
-}
-
-pub(crate) fn conversations(workspace: &Workspace) -> Done<Vec<Conversation>> {
-    let found = read_with(workspace, None, now_ms(), |book| {
-        let mut threads: BTreeMap<&str, (i64, i64)> = BTreeMap::new();
-        for turn in &book.turns {
-            let last = threads.entry(&turn.thread).or_default();
-            *last = (turn.at.max(last.0), turn.no);
-        }
-        let mut latest: Vec<_> = threads.into_iter().collect();
-        latest.sort_by_key(|(_, last)| std::cmp::Reverse(*last));
-        let conversation = |(thread, (last_ms, _)): (&str, _)| Conversation {
-            target: book
-                .on_thread(thread)
-                .rev()
-                .find_map(|turn| turn.target.clone()),
-            last_ms,
-            open_task: book.left_open(thread).is_some(),
-        };
-        latest.into_iter().take(50).map(conversation).collect()
-    });
-    Ok(found?.unwrap_or_default())
 }
 
 pub(crate) fn schedule_value(

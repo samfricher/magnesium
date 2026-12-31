@@ -44,12 +44,12 @@ Check: in a new terminal, `magnesium --version` prints the version number in the
 Ask the user which folder holds their course, and run `magnesium init` in it. It writes:
 
 - `.magnesium/` in the study folder, with the learning history (`record.sqlite`), the search cache and `config.toml`.
-- `.claude/settings.local.json` in the study folder. It turns the plugin on for this folder only, and lets Magnesium's own tools, skills and `magnesium digest` run without a prompt.
+- `.claude/settings.local.json` in the study folder. It turns the plugin on for this folder only, and lets Magnesium's own tools and skills run without a prompt.
 - The plugin, in a folder for this user: `~/Library/Application Support/magnesium` on macOS, `$XDG_DATA_HOME/magnesium` or `~/.local/share/magnesium` on Linux, and `%LOCALAPPDATA%\magnesium` on Windows.
 - One `extraKnownMarketplaces` entry in `~/.claude/settings.json`, or in `$CLAUDE_CONFIG_DIR/settings.json`. It names the plugin folder and turns nothing on.
 - In a Git repository, lines for `.magnesium/` and `**/.claude/settings.local.json` in `.git/info/exclude`.
 
-Check: in a new Claude Code session in the study folder, `/magnesium:help` answers with a short guide.
+Check: in a new Claude Code session in the study folder, ask "What is due today?": Claude calls Magnesium's `turn` tool before it answers.
 
 ## 5. Optional tools
 

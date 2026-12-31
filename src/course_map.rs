@@ -32,7 +32,7 @@ pub(crate) use for_record::{
 };
 use map::ScopeRow;
 pub(crate) use map::{Map, Target};
-pub(crate) use pages::{many, when};
+pub(crate) use pages::many;
 use plan::Standing;
 use request::MapAction;
 pub(crate) use request::{CourseMapRequest, word};

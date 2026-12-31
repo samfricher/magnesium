@@ -8,7 +8,7 @@ The [install guide](install.md) is written for your coding agent: point it at th
 
 1. Open a terminal in the course's folder and run `magnesium init`.
 2. Start a new Claude Code session in that folder.
-3. Type `/magnesium:learn` and what you want to learn.
+3. Say what you want to learn.
 
 In the study window, choose Open a folder instead, and press Start. The window calls a study folder a **space**.
 
@@ -22,15 +22,14 @@ Practice papers with real mathematical notation are built with `tectonic`. The t
 
 ## Start a lesson
 
-Magnesium is off in each new Claude Code session, so other work in the folder never starts a lesson. Type `/magnesium:learn` and then your request:
+Open Claude Code in the study folder and say what you want:
 
-- `/magnesium:learn Help me understand recursion using this repository.`
-- `/magnesium:learn Practise conditional probability with me. One question at a time.`
-- `/magnesium:learn Explain the solution directly. No quiz today.`
+- `Help me understand recursion using this repository.`
+- `Practise conditional probability with me. One question at a time.`
+- `Explain the solution directly. No quiz today.`
+- `Go on with my last lesson.`
 
-`/magnesium:learn` alone goes on with your last lesson. Magnesium stays on until the session ends, and you talk to the tutor as usual. In the study window, press Start.
-
-`/magnesium:help` looks at your folder and your record and suggests what to do next.
+In the study window, press Start.
 
 ## How the tutor teaches
 
@@ -48,14 +47,14 @@ You can always skip, stop the questions, or ask for something else.
 
 ## Papers
 
-To prepare for a test, type `/magnesium:papers` and the test, such as `/magnesium:papers I have a midterm Monday`. The tutor asks only for what your message and folder do not show.
+To prepare for a test, name it, such as `I have a midterm Monday, plan it with me`. The tutor asks only for what your message and folder do not show.
 
 1. It reads your course files and lists every idea, exercise and past question in scope. This list is the course map.
 2. It lays out a plan that fits your hours, with the instructor's own questions first. It leaves a topic out only by name, for you to agree to.
 3. You work through the sections, then sit whole papers. Sit each one alone and timed, and write `?` where you would look something up. Beside each answer, write S if you are sure, U if unsure, G if you guessed.
 4. Send photos or a PDF and say "mark my Diagnostic". The tutor marks against the key and repairs each lost mark, starting with the mistakes you were sure of.
 
-`/magnesium:papers` alone goes on with the plan you have. You can also say:
+You can also say:
 
 | Say | What happens |
 |---|---|
@@ -123,28 +122,26 @@ If it marked something you did not mean as an answer, say that too. The mark is 
 
 When Claude Code shortens a long conversation, Magnesium gives the tutor its instructions, the open task and what is due again. In the study window, a session you come back to after more than an hour goes on in a clean conversation, and the page stays as it was.
 
-In Claude Code, start a new session instead of using `/clear` during a lesson. After `/clear`, Magnesium records nothing until you start a new session and type `/magnesium:learn`.
+In Claude Code, start a new session instead of using `/clear` during a lesson. After `/clear`, the tutor cannot record your marks until you do.
 
 ## Look at your record in a terminal
 
-Run these in the study folder. None of them changes your record. Each has `--help`, and most print data with `--json`.
+Run these in the study folder. None of them changes your record. Each prints JSON and has `--help`.
 
 | Command | Shows |
 |---|---|
 | `magnesium attempts` | Every answer the tutor marked, with its question, date, help and what it counted as |
 | `magnesium schedule` | What is due, and each idea's passes and last result |
-| `magnesium map` | The course map. `--as-of` shows a test's date, hours and cuts as they stood on an earlier day |
+| `magnesium map` | The course map. |
 | `magnesium lesson` | The lesson you were last in, and the open task |
 | `magnesium closing` | The lines the end of a sitting would show now |
 | `magnesium searchable FILE` | Whether search reads a file, and why not |
-| `magnesium digest` | The facts `/magnesium:help` uses, as data |
 | `magnesium info` | Whether the folder is healthy, and the last error |
 
 ## Privacy
 
-- **When it is off**, Magnesium keeps nothing and reads nothing. Each new Claude Code session starts off. Only `/magnesium:learn` and `/magnesium:papers` turn it on, and Claude cannot do it by itself. The study window starts its sessions on.
-- **When it is on**, everything you type, the replies, your answers and their marks are kept in `.magnesium/` in the study folder, on your computer, until the session ends. When something fails, the tutor may note it in one line in `.magnesium/problems.jsonl`.
-- **To talk off the record**, start a new Claude Code session and type no Magnesium command. Claude Code keeps its own chat history either way.
+- **What is kept.** Everything you type to Claude Code in a study folder, its replies, your answers and their marks are kept in `.magnesium/` in that folder, on your computer. When something fails, the tutor may note it in one line in `.magnesium/problems.jsonl`.
+- **To talk off the record**, use a folder that is not a study folder, or set `"magnesium@magnesium": false` in this one's `.claude/settings.local.json`. Claude Code keeps its own chat history either way.
 - **What leaves your computer** is what Claude Code sends to its model: your messages, and the parts of your record and files that the tutor looks up. Magnesium has no server and no account of its own.
 - **To hide files from search**, write one file or folder name per line in `.magnesium/magnesiumignore`. Search leaves out files whose text holds a password or key. It also leaves out notes, code and settings files named like one, such as `tokens.md`. It never leaves out a PDF because of its name.
 - **To keep a copy** of your record, copy the `.magnesium` folder.
@@ -153,10 +150,10 @@ Run these in the study folder. None of them changes your record. Each has `--hel
 
 | Problem | Fix |
 |---|---|
-| Magnesium does nothing | Type `/magnesium:learn`. New sessions start with it off. If that does not help, run `magnesium init` in the study folder and start a new session |
+| Magnesium does nothing | Run `magnesium init` in the study folder and start a new session |
 | Claude Code keeps asking for permission, or the tutor says its instructions are unavailable | Run `magnesium init` in the study folder and start a new session |
 | `magnesium` is not found | Put it on your `PATH`, as step 3 of the [install guide](install.md) says |
-| It stopped after `/clear` | Start a new session and type `/magnesium:learn` |
+| It stopped after `/clear` | Start a new session |
 | `tectonic` is missing | Ask the tutor to install it, or ask for papers in Markdown or HTML |
 | A mark is wrong | Tell the tutor what happened. See [When a mark is wrong](#when-a-mark-is-wrong) |
 | Anything else | Run `magnesium info` in the study folder and read the last error |

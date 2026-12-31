@@ -44,7 +44,7 @@ fn hooks_leave_no_trace_outside_a_study_folder_and_never_fail_in_one() {
         broken.status.success() && broken.stdout.is_empty(),
         "{broken:?}"
     );
-    let info = e.json(&["info", "--json"]).to_string();
+    let info = e.json(&["info"]).to_string();
     assert!(info.contains("InputReadDecode"), "{info}");
     assert!(!info.contains("PRIVATE_PROMPT"), "{info}");
 }

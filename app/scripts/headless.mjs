@@ -378,7 +378,7 @@ await check("a press let go beside the link leaves no old answer for the next on
   await page.mouse.move(2, 2);
   await page.mouse.up();
   const change = { action: "write", items: [{ id: "task.two-points", title: "Slope from a graph" }] };
-  execFileSync(magnesium, ["adapter", "call", "course_map"], { cwd: course, env: { ...env, MAGNESIUM_SESSION: "on", CLAUDE_CODE_SESSION_ID: "beside" }, input: JSON.stringify(change) });
+  execFileSync(magnesium, ["adapter", "call", "course_map"], { cwd: course, env: { ...env, CLAUDE_CODE_SESSION_ID: "beside" }, input: JSON.stringify(change) });
   await sleep(300);
   await press(by("your-work"));
   await said("Slope from a graph");

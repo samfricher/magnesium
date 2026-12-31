@@ -5,8 +5,8 @@ mod carried_on;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 mod closing;
 mod course_map;
-mod digest;
 mod disputes;
+mod home;
 mod info;
 mod init;
 mod lifecycle;

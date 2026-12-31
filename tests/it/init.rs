@@ -12,7 +12,7 @@ fn new_folder() -> TestEnvironment {
 }
 
 fn init(e: &TestEnvironment) -> Value {
-    e.json(&["init", "--json"])
+    e.json(&["init"])
 }
 
 fn read_json(path: &Path) -> Value {
@@ -50,8 +50,6 @@ fn rules(report: &Value) -> Value {
         format!("Read(/{folder}/**)"),
         "Skill(magnesium:learn)",
         "Skill(magnesium:papers)",
-        "Skill(magnesium:help)",
-        "Bash(magnesium digest)",
     ])
 }
 
@@ -78,7 +76,7 @@ fn init_makes_an_empty_study_folder_once_and_leaves_the_learners_files_alone() {
         let times = excluded.lines().filter(|kept| *kept == line).count();
         assert_eq!(times, 1, "{line}: {excluded}");
     }
-    let info = e.json(&["info", "--json"]);
+    let info = e.json(&["info"]);
     assert_eq!(info["record"]["messages"], 0, "{info}");
 
     let kept = [e.control("config.toml"), exclude, folder_settings(&e)];
@@ -99,7 +97,7 @@ fn init_makes_an_empty_study_folder_once_and_leaves_the_learners_files_alone() {
     }
     let output = command
         .env("PATH", &e.root)
-        .args(["init", "--json"])
+        .args(["init"])
         .arg(&nested)
         .output()
         .unwrap();
@@ -161,15 +159,13 @@ fn the_plugin_is_this_binarys_own_and_is_enabled_for_this_folder_only() {
     write(&theirs.join("skills/learn/plan.md"), "no longer shipped");
     assert_eq!(init(&e)["claude"]["status"], "enabled");
     assert!(!theirs.join("skills/checks").exists());
-    let mut wanted: Vec<_> = files_under(&ours)
+    let wanted: Vec<_> = files_under(&ours)
         .into_iter()
         .map(|path| {
             let bytes = fs::read(&path).unwrap();
             (path.strip_prefix(&ours).unwrap().to_owned(), bytes)
         })
         .collect();
-    let guide = fs::read(repo_root().join("docs/user-guide.md")).unwrap();
-    wanted.push((PathBuf::from("skills/help/user-guide.md"), guide));
     assert_eq!(files_under(&theirs).len(), wanted.len());
     for (relative, bytes) in wanted {
         let copied = fs::read(theirs.join(&relative)).unwrap();
@@ -243,7 +239,7 @@ fn a_store_init_cannot_use_is_refused_and_left_as_it_is() {
     refused_whole(
         "config.toml",
         b"workspace_id = [not valid TOML\n",
-        "rerun `magnesium init` to resume",
+        "invalid TOML",
     );
     refused_whole("record.sqlite", b"some other database", "record");
 
@@ -262,7 +258,7 @@ fn a_store_init_cannot_use_is_refused_and_left_as_it_is() {
     let copied = other.control("record.sqlite");
     fs::copy(e.control("record.sqlite"), &copied).unwrap();
     let before = fs::read(&copied).unwrap();
-    let said = other.refused(&["info", "--json"]);
+    let said = other.refused(&["info"]);
     assert!(said.contains("workspace_mismatch"), "{said}");
     assert_eq!(fs::read(&copied).unwrap(), before);
 }

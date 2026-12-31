@@ -5,7 +5,7 @@ use clap::{Arg, ArgAction, ArgMatches, Command, value_parser};
 use serde_json::Value;
 
 use crate::{
-    adapter, attempts, closing, course_map, diagnostics, digest, hooks, lesson, mcp, record,
+    adapter, attempts, closing, course_map, diagnostics, home, hooks, lesson, mcp, record,
     retrieval, workspace,
 };
 
@@ -33,7 +33,7 @@ fn option(name: &'static str, value: &'static str, help: &'static str) -> Arg {
     Arg::new(name).long(name).value_name(value).help(help)
 }
 
-fn public() -> [Command; 9] {
+fn public() -> [Command; 8] {
     let target = || {
         option(
             "target",
@@ -47,9 +47,6 @@ fn public() -> [Command; 9] {
             .arg(Arg::new("path").value_name("PATH").value_parser(value_parser!(PathBuf))),
         Command::new("info")
             .about("Report passive Magnesium status"),
-        Command::new("digest").about(
-            "Summarize this study folder and its learner record without changing them",
-        ),
         Command::new("attempts")
             .about("List every answer the tutor marked, with its question, mark, date, help and confidence"),
         Command::new("lesson")
@@ -145,7 +142,6 @@ pub fn run() -> ExitCode {
     match name {
         "init" => workspace::run_init(given.get_one::<PathBuf>("path")),
         "info" => diagnostics::print_info(),
-        "digest" => digest::print_digest(),
         "attempts" => attempts::print_attempts(),
         "lesson" => lesson::print_lesson(text("conversation")),
         "map" => record::by_hand(|workspace, _| course_map::for_window(workspace, text("target"))),
@@ -180,10 +176,8 @@ fn run_internal(name: &str, given: &ArgMatches) -> ExitCode {
         "message" => {
             record::by_hand(|workspace, _| record::message_by_hand(workspace, needed("event")))
         }
-        "home" => digest::print_for_window(),
-        "reply" => {
-            record::by_hand(|workspace, _| digest::after_a_reply(workspace, needed("lesson")))
-        }
+        "home" => home::print_home(),
+        "reply" => record::by_hand(|workspace, _| home::after_a_reply(workspace, needed("lesson"))),
         "map" => record::by_hand(|workspace, _| course_map::for_window(workspace, text("target"))),
         "standing" => record::by_hand(|workspace, now_ms| {
             record::standing_by_hand(

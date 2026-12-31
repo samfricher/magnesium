@@ -1,4 +1,4 @@
-use super::{TestEnvironment, clock::study_day_of, lesson::noon_of, run_hook_off, v2};
+use super::{TestEnvironment, clock::study_day_of, lesson::noon_of, run_hook, v2};
 use chrono::{Days, Local};
 use serde_json::{Value, json};
 
@@ -13,7 +13,7 @@ pub fn map(e: &TestEnvironment) {
 
 pub fn prompt(e: &TestEnvironment, id: &str, text: &str) -> String {
     let input = json!({"session_id": THREAD, "prompt": text, "prompt_id": id});
-    let output = run_hook_off(e, "UserPromptSubmit", input);
+    let output = run_hook(e, "UserPromptSubmit", input);
     assert!(output.status.success(), "{output:?}");
     v2::context(&output)
 }
@@ -24,7 +24,7 @@ pub fn turn(e: &TestEnvironment, request: Value) -> Value {
 
 pub fn stop(e: &TestEnvironment, id: &str, said: &str) -> Value {
     let input = json!({"session_id": THREAD, "prompt_id": id, "last_assistant_message": said});
-    let output = run_hook_off(e, "Stop", input);
+    let output = run_hook(e, "Stop", input);
     assert!(output.status.success(), "{output:?}");
     serde_json::from_slice(&output.stdout).unwrap_or(json!({}))
 }

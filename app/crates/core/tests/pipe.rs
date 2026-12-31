@@ -199,7 +199,6 @@ fn a_lesson_starts_with_the_tutors_instructions_and_cannot_touch_the_record() {
     );
     assert_eq!(start["MAGNESIUM_GUIDANCE"], "system");
     assert_eq!(start["MAGNESIUM_SURFACE"], "window");
-    assert_eq!(start["MAGNESIUM_SESSION"], "on");
     assert_eq!(start["ENABLE_CLAUDEAI_MCP_SERVERS"], "false");
     assert_eq!(flag(start, "--setting-sources"), Some("project,local"));
     assert_eq!(flag(start, "--permission-mode"), Some("auto"));

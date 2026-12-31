@@ -43,7 +43,7 @@ fn section(title: &str, body: String) -> String {
     format!("\n## {title}\n\n{body}")
 }
 
-pub(crate) fn when(target: &Target) -> String {
+fn when(target: &Target) -> String {
     let at = target.at.as_deref().unwrap_or("no date");
     let Some(date) = day_in(at) else {
         return at.to_owned();

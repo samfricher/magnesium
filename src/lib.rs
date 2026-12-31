@@ -8,7 +8,7 @@ mod closing;
 mod compute;
 mod course_map;
 mod diagnostics;
-mod digest;
+mod home;
 mod hooks;
 mod ids;
 mod lesson;

@@ -132,12 +132,6 @@ impl Study {
         self.turn(json!({"message": "talk", "end_sitting": true}));
         text(&self.turn(json!({"message": "talk", "target": "m"}))["state"])
     }
-
-    fn command(&self, args: &[&str]) -> (bool, String) {
-        let output = self.e.command().args(args).output().unwrap();
-        let said = [output.stdout, output.stderr].concat();
-        (output.status.success(), String::from_utf8(said).unwrap())
-    }
 }
 
 fn block(title: &str, minutes: u32, tasks: &[&str]) -> Value {
@@ -884,11 +878,7 @@ fn a_plan_is_held_to_the_time_the_learner_has() {
 #[test]
 fn the_date_a_test_had_is_kept_with_the_time_it_changed() {
     let study = Study::estimators(30, &["task.d1"]);
-    let pause = || std::thread::sleep(std::time::Duration::from_millis(20));
-    pause();
     study.turn(json!({"message": "talk", "target": "m"}));
-    let between = chrono::Local::now().to_rfc3339();
-    pause();
     assert!(study.read().get("earlier_values").is_none());
     study.write(json!({"facts": {"at": "2999-01-09 09:00"}}));
     let (was, now) = ("2999-01-02 09:00", "2999-01-09 09:00");
@@ -904,20 +894,6 @@ fn the_date_a_test_had_is_kept_with_the_time_it_changed() {
         (&changed["was"], &changed["now"]),
         (&json!(was), &json!(now))
     );
-
-    let date_at = |time: &str| {
-        let (ok, said) = study.command(&["map", "--json", "--as-of", time]);
-        assert!(ok, "{said}");
-        let facts = serde_json::from_str::<Value>(&said).unwrap()["facts"].clone();
-        let facts = facts.as_array().unwrap().iter();
-        let mut dates = facts.filter(|fact| fact["fact"] == "at");
-        dates.next().unwrap()["value"].as_str().unwrap().to_owned()
-    };
-    let later = chrono::Local::now() + chrono::Duration::seconds(5);
-    assert_eq!(date_at(&between), was);
-    assert_eq!(date_at(&later.to_rfc3339()), now);
-    let (_, told) = study.command(&["map", "--as-of", &between]);
-    assert!(told.contains(&format!("m at: {was} (from ")), "{told}");
 }
 
 fn past_twice_its_minutes() -> Study {

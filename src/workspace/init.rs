@@ -21,7 +21,7 @@ macro_rules! plugin_files {
     };
 }
 
-const PLUGIN_FILES: [(&str, &str); 14] = plugin_files![
+const PLUGIN_FILES: [(&str, &str); 13] = plugin_files![
     ".claude-plugin/marketplace.json",
     ".claude-plugin/plugin.json",
     ".mcp.json",
@@ -32,15 +32,10 @@ const PLUGIN_FILES: [(&str, &str); 14] = plugin_files![
     "skills/papers/templates/preamble.tex",
     "skills/papers/templates/build.sh",
     "skills/papers/templates/paper.md",
-    "skills/help/SKILL.md",
     "agents/planner.md",
     "agents/lookup.md",
     "agents/examiner.md",
 ];
-const USER_GUIDE: (&str, &str) = (
-    "skills/help/user-guide.md",
-    include_str!("../../docs/user-guide.md"),
-);
 
 trait Told<T> {
     fn told(self, action: &str, path: &Path) -> Result<T, String>;
@@ -202,12 +197,8 @@ fn set_up_plugin(root: &Path, plugin: &Path, warnings: &mut Vec<String>) -> Resu
     })
 }
 
-fn shipped_files() -> impl Iterator<Item = (&'static str, &'static str)> {
-    PLUGIN_FILES.into_iter().chain([USER_GUIDE])
-}
-
 fn write_plugin_files(plugin: &Path) -> Result<(), String> {
-    for (relative, content) in shipped_files() {
+    for (relative, content) in PLUGIN_FILES {
         let path = plugin.join(relative);
         reject_symlink_components(&path, plugin).map_err(|error| {
             format!(
@@ -228,7 +219,10 @@ fn remove_files_no_longer_shipped(folder: &Path, plugin: &Path) -> Result<(), St
         let entry = entry.told("read", folder)?;
         let path = entry.path();
         let is_folder = entry.file_type().told("read", &path)?.is_dir();
-        if shipped_files().any(|(file, _)| plugin.join(file).starts_with(&path)) {
+        if PLUGIN_FILES
+            .iter()
+            .any(|(file, _)| plugin.join(file).starts_with(&path))
+        {
             if is_folder {
                 remove_files_no_longer_shipped(&path, plugin)?;
             }
@@ -327,7 +321,6 @@ fn permission_rules(plugin: &Path) -> Vec<String> {
     ]
     .into_iter()
     .chain(skills)
-    .chain(["Bash(magnesium digest)".to_owned()])
     .collect()
 }
 

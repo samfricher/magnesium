@@ -7,14 +7,14 @@ use crate::support::{TestEnvironment, lesson::Lesson, v2};
 #[test]
 fn info_counts_what_is_kept_shows_none_of_it_and_makes_nothing() {
     let e = TestEnvironment::new();
-    let outside = e.json(&["info", "--json"]);
+    let outside = e.json(&["info"]);
     assert_eq!(outside["active"], false);
     assert_eq!(outside["reason"], "workspace_not_initialized");
     assert!(!e.control("").exists());
     v2::init(&e);
     v2::start(&e, "monday");
     v2::prompt(&e, "monday", Some("1"), "What does b mean?");
-    let report = e.json(&["info", "--json"]);
+    let report = e.json(&["info"]);
     assert_eq!(report["active"], true);
     assert_eq!(report["last_hook_error"], Value::Null);
     assert_eq!(report["runtime_version"], env!("CARGO_PKG_VERSION"));
@@ -31,7 +31,7 @@ fn a_record_of_another_kind_is_refused_and_left_as_it_is() {
     let settled = "DROP TABLE meta; PRAGMA journal_mode=DELETE;";
     v2::record(&e).execute_batch(settled).unwrap();
     let before = fs::read(e.control("record.sqlite")).unwrap();
-    let said = e.refused(&["info", "--json"]);
+    let said = e.refused(&["info"]);
     assert!(said.contains("not a Magnesium record"), "{said}");
     assert_eq!(fs::read(e.control("record.sqlite")).unwrap(), before);
 }
@@ -43,10 +43,12 @@ fn the_study_day_begins_at_the_hour_the_folders_config_names() {
     let config = fs::read_to_string(l.e.control("config.toml")).unwrap();
     let set =
         |line: &str| fs::write(l.e.control("config.toml"), format!("{config}{line}")).unwrap();
-    let digest = || serde_json::from_str::<Value>(&l.prints(&["digest"])).unwrap();
-    assert_eq!(digest()["today"], "2027-01-11");
+    l.says("hello");
+    l.turn(json!({"message": "talk"}));
+    let today = || l.read(&["schedule"])["today"].clone();
+    assert_eq!(today(), "2027-01-11");
     set("rollover_hour = 12\n");
-    assert_eq!(digest()["today"], "2027-01-10");
+    assert_eq!(today(), "2027-01-10");
     set("rollover_hour = 13\n");
     for refused in ["info", "closing", "map"] {
         let said = l.e.refused(&[refused]);

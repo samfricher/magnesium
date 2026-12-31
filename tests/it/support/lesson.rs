@@ -119,7 +119,7 @@ impl Lesson {
     fn variables(&self) -> Vec<(&str, &str)> {
         let mut variables = vec![("CLAUDE_CODE_SESSION_ID", self.id.get())];
         if self.window {
-            variables.extend([("MAGNESIUM_SURFACE", "window"), ("MAGNESIUM_SESSION", "on")]);
+            variables.push(("MAGNESIUM_SURFACE", "window"));
             if self.id.get() != self.lesson {
                 variables.push(("MAGNESIUM_LESSON", self.lesson));
             }
@@ -168,15 +168,11 @@ impl Lesson {
         )
     }
 
-    pub fn replies(&self, text: &str) -> String {
-        let shown = self.hook(
+    pub fn replies(&self, text: &str) {
+        self.hook(
             "Stop",
             json!({"stop_hook_active": false, "last_assistant_message": text}),
         );
-        shown["systemMessage"]
-            .as_str()
-            .unwrap_or_default()
-            .to_owned()
     }
 
     pub fn stops(&self, last: &str, said: &[&str], transcript: &[Value]) {
@@ -257,8 +253,7 @@ impl Lesson {
     }
 
     pub fn read(&self, arguments: &[&str]) -> Value {
-        let arguments: Vec<&str> = arguments.iter().copied().chain(["--json"]).collect();
-        serde_json::from_str(&self.prints(&arguments)).unwrap()
+        serde_json::from_str(&self.prints(arguments)).unwrap()
     }
 
     pub fn plan(&self, item: &str) -> Value {

@@ -1,15 +1,4 @@
-use super::host;
-use crate::message::{Dispute, HostContext, MESSAGE, Metadata, NewMessage, Speaker, WindowSaid};
-use crate::workspace::{Workspace, os_random_hex};
-use serde::{Deserialize, Serialize};
-
-const NOT_THIS_TICKET: &str = "invalid_native_capture: use the current native ticket and exact learner text, or explicit model-reported fallback. Copy the whole ticket character for character from this conversation's latest Magnesium prompt notice; it is long hexadecimal, so do not retype or shorten it";
-
-#[derive(Serialize, Deserialize)]
-struct Issued {
-    message_key: String,
-    proof: String,
-}
+use crate::message::{Dispute, MESSAGE, Metadata, NewMessage, Speaker, WindowSaid};
 
 pub(crate) fn event_key(stored_turn_id: &str) -> String {
     format!("native:{}", super::sha256_hex(stored_turn_id.as_bytes()))
@@ -27,45 +16,6 @@ pub(crate) fn learner_message(key: String, text: &str) -> NewMessage {
             said: block.map(|block| block.said),
         },
     }
-}
-
-fn proof(ticket: &str, message: &NewMessage) -> Result<String, String> {
-    serde_json::to_vec(&(ticket, &message.text, &message.metadata.said))
-        .map(|bytes| super::sha256_hex(&bytes))
-        .map_err(|error| error.to_string())
-}
-
-pub(crate) fn issue(
-    workspace: &Workspace,
-    host: &HostContext,
-    message: &NewMessage,
-) -> Result<String, String> {
-    let ticket = os_random_hex(16).map_err(|error| error.to_string())?;
-    let issued = Issued {
-        message_key: message.key.clone(),
-        proof: proof(&ticket, message)?,
-    };
-    let issued = serde_json::to_string(&issued).map_err(|error| error.to_string())?;
-    host::mark(workspace, &host.host_thread_id, host::TICKET, &issued)?;
-    Ok(ticket)
-}
-
-pub(crate) fn verify(
-    workspace: &Workspace,
-    host: &HostContext,
-    ticket: &str,
-    text: &str,
-) -> Result<NewMessage, String> {
-    let path = host::session_file(workspace, &host.host_thread_id, host::TICKET)?;
-    let issued: Issued = std::fs::read(path)
-        .ok()
-        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-        .ok_or(NOT_THIS_TICKET)?;
-    let message = learner_message(issued.message_key, text);
-    if proof(ticket, &message)? != issued.proof {
-        return Err(NOT_THIS_TICKET.into());
-    }
-    Ok(message)
 }
 
 pub(crate) fn learner_text(text: &str) -> String {

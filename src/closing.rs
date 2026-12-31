@@ -120,33 +120,17 @@ pub(crate) fn clip_at_word(name: &str, room: usize) -> String {
     kept.trim_end_matches([',', ';', ':']).to_owned()
 }
 
-pub(crate) fn end_sitting(workspace: &Workspace, by: &str, now_ms: i64) -> bool {
-    crate::sittings::end(workspace, by, now_ms).is_ok()
-        && crate::record::closing(workspace, now_ms).is_some()
-}
-
-pub(crate) fn stop_hook_lines(workspace: &Workspace, by: &str) -> Option<String> {
-    if crate::mcp::catalog::window_surface() {
-        return None;
-    }
-    let sitting = crate::sittings::latest(workspace).ok()??;
-    sitting.ended_ms?;
-    if sitting.ended_by.is_some_and(|ender| ender != by) {
-        return None;
-    }
-    let now_ms = crate::study_day::now_ms();
-    let lines = crate::record::closing(workspace, now_ms)?.lines();
-    let first = crate::sittings::claim_end_shown(workspace, now_ms) == Ok(true);
-    (first && !lines.is_empty()).then(|| lines.join("\n"))
+pub(crate) fn end_sitting(workspace: &Workspace, now_ms: i64) -> Option<Closing> {
+    crate::sittings::end(workspace, now_ms).ok()?;
+    crate::record::closing(workspace, now_ms)
 }
 
 pub(crate) fn print_closing() -> ExitCode {
     crate::record::by_hand(|workspace, now_ms| {
         workspace.id().map_err(|error| error.to_string())?;
-        let sitting = crate::sittings::latest(workspace).ok().flatten();
         let closing = crate::record::closing(workspace, now_ms);
         Ok(json!({
-            "sitting": sitting.map(|sitting| json!({"ended_ms": sitting.ended_ms})),
+            "sitting": {"ended_ms": crate::sittings::ended_ms(workspace).ok().flatten()},
             "closing": closing.map(|closing| json!({"lines": closing.lines()})),
         }))
     })

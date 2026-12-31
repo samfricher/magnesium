@@ -74,8 +74,7 @@ impl TestEnvironment {
             .current_dir(current_dir)
             .env("MAGNESIUM_UNSAFE_NO_SYNC", "1")
             .env("MAGNESIUM_NO_BACKGROUND_INDEX", "1")
-            .env("MAGNESIUM_TEST_AHEAD", self.root.join("ahead"))
-            .env("MAGNESIUM_SESSION", "on");
+            .env("MAGNESIUM_TEST_AHEAD", self.root.join("ahead"));
         command
     }
 
@@ -155,10 +154,6 @@ pub fn plugin_command(from: &str, at: &str) -> Vec<String> {
 
 pub fn run_hook(environment: &TestEnvironment, event: &str, input: Value) -> process::Output {
     spawn_hook(environment, event, input, &[])
-}
-
-pub fn run_hook_off(environment: &TestEnvironment, event: &str, input: Value) -> process::Output {
-    spawn_hook(environment, event, input, &[("MAGNESIUM_SESSION", "off")])
 }
 
 pub fn spawn_hook(
