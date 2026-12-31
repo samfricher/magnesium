@@ -59,11 +59,11 @@ export type MenuChoice = { command: string; arg: string | null };
 
 export type ModelOption = { value: string; resolved?: string; name: string; description: string; efforts?: string[]; current: boolean };
 
-export type Pick = { model: string; name?: string; effort?: string };
+type Pick = { model: string; name?: string; effort?: string };
 
 export type ModelChoice = { models: ModelOption[]; failed: boolean; pick: Pick | null; not_offered: boolean; waiting?: string[]; on?: On | null };
 
-export type On = { model: string; effort?: string | null; live: boolean };
+type On = { model: string; effort?: string | null; live: boolean };
 
 export type ModelAt = { folder: string; session: string | null; live: boolean };
 
@@ -80,7 +80,7 @@ export type Plan = {
   text: string | null;
 };
 
-export type Choice = { label: string; description: string | null };
+type Choice = { label: string; description: string | null };
 
 export type Question = { question: string; header: string | null; options: Choice[]; several: boolean };
 
@@ -116,7 +116,7 @@ export type Mark = {
   at: string;
   label: string;
   mark: "right" | "partly" | "wrong";
-  help: "none" | "hint" | "step" | "solution" | string;
+  help: "none" | "hint" | "step" | "solution";
   cold: boolean;
   paper: string | null;
   pass?: number | null;
@@ -124,7 +124,7 @@ export type Mark = {
   needed?: number | null;
   settled?: boolean;
   new_setting?: boolean;
-  error?: "slip" | "gap" | string | null;
+  error?: "slip" | "gap" | null;
   receipt?: string | null;
   corrected?: boolean;
 };
@@ -147,7 +147,7 @@ export type Account = {
   problem: string | null;
 };
 
-export type RuntimeSetup = {
+type RuntimeSetup = {
   state: "ready" | "missing" | "failed";
   version: string | null;
 };
@@ -223,8 +223,10 @@ export type NotTriedItem = {
 
 export type NotTried = { count: number; planned: boolean; items: NotTriedItem[] };
 
+export type NoMap = { map: "none"; noticed_beside?: NoticedBeside[] | null };
+
 export type CourseMap = {
-  map?: "none";
+  map?: undefined;
   target: string;
   label: string | null;
   items: MapItem[];

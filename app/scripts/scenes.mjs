@@ -320,7 +320,7 @@ const SCENES = {
   "session-earlier": inEarlier,
   settings: { ...atHome, steps: [menu("settings")] },
   "settings-keys": { ...atHome, steps: [menu("keys-help")] },
-  material: { ...inCourse, steps: [click("material-part"), click("material"), (on) => on.click(".file-row")] },
+  material: { ...inCourse, course_map: () => MAP, steps: [click("material-part"), click("material"), (on) => on.click(".file-row")] },
   panel: answered(menu("plan")),
   "panel-changed": answered(changes, menu("plan")),
   "first-more": fresh(click("more")),

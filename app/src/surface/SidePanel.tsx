@@ -1,15 +1,14 @@
-import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import { api } from "../bridge";
-import { docTitle, PANEL_MIN, stepZoom, withClosed, withOpened, withPlace, type Docs, type OpenDoc } from "../docs";
+import { docsOf, docTitle, PANEL_MIN, stepZoom, withPlace, type Docs, type OpenDoc } from "../docs";
 import { sourceRef } from "../sources";
-import { pictureAt } from "../visual/store";
+import { onPanelWidth } from "../space";
 import { materialKind, materialTitle } from "../words";
-import { MemorySwitch, type MemoryControl } from "./AnswerRow";
-import { DocView, type Cited, type DocHandle, type DocState } from "./DocView";
+import { DocView, type DocState } from "./DocView";
 import { Layer, type Row } from "./Layer";
-
-const Visual = lazy(() => import("../visual/Visual"));
+import { MemorySwitch, type MemoryControl } from "./MemorySwitch";
+import type { DocsBeside } from "./useDocsBeside";
 
 const MATERIAL = "Study/materials/";
 const USUAL_WIDTH = PANEL_MIN + 28;
@@ -26,35 +25,39 @@ async function openableIn(folder: string): Promise<Openable[]> {
 }
 
 function Picker({ folder, docs, onOpen, onClose }: { folder: string; docs: Docs; onOpen: (path: string) => void; onClose: () => void }) {
-  const [found, setFound] = useState<Openable[] | "failed" | null>(null);
-  useEffect(() => void openableIn(folder).then(setFound, () => setFound("failed")), []);
-  const rows = (found === "failed" ? [] : (found ?? [])).map(({ path, title, kind }): Row => {
+  const [found, setFound] = useState<Openable[]>([]);
+  const [placeholder, setPlaceholder] = useState("Reading the space…");
+  useEffect(() => {
+    const read = (all: Openable[]) => {
+      setFound(all);
+      setPlaceholder(all.length === 0 ? "Nothing to open in this space yet" : "A paper or a note");
+    };
+    openableIn(folder).then(read, () => setPlaceholder("This space could not be read"));
+  }, []);
+  const rows = found.map(({ path, title, kind }): Row => {
     const hint = docs.open.some((doc) => doc.path === path) ? "open" : kind;
     return { id: path, thing: true, label: title, text: `${title} ${kind}`, hint, drive: `open-${title}`, run: () => onOpen(path) };
   });
-  const placeholder = found === null ? "Reading the space…" : found === "failed" ? "This space could not be read" : found.length === 0 ? "Nothing to open in this space yet" : "A paper or a note";
   return <Layer name="Open a document" placeholder={placeholder} rows={rows} onClose={onClose} />;
 }
 
-function Grip({ width, onWidth }: { width: number; onWidth: (width: number) => void }) {
-  const from = useRef<{ x: number; width: number } | null>(null);
+function Grip({ width }: { width: number }) {
+  const from = useRef<number | null>(null);
   const onDown = (event: React.PointerEvent) => {
     if (event.button !== 0) return;
     event.preventDefault();
     event.currentTarget.setPointerCapture(event.pointerId);
-    from.current = { x: event.clientX, width };
+    from.current = event.clientX + width;
     document.documentElement.dataset.dragging = "panel";
   };
-  const onMove = (event: React.PointerEvent) => from.current && onWidth(from.current.width + from.current.x - event.clientX);
   const onUp = () => {
     from.current = null;
     delete document.documentElement.dataset.dragging;
   };
   const onKeyDown = (event: React.KeyboardEvent) => {
-    const by = event.key === "ArrowLeft" ? 24 : event.key === "ArrowRight" ? -24 : 0;
-    if (by === 0) return;
+    if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
     event.preventDefault();
-    onWidth(width + by);
+    onPanelWidth(width + (event.key === "ArrowLeft" ? 24 : -24));
   };
   return (
     <div
@@ -67,84 +70,66 @@ function Grip({ width, onWidth }: { width: number; onWidth: (width: number) => v
       tabIndex={0}
       data-drive="panel-grip"
       onPointerDown={onDown}
-      onPointerMove={onMove}
+      onPointerMove={(event) => from.current !== null && onPanelWidth(from.current - event.clientX)}
       onPointerUp={onUp}
       onPointerCancel={onUp}
       onKeyDown={onKeyDown}
-      onDoubleClick={() => onWidth(USUAL_WIDTH)}
+      onDoubleClick={() => onPanelWidth(USUAL_WIDTH)}
     />
   );
 }
 
 type Props = {
-  plan: ReactNode | null;
-  docs: Docs;
+  plan?: ReactNode;
+  beside: DocsBeside;
   folder: string;
-  goTo: number;
-  find?: Cited | null;
   width: number;
-  expanded: boolean;
-  onDocs: (docs: Docs) => void;
-  onWidth: (width: number) => void;
-  onExpand: (expanded: boolean) => void;
   onNote: (note: string) => void;
-  handle: (handle: DocHandle | null) => void;
-  picking: boolean;
-  onPicking: (picking: boolean) => void;
-  memory?: MemoryControl | null;
+  hidden?: MemoryControl | null;
   id?: string;
 };
 
-export function SidePanel({ plan, docs, folder, width, expanded, onDocs, onNote, onPicking, ...props }: Props) {
-  const shown = docs.open.find((doc) => doc.path === docs.shown) ?? (plan === null ? docs.open[0] : undefined);
-  const picture = shown ? pictureAt(shown.path) : null;
-  const memory = shown ? props.memory : null;
+export function SidePanel({ plan, beside, folder, width, onNote, hidden, id }: Props) {
+  const { docs, filling, set, view } = beside;
+  const shown = docs.open.find((doc) => doc.path === docs.shown) ?? (plan ? undefined : docs.open[0]);
+  const covering = shown ? hidden : null;
+  const expanded = docs.expanded && (docs.lessonFront || !covering);
   const [{ zoom, refused }, setDocState] = useState<DocState>({ zoom: null, refused: false });
   const box = useRef<HTMLElement>(null);
-  const docsNow = useRef(docs);
-  docsNow.current = docs;
+  const wanted = useRef(false);
 
-  const onPlace = (change: Partial<OpenDoc>) => onDocs(withPlace(docsNow.current, shown!.path, change));
-  const zoomBy = (by: 1 | -1 | 0) => box.current && zoom !== null && onPlace({ zoom: by === 0 ? "fit" : stepZoom(zoom, by) });
-  const waitedFrom = useRef<Element | null>(null);
+  const onPlace = (path: string) => (change: Partial<OpenDoc>) => set(withPlace(docsOf(beside.docsKey), path, change));
+  const zoomBy = (by: 1 | -1 | 0) => shown && zoom !== null && onPlace(shown.path)({ zoom: by === 0 ? "fit" : stepZoom(zoom, by) });
   const focus = () => {
     const pages = box.current?.querySelector<HTMLElement>(".doc-scroll");
-    waitedFrom.current = pages ? null : document.activeElement;
+    wanted.current = !pages;
     pages?.focus({ preventScroll: true });
   };
   const onReady = () => {
-    const at = document.activeElement;
-    if (waitedFrom.current && (at === waitedFrom.current || at === document.body)) focus();
-    waitedFrom.current = null;
+    if (wanted.current && (document.activeElement === document.body || box.current?.contains(document.activeElement))) focus();
+    wanted.current = false;
   };
-  useEffect(() => void props.handle(shown && !picture ? { zoom: zoomBy, focus } : null));
+  useEffect(() => void (view.current = shown ? { zoom: zoomBy, focus } : null));
 
   const open = (path: string) => {
-    onPicking(false);
-    onDocs(withOpened(docs, path, null));
+    beside.pick(false);
+    beside.open({ path, page: null, find: null });
     window.setTimeout(focus, 120);
   };
-  const share = (event: React.MouseEvent) => {
+  const share = (event: React.MouseEvent, path: string) => {
     const { x, y, width, height } = event.currentTarget.getBoundingClientRect();
-    api.shareFile(shown!.path, folder, { x, y, width, height }).catch((problem) => onNote(String(problem)));
+    api.shareFile(path, folder, { x, y, width, height }).catch((problem: unknown) => onNote(String(problem)));
   };
 
   return (
     <>
-      {props.picking && <Picker folder={folder} docs={docs} onOpen={open} onClose={() => onPicking(false)} />}
-      <aside
-        ref={box}
-        className={`panel side${expanded ? " expanded" : ""}`}
-        id={props.id}
-        aria-label="Beside the lesson"
-        data-role="side-panel"
-        style={expanded ? undefined : { width: `${width}px` }}
-      >
-        {!expanded && <Grip width={width} onWidth={props.onWidth} />}
+      {beside.picking && <Picker folder={folder} docs={docs} onOpen={open} onClose={() => beside.pick(false)} />}
+      <aside ref={box} className={`panel side${expanded ? " expanded" : ""}`} id={id} aria-label="Beside the lesson" data-role="side-panel" style={expanded ? undefined : { width: `${width}px` }}>
+        {!expanded && <Grip width={width} />}
         <header className="side-head">
           <div className="side-switch" role="tablist" aria-label="Open in this session">
-            {plan !== null && (
-              <button type="button" role="tab" aria-selected={!shown} className={`side-tab${shown ? "" : " here"}`} data-drive="side-plan" onClick={() => onDocs({ ...docs, shown: null })}>
+            {plan && (
+              <button type="button" role="tab" aria-selected={!shown} className={`side-tab${shown ? "" : " here"}`} data-drive="side-plan" onClick={() => set({ shown: null })}>
                 Plan
               </button>
             )}
@@ -153,79 +138,57 @@ export function SidePanel({ plan, docs, folder, width, expanded, onDocs, onNote,
               const title = docTitle(path);
               return (
                 <span key={path} className={`side-tab doc${here ? " here" : ""}`}>
-                  <button type="button" role="tab" aria-selected={here} className="side-tab-name" title={title} data-drive={`doc-${title}`} onClick={() => onDocs({ ...docs, shown: path })}>
+                  <button type="button" role="tab" aria-selected={here} className="side-tab-name" title={title} data-drive={`doc-${title}`} onClick={() => set({ shown: path })}>
                     {title}
                   </button>
-                  <button type="button" className="side-close" aria-label={`Close ${title}`} title="Close" data-drive={`close-doc-${title}`} onClick={() => onDocs(withClosed(docs, path))}>
+                  <button type="button" className="side-close" aria-label={`Close ${title}`} title="Close" data-drive={`close-doc-${title}`} onClick={() => beside.close(path)}>
                     ×
                   </button>
                 </span>
               );
             })}
-            <button type="button" className="side-open" aria-label="Open a document beside the lesson" title="Open a document" data-drive="open-document" onClick={() => onPicking(true)}>
+            <button type="button" className="side-open" aria-label="Open a document beside the lesson" title="Open a document" data-drive="open-document" onClick={() => beside.pick(true)}>
               Open…
             </button>
           </div>
-          <div className="side-tools">
-            {shown && !picture && !memory && !refused && (
-              <button type="button" className="bar-act" title="Share the document: AirDrop, Mail and the rest" data-drive="share-document" onClick={share}>
-                Share…
+          {!covering && (
+            <div className="side-tools">
+              {shown && !refused && (
+                <button type="button" className="bar-act" title="Share the document: AirDrop, Mail and the rest" data-drive="share-document" onClick={(event) => share(event, shown.path)}>
+                  Share…
+                </button>
+              )}
+              {shown && zoom !== null && (
+                <span className="side-zoom" role="group" aria-label="Zoom">
+                  <button type="button" className="bar-act" aria-label="Zoom out" title="Zoom out" data-drive="zoom-out" onClick={() => zoomBy(-1)}>
+                    −
+                  </button>
+                  <button type="button" className="bar-act zoom-now" title="As wide as the panel" aria-label="Fit to the panel" data-drive="zoom-fit" onClick={() => zoomBy(0)}>
+                    {`${Math.round(zoom * 100)}%`}
+                  </button>
+                  <button type="button" className="bar-act" aria-label="Zoom in" title="Zoom in" data-drive="zoom-in" onClick={() => zoomBy(1)}>
+                    +
+                  </button>
+                </span>
+              )}
+              <button type="button" className="bar-act" data-drive="panel-expand" aria-pressed={filling} title={filling ? "Back beside the lesson" : "Fill the session"} onClick={() => beside.command("expand-panel")}>
+                {filling ? "Beside" : "Expand"}
               </button>
-            )}
-            {shown && !picture && !memory && zoom !== null && (
-              <span className="side-zoom" role="group" aria-label="Zoom">
-                <button type="button" className="bar-act" aria-label="Zoom out" title="Zoom out" data-drive="zoom-out" onClick={() => zoomBy(-1)}>
-                  −
-                </button>
-                <button
-                  type="button"
-                  className="bar-act zoom-now"
-                  title={shown.zoom === "fit" ? "As wide as the panel" : "Back to as wide as the panel"}
-                  aria-label="Fit to the panel"
-                  data-drive="zoom-fit"
-                  onClick={() => zoomBy(0)}
-                >
-                  {`${Math.round(zoom * 100)}%`}
-                </button>
-                <button type="button" className="bar-act" aria-label="Zoom in" title="Zoom in" data-drive="zoom-in" onClick={() => zoomBy(1)}>
-                  +
-                </button>
-              </span>
-            )}
-            {!memory && (
-              <button
-                type="button"
-                className="bar-act"
-                data-drive="panel-expand"
-                aria-pressed={expanded}
-                title={expanded ? "Back beside the lesson" : "Fill the session"}
-                onClick={() => props.onExpand(!expanded)}
-              >
-                {expanded ? "Beside" : "Expand"}
-              </button>
-            )}
-          </div>
+            </div>
+          )}
         </header>
         <div className="side-body">
           {shown ? (
-            <div className="side-doc" {...(memory && { inert: "" })}>
-              {picture ? (
-                <div className="side-visual" data-role="side-visual">
-                  <Suspense fallback={null}>
-                    <Visual key={shown.path} source={picture.source} place={picture.place} tall />
-                  </Suspense>
-                </div>
-              ) : (
-                <DocView key={shown.path} doc={shown} folder={folder} goTo={props.goTo} find={props.find} onPlace={onPlace} onNote={onNote} onState={setDocState} onReady={onReady} />
-              )}
+            <div className="side-doc" {...(covering && { inert: "" })}>
+              <DocView key={shown.path} doc={shown} folder={folder} goTo={docs.went} find={beside.find} onPlace={onPlace(shown.path)} onNote={onNote} onState={setDocState} onReady={onReady} />
             </div>
           ) : (
             plan
           )}
-          {memory && (
+          {covering && (
             <div className="side-covered" data-role="doc-covered">
               <p>Hidden while you answer</p>
-              <MemorySwitch {...memory} />
+              <MemorySwitch {...covering} />
             </div>
           )}
         </div>

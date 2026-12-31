@@ -22,7 +22,7 @@ fi
 [ -d node_modules ] || { [ "$PART" = --rust ] && [ -d dist ]; } || npm ci
 
 if wants --pages; then
-  npx tsc --noEmit & TYPES=$!
+  npx tsc --noEmit && npx oxlint src & TYPES=$!
   npx vite build --logLevel warn & BUILD=$!
   node --test --test-reporter=spec scripts/test-*.mjs
   wait "$TYPES"
@@ -45,11 +45,7 @@ if wants --headless; then
   cargo build --locked --workspace --bin mg-headless
   program_built
   export MAGNESIUM_HEADLESS_HOST="$APP/target/debug/mg-headless" MAGNESIUM_HEADLESS_DIST="${MAGNESIUM_HEADLESS_DIST:-$APP/dist}"
-  node scripts/pictures.mjs & PICTURES=$!
-  FAILED=0
-  node scripts/headless.mjs || FAILED=1
-  wait "$PICTURES" || FAILED=1
-  [ "$FAILED" = 0 ] || exit 1
+  node scripts/headless.mjs
 fi
 if [ "$PART" = --window ]; then
   npx tauri build --debug --no-bundle

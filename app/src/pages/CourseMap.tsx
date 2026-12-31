@@ -4,10 +4,10 @@ import { carriedBy, carryingWords, detailLines, errorRows, groupsOf, itemName, m
 import { besideName } from "../noticed";
 import { pageOf, untriedGroups, untriedWords, whereWords, type UntriedRow } from "../notTried";
 import { setNext } from "../shell";
-import { openBeside, pickTarget } from "../space";
+import { openBeside, readMap } from "../space";
 import { Line } from "../surface/Line";
 import type { CourseMap, Errors, MapItem, NotTried, NoticedBeside } from "../types";
-import { materialTitle, shortDay } from "../words";
+import { fileName, materialTitle, shortDay } from "../words";
 import { ItemMarks } from "./ItemMarks";
 import { Act, More, Part, Row, useFirst } from "./Margin";
 import { NoticedLines } from "./Noticed";
@@ -258,7 +258,7 @@ const FILE_PATH = /\/[^/]+\.[a-z][a-z0-9]*$/i;
 function CutName({ cut: { title, ref, reason } }: { cut: CourseMap["cuts"][number] }) {
   return (
     <>
-      {title && FILE_PATH.test(title) ? materialTitle(title.split("/").pop()!) : title ? <Line text={title} /> : ref}
+      {title && FILE_PATH.test(title) ? materialTitle(fileName(title)) : title ? <Line text={title} /> : ref}
       {reason && <span className="map-cut-why">{reason}</span>}
     </>
   );
@@ -293,7 +293,7 @@ export function CourseMapParts({ folder, map }: { folder: string; map: CourseMap
         {others.length > 0 && (
           <p className="mg-controls map-targets">
             {others.map(({ target, label }) => (
-              <Act key={target} drive={`map-target-${target}`} onClick={() => pickTarget(folder, target)}>
+              <Act key={target} drive={`map-target-${target}`} onClick={() => readMap(folder, target)}>
                 {label ?? target}
               </Act>
             ))}

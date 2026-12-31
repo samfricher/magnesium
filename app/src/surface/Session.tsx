@@ -1,47 +1,40 @@
-import { useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
-import { DRAWN_AT_MOST, FIRST_PAGE, homeOf, pageOf, planOf, take } from "../ahead";
+import { askInShort, askOf } from "../ask";
 import { api } from "../bridge";
-import { fitPanelWidth, isPaper } from "../docs";
-import { keptAmong, markedSince, marksSoFar, NO_DRAFT, type Draft, type Sent } from "../draft";
+import { fitPanelWidth, sessionDocsKey, useDocs } from "../docs";
+import { holdsWords, keptAmong, markedSince, marksSoFar, NO_ANSWER, NO_DRAFT, together, type Draft, type Sent } from "../draft";
 import { answerLabel } from "../formats";
-import { busy as isReplying, disputeWords, emptySession, pickedWords, reduce, unanswered, withMark, type LessonTurn, type Said, type SessionState } from "../lesson";
-import { openTaskOf, type OpenTask } from "../openTask";
-import { actionOf, keepChange, keepPlace, keyFor, movePlace, placeKey, placeOf } from "../prefs";
-import { AT_FOOT, foundIn, fromFootOf, readingSpot, type Reader } from "../reading";
-import { hasTask, liftMath, poses } from "../render";
-import { onCopyMaths, quotable, selectedWords } from "../selection";
-import { claim, folderName, handles, onBusy, onSession, onTitle, setupWait, signIn, tabTitle, tellLesson } from "../shell";
-import { onPanelWidth } from "../space";
-import { useLatest, useMoved, useStable } from "../stable";
+import { busy as isReplying, disputeWords, emptySession, heardSince, openTask, pickedWords, reduce, sentWords, turnsOf, type Action, type LessonTurn, type Role } from "../lesson";
+import { actionOf, flushPlaces, keepPlace, placeKey, placeOf, usePlaced } from "../prefs";
+import { liftMath } from "../render";
+import { onCopyMaths, passageIn, selectedRange } from "../selection";
+import { claim, folderName, handles, onBusy, onSession, onShowPanel, onTitle, setupWait, signIn, tabTitle, tellLesson } from "../shell";
+import type { SourceRef } from "../sources";
+import { closest, composing, leaveFocus, useStable } from "../stable";
 import { useShell } from "../state";
-import { askInShort, askOf, parkedAsk } from "../taskLine";
-import { liftTask, setDown } from "../taskRule";
-import type { AgentEvent, Home, Mark, Plan, Signals } from "../types";
-import { visualNews, type News } from "../visual/store";
-import { displayName, firstWords, markWords, passDaySpoken, passWords, planDiff, withoutPaths } from "../words";
+import type { AgentEvent, Answer, Decision, Home, Mark, Plan } from "../types";
+import { displayName, firstWords, markWords, passDaySpoken, passWords, planDiff } from "../words";
 import { wordsBatch } from "../wordsBatch";
 import { tabId } from "../pages/Tabs";
-import { AnswerCard } from "./AnswerCard";
-import { keepKeys } from "./AnswerRow";
-import { Composer, type Sending } from "./Composer";
+import { Composer, type ComposerHandle } from "./Composer";
 import { Cards, Notices, Turn, Working } from "./Conversation";
-import { addMathsFonts } from "./mathsFonts";
-import { useModelPicker } from "./ModelPicker";
+import { Line } from "./Line";
+import { keepKeys } from "./MemorySwitch";
+import { useModels } from "./ModelList";
 import { PlanPanel } from "./PlanPanel";
-import { markArrived, SessionRecord, type AskedMark } from "./Record";
+import { toggleMenu } from "./Popup";
+import { markArrived, SessionRecord } from "./Record";
 import { Rest, restingOn, upNext } from "./Rest";
-import { Line } from "./Rich";
+import { Rich } from "./Rich";
 import { SidePanel } from "./SidePanel";
 import { useAttaching } from "./useAttaching";
-import { useBeside } from "./useBeside";
-import { useBoxes } from "./useBoxes";
-import { useDrawnAhead } from "./useDrawnAhead";
+import { useDocsBeside } from "./useDocsBeside";
 import { useKeptTurns } from "./useKeptTurns";
+import { useMemory } from "./useMemory";
+import { useReading } from "./useReading";
 
 export type SessionTab = { key: string; kind: "session"; folder: string; session: string | null; title: string };
-
-export type AnswerPage = "folded" | "open" | null;
 
 export type SessionHandle = {
   event: (event: AgentEvent) => void;
@@ -53,17 +46,12 @@ export type SessionHandle = {
   release: () => void;
 };
 
-type Beginning = { shown: string; said?: Said; title: string; sent?: Sent };
-type Saying = { said?: Said; question?: string; signals?: Signals; sent?: Sent };
+type Going = Pick<LessonTurn, "ms" | "learner" | "said" | "question" | "signals">;
 
-const CARD_SEEN = 64;
+const FIRST_PAGE = 6;
 const MARKS_WAIT_MS = 2000;
-const FONTS_AFTER_MS = 1000;
-const NO_MATHS: string[] = [];
 
-const turnsOf = ({ earlier, live }: SessionState): LessonTurn[] => (live ? [...earlier, live] : earlier);
-
-const inShort = (task: string) => parkedAsk(task) ?? firstWords(askInShort(task));
+const said = (problem: unknown) => String(problem).replace(/^Error: /, "");
 
 export function Session({ tab }: { tab: SessionTab }) {
   const shell = useShell();
@@ -73,312 +61,124 @@ export function Session({ tab }: { tab: SessionTab }) {
   const hasTutor = shell.live === tab.key;
   const covered = shell.overlay !== null;
   const place = placeKey(folder, tab.session, tab.key);
-  useMoved(place, movePlace);
+  const sent = usePlaced(place, "sent");
 
   const [phase, setPhase] = useState<"loading" | "rest" | "lesson">("loading");
   const [home, setHome] = useState<Home | null>(null);
-  const [plan, setPlan] = useState<Plan | null>(null);
-  const [session, dispatch] = useReducer(reduce, emptySession);
-  const [notes, setNotes] = useState<string[]>([]);
-  const [planFrom, setPlanFrom] = useState<Plan | null>(null);
+  const [plans, setPlans] = useState<{ first: Plan; now: Plan } | null>(null);
+  const [session, draw] = useState(emptySession);
+  const [queue, setQueue] = useState<Role[]>([]);
+  const [side, setSide] = useState<Role>("answer");
   const [markSaid, setMarkSaid] = useState("");
-  const [askedMark, setAskedMark] = useState<AskedMark | null>(null);
-  const [settling, setSettling] = useState(false);
-  const [deciding, setDeciding] = useState(false);
-  const [onlyTask, setOnlyTask] = useState(false);
-  const [raised, drawRaised] = useState(false);
-  const [atEnd, drawAtEnd] = useState(true);
-  const [cardSeen, setCardSeen] = useState(true);
-  const [, act] = useReducer((n: number) => n + 1, 0);
+  const [askedMark, setAskedMark] = useState<{ id: string } | null>(null);
+
+  const now = useRef(session);
+  const dispatch = useStable((action: Action) => draw((now.current = reduce(now.current, action))));
+  const note = useStable((text: string) => dispatch({ type: "note", notice: { kind: "turn", text: said(text) } }));
 
   const box = useRef<HTMLDivElement>(null);
   const view = useRef<HTMLElement>(null);
   const section = useRef<HTMLElement>(null);
-  const [spot] = useState(() => readingSpot(() => view.current, () => section.current));
+  const answerBox = useRef<ComposerHandle>(null);
+  const lineBox = useRef<ComposerHandle>(null);
 
-  const { live } = session;
+  const { live, told } = session;
   const inLesson = phase === "lesson";
   const replying = isReplying(session);
   const asking = session.cards.length > 0;
-  const settled = inLesson && !settling && !replying && !deciding;
+  const busy = replying || sent !== null || (shell.busy !== null && shell.busy !== tab.key);
+  const settled = inLesson && told && !replying && sent === null;
   const turns = useMemo(() => turnsOf(session), [session]);
-  const last = turns.at(-1);
-  const task = useMemo(() => openTaskOf(session, turns), [session, turns]);
-  const asked = task?.text ?? null;
-  const taskMaths = useMemo(() => (asked === null ? NO_MATHS : liftMath(asked).math.map((each) => each.tex)), [asked]);
+  const task = openTask(session);
+  const askedAt = turns.findLastIndex((turn) => task !== null && turn.posed === task.text);
+  const taskMaths = useMemo(() => liftMath(task?.text ?? "").math.map((each) => each.tex), [task?.text]);
+  const answering = sent?.role === "answer" || (live?.said === "answer" && (replying || !told));
+  const cardUp = inLesson && task !== null && !answering && !asking;
+  const front: Role = !inLesson ? "rest" : cardUp && side === "answer" ? "answer" : "chat";
+  const frontDraft = () => placeOf(place)[front === "answer" ? "answer" : "line"];
+  const frontBox = () => (front === "answer" ? answerBox : lineBox).current;
+  const toFront = useStable(() => frontBox()?.focus());
 
-  const early = useMemo<OpenTask | null>(() => {
-    if (!settling || replying || !last || last.interrupted || !hasTask(last.tutor)) return null;
-    return task && poses(last.tutor, task.text) ? null : { text: last.tutor, at: turns.length - 1, check: false, known: false };
-  }, [settling, replying, last?.tutor, task, turns.length]);
-  const cardTask = early ?? task;
-  const cardWas = useRef<{ n: number; text: string | null; at: number; early: boolean }>({ n: 0, text: null, at: -1, early: false });
-  if (cardTask && cardTask.text !== cardWas.current.text) {
-    const { n, text, at, early: wasEarly } = cardWas.current;
-    const sameReply = wasEarly || (at >= 0 && at === cardTask.at);
-    const same = sameReply && text !== null && (poses(cardTask.text, text) || poses(text, cardTask.text));
-    cardWas.current = { n: same ? n : n + 1, text: cardTask.text, at: cardTask.at, early: early !== null };
-  }
-  if (cardTask) cardWas.current.at = cardTask.at;
-  const cardNumber = cardTask ? cardWas.current.n : 0;
-  const answering = live?.said === "answer" && (replying || deciding || (settling && early === null));
-  const cardUp = cardTask !== null && !answering && !asking;
-  const busy = replying || deciding || (shell.busy !== null && shell.busy !== tab.key);
-  const paused = covered || !active || asking;
+  const reading = useReading({ view, section, place, active, inLesson, earlier: session.earlier });
+  const kept = useKeptTurns(folder, inLesson && active, dispatch);
+  const models = useModels({ folder, session: tab.session, live: hasTutor });
+  const docsKey = sessionDocsKey(folder, tab.session, tab.key);
+  const memory = useMemory(folder, place, session, useDocs(docsKey).shown, panel && active);
+  const hidden = memory.covers && panel;
+  const beside = useDocsBeside({ docsKey, root: box, active, visible: panel, covered: hidden, show: onShowPanel, toPage: toFront });
+  const expanded = panel && beside.docs.expanded && (beside.docs.lessonFront || !hidden);
 
-  const page: AnswerPage = inLesson && task !== null && !replying && !asking ? (onlyTask ? "folded" : "open") : null;
-  const folded = page === "folded";
-  const now = useLatest({ phase, session, plan, place, raised, atEnd });
+  const refreshHome = () => api.home(folder).then(setHome, (problem: unknown) => note(String(problem)));
+  const refreshPlan = useStable(() => api.plan(folder).then((fresh) => setPlans((was) => ({ first: was?.first ?? fresh, now: fresh })), () => {}));
+  const plan = plans?.now ?? null;
+  const changed = useMemo(() => plans && planDiff(plans.first, plans.now), [plans]);
 
-  const note = useStable((said: string) => {
-    const text = withoutPaths(said.replace(/^Error: /, ""));
-    if (inLesson) dispatch({ type: "note", notice: { kind: "turn", text } });
-    else setNotes((old) => [...old.filter((each) => each !== text), text].slice(-3));
+  const edit = useStable((role: Role, change: Partial<Draft>) => {
+    const { line, answer } = placeOf(place);
+    if (role === "answer" && task) keepPlace(place, { answer: { ...answer, ...change, task: task.text } });
+    else keepPlace(place, { line: { ...line, ...change } });
   });
-  const toWords = useStable(() => boxes.front()?.focus());
-
-  const onItsWay = useRef<Sent | null>(null);
-  const settleSent = (sent: Sent) => {
-    if (onItsWay.current?.ms === sent.ms) onItsWay.current = null;
-    if (placeOf(now.current.place).sent?.ms === sent.ms) keepPlace(now.current.place, { sent: null });
-  };
-  const boxes = useBoxes({
-    cardNumber,
-    cardUp,
-    place,
-    loading: phase === "loading",
-    settled,
-    replying,
-    paused,
-    free: (which) => !busy && (which === "line" || early === null),
-    onGivenBack: settleSent,
-  });
-  const beside = useBeside({
-    folder,
-    session: tab.session,
-    tab: tab.key,
-    place,
-    active,
-    panel,
-    state: session,
-    task,
-    reply: turns[task?.at ?? -1]?.tutor ?? "",
-    inLesson,
-    settled,
-    box,
-    toWords,
-    onNote: note,
-  });
-  const kept = useKeptTurns({ folder, session: tab.session, turns, view, reads: inLesson && active && !folded, panel, dispatch });
-  const attaching = useAttaching({
+  const unqueue = useStable((role: Role) => setQueue((waiting) => waiting.filter((each) => each !== role)));
+  const { files, drop } = useAttaching({
     folder,
     tab: tab.key,
-    boxInFront: boxes.front,
-    toWorking: boxes.onCard,
+    front,
+    onSaved: (role, saved) => {
+      const { line, answer } = placeOf(place);
+      const had = (role === "answer" && task ? answer : line).files;
+      edit(role, { files: [...had, ...saved.filter((path) => !had.includes(path))] });
+    },
+    onMissed: unqueue,
     onNote: note,
   });
-  const picker = useModelPicker({ at: { folder, session: tab.session, live: hasTutor }, onClose: toWords });
-  const togglePicker = useStable(() => picker.toggle());
 
-  const refreshHome = (home = api.home(folder)) => home.then(setHome, (problem) => note(String(problem)));
-  const plansAsked = useRef(0);
-  const refreshPlan = async (asked = api.plan(folder)) => {
-    const ask = ++plansAsked.current;
-    const fresh = await asked.catch(() => null);
-    if (!fresh || ask !== plansAsked.current) return;
-    const { plan: was } = now.current;
-    setPlan(fresh);
-    setPlanFrom((from) => from ?? fresh);
-    if (was) dispatch({ type: "planned", from: was, to: fresh });
-  };
-  const changed = useMemo(() => plan && planDiff(planFrom, plan), [planFrom, plan]);
-  useEffect(() => {
-    if (!replying && live?.change && tab.session) keepChange(tab.session, live.learner, live.tutor, live.change);
-  }, [replying, live?.change, tab.session]);
-
-  const setRaised = (up: boolean) => {
-    now.current.raised = up;
-    drawRaised(up);
-  };
-  const raise = () => {
-    if (!inLesson || now.current.atEnd || now.current.raised) return;
-    const foot = section.current?.querySelector(".foot")?.getBoundingClientRect();
-    const seen = view.current?.getBoundingClientRect();
-    if (!cardUp || !foot || !seen || foot.top >= seen.bottom - 48) return setRaised(true);
-    spot.follow();
-    act();
-  };
-  const onWrite = useStable(() => {
-    spot.wrote();
-    raise();
+  const forgetSent = () => keepPlace(place, { sent: null });
+  const comesBack = useStable((back: Sent) => {
+    const { line, answer } = placeOf(place);
+    dispatch({ type: "unsent", ms: back.ms });
+    const open = openTask(now.current);
+    if (back.role === "answer" && back.draft.quote === null && open) keepPlace(place, { sent: null, answer: { ...together(back.draft, answer), task: open.text } });
+    else keepPlace(place, { sent: null, line: together(back.draft, line) });
+    setQueue([]);
   });
-  const onEdit = useStable(() => {
-    spot.wrote();
-    act();
-  });
-  const onPutAway = useStable(() => setRaised(false));
-
-  const measureEnd = (): boolean | null => {
-    const el = view.current;
-    if (!el || el.clientHeight === 0 || !inLesson) return null;
-    const field = section.current?.querySelector<HTMLElement>(boxes.onCard() ? ".foot .line.for-answer .field-row" : ".foot > .line .field-row");
-    const card = section.current?.querySelector(".answer-card");
-    const floor = el.getBoundingClientRect().bottom;
-    const end = !field || field.getBoundingClientRect().bottom <= floor;
-    setCardSeen(card != null && card.getBoundingClientRect().top < floor - CARD_SEEN);
-    now.current.atEnd = end;
-    drawAtEnd(end);
-    return end;
-  };
-  const lineHasKeys = () => document.activeElement?.closest(".session.in-front .line.lesson") != null;
-  const keepLineInView = () => {
-    const card = section.current?.querySelector<HTMLElement>(".answer-card");
-    const height = view.current?.clientHeight ?? 0;
-    if (card && height > 0) card.toggleAttribute("data-tall", !now.current.raised && card.offsetHeight > height * 0.7);
-    if (measureEnd() === false && boxes.front()?.holds() && lineHasKeys()) raise();
-  };
-  const placeSeen = () => {
-    if (view.current && inLesson) keepPlace(place, spot.reader());
-  };
-  const onScroll = () => {
-    if (!active || !inLesson) return;
-    kept.olderIfNear();
-    spot.scrolled();
-    placeSeen();
-    if (now.current.raised && cardUp && view.current && fromFootOf(view.current) < AT_FOOT) setRaised(false);
-    if (measureEnd() === false && !now.current.raised && !boxes.front()?.holds() && lineHasKeys()) (document.activeElement as HTMLElement).blur();
-  };
-
-  const restoring = useRef<Reader | null>(null);
-  useLayoutEffect(() => {
-    const at = document.activeElement;
-    if (!active && at instanceof HTMLElement && box.current?.contains(at)) at.blur();
-  }, [active]);
-  useLayoutEffect(() => {
-    if (!view.current || !section.current) return;
-    if (phase === "rest") view.current.scrollTop = section.current.offsetTop;
-    else if (restoring.current !== null) {
-      spot.restore(restoring.current);
-      restoring.current = null;
-    }
-  }, [phase]);
-  const settle = useStable(() => {
-    if (!active) return;
-    spot.settle();
-    keepLineInView();
-  });
-  useEffect(() => {
-    if (!view.current || !section.current || !inLesson) return;
-    const watch = new ResizeObserver(settle);
-    watch.observe(section.current);
-    watch.observe(view.current);
-    settle();
-    return () => watch.disconnect();
-  }, [phase]);
-  useDrawnAhead(view, section, turns.length, settle);
-  const [lifted, setLifted] = useState(false);
-  const footWas = useRef("");
-  useLayoutEffect(() => {
-    if (!inLesson || !active) return;
-    const foot = `${cardUp} ${cardNumber} ${lifted}`;
-    if (foot !== footWas.current) spot.wrote();
-    footWas.current = foot;
-    spot.settle();
-    keepLineInView();
-  });
-  useEffect(() => {
-    if (!active) return;
-    const frame = requestAnimationFrame(placeSeen);
-    return () => cancelAnimationFrame(frame);
-  }, [active]);
-
-  const lift = useRef<{ prose: HTMLElement; task: string; html: string; done: boolean } | null>(null);
-  useLayoutEffect(() => {
-    const was = lift.current;
-    const reply = cardUp && cardTask ? turns[cardTask.at] : undefined;
-    const prose = reply && section.current?.querySelector<HTMLElement>(`:scope > article.turn[data-ms="${reply.ms}"] > .tutor > .prose`);
-    if (was && (was.prose !== prose || was.task !== cardTask?.text)) setDown(was.prose);
-    if (!reply || !prose || !cardTask) {
-      lift.current = null;
-      return setLifted(false);
-    }
-    const same = was?.prose === prose && was.task === cardTask.text && was.html === reply.tutor;
-    if (same && (!was.done || prose.querySelector("[data-lifted]"))) return;
-    const done = liftTask(prose, cardTask.text);
-    lift.current = { prose, task: cardTask.text, html: reply.tutor, done };
-    setLifted(done);
-  });
-
-  useEffect(() => {
-    if (!settled || !section.current?.querySelector(".formula")) return;
-    const quiet = window.setTimeout(addMathsFonts, FONTS_AFTER_MS);
-    return () => window.clearTimeout(quiet);
-  }, [settled, turns.length]);
-
-  const { open } = session;
-  const begun = live !== null;
-  const { docs, fills } = beside;
-  useEffect(() => {
-    tellLesson(tab.key, { open, begun, asking, page, docs: { ...docs, expanded: fills }, covered: beside.covered });
-  }, [open, begun, asking, page, docs, fills, beside.covered]);
-
-  const heard = useRef(false);
-  const going = useRef<News | null>(null);
-  const sendsFrom = (role: Sent["role"], learner: string, draft: Draft): Sent => {
-    const ms = Math.max(Date.now(), (live?.ms ?? 0) + 1);
-    const known = [...(kept.marks.current ?? []), ...turns.flatMap((turn) => turn.marks ?? [])];
-    return { role, learner, ms, draft, marks: marksSoFar(known, ms) };
-  };
-  const comesBack = (sent: Sent) => {
-    if (onItsWay.current?.ms === sent.ms) onItsWay.current = null;
-    dispatch({ type: "unsent", ms: sent.ms });
-    boxes.giveBack(sent);
-  };
-  const markedAlready = (sent: Sent, marks: Mark[] | null): boolean => {
-    if (sent.role !== "answer" || !marks || !markedSince(sent, marks)) return false;
-    settleSent(sent);
+  const markedAlready = (back: Sent, marks: Mark[]): boolean => {
+    if (back.role !== "answer" || !markedSince(back, marks)) return false;
+    forgetSent();
     note("The tutor stopped, but it had already marked your answer. The mark is in Your work.");
     return true;
   };
-  const reachedNoTutor = async (sent: Sent) => {
-    onItsWay.current = null;
-    boxes.unqueue();
-    if (sent.role === "answer") {
-      setDeciding(true);
+  const reachedNoTutor = async (back: Sent) => {
+    setQueue([]);
+    if (back.role === "answer") {
       const late = new Promise<null>((done) => window.setTimeout(() => done(null), MARKS_WAIT_MS));
       const marks = await Promise.race([api.marks(folder).catch(() => null), late]);
-      setDeciding(false);
-      if (markedAlready(sent, marks)) return;
+      if (markedAlready(back, marks ?? [])) return;
     }
-    comesBack(sent);
+    comesBack(back);
   };
 
   useEffect(() => {
     let alive = true;
-    const { sent, fromFoot, words } = placeOf(place);
+    const here = () => alive;
+    const before = placeOf(place).sent;
     const openKept = async (id: string) => {
       const marking = api.marks(folder).catch(() => null);
       void refreshHome();
       void refreshPlan();
-      const first = await take(pageOf(folder, id));
-      if (!alive) return;
-      kept.open(id, first);
-      restoring.current = foundIn(first, { fromFoot, words });
+      const page = await api.lessonPage(folder, id, null, FIRST_PAGE).catch(() => ({ from: 0, turns: [] }));
+      if (!here()) return;
+      kept.open(id, page);
       setPhase("lesson");
-      const marks = await marking;
-      if (alive && sent) {
-        const fresh = keptAmong(sent, first.turns) ? first : await api.lessonPage(folder, id, null, FIRST_PAGE).catch(() => null);
-        if (alive && fresh) {
-          if (keptAmong(sent, fresh.turns)) settleSent(sent);
-          else if (!markedAlready(sent, marks)) comesBack(sent);
-        }
-      }
-      if (alive && marks && marks.length > 0) kept.markAll(id, marks);
+      const marks = (await marking) ?? [];
+      if (!here()) return;
+      if (before && keptAmong(before, page.turns)) forgetSent();
+      else if (before && !markedAlready(before, marks)) comesBack(before);
+      kept.markAll(marks);
     };
     const rest = async () => {
-      await Promise.all([refreshHome(take(homeOf(folder))), refreshPlan(take(planOf(folder)))]);
-      if (!alive) return;
-      if (sent) boxes.giveBack(sent);
+      await Promise.all([refreshHome(), refreshPlan()]);
+      if (!here()) return;
+      if (before) comesBack(before);
       setPhase("rest");
     };
     void (tab.session ? openKept(tab.session) : rest());
@@ -387,447 +187,327 @@ export function Session({ tab }: { tab: SessionTab }) {
     };
   }, []);
 
+  const begin = async (going: Going, title: string): Promise<void> => {
+    const ready = setup ?? (await setupWait.catch(() => null));
+    if (ready?.runtime.state !== "ready" || !ready.account.installed || !ready.account.signed_in) throw "This Mac is not set up for lessons yet. Home says what it needs.";
+    if (home?.state === "not_set_up") setHome(await api.setUp(folder));
+    onTitle(tab.key, title);
+    claim(tab.key);
+    kept.forget();
+    dispatch({ type: "opened" });
+    dispatch({ type: "sent", turn: going });
+    setPhase("lesson");
+    reading.follow();
+    await api.openSession(false, { folder, session: null, title });
+    await api.sendNewLesson(going.learner);
+  };
+  const say = async (going: Going): Promise<void> => {
+    if (!session.open || !hasTutor) {
+      claim(tab.key);
+      await api.openSession(true, { folder, session: tab.session });
+      dispatch({ type: "reopened" });
+    }
+    dispatch({ type: "sent", turn: going });
+    reading.follow();
+    await api.send(going.learner, going.signals ?? undefined);
+  };
+  const went = (sending: Promise<void>, back: Sent | null) =>
+    sending.catch((problem: unknown) => {
+      if (tab.session === null) {
+        setPhase("rest");
+        onTitle(tab.key, "");
+        dispatch({ type: "reset" });
+      }
+      dispatch({ type: "failed", error: said(problem) });
+      dispatch({ type: "released" });
+      if (back && placeOf(place).sent?.ms === back.ms) comesBack(back);
+    });
+
+  const topic = () => upNext(plan)?.title ?? displayName(home?.name ?? folderName(folder));
+  const startOnNext = () => void went(begin({ ms: Date.now(), learner: `Let's work on ${topic()}.`, said: "opening" }, topic()), null);
+  const startAgain = async (text: string, atUsualEffort: boolean) => {
+    dispatch({ type: "dismiss", text });
+    const first = turns[0]?.learner ?? "";
+    if (first.trim() === "") return;
+    const at = { folder, session: null, live: false };
+    const { pick } = atUsualEffort ? await api.sessionModels(at) : { pick: null };
+    if (pick) await api.setSessionModel(at, pick.model, null);
+    await begin({ ms: Date.now(), learner: first, said: "opening" }, tab.title);
+  };
+
+  const send = (role: Role) => {
+    unqueue(role);
+    const { line, answer } = placeOf(place);
+    const draft: Draft = role === "answer" ? answer : line;
+    if (!holdsWords({ ...draft, quote: null })) return role === "rest" ? startOnNext() : undefined;
+    const { text, signals } = sentWords(role, draft, memory.source, task !== null);
+    const ms = Math.max(Date.now(), (live?.ms ?? 0) + 1);
+    const known = [...kept.marks.current, ...turns.flatMap((turn) => turn.marks ?? [])];
+    const going: Sent = { role, learner: text, ms, draft, marks: marksSoFar(known, ms) };
+    keepPlace(place, { sent: going, ...(role === "answer" ? { answer: NO_ANSWER } : { line: NO_DRAFT }) });
+    flushPlaces();
+    const turn: Going = { ms, learner: text, signals, ...(role === "answer" && { said: "answer" }), ...(task && { question: task.text }) };
+    void went(role === "rest" ? begin(turn, topic()) : say(turn), going);
+  };
+  const onSend = useStable((role: Role) => {
+    if (busy || files.saving.includes(role)) setQueue((waiting) => (waiting.includes(role) ? waiting : [...waiting, role]));
+    else send(role);
+  });
+  useEffect(() => {
+    const { answer, line } = placeOf(place);
+    if (!settled || !holdsWords(answer) || answer.task === task?.text) return;
+    keepPlace(place, { line: together(line, answer), answer: NO_ANSWER });
+    unqueue("answer");
+  });
+  useEffect(() => {
+    const [next] = queue;
+    if (next && !busy && !files.saving.includes(next) && (next !== "answer" || settled)) send(next);
+  });
+
+  useLayoutEffect(() => {
+    if (cardUp && !holdsWords(placeOf(place).line)) setSide("answer");
+  }, [cardUp, task?.text]);
+  useLayoutEffect(() => {
+    if (!active) leaveFocus(box.current);
+  }, [active]);
+
+  const { open } = session;
+  const begun = live !== null;
+  useEffect(() => tellLesson(tab.key, { open, begun, asking, covered: hidden }), [open, begun, asking, hidden]);
+
   const onEvent = useStable((event: AgentEvent) => {
     dispatch({ type: "event", event });
     switch (event.type) {
-      case "text_delta":
-      case "text_done":
-        if (event.text.trim() !== "") heard.current = true;
-        return;
       case "ready":
         if (event.plugin_missing) void api.interrupt().catch(() => {});
         if (event.session_id && event.session_id !== tab.session) onSession(tab.key, event.session_id);
         return;
       case "turn_started":
         onBusy(tab.key, true);
-        setOnlyTask(false);
-        setSettling(true);
-        setMarkSaid("");
-        return;
-      case "open_task":
-      case "settled":
-        return setSettling(false);
+        return setMarkSaid("");
       case "turn_ended":
       case "exited": {
-        const sent = onItsWay.current;
-        const ended = event.type === "turn_ended";
-        const unheard = !ended || unanswered(event, heard.current);
-        if (sent && unheard) void reachedNoTutor(sent);
-        else if (sent) settleSent(sent);
-        if (!unheard) going.current?.told();
-        going.current = null;
-        if (!ended || session.task === undefined) setSettling(false);
-        onBusy(tab.key, false);
-        return;
+        const back = placeOf(place).sent;
+        const unheard = event.type === "exited" || (!event.ok && !event.interrupted && back !== null && !heardSince(now.current, back.ms));
+        if (back && unheard) void reachedNoTutor(back);
+        else if (back) forgetSent();
+        return onBusy(tab.key, false);
       }
       case "marked": {
-        const { mark } = event;
-        kept.setMarks((known) => known && withMark(known, mark));
-        if (event.quiet) return;
+        const { mark, quiet } = event;
+        kept.mark(mark);
+        if (quiet) return;
         markArrived(mark.id);
         const words = [markWords(mark), passDaySpoken(mark), passWords(mark)].filter(Boolean).join(" ");
-        return setMarkSaid((said) => (said ? `${said} ${words}` : words));
+        return setMarkSaid((before) => `${before} ${words}`.trim());
       }
       case "unmarked":
-        return kept.setMarks((known) => known && known.filter((mark) => mark.id !== event.id));
+        return kept.mark(event.id);
       case "plan_changed":
-        void refreshPlan();
+        return void refreshPlan();
+      case "text_delta":
+      case "text_done":
+      case "text_dropped":
+      case "working":
+      case "permission":
+      case "question":
+      case "withdrawn":
+      case "notice":
+      case "open_task":
+      case "closing":
+      case "settled":
+        return;
     }
   });
+  const [batch] = useState(() => wordsBatch((text) => onEvent({ type: "text_delta", text })));
 
-  const begin = async ({ shown, said, title: name, sent }: Beginning): Promise<boolean> => {
-    const titleWas = tab.title;
-    const mac = setup ?? (await setupWait.catch(() => null));
-    if (mac?.runtime.state !== "ready" || !mac.account.installed || !mac.account.signed_in) {
-      note("This Mac is not set up for lessons yet. Home says what it needs.");
-      return false;
-    }
-    setNotes([]);
-    setPlanFrom(plan);
-    onTitle(tab.key, name);
-    spot.follow();
-    setPhase("lesson");
-    claim(tab.key);
-    try {
-      await api.openSession(false, { folder, session: null, title: name });
-      kept.forget();
-      dispatch({ type: "opened" });
-      heard.current = false;
-      dispatch({ type: "sent", turn: { ms: sent?.ms ?? Date.now(), learner: shown, said } });
-      await api.sendNewLesson(shown);
-      return true;
-    } catch (problem) {
-      if (phase !== "rest") {
-        dispatch({ type: "failed", error: String(problem) });
-        return false;
-      }
-      dispatch({ type: "reset" });
-      onTitle(tab.key, titleWas);
-      setNotes([withoutPaths(String(problem).replace(/^Error: /, ""))]);
-      setPhase("rest");
-      return false;
-    }
-  };
-
-  const start = async (words = "", skipChecks = false, sent?: Sent): Promise<boolean> => {
-    if (!home) return false;
-    let current = home;
-    if (home.state === "not_set_up") {
-      try {
-        current = await api.setUp(folder);
-        setHome(current);
-      } catch (problem) {
-        note(String(problem));
-        return false;
-      }
-    }
-    const topic = upNext(plan)?.title ?? displayName(current.name);
-    const typed = words.trim();
-    if (typed !== "") return begin({ shown: typed, title: topic, sent });
-    const opens = skipChecks ? "No checks right now. Let's continue where I stopped." : `Let's work on ${topic}.`;
-    return begin({ shown: opens, said: "opening", title: topic });
-  };
-
-  const startAgain = async (text: string, atUsualEffort: boolean) => {
-    dispatch({ type: "dismiss", text });
-    const first = turns[0]?.learner ?? "";
-    if (atUsualEffort) {
-      try {
-        const at = { folder, session: null, live: false };
-        const { pick } = await api.sessionModels(at);
-        if (pick) await api.setSessionModel(at, pick.model, null);
-      } catch (problem) {
-        return note(String(problem));
-      }
-    }
-    if (first.trim() !== "") void begin({ shown: first, said: "opening", title: tab.title });
-  };
-
-  const say = async (text: string, { said, question, signals, sent }: Saying): Promise<void> => {
-    const news = signals ? visualNews(box.current) : null;
-    const told = news ? { ...signals, picture: news.line } : signals;
-    let shown = false;
-    try {
-      if (!session.open || !hasTutor) {
-        claim(tab.key);
-        await api.openSession(true, { folder, session: tab.session });
-        dispatch({ type: "reopened" });
-      }
-      spot.follow();
-      heard.current = false;
-      dispatch({ type: "sent", turn: { ms: sent?.ms ?? Date.now(), learner: text, said, question, signals: told } });
-      shown = true;
-      going.current = news;
-      await api.send(text, told);
-    } catch (problem) {
-      going.current = null;
-      if (shown) dispatch({ type: "failed", error: String(problem) });
-      else note(String(problem));
-      dispatch({ type: "released" });
-      if (sent && onItsWay.current === sent) comesBack(sent);
-    }
-  };
-
-  const onSend = useStable(({ text, role, signals, draft }: Sending) => {
-    const sent = text.trim() === "" ? undefined : sendsFrom(role, text, draft);
-    if (sent) {
-      onItsWay.current = sent;
-      keepPlace(place, { sent });
-    }
-    if (role === "rest" || (tab.session === null && turns.length === 0)) {
-      void start(text, false, sent).then((begun) => {
-        if (!begun && sent && onItsWay.current === sent) comesBack(sent);
-      });
-      return;
-    }
-    setRaised(false);
-    void say(text, { said: role === "answer" ? "answer" : undefined, question: asked ?? undefined, signals, sent });
-  });
   const interrupt = useStable(() => {
-    if (hasTutor) void api.interrupt().catch((problem) => note(String(problem)));
+    if (hasTutor) void api.interrupt().catch((problem: unknown) => note(String(problem)));
   });
-
-  const openMark = useStable((mark: Mark) => {
+  const onMark = useStable((mark: Mark) => {
     setAskedMark({ id: mark.id });
-    beside.showPlan();
+    beside.set({ shown: null, lessonFront: false });
+    onShowPanel();
   });
-  const dispute = useStable((mark: Mark) => {
-    if (!busy) void say(disputeWords(mark), { signals: { dispute: mark.id } });
+  const onDispute = useStable((mark: Mark) => {
+    if (!busy) void went(say({ ms: Date.now(), learner: disputeWords(mark), signals: { dispute: mark.id } }), null);
   });
-  const close = async () => {
-    if (!hasTutor || !session.open) return;
-    await api.stop().catch((problem) => note(String(problem)));
-  };
-
-  const turnPage = () => {
-    if (page === null) return;
-    beside.lessonToFront();
-    setOnlyTask(page === "open");
-    setRaised(false);
-    spot.follow();
-    requestAnimationFrame(toWords);
+  const answered = (id: string, doing: Promise<void>) =>
+    doing.then(
+      () => (dispatch({ type: "event", event: { type: "withdrawn", id } }), true),
+      (problem: unknown) => (note(String(problem)), false),
+    );
+  const onDecide = (id: string, decision: Decision) => void answered(id, api.decide(id, decision));
+  const onAnswer = (id: string, answers: Answer[]) => {
+    dispatch({ type: "sent", turn: { ms: Date.now(), learner: pickedWords(answers), said: "pick" } });
+    return answered(id, api.answer(id, answers));
   };
 
   const command = (name: string): void => {
     switch (name) {
       case "attach":
-        return boxes.front()?.pick();
+        return files.pick(front);
       case "symbols":
-        return boxes.front()?.toggleSymbols();
+        return frontBox()?.symbols();
       case "model":
-        return picker.toggle();
+        return toggleMenu(models.id);
       case "stop-reply":
         return replying ? interrupt() : undefined;
-      case "look-back":
-        return turnPage();
+      default:
+        return beside.command(name);
     }
-    beside.command(name);
   };
-
   const escape = (): boolean => {
-    if (beside.lessonToFront() || beside.inPanel()) toWords();
-    else if (replying) interrupt();
-    else if (raised) setRaised(false);
-    else return false;
+    if (panel && beside.toLesson()) return true;
+    if (!replying) return inLesson && leaveFocus(box.current, ".line");
+    interrupt();
     return true;
   };
-
-  const release = () => {
-    onItsWay.current = null;
-    dispatch({ type: "released" });
-    setSettling(false);
-  };
-
-  const [batch] = useState(() => wordsBatch((text) => onEvent({ type: "text_delta", text })));
-  useEffect(() => () => batch.drop(), []);
-  const hear = (event: AgentEvent) => {
-    if (event.type === "text_delta") return batch.add(event.text);
-    batch.flush();
-    onEvent(event);
-  };
-
   useLayoutEffect(() => {
     handles[tab.key] = {
-      event: hear,
+      event: (event) => {
+        if (event.type === "text_delta") return batch.add(event.text);
+        batch.flush();
+        onEvent(event);
+      },
       command,
       note,
       escape,
-      drop: attaching.drop,
-      close,
-      release,
+      drop,
+      close: async () => {
+        if (hasTutor && session.open) await api.stop().catch((problem: unknown) => note(String(problem)));
+      },
+      release: () => {
+        dispatch({ type: "released" });
+        forgetSent();
+      },
     };
   });
-  useEffect(() => () => void delete handles[tab.key], []);
+  useEffect(
+    () => () => {
+      batch.drop();
+      delete handles[tab.key];
+    },
+    [],
+  );
 
   const onKey = useStable((event: KeyboardEvent) => {
-    if (event.defaultPrevented || covered || asking) return;
-    const target = event.target instanceof HTMLElement ? event.target : null;
-    if (target?.closest("input, textarea, select, [contenteditable], .layer, .card") || actionOf(event)) return;
-    const commanded = event.metaKey || event.ctrlKey;
-    const paste = commanded && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "v";
-    const composing = !commanded && (event.isComposing || event.keyCode === 229 || event.key === "Process" || event.key === "Dead");
-    const erase = !commanded && (event.key === "Backspace" || event.key === "Delete") && boxes.front()?.holds() === true;
-    const enter = !commanded && event.key === "Enter" && !event.altKey && !event.shiftKey && !target?.closest("button, a, summary, [role='button'], [role='option']");
-    const char = !commanded && !composing && event.key.length === 1 && event.key !== " ";
-    if (!paste && !composing && !erase && !enter && !char) return;
-    const selection = window.getSelection();
-    const picked = selection && !selection.isCollapsed && selection.rangeCount > 0 && box.current?.contains(selection.anchorNode);
-    const passage = picked && !paste && !erase ? quotable(selectedWords(selection.getRangeAt(0))) : "";
-    if (passage !== "") boxes.setSide("chat");
-    raise();
-    const to = passage === "" ? boxes.front() : boxes.line.current;
-    if (paste || erase) return to?.focus();
-    if (composing) return to?.write("", passage);
-    event.preventDefault();
-    to?.write(char ? event.key : "", passage);
+    const { key, metaKey, ctrlKey, altKey, shiftKey } = event;
+    const pressed = metaKey || ctrlKey;
+    if (event.defaultPrevented || covered || asking || actionOf(event)) return;
+    if (closest(event, "input, textarea, [contenteditable], [popover], .layer, .card")) return;
+    const pastes = pressed && !altKey && !shiftKey && key.toLowerCase() === "v";
+    const erases = key === "Backspace" && holdsWords(frontDraft());
+    const enters = key === "Enter" && !closest(event, "button, a, summary, [role='button']");
+    const types = !pressed && (/^(?:\S|Dead)$/u.test(key) || composing(event));
+    if (!pastes && !erases && !enters && !types) return;
+    const picked = selectedRange();
+    const passage = picked && (types || enters) && view.current?.contains(picked.commonAncestorContainer) ? passageIn(picked) : "";
+    if (enters) event.preventDefault();
+    if (passage === "") return frontBox()?.focus();
+    edit("chat", { quote: passage });
+    setSide("chat");
+    lineBox.current?.focus();
   });
   useEffect(() => {
     if (!active || !inLesson) return;
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [active, phase]);
-
-  const backToTask = () => {
-    boxes.setSide("answer");
-    spot.follow();
-    act();
-    requestAnimationFrame(() => boxes.card.current?.focus());
+  }, [active, inLesson]);
+  const onScroll = () => {
+    reading.onScroll();
+    if (reading.away && !holdsWords(frontDraft())) leaveFocus(box.current, ".foot .field");
   };
-  const onFootFocus = (event: React.FocusEvent) => {
-    const line = (event.target as HTMLElement).closest(".line.lesson");
-    if (line && cardUp) boxes.setSide(line.classList.contains("for-answer") ? "answer" : "chat");
-  };
+  const toTask = useStable(() => {
+    setSide("answer");
+    reading.follow();
+    answerBox.current?.focus();
+  });
+  const toAnswer = useStable(() => answerBox.current?.focus());
+  const toChat = useStable(() => lineBox.current?.focus());
 
-  const onLate = useStable((saved: string[]) => boxes.line.current?.add(saved));
-  const anyLine = { placeKey: place, shown: active, onSend, onNote: note, onLate, ...attaching.tools };
-  const lessonLine = { ...anyLine, source: beside.source, onWrite, onEdit, onPutAway };
-  const modelLine = { model: picker.name, modelOpen: picker.open, modelList: picker.list, onModel: togglePicker };
-  const links = { folder, linksOpen: beside.linksOpen, opensNow: isPaper, onSource: beside.onSource, onNote: note };
-
-  const resting = phase === "rest" ? restingOn(home, plan, folderName(folder)) : null;
-  const shownFrom = Math.max(0, turns.length - DRAWN_AT_MOST);
-  const undrawn = shownFrom > 0 || (kept.unloaded > 0 && turns.length >= DRAWN_AT_MOST);
-  const recorded = useMemo(() => {
-    const before = [0];
-    for (const turn of turns) before.push(before[before.length - 1] + (turn.lost ? 0 : 1));
-    return before;
-  }, [turns]);
-  const placeOfTurn = (at: number) => `${folder}\u0000${tab.session ?? ""}\u0000${kept.unloaded + recorded[at]}`;
-  const placeOfTask = ({ at }: OpenTask) => (at >= 0 ? placeOfTurn(at) : undefined);
-  const expanded = panel && beside.fills;
   const width = fitPanelWidth(shell.panelWidth);
-  const room = panel ? ({ "--side-w": `${width}px` } as React.CSSProperties) : undefined;
-
-  const drawTurn = (turn: LessonTurn, at: number) => {
-    if (at < shownFrom) return null;
-    const before = turns[at - 1];
-    const questionShown = before && (before.posed === turn.question || hasTask(before.tutor) || (turn.question !== undefined && poses(before.tutor, turn.question)));
-    return (
-      <Turn
-        key={`${turn.ms}-${kept.unloaded + at}`}
-        turn={turn}
-        last={at === turns.length - 1}
-        open={at === task?.at}
-        writing={turn === live && replying}
-        divider={at > shownFrom && turn.said === "opening"}
-        task={at === task?.at ? task.text : undefined}
-        showQuestion={!questionShown}
-        onMark={openMark}
-        place={placeOfTurn(at)}
-        {...links}
-        linksOpen={beside.linksOpen || task === null}
-      />
-    );
-  };
+  const room: Record<string, string> = panel ? { "--side-w": `${width}px` } : {};
+  const onSource = useStable((source: SourceRef) => void api.source(source.path, folder).then(() => beside.open(source), (problem: unknown) => note(String(problem))));
+  const links = { folder, linksOpen: memory.linksOpen, onSource, onNote: note };
+  const line = { place, busy, files, onEdit: edit, onSend };
+  const takesKeys = active && !covered && !asking && (!inLesson || !reading.away);
+  const notices = <Notices notices={session.notices} onDismiss={(text) => dispatch({ type: "dismiss", text })} onStartAgain={(text, usual) => void went(startAgain(text, usual), null)} onSignIn={signIn} onPickModel={() => toggleMenu(models.id)} />;
+  const resting = restingOn(home, plan, folderName(folder));
+  const layout = [active && "in-front", panel && "with-panel", expanded && "expanded", expanded && beside.docs.lessonFront && "lesson-front"].filter(Boolean).join(" ");
 
   return (
-    <div
-      ref={box}
-      className={`session${active ? " in-front" : ""}${panel ? " with-panel" : ""}${expanded ? " expanded" : ""}${expanded && beside.docs.lessonFront ? " lesson-front" : ""}`}
-      role="tabpanel"
-      aria-labelledby={tabId(tab.key)}
-      aria-hidden={active ? undefined : true}
-      onCopy={onCopyMaths}
-    >
+    <div className={`session ${layout}`} ref={box} role="tabpanel" aria-labelledby={tabId(tab.key)} aria-hidden={active ? undefined : true} onCopy={onCopyMaths}>
       <main className="surface" style={room} ref={view} onScroll={onScroll}>
         <div className="column" style={room}>
-          <section className={`now ${phase}${page !== null ? " turnable" : ""}${folded ? " folded" : ""}`} ref={section}>
-            {resting && (
-              <Rest on={resting} focus={active && !covered} notes={notes} onStart={(skip) => void start("", skip)} onLookAgain={() => (setNotes([]), void refreshHome())}>
-                {resting.line && (
-                  <Composer
-                    key={`rest-${place}`}
-                    ref={boxes.line}
-                    role="rest"
-                    initial={placeOf(place).line}
-                    placeholder={resting.begins ? "↩ to start, or say what to work on" : undefined}
-                    begins={resting.begins}
-                    active
-                    busy={false}
-                    paused={paused}
-                    {...modelLine}
-                    {...anyLine}
-                  />
-                )}
+          <section className={`now ${phase}`} ref={section}>
+            {phase === "rest" && (
+              <Rest on={resting} onStart={startOnNext} onLookAgain={() => void refreshHome()}>
+                <Composer ref={lineBox} role="rest" placeholder={resting.can === "start" ? "↩ to start, or say what to work on" : undefined} begins={resting.can === "start"} active={takesKeys} queued={queue.includes("rest")} models={models} {...line} />
+                {notices}
               </Rest>
             )}
             {inLesson && (
               <>
-                <header className="head bare">
-                  <h1 className="visually-hidden">
-                    <Line text={tabTitle(tab)} />
-                  </h1>
-                  {page !== null && (
-                    <button type="button" className="plain page-turn at-head" data-drive="look-back" aria-expanded={!folded} onMouseDown={keepKeys} onClick={turnPage}>
-                      <span className="keys">{keyFor("look-back")}</span> {folded ? "Show the lesson" : "Hide the lesson"}
-                    </button>
-                  )}
-                </header>
-                {undrawn && <p className="record quiet earlier-note">Earlier turns of this session are kept, and not drawn here.</p>}
-                {turns.map(drawTurn)}
+                <h1 className="visually-hidden">
+                  <Line text={tabTitle(tab)} />
+                </h1>
+                {turns.map((turn, at) => (
+                  <Turn
+                    key={turn.ms}
+                    turn={turn}
+                    last={at === turns.length - 1}
+                    open={at === askedAt}
+                    writing={turn === live && replying}
+                    showQuestion={turns[at - 1]?.posed !== turn.question}
+                    onMark={onMark}
+                    {...links}
+                  />
+                ))}
                 <p className="visually-hidden" role="status" aria-live="polite" data-role="mark-said">
                   {markSaid}
                 </p>
-                <Notices
-                  notices={session.notices}
-                  onDismiss={(text) => dispatch({ type: "dismiss", text })}
-                  onStartAgain={startAgain}
-                  onSignIn={signIn}
-                  onPickModel={togglePicker}
-                />
-                <Cards
-                  cards={session.cards}
-                  onDecide={(id, decision) => {
-                    void api.decide(id, decision).then(
-                      () => dispatch({ type: "event", event: { type: "withdrawn", id } }),
-                      (problem) => note(String(problem)),
-                    );
-                  }}
-                  onAnswer={(id, answers) => {
-                    dispatch({ type: "picked", learner: pickedWords(answers), ms: Date.now() });
-                    return api.answer(id, answers).then(
-                      () => {
-                        dispatch({ type: "event", event: { type: "withdrawn", id } });
-                        return true;
-                      },
-                      (problem) => {
-                        note(String(problem));
-                        return false;
-                      },
-                    );
-                  }}
-                />
-                <div className={`foot${raised ? " raised" : ""}${asking ? " asking" : ""}${cardUp ? " has-card" : ""}`} data-side={cardUp ? boxes.side : undefined} onFocusCapture={onFootFocus}>
+                {notices}
+                <Cards cards={session.cards} onDecide={onDecide} onAnswer={onAnswer} />
+                <div className={`foot${reading.away ? " away" : ""}${asking ? " asking" : ""}${cardUp ? " has-card" : ""}`} data-side={front} onFocusCapture={(event) => setSide(event.target.closest(".for-chat") ? "chat" : "answer")}>
                   {live && !asking && <Working live={live} />}
-                  {cardTask && (
-                    <AnswerCard
-                      task={askOf(cardTask.text)}
-                      short={inShort(cardTask.text)}
-                      asks={lifted || cardTask.at < 0 || cardTask.at !== turns.length - 1 || folded}
-                      hidden={!cardUp}
-                      onAsk={boxes.toCard}
-                      place={placeOfTask(cardTask)}
-                      {...links}
-                    >
-                      <Composer
-                        key={`answer-${tab.key}-${cardNumber}`}
-                        ref={boxes.card}
-                        role="answer"
-                        initial={cardNumber === 1 ? placeOf(place).answer : NO_DRAFT}
-                        active={(atEnd || raised) && cardUp && boxes.side === "answer"}
-                        busy={busy || early !== null}
-                        paused={paused || !cardUp}
-                        memory={early === null ? beside.memory : null}
-                        placeholder={answerLabel(askOf(cardTask.text)) ?? "Your answer"}
-                        taskMaths={taskMaths}
-                        onAcross={boxes.toChat}
-                        onGone={boxes.onGone}
-                        onQueue={boxes.cardWaits}
-                        {...lessonLine}
-                      />
-                    </AnswerCard>
-                  )}
+                  <section className="answer-card" aria-label="The open task" data-role="answer-card" hidden={!cardUp}>
+                    {task && (askedAt < 0 || askedAt !== turns.length - 1) && (
+                      <div className="asked" data-role="card-question">
+                        <Rich text={askOf(task.text)} state="whole" {...links} />
+                      </div>
+                    )}
+                    <p className="asked-short" aria-hidden="true">
+                      <Line text={firstWords(askInShort(task?.text ?? ""))} />
+                    </p>
+                    <Composer
+                      ref={answerBox}
+                      role="answer"
+                      active={takesKeys && front === "answer"}
+                      queued={queue.includes("answer")}
+                      memory={memory.control}
+                      placeholder={answerLabel(askOf(task?.text ?? "")) ?? "Your answer"}
+                      taskMaths={taskMaths}
+                      onAcross={toChat}
+                      {...line}
+                    />
+                  </section>
                   <Composer
-                    key={`line-${tab.key}`}
-                    ref={boxes.line}
+                    ref={lineBox}
                     role="chat"
-                    initial={placeOf(place).line}
-                    active={(atEnd || raised) && (!cardUp || boxes.side === "chat")}
-                    busy={busy}
-                    paused={paused}
-                    besideTask={task !== null}
+                    active={takesKeys && front === "chat"}
+                    queued={queue.includes("chat")}
                     placeholder={cardUp ? "Ask or say anything" : undefined}
                     onStop={replying ? interrupt : undefined}
-                    cardWaits={asking}
-                    onAcross={cardUp ? boxes.toCard : undefined}
-                    onQueue={boxes.lineWaits}
-                    {...modelLine}
-                    {...lessonLine}
+                    hint={asking}
+                    onAcross={cardUp ? toAnswer : undefined}
+                    models={models}
+                    {...line}
                   />
                 </div>
-                {cardUp && !atEnd && !cardSeen && !raised && (
+                {cardUp && reading.away && (
                   <p className="to-task">
-                    <button type="button" data-drive="to-task" onMouseDown={keepKeys} onClick={backToTask}>
+                    <button type="button" data-drive="to-task" onMouseDown={keepKeys} onClick={toTask}>
                       Back to the task
                     </button>
                   </p>
@@ -841,15 +521,15 @@ export function Session({ tab }: { tab: SessionTab }) {
         <SidePanel
           plan={
             <PlanPanel plan={plan} changed={changed}>
-              <SessionRecord turns={kept.recorded} asked={askedMark} busy={busy} onDispute={dispute} />
+              <SessionRecord turns={turns} asked={askedMark} busy={busy} onDispute={onDispute} />
             </PlanPanel>
           }
+          beside={beside}
           folder={folder}
           width={width}
-          onWidth={onPanelWidth}
           onNote={note}
+          hidden={memory.covers ? memory.control : null}
           id={active ? "plan-panel" : undefined}
-          {...beside.panel}
         />
       )}
     </div>

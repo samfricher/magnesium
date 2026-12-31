@@ -3,6 +3,7 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import * as dialog from "@tauri-apps/plugin-dialog";
 
+import type { Saved } from "./state";
 import type * as T from "./types";
 
 const heard =
@@ -37,7 +38,6 @@ export const api = {
   showWindow: () => invoke<void>("show_window"),
   firstFrame: () => invoke<void>("first_frame"),
   closeWindow: () => invoke<void>("close_window"),
-  visualMemory: () => invoke<number | null>("visual_memory"),
   lessons: (folder: string) => invoke<T.LessonInfo[]>("lessons", { folder }),
   lessonPage: (folder: string, session: string, before: number | null, limit: number) =>
     invoke<T.LessonPage>("lesson_page", { folder, session, before, limit }),
@@ -61,7 +61,7 @@ export const api = {
   searchSays: (paths: string[], folder: string) => invoke<T.Added>("search_says", { paths, folder }),
   materialList: (folder: string) => invoke<T.Materials>("material_list", { folder }),
   marks: (folder: string) => invoke<T.Mark[] | null>("marks", { folder }),
-  courseMap: (folder: string, target: string | null = null) => invoke<T.CourseMap>("course_map", { folder, target }),
+  courseMap: (folder: string, target: string | null = null) => invoke<T.CourseMap | T.NoMap>("course_map", { folder, target }),
   standing: (folder: string, change?: T.StandingChange) => invoke<T.StandingWish[]>("standing", { folder, change }),
   loggedMessage: (folder: string, event: string) => invoke<T.LoggedMessage>("logged_message", { folder, event }),
   onDrop: (handler: (paths: string[]) => void, hover: (over: boolean) => void) =>
@@ -74,8 +74,8 @@ export const api = {
   openFile: (path: string, folder: string) => invoke<void>("open_file", { path, folder }),
   openUrl: (url: string) => invoke<void>("open_url", { url }),
   image: (path: string, folder: string) => invoke<string>("image", { path, folder }),
-  windowState: () => invoke<unknown>("window_state"),
-  setWindowState: (value: unknown) => invoke<void>("set_window_state", { value }),
+  windowState: () => invoke<Saved | null>("window_state"),
+  setWindowState: (value: Saved) => invoke<void>("set_window_state", { value }),
   setMenu: (spec: T.MenuSpec) => invoke<void>("set_menu", { spec }),
   onMenu: heard<T.MenuChoice>("menu"),
   onEvent: heard<T.AgentEvent>("agent"),

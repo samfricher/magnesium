@@ -1,20 +1,19 @@
-import { EditorView } from "@codemirror/view";
 import { memo, useEffect, useRef, useState, type ComponentProps } from "react";
 
+import { askInShort } from "../ask";
 import { splitAttached, splitQuote, type Card, type LessonTurn, type Live, type Notice } from "../lesson";
 import { largeTex } from "../maths";
 import { renderPlain } from "../render";
-import { askInShort } from "../taskLine";
-import type { Answer, Decision, Mark } from "../types";
-import { firstWords, markWords, withoutPaths } from "../words";
-import { keepKeys } from "./AnswerRow";
-import { Line, Rich } from "./Rich";
+import type { Answer, Decision, Mark, Question } from "../types";
+import { fileName, firstWords, markWords, withoutPaths } from "../words";
+import { Line } from "./Line";
+import { keepKeys } from "./MemorySwitch";
+import { Rich } from "./Rich";
 
 const TYPING_MS = 2000;
 const ONE_FORMULA = /^\$([^$]+)\$$/;
 
-function MarginMark({ marks, onMark }: { marks: Mark[]; onMark: (mark: Mark) => void }) {
-  const mark = marks[marks.length - 1];
+function MarginMark({ mark, marks, onMark }: { mark: Mark; marks: Mark[]; onMark: (mark: Mark) => void }) {
   const words = marks.map(markWords).join(" ");
   return (
     <button
@@ -40,7 +39,7 @@ function Learner({ turn, showQuestion, onMark }: LearnerProps) {
   const wrote = words.trim() !== "";
   const formula = ONE_FORMULA.exec(words.trim());
   const mark = marks.at(-1);
-  const margin = mark && <MarginMark marks={marks} onMark={onMark} />;
+  const margin = mark && <MarginMark mark={mark} marks={marks} onMark={onMark} />;
   return (
     <>
       {showQuestion && mark && question && (
@@ -53,16 +52,16 @@ function Learner({ turn, showQuestion, onMark }: LearnerProps) {
         <div className="you-row">
           {margin}
           <div
-            className={`you${turn.pick ? " pick" : ""}${mark ? " marked" : ""}`}
+            className={`you${turn.said === "pick" ? " pick" : ""}${mark ? " marked" : ""}`}
             data-mark={mark?.mark}
-            dangerouslySetInnerHTML={{ __html: renderPlain(formula ? `$${largeTex(formula[1])}$` : words) }}
+            dangerouslySetInnerHTML={{ __html: renderPlain(formula?.[1] ? `$${largeTex(formula[1])}$` : words) }}
           />
         </div>
       )}
       {files.length > 0 && (
         <p className="sent-files" data-role="sent-files">
           {working ? "with your work: " : "with "}
-          {files.map((file) => file.split("/").pop()).join(", ")}
+          {files.map(fileName).join(", ")}
         </p>
       )}
       {!wrote && mark && (
@@ -74,22 +73,16 @@ function Learner({ turn, showQuestion, onMark }: LearnerProps) {
   );
 }
 
-type TurnProps = LearnerProps & {
-  last: boolean;
-  open: boolean;
-  writing: boolean;
-  divider: boolean;
-  task?: string;
-} & Pick<ComponentProps<typeof Rich>, "folder" | "linksOpen" | "opensNow" | "onSource" | "onNote" | "place">;
+type TurnProps = LearnerProps & { last: boolean; open: boolean; writing: boolean } & Pick<ComponentProps<typeof Rich>, "folder" | "linksOpen" | "onSource" | "onNote">;
 
-export const Turn = memo(function Turn({ turn, last, open, writing, divider, task, showQuestion, onMark, ...reply }: TurnProps) {
+export const Turn = memo(function Turn({ turn, last, open, writing, showQuestion, onMark, ...reply }: TurnProps) {
   return (
     <article className={`turn${open ? " open" : ""}${last ? " last" : ""}`} data-ms={turn.ms}>
-      {divider && <hr className="sitting-rule" />}
+      {turn.said === "opening" && <hr className="sitting-rule" />}
       <Learner turn={turn} showQuestion={showQuestion} onMark={onMark} />
       {turn.tutor.trim() !== "" && (
         <div className="tutor">
-          <Rich text={turn.tutor} final={!writing} stopped={turn.interrupted} task={task ?? turn.posed} caret={writing} {...reply} />
+          <Rich text={turn.tutor} state={writing ? "writing" : turn.interrupted ? "stopped" : "whole"} asks={turn.posed !== undefined} {...reply} />
         </div>
       )}
       {turn.interrupted && <p className="record quiet stopped">Stopped.</p>}
@@ -116,20 +109,23 @@ type NoticesProps = {
   onPickModel: () => void;
 };
 
-type Way = { drive: string; label: string; run: () => void; other?: string };
+type WayOut = { drive: string; label: string; run: () => void };
 
 export function Notices({ notices, onDismiss, onStartAgain, onSignIn, onPickModel }: NoticesProps) {
-  const wayOut = ({ kind, text }: Notice): Way | null => {
+  const wayOut = ({ kind, text }: Notice): WayOut | null => {
     switch (kind) {
       case "record_unopened":
-        return { drive: "start-again", label: "Start again", run: () => onStartAgain(text, false), other: "Carry on" };
+        return { drive: "start-again", label: "Start again", run: () => onStartAgain(text, false) };
       case "record_unopened_at_effort":
-        return { drive: "start-again", label: "Start again at usual effort", run: () => onStartAgain(text, true), other: "Carry on" };
+        return { drive: "start-again", label: "Start again at usual effort", run: () => onStartAgain(text, true) };
       case "sign_in":
         return { drive: "sign-in", label: "Sign in", run: onSignIn };
       case "model_unavailable":
         return { drive: "pick-model", label: "Pick a model", run: onPickModel };
-      default:
+      case "usage_limit":
+      case "retry":
+      case "turn":
+      case "other":
         return null;
     }
   };
@@ -138,24 +134,19 @@ export function Notices({ notices, onDismiss, onStartAgain, onSignIn, onPickMode
     <div className="notices">
       {notices.map((notice) => {
         const way = wayOut(notice);
-        const dismiss = (
-          <button className="plain" onClick={() => onDismiss(notice.text)}>
-            {way?.other ?? "Dismiss"}
-          </button>
-        );
         return (
           <p key={notice.text} className="record note" role={way || notice.kind === "usage_limit" ? "alert" : "status"}>
             {notice.kind === "model_unavailable" ? notice.text : withoutPaths(notice.text)}
-            {way ? (
-              <span className="note-acts">
-                <button className="plain note-act" data-drive={way.drive} onClick={way.run}>
+            <span className="note-acts">
+              {way && (
+                <button type="button" className="plain note-act" data-drive={way.drive} onClick={way.run}>
                   {way.label}
                 </button>
-                {dismiss}
-              </span>
-            ) : (
-              <> {dismiss}</>
-            )}
+              )}
+              <button type="button" className="plain" onClick={() => onDismiss(notice.text)}>
+                {way?.drive === "start-again" ? "Carry on" : "Dismiss"}
+              </button>
+            </span>
           </p>
         );
       })}
@@ -166,18 +157,12 @@ export function Notices({ notices, onDismiss, onStartAgain, onSignIn, onPickMode
 let lastKeyAt = -Infinity;
 window.addEventListener("keydown", () => (lastKeyAt = performance.now()), true);
 
-function mayTakeKeys(): boolean {
-  if (performance.now() - lastKeyAt < TYPING_MS) return false;
-  const at = document.activeElement;
-  if (!at || at === document.body) return true;
-  const line = at.matches(".cm-content") ? EditorView.findFromDOM(at as HTMLElement) : null;
-  return line?.state.doc.toString().trim() === "" && !at.closest(".line")?.querySelector(".attached .file");
-}
-
 function useFirstChoice() {
   const first = useRef<HTMLButtonElement>(null);
   useEffect(() => {
-    if (mayTakeKeys()) first.current?.focus();
+    const at = document.activeElement;
+    const writing = performance.now() - lastKeyAt < TYPING_MS || at?.closest(".line")?.querySelector(".send.ready");
+    if (!writing && (!at || at === document.body || at.matches(".cm-content"))) first.current?.focus();
   }, []);
   return first;
 }
@@ -203,16 +188,16 @@ function PermissionCard({ card, onDecide }: { card: Extract<Card, { type: "permi
       {card.detail && <p className="card-what">{withoutPaths(card.detail)}</p>}
       {card.exact && <p className="card-detail">{card.exact}</p>}
       <p className="card-acts">
-        <button ref={first} className="act" data-drive="allow" onClick={() => onDecide(card.id, "allow_once")}>
+        <button ref={first} type="button" tabIndex={0} className="act" data-drive="allow" onClick={() => onDecide(card.id, "allow_once")}>
           Allow once
         </button>
-        <button className="act" onClick={() => onDecide(card.id, "refuse")}>
+        <button type="button" tabIndex={0} className="act" onClick={() => onDecide(card.id, "refuse")}>
           Refuse
         </button>
       </p>
       {card.always && (
         <p className="card-always">
-          <button className="act" data-drive="allow-always" onClick={() => onDecide(card.id, "allow_always")}>
+          <button type="button" tabIndex={0} className="act" data-drive="allow-always" onClick={() => onDecide(card.id, "allow_always")}>
             or {card.always.charAt(0).toLowerCase() + card.always.slice(1)}
           </button>
         </p>
@@ -225,19 +210,17 @@ function QuestionCard({ card, onAnswer }: { card: Extract<Card, { type: "questio
   const first = useFirstChoice();
   const { questions } = card;
   const [picked, setPicked] = useState<string[][]>(() => questions.map(() => []));
-  const atOnce = questions.length === 1 && !questions[0].several;
+  const atOnce = questions.length === 1 && questions[0]?.several === false;
   const going = useRef(false);
   const answer = async (picks: string[][]) => {
     if (going.current) return;
     going.current = true;
-    going.current = await onAnswer(card.id, questions.map(({ question }, n) => ({ question, chosen: picks[n] })));
+    going.current = await onAnswer(card.id, questions.map(({ question }, n) => ({ question, chosen: picks[n] ?? [] })));
   };
-  const choose = (at: number, label: string) => {
+  const choose = ({ several, options }: Question, at: number, label: string) => {
     if (atOnce) return answer([[label]]);
-    const { several, options } = questions[at];
-    const had = picked[at];
-    const next = had.includes(label) ? had.filter((each) => each !== label) : several ? options.map((each) => each.label).filter((each) => each === label || had.includes(each)) : [label];
-    setPicked(picked.map((each, n) => (n === at ? next : each)));
+    const toggled = (had: string[]) => options.map((each) => each.label).filter((each) => had.includes(each) !== (each === label));
+    setPicked(picked.map((had, n) => (n !== at ? had : several ? toggled(had) : [label])));
   };
   return (
     <div className="card" role="group" aria-label="The tutor asks">
@@ -250,7 +233,7 @@ function QuestionCard({ card, onAnswer }: { card: Extract<Card, { type: "questio
           </p>
           <p className="card-acts">
             {asked.options.map(({ label, description }, n) => (
-              <button key={label} ref={at === 0 && n === 0 ? first : undefined} className="act" aria-pressed={atOnce ? undefined : picked[at].includes(label)} title={description ?? undefined} onClick={() => choose(at, label)}>
+              <button key={label} ref={at === 0 && n === 0 ? first : undefined} type="button" className="act" aria-pressed={atOnce ? undefined : picked[at]?.includes(label)} title={description ?? undefined} onClick={() => choose(asked, at, label)}>
                 {label}
               </button>
             ))}

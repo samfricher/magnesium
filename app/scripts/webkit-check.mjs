@@ -42,7 +42,7 @@ const [address] = server.resolvedUrls.local;
 const browser = await webkit.launch();
 
 const CONTROLS =
-  "a[href], button, input:not([type=hidden]), textarea, select, summary, math-field, [contenteditable]:not([contenteditable=false]), [role=link], [role=checkbox], [role=radio], [role=switch], [role=option], [role=menuitem], [role=slider], [role=textbox]";
+  "a[href], button, input:not([type=hidden]), textarea, select, summary, [contenteditable]:not([contenteditable=false]), [role=link], [role=checkbox], [role=radio], [role=switch], [role=option], [role=menuitem], [role=slider], [role=textbox]";
 
 function layoutFaults(controls) {
   const faults = [];

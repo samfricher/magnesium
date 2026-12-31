@@ -1,10 +1,10 @@
 import { memo, useEffect, useRef, useState } from "react";
 
+import { askInShort } from "../ask";
 import type { LessonTurn } from "../lesson";
-import { askInShort } from "../taskLine";
 import type { Mark } from "../types";
-import { firstWords, markWords, passDay, passDaySpoken, passDaysNeeded, passWords, type PlanDiff } from "../words";
-import { Line } from "./Rich";
+import { firstWords, markWords, passDay, passDaySpoken, passDaysNeeded, passWords } from "../words";
+import { Line } from "./Line";
 
 const arrived = new Set<string>();
 const filled = new Set<string>();
@@ -51,38 +51,11 @@ function MarkLine({ mark, asked, busy, onDispute }: MarkProps) {
   );
 }
 
-function PlanChange({ change }: { change: PlanDiff }) {
-  const rows = new Map<string, string>();
-  for (const { what, detail } of change.changes) {
-    const before = rows.get(what);
-    rows.set(what, before === undefined ? detail : `${before}, ${detail.replace(/^now /, "")}`);
-  }
-  return (
-    <div className="record plan" data-role="plan-change">
-      <p className="record-head">The plan changed</p>
-      <dl>
-        {[...rows].map(([what, detail]) => (
-          <div key={what}>
-            <dt>
-              <Line text={what} />
-            </dt>
-            <dd>
-              <Line text={detail} />
-            </dd>
-          </div>
-        ))}
-      </dl>
-    </div>
-  );
-}
-
-export type AskedMark = { id: string };
-
-type Props = { turns: LessonTurn[]; asked: AskedMark | null; busy: boolean; onDispute: (mark: Mark) => void };
+type Props = { turns: LessonTurn[]; asked: { id: string } | null; busy: boolean; onDispute: (mark: Mark) => void };
 
 export const SessionRecord = memo(function SessionRecord({ turns, asked, busy, onDispute }: Props) {
   const box = useRef<HTMLElement>(null);
-  const kept = turns.filter(({ marks, closing, change }) => [marks, closing, change?.changes].some((each) => each && each.length > 0));
+  const kept = turns.filter(({ marks = [], closing = [] }) => marks.length + closing.length > 0);
 
   useEffect(() => {
     if (asked) box.current?.querySelector(`[data-id="${CSS.escape(asked.id)}"]`)?.scrollIntoView({ block: "nearest" });
@@ -92,7 +65,7 @@ export const SessionRecord = memo(function SessionRecord({ turns, asked, busy, o
     <section className="session-record" aria-label="This session’s record" data-role="session-record" ref={box}>
       <p className="panel-section">This session</p>
       {kept.length === 0 && <p className="panel-note">Marks, and what each answer earns, are kept here as the tutor marks them.</p>}
-      {kept.map(({ ms, marks = [], question, change, closing }) => (
+      {kept.map(({ ms, marks = [], question, closing = [] }) => (
         <div key={ms} className="record-turn">
           {marks.length > 0 && question && (
             <p className="record-for">
@@ -102,8 +75,7 @@ export const SessionRecord = memo(function SessionRecord({ turns, asked, busy, o
           {marks.map((mark) => (
             <MarkLine key={mark.id} mark={mark} asked={asked?.id === mark.id} busy={busy} onDispute={onDispute} />
           ))}
-          {change && change.changes.length > 0 && <PlanChange change={change} />}
-          {closing && (
+          {closing.length > 0 && (
             <div className="record closing" data-role="closing">
               {closing.map((line) => (
                 <p key={line}>

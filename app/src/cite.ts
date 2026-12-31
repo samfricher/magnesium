@@ -1,4 +1,4 @@
-export type Spot = { piece: number; from: number; to: number };
+type Spot = { piece: number; from: number; to: number };
 export type Found = { first: Spot; last: Spot; words: number; whole: boolean };
 
 const FEWEST = 8;
@@ -49,7 +49,8 @@ export function citedIn(pieces: string[], cited: string): Found | null {
       const wanted = squeezed(words.slice(start, start + count).join(""));
       if (wanted.length < FEWEST && count < words.length) continue;
       const at = placed(laid, wanted);
-      if (at !== -1) return { first: laid.spots[at], last: laid.spots[at + wanted.length - 1], words: count, whole: count === words.length };
+      const [first, last] = [laid.spots[at], laid.spots[at + wanted.length - 1]];
+      if (first && last) return { first, last, words: count, whole: count === words.length };
     }
   }
   return null;

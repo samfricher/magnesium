@@ -1,7 +1,8 @@
-import { useEffect } from "react";
+import { Suspense, useEffect, useSyncExternalStore } from "react";
 
 import { api } from "./bridge";
-import { loadSession, loadSettings, useKit } from "./later";
+import { onDocs } from "./docs";
+import { loadTheRest, Session, SettingsPage } from "./later";
 import { docsInFront, keepWindowTold, onKey } from "./menu";
 import { HomePage } from "./pages/Home";
 import { PageNotes } from "./pages/PageNotes";
@@ -14,14 +15,12 @@ import { change, useShell } from "./state";
 import { Commands } from "./surface/Commands";
 import { PasteSheet } from "./surface/Sheets";
 
-const SETTINGS_AFTER_MS = 400;
-
 async function reveal() {
   void whenBuilt().then(() => api.firstFrame().catch(() => {}));
   await whenDrawn();
   void api.showWindow().catch(() => {});
   change({ drawn: true });
-  window.setTimeout(() => change({ idle: true }), SETTINGS_AFTER_MS);
+  loadTheRest();
 }
 
 const redraw = () => change();
@@ -29,11 +28,10 @@ const redraw = () => change();
 export function App() {
   const state = useShell();
   const { tabs, active, panel, overlay } = state;
+  const docs = useSyncExternalStore(onDocs, docsInFront);
   const front = shell.frontTab();
   const covered = overlay !== null;
   const folder = front.kind === "settings" ? null : front.folder;
-  const lesson = useKit(loadSession, state.drawn || tabs.some((tab) => tab.kind === "session"));
-  const settings = useKit(loadSettings, state.idle || tabs.some((tab) => tab.kind === "settings"));
 
   useEffect(() => {
     window.addEventListener("keydown", onKey);
@@ -49,8 +47,8 @@ export function App() {
 
   return (
     <div className="app" data-active={front.kind} data-panel={panel ? "shown" : "hidden"}>
-      <Tabs docs={docsInFront()} />
-      <div className="views" aria-hidden={covered || undefined}>
+      <Tabs docs={docs} />
+      <div className="views">
         <div>
           {tabs.map((tab) => {
             const here = tab.key === active;
@@ -58,7 +56,9 @@ export function App() {
             return (
               <TabPage key={tab.key} tab={tab.key} front={here}>
                 {tab.kind === "settings" ? (
-                  settings && <settings.SettingsPage />
+                  <Suspense>
+                    <SettingsPage />
+                  </Suspense>
                 ) : tab.folder ? (
                   <WorkspacePage key={tab.folder} folder={tab.folder} front={here} focus={here && !covered} />
                 ) : (
@@ -69,17 +69,17 @@ export function App() {
             );
           })}
         </div>
-        <div>{lesson && tabs.map((tab) => tab.kind === "session" && <lesson.Session key={tab.key} tab={tab} />)}</div>
+        <div>
+          <Suspense>{tabs.map((tab) => tab.kind === "session" && <Session key={tab.key} tab={tab} />)}</Suspense>
+        </div>
       </div>
       {state.dragging && folder && (
         <div className="veil" aria-hidden="true">
           <p>{front.kind === "session" ? "Drop to send with your next message" : `Drop to add to ${shell.folderName(folder)}'s material`}</p>
         </div>
       )}
-      <div id="over">
-        {overlay?.kind === "commands" && <Commands />}
-        {overlay?.kind === "paste" && <PasteSheet folder={overlay.folder} />}
-      </div>
+      {overlay?.kind === "commands" && <Commands />}
+      {overlay?.kind === "paste" && <PasteSheet folder={overlay.folder} />}
     </div>
   );
 }

@@ -4,6 +4,7 @@ import { api } from "../bridge";
 import { addMaterial } from "../shell";
 import { change } from "../state";
 import { withoutPaths } from "../words";
+import { Modal } from "./Layer";
 
 export function PasteSheet({ folder }: { folder: string }) {
   const [text, setText] = useState("");
@@ -24,27 +25,21 @@ export function PasteSheet({ folder }: { folder: string }) {
       setSaving(false);
     }
   };
-  const onKeyDown = (event: React.KeyboardEvent) => {
+  const onKey = (event: React.KeyboardEvent): boolean => {
     const keep = event.key === "Enter" && event.metaKey && text.trim() !== "";
-    if (!keep && event.key !== "Escape") return;
-    event.preventDefault();
-    event.stopPropagation();
     if (keep) void keepIt();
-    else close();
+    return keep;
   };
   return (
-    <>
-      <div className="scrim" onMouseDown={close} />
-      <div className="layer sheet paste" role="dialog" aria-modal="true" aria-label="Paste text as material">
-        <p className="sheet-name">Text to keep with the material</p>
-        <textarea autoFocus className="paste-field" value={text} placeholder="Paste here" onChange={(event) => setText(event.target.value)} onKeyDown={onKeyDown} />
-        {failed && (
-          <p className="record note" role="alert">
-            {failed}
-          </p>
-        )}
-        <p className="layer-keys">⌘↩ keep it   esc close</p>
-      </div>
-    </>
+    <Modal name="Paste text as material" className=" sheet paste" onClose={close} onKey={onKey}>
+      <p className="sheet-name">Text to keep with the material</p>
+      <textarea className="paste-field" value={text} placeholder="Paste here" onChange={(event) => setText(event.target.value)} />
+      {failed && (
+        <p className="record note" role="alert">
+          {failed}
+        </p>
+      )}
+      <p className="layer-keys">⌘↩ keep it   esc close</p>
+    </Modal>
   );
 }

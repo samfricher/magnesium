@@ -7,7 +7,6 @@
   overflow-wrap: break-word;
 }
 .prose > :first-child { margin-top: 0; }
-.prose [data-lifted] { display: none; }
 .prose p { margin: 0 0 0.85em; }
 .prose h1,
 .prose h2,
@@ -96,34 +95,10 @@ math .tml-tag { padding-left: 2em; }
 }
 .prose :is(div.task, .fmt, .fmt-step, .fmt-case) > :last-child { margin-bottom: 0; }
 .turn.open .prose div.task { padding-bottom: 0.2rem; border-left-color: color-mix(in srgb, var(--ink) 45%, var(--faint)); }
-.prose p.task > strong:first-child::after { content: "."; }
-
-.prose.has-task-rule { position: relative; }
-.turn.open .prose.has-task-rule::before {
-  content: "";
-  position: absolute;
-  left: calc(-1 * var(--hang));
-  top: var(--task-top);
-  height: var(--task-height);
-  width: 2px;
-  background: color-mix(in srgb, var(--ink) 45%, var(--faint));
-  pointer-events: none;
-}
 
 .turn.open .tutor { margin-bottom: 0; }
 
 .now > article.turn:not(.open, .last) > .tutor { margin-bottom: 0.85rem; }
-.now > article.turn > .tutor > .prose { contain-intrinsic-block-size: auto 300px; }
-.now > article.turn:not(.open, .last) > .tutor > .prose {
-  margin: -0.25em 0 -0.25em calc(-1 * var(--hang));
-  padding: 0.25em 0 0.25em var(--hang);
-}
-.now[data-measured] > article.turn:not(.open, .last, [data-near]) > .tutor > .prose:not(:has(img, .diagram, pre.diagram-wait, .visual)) { content-visibility: auto; }
-.now > article.turn:not(.open, .last) > .tutor > .prose > :last-child,
-.now > article.turn:not(.open, .last) > .tutor > .prose > :last-child > :last-child,
-.now > article.turn:not(.open, .last) > .tutor > .prose > :last-child > :last-child > :last-child { margin-bottom: 0; }
-.now > article.turn:not(.open, .last) > .tutor > .prose > :first-child > :first-child,
-.now > article.turn:not(.open, .last) > .tutor > .prose > :first-child > :first-child > :first-child { margin-top: 0; }
 
 .prose .fmt { margin: 0.9rem 0 1rem; }
 .prose .fmt-head { margin: 0 0 0.35rem; font: 400 0.765rem/1.5 var(--app); color: var(--ink); }
@@ -137,7 +112,3 @@ math .tml-tag { padding-left: 2em; }
 .prose .fmt-case { padding-top: 0.45rem; border-top: 1px solid var(--faint); min-width: 0; }
 .prose .fmt-case-title { margin: 0 0 0.3rem; font: 600 0.824rem/1.45 var(--app); color: var(--text); }
 .prose .fmt-predict { padding: 0.6rem 0.85rem 0.7rem; border-radius: 4px; background: var(--ink-soft); }
-.prose .visual { margin: 1.1rem 0 1.2rem; }
-.doc-prose .visual::before { content: "An interactive picture. It is drawn in a lesson."; font: 400 0.765rem/1.6 var(--app); color: var(--quiet); }
-.prose .visual[data-partial] { display: grid; place-items: center; min-height: 12rem; padding: 0 1.5rem; border: 1px solid var(--edge); border-radius: 8px; font: 400 0.765rem/1.6 var(--app); color: var(--quiet); text-align: center; }
-.prose .visual.cut { display: block; min-height: 0; padding: 0; border: 0; text-align: left; }
