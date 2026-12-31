@@ -33,10 +33,6 @@ impl HostIdentity {
         stored(self.lesson.as_deref().unwrap_or(&self.native_session_id))
     }
 
-    pub(crate) fn stored_turn_id(&self, native_turn_id: &str) -> Result<String, String> {
-        valid(native_turn_id).map(stored)
-    }
-
     pub(crate) fn context(&self) -> HostContext {
         HostContext {
             host_kind: "claude".into(),
@@ -55,6 +51,10 @@ fn valid(native_id: &str) -> Result<&str, String> {
         ));
     }
     Ok(native_id)
+}
+
+pub(crate) fn stored_turn_id(native_turn_id: &str) -> Result<String, String> {
+    valid(native_turn_id).map(stored)
 }
 
 fn stored(native_id: &str) -> String {

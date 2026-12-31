@@ -32,7 +32,7 @@ impl Writing<'_> {
                 content_sha256: mapped,
                 ..
             } = file.clone();
-            self.refresh_file(&code, &path, mapped)?;
+            self.refresh_file(&code, &path, mapped.as_deref())?;
             return Ok(code);
         }
         let relative = relative_path(path)
@@ -93,18 +93,13 @@ impl Writing<'_> {
         Ok(code)
     }
 
-    fn refresh_file(
-        &mut self,
-        code: &str,
-        path: &str,
-        mapped: Option<String>,
-    ) -> Result<(), String> {
+    fn refresh_file(&mut self, code: &str, path: &str, mapped: Option<&str>) -> Result<(), String> {
         let Some((row, sections)) = self.indexed(Path::new(path))? else {
             return Ok(());
         };
         if row.index_status != "indexed"
             || row.content_sha256.is_none()
-            || row.content_sha256 == mapped
+            || row.content_sha256.as_deref() == mapped
         {
             return Ok(());
         }

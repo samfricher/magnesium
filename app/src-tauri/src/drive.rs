@@ -61,7 +61,7 @@ fn obey(window: &WebviewWindow, ask: &Value) -> Option<Value> {
         "menu" => on_menu(window, |menu| Some(items(&menu))),
         "menu_click" => {
             let path: Vec<String> = serde_json::from_value(ask["path"].clone()).ok()?;
-            on_menu(window, move |menu| choose(menu, &path))
+            on_menu(window, move |menu| choose(&menu, &path))
         }
         "quit" => Some(json!({"ok": true})),
         _ => None,
@@ -118,14 +118,14 @@ fn items(menu: &NSMenu) -> Value {
     described.collect()
 }
 
-fn choose(menu: Retained<NSMenu>, path: &[String]) -> Option<Value> {
+fn choose(menu: &NSMenu, path: &[String]) -> Option<Value> {
     let (title, rest) = path.split_first()?;
     let item = menu.itemWithTitle(&NSString::from_str(title))?;
     if !item.isEnabled() {
         return None;
     }
     if let Some(inner) = item.submenu() {
-        return choose(inner, rest);
+        return choose(&inner, rest);
     }
     menu.performActionForItemAtIndex(menu.indexOfItem(&item));
     Some(item.title().to_string().into())

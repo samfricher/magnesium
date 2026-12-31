@@ -34,7 +34,7 @@ pub(crate) fn read(rows: &Rows, without_turn: Option<i64>) -> PlanEvidence {
         }
         evidence.marked.insert(part.home.clone(), answer.at);
         if part.outcome != Outcome::Practised && !answer.slipped(part) {
-            let latest = (answer.passed(part), answer.at);
+            let latest = (part.passed(), answer.at);
             evidence.latest.insert(part.home.clone(), latest);
         }
     }

@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::sync::Mutex;
 
+use mg_core::agent::lock;
 use serde::Deserialize;
 use serde_json::json;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem as Native, Submenu};
@@ -233,7 +234,7 @@ impl MenuBar {
         if id == "quit" {
             return crate::window::quit(app);
         }
-        let shown = self.0.lock().unwrap();
+        let shown = lock(&self.0);
         let lists = [&shown.spaces, &shown.tabs];
         let mut rows = lists
             .iter()
@@ -249,6 +250,6 @@ impl MenuBar {
 
 #[tauri::command]
 pub fn set_menu(app: AppHandle, bar: State<'_, MenuBar>, spec: Spec) -> Result<(), String> {
-    let mut shown = bar.0.lock().unwrap();
+    let mut shown = lock(&bar.0);
     shown.follow(&app, spec).map_err(|error| error.to_string())
 }

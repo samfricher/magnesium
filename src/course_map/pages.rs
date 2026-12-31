@@ -1,6 +1,6 @@
 use chrono::Datelike;
 
-use super::map::{Done, Map, Placed, Target};
+use super::map::{Done, File, Map, Placed, Target};
 use super::plan::{Forms, Standing, TaskState};
 use super::request::ItemKind;
 use super::scope::Scoped;
@@ -131,7 +131,7 @@ fn item_line(standing: &Standing<'_>, forms: &Forms<'_>, id: &str) -> Option<Str
         line += &format!(" ({about})");
     }
     if let (Some(start), Some(end)) = (item.anchor_start, item.anchor_end) {
-        let pages = map.file_of(item).is_some_and(|file| file.pdf());
+        let pages = map.file_of(item).is_some_and(File::pdf);
         let unit = if pages { "page" } else { "line" };
         line += &match start == end {
             true => format!(", {unit} {start}"),

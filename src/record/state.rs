@@ -30,7 +30,7 @@ impl Kind {
     fn of(answer: &Answer, part: &Part) -> Self {
         let looked = matches!(answer.source, Some(SourceState::Open | SourceState::Peeked));
         let supplied = answer.posed == Posed::StepSupplied;
-        if answer.passed(part) {
+        if part.passed() {
             return Self::Pass {
                 new_setting: answer.is_test() || answer.posed == Posed::NewSetting,
             };
@@ -104,8 +104,9 @@ impl Event {
         match (self.kind, self.sure) {
             (Kind::Slip | Kind::Practised(_), _) => None,
             (Kind::Gap, _) => Some(Rating::Again),
-            (Kind::StepPass, _) => Some(Rating::Hard),
-            (Kind::Pass { .. }, Some(Sureness::Unsure | Sureness::Guess)) => Some(Rating::Hard),
+            (Kind::StepPass, _) | (Kind::Pass { .. }, Some(Sureness::Unsure | Sureness::Guess)) => {
+                Some(Rating::Hard)
+            }
             (Kind::Pass { .. }, _) => Some(Rating::Good),
         }
     }

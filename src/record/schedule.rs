@@ -308,11 +308,7 @@ impl<'a> Schedule<'a> {
         let gap_day = state.shown_gap.map(|(_, day)| day);
         let last_day = state.last.as_ref().map(|last| last.day);
         let worked = last_day.max(last_pass).or(gap_day).unwrap_or(today);
-        let own_test = self.target.zip(self.test_day);
-        let own_test = own_test.filter(|(target, _)| covers(target, item, on_map, true));
-        let others = self.other_tests.iter();
-        let others = others.filter(|(target, _)| covers(target, item, on_map, false));
-        let test = others.copied().chain(own_test).map(|(_, day)| day).min();
+        let test = self.test_of(item, on_map);
         let rested = rests_since(self.book, item, state);
         let memory = state.memory.zip(rested).map(|(mut memory, day)| {
             memory.day = day;
@@ -363,19 +359,7 @@ impl<'a> Schedule<'a> {
             .max(state.last.as_ref().map(|last| last.at));
         let worked_at = answered.or(state.shown_gap.map(|(at, _)| at))?;
         let ready_ms = crate::study_day::earliest_pass_ms(worked_at);
-        let misses: Vec<_> = self
-            .book
-            .on(item)
-            .filter(|(answer, part)| answer.missed(part))
-            .collect();
-        let missed_since = misses
-            .iter()
-            .filter(|(answer, _)| state.last_pass_at.is_none_or(|passed| answer.at > passed));
-        let missed_days: BTreeSet<NaiveDate> = missed_since.map(|(answer, _)| answer.day).collect();
-        let mut last_missed = misses
-            .iter()
-            .rev()
-            .filter(|(answer, _)| answer.at == last_at);
+        let (missed_days, broke) = self.misses(item, state.last_pass_at, last_at);
         let then = test.unwrap_or(today + Duration::days(HORIZON_WITH_NO_TEST));
         Some(ItemPlan {
             item,
@@ -386,8 +370,7 @@ impl<'a> Schedule<'a> {
             aside,
             due,
             new_setting_needed: !any_new && passes.len() + 1 >= needed,
-            broke: last_missed
-                .find_map(|(_, part)| clipped(part.fix_note.as_ref().or(part.note.as_ref())?)),
+            broke,
             form_of: map.idea_of(item).map(str::to_owned),
             last_at,
             recheck,
@@ -396,9 +379,35 @@ impl<'a> Schedule<'a> {
             ready_ms,
             ready: recheck || aside || now >= ready_ms,
             rests_on: self.book.unsure_under([item]),
-            missed_days: missed_days.len(),
+            missed_days,
             state,
         })
+    }
+
+    fn test_of(&self, item: &str, on_map: bool) -> Option<NaiveDate> {
+        let own = self.target.zip(self.test_day);
+        let own = own.filter(|(target, _)| covers(target, item, on_map, true));
+        let others = self.other_tests.iter();
+        let others = others.filter(|(target, _)| covers(target, item, on_map, false));
+        others.copied().chain(own).map(|(_, day)| day).min()
+    }
+
+    fn misses(&self, item: &str, passed: Option<i64>, last_at: i64) -> (usize, Option<String>) {
+        let missed = self.book.on(item);
+        let missed: Vec<_> = missed
+            .filter(|(answer, part)| answer.missed(part))
+            .collect();
+        let since = missed
+            .iter()
+            .filter(|(answer, _)| passed.is_none_or(|passed| answer.at > passed));
+        let days: BTreeSet<NaiveDate> = since.map(|(answer, _)| answer.day).collect();
+        let mut last = missed
+            .iter()
+            .rev()
+            .filter(|(answer, _)| answer.at == last_at);
+        let broke =
+            last.find_map(|(_, part)| clipped(part.fix_note.as_ref().or(part.note.as_ref())?));
+        (days.len(), broke)
     }
 
     fn last_days(&self) -> bool {

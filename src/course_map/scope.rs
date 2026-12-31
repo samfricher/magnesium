@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::map::{Item, Map, Origin, Placed, Target};
+use super::map::{File, Item, Map, Origin, Placed, Target};
 use super::request::{ItemKind, SlotWrite};
 use super::tenth;
 
@@ -293,7 +293,7 @@ impl<'a> Weight<'a> {
         let item = map.item(id);
         let (material, unit) = if item
             .and_then(|item| map.file_of(item))
-            .is_some_and(|f| f.pdf())
+            .is_some_and(File::pdf)
         {
             let span = item.and_then(|item| item.anchor_end.zip(item.anchor_start));
             let pages = span.map_or(1, |(end, start)| end.saturating_sub(start) + 1);

@@ -534,14 +534,19 @@ fn misplaced(noticed: &Noticed, answers: &[Answer]) -> Option<String> {
     ))
 }
 
-pub(crate) fn write(conn: &Connection, course: &Course, read: Rows, sent: Sent) -> Done<Committed> {
+pub(crate) fn write(
+    conn: &Connection,
+    course: &Course,
+    read: Rows,
+    sent: &Sent,
+) -> Done<Committed> {
     let Sent {
         thread,
         request,
         said,
         now_ms,
         ..
-    } = &sent;
+    } = sent;
     let now_ms = *now_ms;
     if said.only_looked_again && !request.answers.is_empty() {
         return Err(LOOK_AGAIN.into());
@@ -554,10 +559,10 @@ pub(crate) fn write(conn: &Connection, course: &Course, read: Rows, sent: Sent) 
     let book = Book::of(&tx, &rows, course, FOREVER);
     let mut after = rows.clone();
     let first = book.on_thread(thread).next().is_none();
-    let turn = write_call(&tx, &book, &sent)?;
+    let turn = write_call(&tx, &book, sent)?;
     let sent_ms = said.sent_ms.map_or(turn.at, |sent| sent.min(turn.at));
-    let answers = write_answers(&tx, &book, &mut after, &turn, &sent, sent_ms)?;
-    let task = write_reply(&tx, &sent, turn.no)?;
+    let answers = write_answers(&tx, &book, &mut after, &turn, sent, sent_ms)?;
+    let task = write_reply(&tx, sent, turn.no)?;
     let mut saw: Vec<&Noticed> = request.noticed.iter().collect();
     saw.retain(|noticed| noticed.saw == Saw::Gap || !said.assent);
     let warned = saw
@@ -603,7 +608,7 @@ pub(crate) fn write(conn: &Connection, course: &Course, read: Rows, sent: Sent) 
             )),
         }
     }
-    let corrected = correct(&tx, &book, &mut after, turn.no, &sent)?;
+    let corrected = correct(&tx, &book, &mut after, turn.no, sent)?;
     if request.end_sitting {
         tx.execute(
             "INSERT INTO sitting_ends(turn_no, at_ms) VALUES(?1, ?2)",
@@ -733,6 +738,19 @@ pub(crate) fn commit(
     Ok(record(workspace, host, request, now_ms)?)
 }
 
+fn target_of(book: &Book, request: &TurnRequest, thread: &str) -> Done<Option<String>> {
+    let Some(named) = kept_words(request.target.as_deref()) else {
+        return Ok(current_target(book, Some(thread)));
+    };
+    let targets = &book.course.targets;
+    if targets.is_empty() || book.course.target(request.target.as_deref()).is_some() {
+        return Ok(request.target.clone());
+    }
+    let slugs: Vec<&str> = targets.iter().map(|target| &*target.slug).collect();
+    let slugs = slugs.join(", ");
+    Err(format!("turn: no target {named} on the course map; the map has {slugs}").into())
+}
+
 fn record(
     workspace: &Workspace,
     host: &HostContext,
@@ -752,20 +770,7 @@ fn record(
     let book = Book::of(&conn, &rows, &course, now_ms);
     let unplaced = place_items(&book, &mut request)?;
     let request = &request;
-    let target = match kept_words(request.target.as_deref()).and(request.target.clone()) {
-        Some(target) if course.targets.is_empty() || course.target(Some(&target)).is_some() => {
-            Some(target)
-        }
-        Some(target) => {
-            let slugs: Vec<&str> = course.targets.iter().map(|target| &*target.slug).collect();
-            return Err(format!(
-                "turn: no target {target} on the course map; the map has {}",
-                slugs.join(", ")
-            )
-            .into());
-        }
-        None => current_target(&book, Some(&thread)),
-    };
+    let target = target_of(&book, request, &thread)?;
     let message_waits = !log::waiting(&conn, host)?.is_empty();
     if !message_waits && let Some(out) = replay(&book, &thread, request)? {
         return Ok(out);
@@ -792,7 +797,7 @@ fn record(
         adds_to: unsent.map(|turn| turn.no),
         now_ms,
     };
-    let mut committed = write(&conn, &course, rows, sent)?;
+    let mut committed = write(&conn, &course, rows, &sent)?;
     let carried_on = hosts::process_host_identity(Some(workspace))
         .filter(|found| found.stored_session_id() == host.host_thread_id)
         .filter(|found| hosts::still_to_be(workspace, found, hosts::TAUGHT).unwrap_or(false));

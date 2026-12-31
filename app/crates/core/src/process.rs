@@ -51,18 +51,18 @@ impl Process {
         }))
     }
 
-    pub(crate) fn request(&self, id: &str, request: Value) -> Result<(), String> {
+    pub(crate) fn request(&self, id: &str, request: &Value) -> Result<(), String> {
         self.tell(&json!({"type": "control_request", "request_id": id, "request": request}))
     }
 
-    pub(crate) fn respond(&self, id: &str, response: Value) {
+    pub(crate) fn respond(&self, id: &str, response: &Value) {
         let answered = json!({"subtype": "success", "request_id": id, "response": response});
         let _ = self.tell(&json!({"type": "control_response", "response": answered}));
     }
 
     pub(crate) fn interrupt(&self) -> Result<(), String> {
         let request = json!({"subtype": "interrupt", "cancel_queued": true});
-        self.request("interrupt", request)
+        self.request("interrupt", &request)
     }
 
     pub(crate) fn hang_up(&self) {

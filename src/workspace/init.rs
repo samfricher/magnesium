@@ -160,7 +160,8 @@ fn git_exclude_file(root: &Path) -> Result<Option<PathBuf>, String> {
     if !output.status.success() {
         return Ok(None);
     }
-    let text = String::from_utf8(output.stdout).map_err(|_| "Git returned a non-UTF-8 path")?;
+    let text = String::from_utf8(output.stdout)
+        .map_err(|error| format!("Git returned a path that is not UTF-8: {error}"))?;
     Ok(Some(root.join(text.trim_end_matches('\n'))))
 }
 
@@ -247,9 +248,9 @@ fn read_settings(path: &Path) -> Result<Map<String, Value>, String> {
         ));
     }
     match fs::read(path) {
-        Ok(bytes) => serde_json::from_slice(&bytes).map_err(|_| {
+        Ok(bytes) => serde_json::from_slice(&bytes).map_err(|error| {
             format!(
-                "{} is not a JSON object; Magnesium did not change it",
+                "{} is not a JSON object ({error}); Magnesium did not change it",
                 path.display()
             )
         }),

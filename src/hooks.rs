@@ -139,7 +139,7 @@ fn prompted(
         return Ok(FROM_CLAUDE_CODE.to_owned());
     }
     let turn = match prompt_id {
-        Some(id) => host.stored_turn_id(id)?,
+        Some(id) => host::stored_turn_id(id)?,
         None => crate::ids::new_id("prompt")?,
     };
     notices::prompt(workspace, host, &turn, prompt)
@@ -154,7 +154,7 @@ fn keep_replies_cut_short(
     let unkept = crate::asides::said_to_earlier_prompts(transcript, prompt_id)
         .into_iter()
         .map(|said| {
-            let turn = host.stored_turn_id(&said.prompt)?;
+            let turn = host::stored_turn_id(&said.prompt)?;
             Ok(crate::record::CutShort {
                 answers: event_key(&turn),
                 turn,
@@ -174,7 +174,7 @@ fn stopped(
     said: &[String],
 ) -> Result<(), String> {
     let context = host.context();
-    let turn = host.stored_turn_id(prompt_id)?;
+    let turn = host::stored_turn_id(prompt_id)?;
     if let Some(last) = last {
         crate::record::keep_reply(workspace, &context, &turn, last)?;
     }

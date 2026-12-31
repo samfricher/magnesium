@@ -2,6 +2,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
 
+use mg_core::agent::lock;
 use mg_core::Manager;
 use tauri::http::Response;
 use tauri::{App, AppHandle, Manager as _, UriSchemeResponder, WebviewWindow};
@@ -28,13 +29,13 @@ pub fn main(app: &AppHandle) -> Option<WebviewWindow> {
 }
 
 pub fn hold_first_frame(script: UriSchemeResponder) {
-    HELD.lock().unwrap().push(script);
+    lock(&HELD).push(script);
     after(HOLD_AT_MOST, first_frame);
 }
 
 #[tauri::command]
 pub fn first_frame() {
-    let held = std::mem::take(&mut *HELD.lock().unwrap());
+    let held = std::mem::take(&mut *lock(&HELD));
     for script in held {
         let empty = Response::builder()
             .header("Content-Type", "text/javascript")
@@ -59,7 +60,7 @@ pub fn open(app: &App, picture: still::Reading) {
     webkit::prepare(&window);
     let _ = window.show();
     let _ = window.set_focus();
-    if still::cover(&window, picture).is_some() {
+    if still::cover(&window, &picture).is_some() {
         see_through(&window, false);
     }
     let app = app.handle().clone();

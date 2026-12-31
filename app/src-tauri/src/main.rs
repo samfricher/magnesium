@@ -1,3 +1,8 @@
+#![expect(
+    clippy::needless_pass_by_value,
+    reason = "Tauri hands a command its values, not references to them"
+)]
+
 use std::path::Path;
 use std::sync::Arc;
 

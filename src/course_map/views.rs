@@ -335,15 +335,8 @@ pub(crate) fn target_answer(open: &Open<'_>, evidence: &Evidence<'_>, slug: &str
     answer
 }
 
-fn target_view(open: &Open<'_>, evidence: &Evidence<'_>, slug: &str, shown: usize) -> Value {
-    let map = &*open.course.map;
-    let Some(target) = map.target(slug) else {
-        return json!({"target": slug, "map": "none", "note": format!("No target {slug} on the map yet. Write its facts and scope first.")});
-    };
-    let standing = &Standing::new(evidence, target);
-    let scoped = &standing.scoped;
-    let days = days_left(target.at.as_deref(), today());
-
+fn file_values<'a>(standing: &Standing<'a>) -> (Vec<Value>, Option<Vec<&'a String>>) {
+    let map = standing.map;
     let (asking, silent): (Vec<_>, Vec<_>) = coverage_by_top(standing)
         .into_iter()
         .partition(|(_, counts)| counts.items > 0);
@@ -362,7 +355,12 @@ fn target_view(open: &Open<'_>, evidence: &Evidence<'_>, slug: &str, shown: usiz
         add(&mut value, without_nulls(more));
         value
     });
-    let schedule = target.blocks.iter().map(|block| {
+    (files.collect(), silent)
+}
+
+fn schedule_values(standing: &Standing<'_>) -> Vec<Value> {
+    let map = standing.map;
+    let blocks = standing.target.blocks.iter().map(|block| {
         let done = block.done.as_ref();
         json!({
             "n": block.n,
@@ -376,6 +374,19 @@ fn target_view(open: &Open<'_>, evidence: &Evidence<'_>, slug: &str, shown: usiz
             "spent": done.and_then(|done| done.spent),
         })
     });
+    blocks.collect()
+}
+
+fn target_view(open: &Open<'_>, evidence: &Evidence<'_>, slug: &str, shown: usize) -> Value {
+    let map = &*open.course.map;
+    let Some(target) = map.target(slug) else {
+        return json!({"target": slug, "map": "none", "note": format!("No target {slug} on the map yet. Write its facts and scope first.")});
+    };
+    let standing = &Standing::new(evidence, target);
+    let scoped = &standing.scoped;
+    let days = days_left(target.at.as_deref(), today());
+
+    let (files, silent) = file_values(standing);
     let to_agree = cuts_not_agreed(scoped).into_iter();
     let to_agree = to_agree.map(|(reason, (cuts, takes_out))| {
         json!({"reason": reason, "cuts": cuts, "takes_out": takes_out})
@@ -407,8 +418,8 @@ fn target_view(open: &Open<'_>, evidence: &Evidence<'_>, slug: &str, shown: usiz
         "goal": target.goal,
         "revision": map.revision,
         "coverage": target_counts(standing),
-        "files": files.collect::<Vec<_>>(),
-        "schedule": schedule.collect::<Vec<_>>(),
+        "files": files,
+        "schedule": schedule_values(standing),
         "cuts": cut_values(scoped, shown),
         "pages": [format!("Study/{slug}/map.md"), format!("Study/{slug}/plan.md")],
         "pace": match evidence.pace() {

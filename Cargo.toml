@@ -41,3 +41,24 @@ debug = false
 
 [profile.dev.package."*"]
 opt-level = 3
+
+[lints.rust]
+unsafe_code = "forbid"
+unreachable_pub = "deny"
+
+[lints.clippy]
+allow_attributes = "deny"
+allow_attributes_without_reason = "deny"
+cognitive_complexity = "deny"
+dbg_macro = "deny"
+map_err_ignore = "deny"
+match_same_arms = "deny"
+needless_pass_by_value = "deny"
+option_option = "deny"
+redundant_closure_for_method_calls = "deny"
+todo = "deny"
+too_many_lines = "deny"
+unimplemented = "deny"
+unused_result_ok = "deny"
+unused_self = "deny"
+unwrap_used = "deny"

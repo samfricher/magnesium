@@ -124,7 +124,10 @@ pub(crate) fn syncs_to_disk() -> bool {
     !cfg!(test) && std::env::var_os(NO_SYNC_ENV).is_none_or(|value| value != "1")
 }
 
-#[allow(clippy::disallowed_methods)]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the one place that syncs, so the tests can turn it off"
+)]
 pub(crate) fn sync_to_disk(file: &fs::File) -> io::Result<()> {
     if syncs_to_disk() {
         file.sync_all()?;

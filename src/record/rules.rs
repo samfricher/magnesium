@@ -73,7 +73,7 @@ impl Rows {
         earlier.retain(|(answer, _)| when(answer) < when(given));
         earlier.sort_by_key(|(answer, _)| when(answer));
         earlier.into_iter().fold(false, |open, (answer, part)| {
-            !answer.passed(part) && (open || answer.slipped(part))
+            !part.passed() && (open || answer.slipped(part))
         })
     }
 

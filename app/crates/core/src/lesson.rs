@@ -240,7 +240,7 @@ impl Lesson {
         state.ready = false;
         drop(state);
         let hooks = json!({"PostToolBatch": [{"hookCallbackIds": ["step"]}]});
-        let hello = process.request("hello", json!({"subtype": "initialize", "hooks": hooks}));
+        let hello = process.request("hello", &json!({"subtype": "initialize", "hooks": hooks}));
         let lesson = Arc::clone(self);
         thread::spawn(move || lesson.listen(&process, out));
         hello
@@ -358,7 +358,7 @@ impl Lesson {
                 request,
             } => match request {
                 Request::HookCallback { input } => {
-                    process.respond(&request_id, self.on_step(&input))
+                    process.respond(&request_id, &self.on_step(&input));
                 }
                 Request::CanUseTool(asked) => self.on_ask(process, request_id, asked),
                 Request::Other => {
@@ -779,7 +779,7 @@ impl Lesson {
                 .collect();
             if questions.is_empty() {
                 let message = "The question had no text. Ask it in your reply.";
-                return process.respond(&id, json!({"behavior": "deny", "message": message}));
+                return process.respond(&id, &json!({"behavior": "deny", "message": message}));
             }
             let card = Card::Question { input: asked.input };
             self.state().cards.insert(id.clone(), card);
@@ -793,7 +793,7 @@ impl Lesson {
         if let Some(grant) = &grant
             && state.allowed.contains(&grant.key())
         {
-            return process.respond(&id, allowed(&input, &grant.rules));
+            return process.respond(&id, &allowed(&input, &grant.rules));
         }
         state
             .cards
@@ -830,7 +830,7 @@ impl Lesson {
             (Decision::AllowOnce | Decision::AllowAlways, _) => allowed(&input, &[]),
         };
         drop(state);
-        process.respond(id, response);
+        process.respond(id, &response);
         Ok(())
     }
 
@@ -844,7 +844,7 @@ impl Lesson {
         input["answers"] = answers
             .map(|it| (it.question, Value::from(it.chosen.join(", "))))
             .collect();
-        process.respond(id, allowed(&input, &[]));
+        process.respond(id, &allowed(&input, &[]));
         Ok(())
     }
 
@@ -924,11 +924,11 @@ impl Lesson {
         self.send(text, words, Some(signals))
     }
 
-    fn ask(&self, id: &str, request: Value) -> Result<(), String> {
+    fn ask(&self, id: &str, request: &Value) -> Result<(), String> {
         let process = self.process()?;
         let (tell, told) = channel();
         self.state().asked.insert(id.to_owned(), tell);
-        process.request(id, request)?;
+        process.request(id, &request)?;
         let answer = told.recv_timeout(Duration::from_secs(8));
         answer.unwrap_or_else(|_| Err("it did not answer".into()))
     }

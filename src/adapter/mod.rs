@@ -91,7 +91,7 @@ pub(crate) fn dispatch(
         }
         "record" => crate::record::handle_record(
             cwd,
-            read(
+            &read(
                 request,
                 r#". record takes {"action": "search" | "read" | "query", ...}"#,
             )?,

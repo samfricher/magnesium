@@ -181,7 +181,7 @@ pub type EventSink = Arc<dyn Fn(AgentEvent) + Send + Sync>;
 pub fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex
         .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 pub(crate) fn clip(text: &str, chars: usize) -> String {

@@ -138,13 +138,6 @@ impl Answer {
         self.kind == AnswerKind::Test
     }
 
-    pub(crate) fn passed(&self, part: &Part) -> bool {
-        match part.outcome {
-            Outcome::Test => part.mark == Mark::Right,
-            outcome => outcome == Outcome::Pass,
-        }
-    }
-
     pub(crate) fn recalled(&self, part: &Part) -> bool {
         self.help == Help::None && part.mark == Mark::Right
     }
@@ -159,6 +152,13 @@ impl Answer {
 }
 
 impl Part {
+    pub(crate) fn passed(&self) -> bool {
+        match self.outcome {
+            Outcome::Test => self.mark == Mark::Right,
+            outcome => outcome == Outcome::Pass,
+        }
+    }
+
     pub(crate) fn is_slip(&self) -> bool {
         self.mark != Mark::Right && self.error == Some(ErrorKind::Slip)
     }

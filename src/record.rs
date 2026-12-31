@@ -198,8 +198,8 @@ pub(crate) fn handle_turn(
     commit::commit(&workspace, host, request, now_ms())
 }
 
-pub(crate) fn handle_record(cwd: &Path, request: RecordRequest) -> Result<Value, String> {
-    search::handle(&Workspace::needed_at(cwd)?, &request)
+pub(crate) fn handle_record(cwd: &Path, request: &RecordRequest) -> Result<Value, String> {
+    search::handle(&Workspace::needed_at(cwd)?, request)
 }
 
 fn opening_lines(book: &Book, thread: &str) -> Vec<String> {
