@@ -648,9 +648,14 @@ fn every_way_an_idea_is_asked_has_a_task_or_is_named_as_missing() {
             .get("forms_with_no_task")
             .is_none()
     );
-    let row = "| `outline.bias.table` | Form: from a table | `outline.bias` Bias of an estimator | tried |";
-    let plan = study.page("plan.md");
-    assert!(plan.contains(row), "{plan}");
+    let page = study.page("map.md");
+    let row = page
+        .lines()
+        .find(|line| line.contains("- `outline.bias.table` "));
+    assert!(
+        row.is_some_and(|row| row.contains("Asked: tried")),
+        "{page}"
+    );
 }
 
 #[test]

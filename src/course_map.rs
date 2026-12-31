@@ -13,6 +13,7 @@ mod request;
 mod scope;
 mod store;
 mod views;
+mod window;
 mod write;
 
 use std::path::{Path, PathBuf};
@@ -37,6 +38,7 @@ use rusqlite::Connection;
 use scope::Cut;
 pub(crate) use scope::{Scoped, Slot};
 use store::fail;
+pub(crate) use window::for_window;
 use write::{Report, Writing};
 
 const TOPICS_LISTED: usize = 40;
@@ -304,26 +306,4 @@ fn counts_line(name: &str, counts: &Value) -> String {
         "{name}: {} items in scope, {} never asked, {} asked by no planned task",
         counts["items"], counts["never_asked"], counts["asked_by_no_planned_task"]
     )
-}
-
-pub(crate) fn for_window(workspace: &Workspace, wanted: Option<&str>) -> Result<Value, String> {
-    workspace.id().map_err(|error| error.to_string())?;
-    let open = Open::existing(workspace)?;
-    let targets = open.iter().flat_map(|open| &open.course.map.targets);
-    let known = targets.clone().find(|known| Some(&*known.slug) == wanted);
-    let Some((open, target)) = open
-        .as_ref()
-        .zip(known.or_else(|| nearest(targets.clone())))
-    else {
-        let nothing = Course::default();
-        let course = open.as_ref().map_or(&nothing, |open| &open.course);
-        let evidence = Evidence::on_file(workspace, course, None)?;
-        return Ok(json!({"map": "none", "noticed_beside": views::noticed_beside(&evidence)}));
-    };
-    let evidence = open.evidence(Some(&target.slug))?;
-    let mut view = views::target_view(open, &evidence, &target.slug, views::EVERYTHING);
-    view["targets"] = targets
-        .map(|target| json!({"target": target.slug, "label": target.label}))
-        .collect();
-    Ok(view)
 }

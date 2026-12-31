@@ -9,11 +9,10 @@ use super::folder::beside_the_scope;
 use super::map::{Block, Item, Map, Target};
 use super::plan::{Standing, words};
 use super::request::ItemKind;
-use super::scope::{Cut, Scoped, Weight, share_basis};
+use super::scope::{Scoped, Weight, share_basis};
 use super::{Open, cuts_not_agreed, days_left, in_group, tenth, today, unconfirmed, without_nulls};
 use crate::record::schedule::{HELP_AFTER, HOURS_AT_MOST, NO_PACE_MINUTES};
 
-pub(crate) const EVERYTHING: usize = usize::MAX;
 const LISTED: [usize; 3] = [40, 20, 10];
 const REASON_SHOWN: usize = 120;
 const KEPT_IN_THE_LESSON: usize = 48_000;
@@ -77,7 +76,7 @@ fn short_blocks(standing: &Standing<'_>) -> Vec<Value> {
     standing.open_blocks().filter_map(short).collect()
 }
 
-pub(crate) fn coverage_by_top<'a>(standing: &Standing<'a>) -> Vec<(&'a str, Counts)> {
+fn coverage_by_top<'a>(standing: &Standing<'a>) -> Vec<(&'a str, Counts)> {
     let map = standing.map;
     let mut groups: Vec<(&str, Vec<&str>)> = Vec::new();
     for id in &standing.scoped.items {
@@ -95,7 +94,7 @@ pub(crate) fn coverage_by_top<'a>(standing: &Standing<'a>) -> Vec<(&'a str, Coun
     groups.into_iter().map(count).collect()
 }
 
-pub(crate) fn group_title(map: &Map, group: &str) -> String {
+fn group_title(map: &Map, group: &str) -> String {
     if group == BRIDGES {
         return "Problems that join two ideas".to_owned();
     }
@@ -146,7 +145,7 @@ pub(crate) fn some<T: Serialize>(list: impl Iterator<Item = T>) -> Option<Vec<T>
     (!list.is_empty()).then_some(list)
 }
 
-fn forms_value(standing: &Standing<'_>, full: bool) -> Value {
+fn forms_value(standing: &Standing<'_>) -> Value {
     let map = standing.map;
     let forms = standing.forms();
     if forms.all.is_empty() && forms.without.is_empty() {
@@ -156,10 +155,10 @@ fn forms_value(standing: &Standing<'_>, full: bool) -> Value {
     let missing = forms.missing();
     let way = |id: &&str| {
         let state = forms.all[id].state();
-        match missing.contains(id) {
-            _ if full => json!({"id": id, "state": state, "title": map.title(id)}),
-            true => json!(format!("{id}: {state} ({})", map.title(id))),
-            false => json!(format!("{id}: {state}")),
+        if missing.contains(id) {
+            format!("{id}: {state} ({})", map.title(id))
+        } else {
+            format!("{id}: {state}")
         }
     };
     let idea = |(idea, ids): &(&str, Vec<&str>)| {
@@ -183,15 +182,6 @@ fn forms_value(standing: &Standing<'_>, full: bool) -> Value {
 }
 
 fn cut_values(scoped: &Scoped<'_>, shown: usize) -> Vec<Value> {
-    let map = scoped.map;
-    if shown == EVERYTHING {
-        let title = |id: &str| {
-            let item = map.item(id).map(|item| &item.title);
-            item.or_else(|| map.file(id).map(|file| &file.path))
-        };
-        let cut = |cut: Cut<'_>| json!({"ref": cut.r#ref, "title": title(cut.r#ref), "reason": cut.reason, "agreed": cut.agreed});
-        return scoped.cuts().map(cut).collect();
-    }
     let mut groups: Vec<((&str, bool), Vec<&str>)> = Vec::new();
     for cut in scoped.cuts() {
         in_group(&mut groups, (cut.reason, cut.agreed)).push(cut.r#ref);
@@ -230,7 +220,7 @@ fn section_values(standing: &Standing<'_>, shown: usize) -> Value {
     let title = |weight: &Weight<'_>| map.item(weight.id).map(|item| &item.title);
     let (told, empty): (Vec<_>, Vec<_>) = weights
         .iter()
-        .partition(|weight| shown == EVERYTHING || weight.share > 0.0 || asked(weight));
+        .partition(|weight| weight.share > 0.0 || asked(weight));
     let rows = told.into_iter().map(|weight| {
         let linked = |id: &&str| map.uses.contains_key(*id);
         let flag = |on: bool| on.then_some(true);
@@ -253,12 +243,15 @@ fn section_values(standing: &Standing<'_>, shown: usize) -> Value {
     let only_headings = (!empty.is_empty()).then(|| {
         let line = |weight: &&Weight<'_>| {
             let title = title(weight).map_or("", String::as_str);
-            format!("{} {title} ({} {})", weight.id, weight.material, weight.unit)
+            format!(
+                "{} {title} ({} {})",
+                weight.id, weight.material, weight.unit
+            )
         };
         json!({
             "count": empty.len(),
             "sections": empty.iter().take(shown).map(line).collect::<Vec<_>>(),
-            "note": "Sections with no share of the test, as nothing_asked is true of each. Weight of each section in plan.md has them all.",
+            "note": "Sections with no share of the test, as nothing_asked is true of each.",
         })
     });
     without_nulls(json!({
@@ -342,24 +335,18 @@ pub(crate) fn target_answer(open: &Open<'_>, evidence: &Evidence<'_>, slug: &str
     answer
 }
 
-pub(crate) fn target_view(
-    open: &Open<'_>,
-    evidence: &Evidence<'_>,
-    slug: &str,
-    shown: usize,
-) -> Value {
+fn target_view(open: &Open<'_>, evidence: &Evidence<'_>, slug: &str, shown: usize) -> Value {
     let map = &*open.course.map;
     let Some(target) = map.target(slug) else {
         return json!({"target": slug, "map": "none", "note": format!("No target {slug} on the map yet. Write its facts and scope first.")});
     };
     let standing = &Standing::new(evidence, target);
     let scoped = &standing.scoped;
-    let full = shown == EVERYTHING;
     let days = days_left(target.at.as_deref(), today());
 
     let (asking, silent): (Vec<_>, Vec<_>) = coverage_by_top(standing)
         .into_iter()
-        .partition(|(_, counts)| full || counts.items > 0);
+        .partition(|(_, counts)| counts.items > 0);
     let silent = silent.iter().filter_map(|(group, _)| map.file(group));
     let silent = some(silent.map(|file| &file.path));
     let files = asking.into_iter().map(|(group, counts)| {
@@ -400,10 +387,8 @@ pub(crate) fn target_view(
         let mut lines = lines
             .filter_map(|id| item_line(evidence, id))
             .collect::<Vec<_>>();
-        for line in lines
-            .iter_mut()
-            .filter(|line| !full && line["record"] == NEVER_ASKED)
-        {
+        let never = lines.iter_mut();
+        for line in never.filter(|line| line["record"] == NEVER_ASKED) {
             line.as_object_mut().map(|line| line.remove("record"));
         }
         lines
@@ -433,9 +418,6 @@ pub(crate) fn target_view(
         "never_asked": lines(&never),
         "asked_by_no_planned_task": lines(&no_task),
     });
-    if full {
-        add(&mut value, everything(open, standing));
-    }
     add(&mut value, section_values(standing, shown));
     add(&mut value, without_nulls(beside));
     add(
@@ -445,7 +427,7 @@ pub(crate) fn target_view(
                 "count": files.len(),
                 "files": files.iter().take(shown).collect::<Vec<_>>(),
             })),
-            "forms": forms_value(standing, full),
+            "forms": forms_value(standing),
             "earlier_values": some(super::history::earlier_values(target)),
             "forecast": forecast_value(standing),
             "cuts_to_agree": noted("groups", to_agree, "Each cut the learner has not agreed, grouped by its reason, with the headings of what it takes out. Ask about a cut by these topics, not by a count of files: a topic that no in-scope item teaches is lost with it."),
@@ -454,7 +436,7 @@ pub(crate) fn target_view(
                 "note": "No hours from the learner, so plan for these: one hour a day from today to the day before the test, at most twelve. Leave hours unwritten and ask the learner for theirs; time_check holds the plan to these until they answer.",
             })),
             "listed_exercises": listed_exercises(standing, shown),
-            "note": (!full).then(|| format!("Lists show at most the first {shown}, in the instructor's order. A line with no record was never asked. A reason that ends in … goes on. map.md has every item and every reason.")),
+            "note": format!("Lists show at most the first {shown}, in the instructor's order. A line with no record was never asked. A reason that ends in … goes on. map.md has every item and every reason."),
         })),
     );
     if !target.blocks.is_empty() {
@@ -497,49 +479,6 @@ fn item_fields(evidence: &Evidence<'_>, item: &Item) -> Value {
         "anchor_end": item.anchor_end,
         "record": evidence.words(&item.id),
     })
-}
-
-fn everything(open: &Open<'_>, standing: &Standing<'_>) -> Value {
-    let Standing { map, evidence, .. } = standing;
-    let slug = &standing.target.slug;
-    let item = |item: &Item| {
-        let id = item.id.as_str();
-        let mut value = item_fields(evidence, item);
-        add(
-            &mut value,
-            json!({
-                "leaf": map.counted(id),
-                "evidence": evidence.detail_json(id),
-                "uses": map.uses(id).collect::<Vec<_>>(),
-                "used_by": map.used_by(id).collect::<Vec<_>>(),
-            }),
-        );
-        value
-    };
-    let items = standing.scoped.items.iter().filter_map(|id| map.item(id));
-    let after_answers = open.course.clone().after_answers(&evidence.marks);
-    let mut value = json!({
-        "items": items.map(item).collect::<Vec<_>>(),
-        "noticed_beside": noticed_beside(evidence),
-    });
-    let beside = crate::record::beside_the_map(open.workspace, &after_answers, slug);
-    add(&mut value, beside);
-    value
-}
-
-pub(crate) fn noticed_beside(evidence: &Evidence<'_>) -> Value {
-    let map = evidence.map;
-    let scoped = map.targets.iter();
-    let scoped = scoped.flat_map(|target| Scoped::new(map, target).items);
-    let shown: BTreeSet<&str> = scoped.filter(|id| map.counted(id)).collect();
-    let noticed = evidence.record.items.iter();
-    noticed
-        .filter(|(id, detail)| detail.noticed.is_some() && !shown.contains(id.as_str()))
-        .map(|(id, detail)| {
-            let title = map.item(id).map(|_| map.title(id));
-            json!({"id": id, "title": title, "noticed": detail.noticed})
-        })
-        .collect()
 }
 
 pub(crate) fn file_view(
