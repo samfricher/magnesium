@@ -94,35 +94,28 @@ fn invoke(name: &str, arguments: Value) -> Result<Value, String> {
     }
     let workspace = Workspace::discover(&cwd).ok().flatten();
     let host = adapter::conversation(workspace.as_ref(), name)?;
-    if let Some(workspace) = &workspace {
-        rescan_once(workspace);
-    }
-    let value = adapter::dispatch(&cwd, name, arguments, &host)?;
-    if let Some(workspace) = workspace
-        && name == "search_sources"
+    if let Some(workspace) = &workspace
+        && retrieval::background_indexing_on()
     {
-        retrieval::worker::schedule(workspace.root());
+        retrieval::wake(workspace.root());
+        if name == "course_map" {
+            retrieval::catch_up(workspace.root(), None).map_err(|error| error.to_string())?;
+        }
     }
-    Ok(value)
-}
-
-fn rescan_once(workspace: &Workspace) {
-    static DONE: AtomicBool = AtomicBool::new(false);
-    if retrieval::background_indexing_on() && !DONE.swap(true, Ordering::Relaxed) {
-        retrieval::worker::start(workspace.root());
-    }
+    adapter::dispatch(&cwd, name, arguments, &host)
 }
 
 pub(crate) fn run() -> ExitCode {
-    if let Ok(Some(workspace)) = Workspace::here() {
-        rescan_once(&workspace);
+    if let Ok(Some(workspace)) = Workspace::here()
+        && retrieval::background_indexing_on()
+    {
+        retrieval::wake(workspace.root());
     }
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_time()
         .build()
         .expect("the tool server's runtime starts");
     let served = runtime.block_on(serve());
-    retrieval::worker::shutdown();
     if let Err(error) = served {
         eprintln!("Magnesium MCP server failed: {error}");
         return ExitCode::FAILURE;

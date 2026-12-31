@@ -32,8 +32,9 @@ tokio = { version = "=1.53.1", default-features = false, features = ["io-std", "
 toml_edit = "=0.25.13"
 unicode-segmentation = "=1.13.3"
 getrandom = { version = "=0.2.17", default-features = false }
-pulldown-cmark = { version = "=0.13.6", default-features = false }
-notify = { version = "=9.0.0", default-features = false, features = ["macos_fsevent"] }
+html-escape = "=0.3.1"
+ignore = "=0.4.35"
+regex = { version = "=1.13.2", default-features = false, features = ["std", "perf", "unicode-case", "unicode-perl"] }
 
 [target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
 rustix = { version = "=1.1.4", default-features = false, features = ["std", "fs", "process"] }
