@@ -407,7 +407,7 @@ fn target_view(open: &Open<'_>, evidence: &Evidence<'_>, slug: &str, shown: usiz
     let never = standing.counted().filter(|id| !evidence.tried(id));
     let never = never.collect::<Vec<_>>();
     let no_task = standing.with_no_task();
-    let indexed = crate::retrieval::indexed_files(&open.index).ok();
+    let indexed = crate::retrieval::list_files(&open.index).ok();
     let beside = beside_the_scope(standing, indexed.as_deref().unwrap_or_default(), shown);
     let mut value = json!({
         "target": slug,
@@ -502,8 +502,9 @@ pub(crate) fn file_view(
         .file_by_ref(reference)
         .ok_or_else(|| format!("{reference:?} is not on the map; add_files puts it there"))?;
     let now = crate::retrieval::sections_at(index, Path::new(&file.path));
-    let now = now.ok().flatten().and_then(|(row, _)| row.content_sha256);
-    let changed = file.content_sha256.as_ref().zip(now.as_ref());
+    let now = now.ok().flatten();
+    let now = now.as_ref().and_then(|(row, _)| row.sha256());
+    let changed = file.content_sha256.as_deref().zip(now);
     let changed = changed.is_some_and(|(taken, now)| taken != now);
     let items = map.in_file(&file.code).map(|item| {
         let id = item.id.as_str();

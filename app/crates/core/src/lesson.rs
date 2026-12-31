@@ -928,7 +928,7 @@ impl Lesson {
         let process = self.process()?;
         let (tell, told) = channel();
         self.state().asked.insert(id.to_owned(), tell);
-        process.request(id, &request)?;
+        process.request(id, request)?;
         let answer = told.recv_timeout(Duration::from_secs(8));
         answer.unwrap_or_else(|_| Err("it did not answer".into()))
     }
@@ -948,9 +948,9 @@ impl Lesson {
         let model = json!({"subtype": "set_model", "model": pick.model});
         let effort =
             json!({"subtype": "apply_flag_settings", "settings": {"effortLevel": pick.effort}});
-        self.ask("model", model)
+        self.ask("model", &model)
             .map_err(|why| format!("Claude Code did not change the model: {why}."))?;
-        self.ask("effort", effort)
+        self.ask("effort", &effort)
             .map_err(|why| format!("Claude Code did not change the effort: {why}."))
     }
 
@@ -961,7 +961,7 @@ impl Lesson {
         };
         self.ask(
             "permissions",
-            json!({"subtype": "set_permission_mode", "mode": mode}),
+            &json!({"subtype": "set_permission_mode", "mode": mode}),
         )
         .map_err(|why| format!("Claude Code did not change who decides: {why}."))
     }

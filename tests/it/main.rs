@@ -2,6 +2,10 @@
     clippy::unwrap_used,
     reason = "a test stops at the first thing that is not there"
 )]
+#![expect(
+    clippy::needless_pass_by_value,
+    reason = "a test hands over the JSON it writes in place"
+)]
 
 mod support;
 

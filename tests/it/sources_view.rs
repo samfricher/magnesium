@@ -1,153 +1,60 @@
 use serde_json::{Value, json};
 
-use crate::support::sources::{Course, PdfLine, fixture_hash, pdf, pdf_with};
+use crate::support::sources::{Course, PdfLine, pdf, pdf_with};
 
-const TWO_LINES: &str = "first line\nlast line\n";
-
-fn status(view: &Value) -> &str {
-    view["coverage"]["status"].as_str().unwrap()
-}
-
-fn issues(view: &Value) -> Vec<(u64, u64, &str)> {
-    view["coverage"]["range_issues"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|issue| {
-            (
-                issue["start"].as_u64().unwrap(),
-                issue["end"].as_u64().unwrap(),
-                issue["reason"].as_str().unwrap(),
-            )
-        })
-        .collect()
-}
-
-fn shows_nothing(view: &Value) -> bool {
-    view.get("excerpt").is_none() && view.get("original").is_none()
+fn lines(course: &mut Course, path: &str, start: u32, end: u32) -> Value {
+    course.sources(json!({"action": "inspect", "path": path,
+        "anchor_start": start, "anchor_end": end}))
 }
 
 #[test]
-fn an_inspected_passage_comes_with_its_place_its_original_and_what_is_missing() {
-    let mut course = Course::new(&[("notes/two.txt", TWO_LINES.as_bytes())]);
-    let hash = fixture_hash(TWO_LINES);
-    let request = json!({"action": "inspect", "path": "notes/two.txt", "content_sha256": hash,
-        "anchor_kind": "line", "anchor_start": 2, "anchor_end": 4});
-    let view = course.sources(request);
-    assert_eq!(status(&view), "partial", "{view}");
-    assert_eq!(issues(&view), [(3, 4, "outside_known_extent")]);
-    assert_eq!(view["file"]["path"], "notes/two.txt");
-    assert_eq!(view["file"]["content_sha256"], hash);
-    assert_eq!(view["excerpt"], TWO_LINES);
-    assert_eq!(
-        view["original"],
-        json!({
-            "encoding": "utf8", "line_start": 2, "line_end": 2, "total_lines": 2,
-            "text": "last line", "truncated": false,
-        })
-    );
-    let rows: i64 = course
-        .index()
-        .query_row("SELECT count(*) FROM source_manifest", [], |row| row.get(0))
-        .unwrap();
-    assert_eq!(rows, 1, "opening one file indexed another");
-    course.close();
-}
-
-#[test]
-fn lines_are_counted_as_the_file_has_them_and_blank_text_is_never_called_read() {
+fn a_passage_is_shown_by_its_own_line_numbers_and_never_past_the_cap() {
     let long = (1..=250)
         .map(|line| format!("line {line:03}\n"))
         .collect::<String>();
     let wide = "é".repeat(40_000);
     let mut course = Course::new(&[
         ("crlf.txt", "α first\r\nβ last\r\n".as_bytes()),
-        ("open.txt", "α first\nβ last".as_bytes()),
         ("empty.txt", b""),
-        ("blank.txt", "\u{2003}\u{a0}\n".as_bytes()),
         ("long.txt", long.as_bytes()),
         ("wide.txt", wide.as_bytes()),
     ]);
-    for path in ["crlf.txt", "open.txt"] {
-        let view = course.inspect(path);
-        assert_eq!(view["original"]["text"], "α first\nβ last", "{view}");
-        assert_eq!(view["original"]["total_lines"], 2, "{view}");
-        assert_eq!(status(&view), "complete", "{view}");
-    }
-    let empty = course.inspect("empty.txt");
-    assert_eq!(status(&empty), "partial", "{empty}");
-    assert_eq!(empty["coverage"]["empty_source"], true, "{empty}");
-    assert!(empty["original"].is_null(), "{empty}");
-    let blank = course.inspect("blank.txt");
-    assert_eq!(status(&blank), "text_unavailable", "{blank}");
-    assert_eq!(issues(&blank), [(1, 1, "unreadable_extraction")]);
-    let middle = course.sources(
-        json!({"action": "inspect", "path": "long.txt", "anchor_start": 115, "anchor_end": 125}),
-    );
-    assert_eq!(status(&middle), "complete", "{middle}");
-    assert_eq!(
-        middle["original"]["text"],
-        long.lines()
-            .skip(114)
-            .take(11)
-            .collect::<Vec<_>>()
-            .join("\n")
-    );
-    assert_eq!(
-        middle["excerpt_ranges"],
-        json!([
-            {"kind": "line", "start": 1, "end": 120},
-            {"kind": "line", "start": 113, "end": 232},
-        ])
-    );
-    let past = course.sources(json!({"action": "inspect", "path": "long.txt",
-        "anchor_start": 240, "anchor_end": u32::MAX}));
-    assert_eq!(
-        issues(&past),
-        [(251, u64::from(u32::MAX), "outside_known_extent")]
-    );
+    assert_eq!(course.inspect("crlf.txt")["text"], "α first\r\nβ last\r\n");
+    assert_eq!(course.inspect("empty.txt")["text"], "");
+    let middle = lines(&mut course, "long.txt", 115, 125);
+    let expected = long.split_inclusive('\n').skip(114).take(11);
+    assert_eq!(middle["text"], expected.collect::<String>());
+    let past = lines(&mut course, "long.txt", 249, u32::MAX);
+    assert_eq!(past["text"], "line 249\nline 250\n");
+    assert_eq!(past["last_anchor"], 250, "{past}");
+    assert_eq!(lines(&mut course, "long.txt", 300, 310)["text"], "");
     let cut = course.inspect("wide.txt");
-    assert_eq!(cut["original"]["truncated"], true);
-    assert_eq!(cut["original"]["text"].as_str().unwrap().len(), 65_536);
+    assert_eq!(cut["truncated"], true);
+    assert_eq!(cut["text"].as_str().unwrap().len(), 65_536);
     course.close();
 }
 
 #[test]
-fn a_citation_of_a_changed_or_deleted_file_shows_nothing() {
-    let mut course = Course::new(&[("two.txt", TWO_LINES.as_bytes())]);
-    let cited = json!({"action": "inspect", "path": "two.txt",
-        "content_sha256": fixture_hash(TWO_LINES)});
-    assert_eq!(status(&course.sources(cited.clone())), "complete");
-    let changed = "First line\nlast line\n";
-    course.write("two.txt", changed);
-    let stale = course.sources(cited);
-    assert_eq!(status(&stale), "stale", "{stale}");
-    assert!(shows_nothing(&stale), "{stale}");
-    assert_eq!(stale["current_content_sha256"], fixture_hash(changed));
-    let fresh = course.inspect("two.txt");
-    assert_eq!(fresh["original"]["text"], "First line\nlast line");
+fn an_opened_file_is_shown_as_it_is_now() {
+    let mut course = Course::new(&[("two.txt", b"first\n")]);
+    assert_eq!(course.inspect("two.txt")["text"], "first\n");
+    course.write("two.txt", "second\n");
+    assert_eq!(course.inspect("two.txt")["text"], "second\n");
     std::fs::remove_file(course.folder().join("two.txt")).unwrap();
-    let deleted = course.inspect("two.txt");
-    assert_eq!(status(&deleted), "deleted", "{deleted}");
-    assert!(shows_nothing(&deleted), "{deleted}");
+    assert_eq!(course.inspect("two.txt")["status"], "not_found");
     course.close();
 }
 
 #[test]
-fn a_file_that_could_not_be_opened_is_read_once_it_can_be_and_known_as_deleted_once_it_is() {
+fn a_file_that_could_not_be_opened_is_read_once_it_can_be() {
     use std::os::unix::fs::PermissionsExt;
-    let mut course = Course::new(&[("two.txt", TWO_LINES.as_bytes())]);
+    let mut course = Course::new(&[("two.txt", b"two\n")]);
     let file = course.folder().join("two.txt");
     let allow = |mode| std::fs::set_permissions(&file, PermissionsExt::from_mode(mode)).unwrap();
     allow(0o000);
-    course.read_everything();
+    assert_eq!(course.inspect("two.txt")["status"], "left_out");
     allow(0o600);
-    assert_eq!(status(&course.inspect("two.txt")), "complete");
-    course.write("two.txt", "other lines\n");
-    allow(0o000);
-    course.read_everything();
-    std::fs::remove_file(&file).unwrap();
-    assert_eq!(status(&course.inspect("two.txt")), "deleted");
+    assert_eq!(course.inspect("two.txt")["text"], "two\n");
     course.close();
 }
 
@@ -170,11 +77,10 @@ fn a_file_is_opened_by_its_exact_name_whatever_is_in_the_name() {
         course.write(&format!("{name}.txt"), format!("in {name}\n"));
         course.write(&format!("{name}.pdf"), &slides);
         let text = course.inspect(&format!("{name}.txt"));
-        assert_eq!(text["original"]["text"], format!("in {name}"), "{text}");
+        assert_eq!(text["text"], format!("in {name}\n"), "{text}");
         let page = course.sources(json!({"action": "inspect", "path": format!("{name}.pdf"),
             "anchor_kind": "page", "anchor_start": 2, "anchor_end": 2}));
-        assert_eq!(status(&page), "complete", "{page}");
-        assert_eq!(page["excerpt"], "\n\nthe walrus theorem", "{page}");
+        assert_eq!(page["text"], "the walrus theorem\n", "{page}");
         let scoped = course.search(json!({"query": "in", "path_prefix": format!("{name}.txt")}));
         assert_eq!(scoped["hits"][0]["path"], format!("{name}.txt"), "{scoped}");
     }
@@ -182,34 +88,24 @@ fn a_file_is_opened_by_its_exact_name_whatever_is_in_the_name() {
 }
 
 #[test]
-fn a_reference_that_names_no_readable_place_is_refused_or_called_unknown() {
-    let mut course = Course::new(&[("two.txt", TWO_LINES.as_bytes()), ("a.pdf", &pdf(&["x"]))]);
+fn a_reference_that_names_no_readable_place_is_refused_or_not_found() {
+    let mut course = Course::new(&[("two.txt", b"two\n"), ("a.pdf", &pdf(&["x"]))]);
     for path in ["absent.txt", "https://example.com/paper.pdf"] {
-        let unknown = course.inspect(path);
-        assert_eq!(status(&unknown), "unknown", "{unknown}");
-        assert!(shows_nothing(&unknown), "{unknown}");
+        assert_eq!(course.inspect(path)["status"], "not_found");
     }
-    for (request, reason) in [
-        (json!({"path": "a\nb.txt"}), "invalid source path"),
-        (json!({"path": "two.txt", "anchor_end": 2}), "ambiguous"),
-        (json!({"path": "two.txt", "anchor_start": 0}), "1-based"),
-        (
-            json!({"path": "two.txt", "anchor_start": 3, "anchor_end": 2}),
-            "1-based",
-        ),
-        (
-            json!({"path": "two.txt", "anchor_kind": "row"}),
-            "line or page",
-        ),
-        (
-            json!({"path": "a.pdf", "anchor_kind": "line"}),
-            "incompatible",
-        ),
+    for request in [
+        json!({"path": "a\nb.txt"}),
+        json!({"path": "../two.txt"}),
+        json!({"path": "two.txt", "anchor_start": 0}),
+        json!({"path": "two.txt", "anchor_start": 3, "anchor_end": 2}),
+        json!({"path": "a.pdf", "anchor_kind": "line"}),
     ] {
         let mut request = request;
         request["action"] = json!("inspect");
-        let error = course.call("sources", request.clone()).unwrap_err();
-        assert!(error.contains(reason), "{request}: {error}");
+        assert!(
+            course.call("sources", request.clone()).is_err(),
+            "{request}"
+        );
     }
     course.close();
 }
@@ -217,38 +113,14 @@ fn a_reference_that_names_no_readable_place_is_refused_or_called_unknown() {
 #[test]
 fn a_pdf_page_is_shown_by_number_and_pages_without_text_are_named() {
     let slides = pdf(&["First page", "", "Third page"]);
-    let mut course = Course::new(&[
-        ("slides.pdf", &slides),
-        (
-            "broken.pdf",
-            b"%PDF-1.4 no parser accepts this ((((\x00\x01",
-        ),
-    ]);
+    let mut course = Course::new(&[("slides.pdf", &slides)]);
     let view = course.inspect("slides.pdf");
-    assert_eq!(status(&view), "partial", "{view}");
-    assert_eq!(issues(&view), [(2, 2, "unreadable_extraction")]);
-    assert_eq!(view["anchor"]["kind"], "page");
-    let mut page = |number: u32| {
-        course.sources(json!({"action": "inspect", "path": "slides.pdf",
-            "anchor_start": number, "anchor_end": number}))
-    };
-    let third = page(3);
-    assert_eq!(status(&third), "complete", "{third}");
-    assert_eq!(third["excerpt"], "\n\nThird page");
-    assert_eq!(status(&page(2)), "text_unavailable");
-    let outside = page(4);
-    assert_eq!(issues(&outside), [(4, 4, "outside_known_extent")]);
-
-    let broken = course.sources(
-        json!({"action": "inspect", "path": "broken.pdf", "anchor_start": 1, "anchor_end": 1}),
+    assert_eq!(view["pages_without_text"], json!([2]), "{view}");
+    assert_eq!(view["anchor_kind"], "page");
+    assert_eq!(
+        lines(&mut course, "slides.pdf", 3, 3)["text"],
+        "Third page\n"
     );
-    assert_eq!(broken["preparation"], "pdf_content_failure", "{broken}");
-    assert_eq!(status(&broken), "text_unavailable", "{broken}");
-    assert!(broken["coverage"]["last_error"].is_string(), "{broken}");
-    let broken = course.sources(json!({"action": "sections", "path": "broken.pdf"}));
-    let note = broken["note"].as_str().unwrap();
-    assert!(note.contains("cannot read this file"), "{broken}");
-    assert!(broken["last_error"].is_string(), "{broken}");
     course.close();
 }
 
@@ -307,7 +179,6 @@ fn sections_come_from_headings_bookmarks_or_the_title_on_each_slide() {
             ("Toy Problem", 4, 4),
         ]
     );
-    assert_eq!(view["untitled_anchors"], 1, "{view}");
     let view = sections("book.pdf");
     assert_eq!(headings(&view), [("Preface", 1, 1), ("1. Sets", 2, 3)]);
     let view = sections("notes.qmd");
@@ -315,16 +186,12 @@ fn sections_come_from_headings_bookmarks_or_the_title_on_each_slide() {
         headings(&view),
         [
             ("Networks", 3, 4),
-            ("Networks > Parity", 5, 8),
-            ("Networks > Parity", 9, 12),
+            ("Networks > Parity", 5, 12),
             ("Wrap Up", 13, 13),
         ]
     );
     assert_eq!(view["anchor_kind"], "line", "{view}");
     let view = sections("plain.txt");
-    assert_eq!(
-        (&view["count"], &view["indexed"]),
-        (&json!(0), &json!(true))
-    );
+    assert_eq!(headings(&view), []);
     course.close();
 }

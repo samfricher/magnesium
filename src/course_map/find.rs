@@ -13,13 +13,6 @@ const SHOWN: usize = 5;
 const WORDS: usize = 16;
 const CONSIDERED: usize = 40;
 
-pub(crate) fn kept_private(reason: Option<&str>) -> bool {
-    matches!(
-        reason,
-        Some("sensitive" | "sensitive_content" | "magnesiumignore" | "built_in")
-    )
-}
-
 pub(crate) fn inside(path: &str, folder: &str) -> bool {
     let parts = Path::new(folder.trim()).components();
     let folder: PathBuf = parts.filter(|part| *part != Component::CurDir).collect();
@@ -83,13 +76,13 @@ pub(crate) fn found_on_the_map(
     let (false, Ok(Some((_, map))), Ok(files)) = (
         words.is_empty(),
         super::store::load(workspace),
-        crate::retrieval::indexed_files(&index),
+        crate::retrieval::list_files(&index),
     ) else {
         return Vec::new();
     };
     let open: BTreeSet<String> = files
         .into_iter()
-        .filter(|file| !kept_private(file.exclusion_reason.as_deref()))
+        .filter(|file| !file.is_private())
         .map(|file| file.path)
         .collect();
     let folder = path_prefix.unwrap_or("");

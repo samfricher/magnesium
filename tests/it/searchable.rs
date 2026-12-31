@@ -72,7 +72,7 @@ fn a_pdf_with_text_is_read_whatever_its_name_and_a_scan_is_not() {
             (true, None),
             (true, None),
             (false, Some("unsupported_type")),
-            (false, Some("secret_content")),
+            (false, Some("left_out")),
             (false, Some("missing")),
             (false, Some("outside")),
         ]
@@ -88,14 +88,13 @@ fn a_pdf_with_text_is_read_whatever_its_name_and_a_scan_is_not() {
 }
 
 #[test]
-fn a_note_named_for_a_key_that_holds_one_says_which_word_left_it_out() {
+fn a_note_named_for_a_key_that_holds_one_is_left_out() {
     let e = TestEnvironment::study();
     add(&e, "answer key.md", b"# Key\nsk9Qm2xV7bLt4RwZ8nYp3KdHc6\n");
     let files = searchable(&e, &e.workspace, &["answer key.md"]);
-    assert_eq!(files[0]["reason"], "secret_content");
-    assert_eq!(files[0]["word"], "key");
+    assert_eq!(files[0]["reason"], "left_out");
     let detail = files[0]["detail"].as_str().unwrap();
-    assert!(detail.contains("looks like a real key"), "{detail}");
+    assert!(detail.contains("password or key"), "{detail}");
 }
 
 #[cfg(unix)]
@@ -109,9 +108,14 @@ fn an_ignore_file_that_cannot_be_read_stops_search_and_a_linked_one_counts() {
     fs::write(&rules, "diary.md\n").unwrap();
     let _ = fs::remove_file(&ignore);
     symlink(&rules, &ignore).unwrap();
-    assert_eq!(ask(), "ignored");
+    assert_eq!(ask(), "left_out");
     fs::remove_file(&rules).unwrap();
-    assert_eq!(ask(), "unreadable");
+    let output = e
+        .command()
+        .args(["searchable", "diary.md"])
+        .output()
+        .unwrap();
+    assert!(!output.status.success(), "{output:?}");
 }
 
 #[test]

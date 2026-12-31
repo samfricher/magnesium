@@ -69,7 +69,7 @@ fn page(open: &Open<'_>, target: &Target) -> Result<Value, String> {
         "files": files.iter().map(|file| json!({"file": file})).collect::<Vec<_>>(),
         "noticed_beside": noticed_beside(evidence),
     });
-    let indexed = crate::retrieval::indexed_files(&open.index).unwrap_or_default();
+    let indexed = crate::retrieval::list_files(&open.index).unwrap_or_default();
     let beside = beside_the_scope(standing, &indexed, usize::MAX);
     add(
         &mut view,

@@ -4,11 +4,11 @@ use serde_json::{Value, json};
 use std::io::{ErrorKind, Write};
 use std::process::{Child, Output};
 
-pub fn init(environment: &TestEnvironment) {
+pub(crate) fn init(environment: &TestEnvironment) {
     let output = environment.command().arg("init").output().unwrap();
     assert!(output.status.success(), "{output:?}");
 }
-pub fn tool_output(
+pub(crate) fn tool_output(
     environment: &TestEnvironment,
     thread: &str,
     tool: &str,
@@ -16,7 +16,7 @@ pub fn tool_output(
 ) -> Output {
     tool_output_with(environment, thread, tool, request, &[])
 }
-pub fn tool_output_with(
+pub(crate) fn tool_output_with(
     environment: &TestEnvironment,
     thread: &str,
     tool: &str,
@@ -30,7 +30,7 @@ pub fn tool_output_with(
         .args(["adapter", "call", tool]);
     feed(super::piped(&mut command), &request)
 }
-pub fn feed(mut child: Child, request: &Value) -> Output {
+pub(crate) fn feed(mut child: Child, request: &Value) -> Output {
     let written = child
         .stdin
         .take()
@@ -45,14 +45,19 @@ pub fn feed(mut child: Child, request: &Value) -> Output {
     }
     output
 }
-pub fn tool(environment: &TestEnvironment, thread: &str, name: &str, request: Value) -> Value {
+pub(crate) fn tool(
+    environment: &TestEnvironment,
+    thread: &str,
+    name: &str,
+    request: Value,
+) -> Value {
     let output = tool_output(environment, thread, name, request);
     assert!(output.status.success(), "{output:?}");
     let value: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert!(value.get("error").is_none(), "{value}");
     value
 }
-pub fn start(environment: &TestEnvironment, thread: &str) {
+pub(crate) fn start(environment: &TestEnvironment, thread: &str) {
     let notice = context(&prompt(
         environment,
         thread,
@@ -61,7 +66,7 @@ pub fn start(environment: &TestEnvironment, thread: &str) {
     ));
     assert!(notice.contains("call turn once"), "{notice}");
 }
-pub fn prompt(
+pub(crate) fn prompt(
     environment: &TestEnvironment,
     thread: &str,
     turn: Option<&str>,
@@ -73,15 +78,15 @@ pub fn prompt(
     }
     super::run_hook(environment, "UserPromptSubmit", input)
 }
-pub fn record(environment: &TestEnvironment) -> Connection {
+pub(crate) fn record(environment: &TestEnvironment) -> Connection {
     Connection::open(environment.control("record.sqlite")).unwrap()
 }
-pub fn count(environment: &TestEnvironment, table: &str) -> i64 {
+pub(crate) fn count(environment: &TestEnvironment, table: &str) -> i64 {
     record(environment)
         .query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get(0))
         .unwrap()
 }
-pub fn rows(environment: &TestEnvironment, sql: &str) -> Vec<Vec<String>> {
+pub(crate) fn rows(environment: &TestEnvironment, sql: &str) -> Vec<Vec<String>> {
     let conn = record(environment);
     let mut statement = conn.prepare(sql).unwrap();
     let width = statement.column_count();
@@ -91,7 +96,7 @@ pub fn rows(environment: &TestEnvironment, sql: &str) -> Vec<Vec<String>> {
         .collect::<rusqlite::Result<_>>()
         .unwrap()
 }
-pub fn context(output: &Output) -> String {
+pub(crate) fn context(output: &Output) -> String {
     assert!(output.status.success(), "{output:?}");
     serde_json::from_slice::<Value>(&output.stdout).unwrap()["hookSpecificOutput"]["additionalContext"].as_str().unwrap().to_owned()
 }
