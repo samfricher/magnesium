@@ -523,3 +523,18 @@ fn on_the_last_day_a_miss_is_asked_again_until_it_is_right_after_a_rest() {
     l.wait(121);
     assert!(!due(&l), "right after a rest");
 }
+
+#[test]
+fn a_sitting_holds_no_more_than_the_time_their_questions_really_take() {
+    let items = ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k"];
+    let l = course(10, &items.map(|name| ("idea", name)), json!({}));
+    assert_eq!(l.line().len(), 5);
+    for item in ["outline.a", "outline.b", "outline.c"] {
+        l.asks(&[item]);
+        l.wait(5);
+        l.answers(marked(item, "right"));
+        l.wait(25);
+    }
+    l.asks(&["outline.d"]);
+    assert_eq!(l.line().len(), 4, "half an hour each, not five minutes");
+}

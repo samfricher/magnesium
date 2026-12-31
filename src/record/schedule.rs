@@ -2,12 +2,13 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use chrono::{Duration, Local, NaiveDate, NaiveTime, TimeZone};
 
-use super::book::{Book, Chosen, Unsure};
+use super::book::{Book, Chosen, Task, Turn, Unsure};
 use super::queue::{self, Entry};
 use super::state::{History, ItemState, Kind};
 use super::turn::{Choice, How, day_in};
 use super::untried::{self, Untried};
 use crate::course_map::RecordTarget;
+use crate::study_day::SITTING_GAP_MS;
 
 mod words;
 
@@ -20,7 +21,9 @@ const HORIZON_WITH_NO_TEST: i64 = 30;
 const TRIAGE_DAYS: i64 = 2;
 const CARRY_SHARE: f64 = 0.5;
 pub(crate) const NO_PACE_MINUTES: f64 = 8.0;
-const PACE_ANSWERS: usize = 3;
+const PACE_TASKS: usize = 3;
+const TASK_MINUTES: (f64, f64) = (2.0, 60.0);
+const AWAY_MS: i64 = 45 * 60 * 1000;
 const SITTING_WITH_NOTHING: i64 = 60;
 pub(crate) const HOURS_AT_MOST: i64 = 12;
 pub(crate) const HELP_AFTER: f64 = 4.0 / 3.0;
@@ -99,20 +102,35 @@ fn time_of(text: &str) -> Option<NaiveTime> {
 }
 
 fn usual_minutes(book: &Book) -> f64 {
-    let mut seen = BTreeSet::new();
-    let answers = book.answers.iter().filter(|answer| !answer.is_test());
-    let mut spent: Vec<f64> = answers
-        .filter_map(|answer| book.task(answer.task).map(|task| (answer, task)))
-        .filter(|(_, task)| task.items.len() == 1 && seen.insert(task.no))
-        .map(|(answer, task)| (answer.at - book.turn(task.turn).at) as f64 / 60_000.0)
-        .filter(|minutes| (0.5..=90.0).contains(minutes))
-        .collect();
-    spent.sort_by(f64::total_cmp);
-    let usual = match spent.len() {
-        0..PACE_ANSWERS => NO_PACE_MINUTES,
-        count => spent[count / 2],
-    };
-    usual * HELP_AFTER
+    let answered: BTreeSet<i64> = book.answers.iter().filter_map(|one| one.task).collect();
+    let set = book.tasks.iter().filter(|task| answered.contains(&task.no));
+    let set: BTreeMap<i64, &Task> = set.map(|task| (task.turn, task)).collect();
+    let mut turns: Vec<&Turn> = book.turns.iter().collect();
+    turns.sort_by_key(|turn| (turn.at, turn.no));
+    let mut spent: Vec<(&Task, f64)> = Vec::new();
+    let mut working = false;
+    let mut last: Option<&Turn> = None;
+    for turn in turns {
+        let gap = last.map_or(0, |last| turn.at - last.at);
+        working &= gap < SITTING_GAP_MS && !last.is_some_and(|last| last.ended);
+        if let Some((_, minutes)) = spent.last_mut().filter(|_| working) {
+            *minutes += gap.min(AWAY_MS) as f64 / 60_000.0;
+        }
+        if let Some(task) = set.get(&turn.no) {
+            let before = spent.last().filter(|_| working);
+            if before.is_none_or(|(before, _)| before.items.is_disjoint(&task.items)) {
+                spent.push((task, 0.0));
+            }
+            working = true;
+        }
+        last = Some(turn);
+    }
+    if spent.len() < PACE_TASKS {
+        return NO_PACE_MINUTES * HELP_AFTER;
+    }
+    let (least, most) = TASK_MINUTES;
+    let minutes = spent.iter().map(|(_, minutes)| minutes.clamp(least, most));
+    minutes.sum::<f64>() / spent.len() as f64
 }
 
 fn covers(target: &RecordTarget, item: &str, on_map: bool, in_hand: bool) -> bool {
