@@ -95,6 +95,9 @@ fn snippet<'a>(body: &'a str, words: &[String]) -> &'a str {
     let mut starts = vec![0];
     let mut length = 0;
     for (at, letter) in body.char_indices() {
+        if body.len() - starts[starts.len() - 1] <= SNIPPET_CHARS {
+            break;
+        }
         length += 1;
         if letter == '\n' || length >= LINE_CHARS && letter == ' ' {
             starts.push(at + 1);
@@ -140,5 +143,6 @@ mod tests {
     fn a_passage_without_the_words_is_shown_from_its_start() {
         assert_eq!(snippet("first\nsecond\n", "absent"), "first\nsecond\n");
         assert_eq!(snippet("", "absent"), "");
+        assert_eq!(snippet("first\nsecond\n", "second"), "first\nsecond\n");
     }
 }
