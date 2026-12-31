@@ -159,7 +159,15 @@ pub(super) fn prepare(conn: Connection) -> Done<Connection> {
         "PRAGMA foreign_keys=ON; PRAGMA recursive_triggers=ON; PRAGMA synchronous=NORMAL; PRAGMA temp_store=MEMORY;",
     )?;
     crate::workspace::apply_sync_policy(&conn)?;
-    if !made {
+    if made {
+        let has =
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('standing') WHERE name = 'no_checks')";
+        if !conn.value::<bool>(has, [])? {
+            conn.execute_batch(
+                "ALTER TABLE standing ADD COLUMN no_checks INTEGER NOT NULL DEFAULT 0 CHECK (no_checks IN (0,1))",
+            )?;
+        }
+    } else {
         create(&conn)?;
     }
     Ok(conn)
