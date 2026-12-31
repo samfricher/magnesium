@@ -5,7 +5,7 @@ use chrono::{Duration, Local, NaiveDate, NaiveTime, TimeZone};
 use super::book::{Book, Chosen, Unsure};
 use super::queue::{self, Entry};
 use super::state::{History, ItemState, Kind};
-use super::turn::{Choice, Help, How, Mark, day_in};
+use super::turn::{Choice, How, day_in};
 use super::untried::{self, Untried};
 use crate::course_map::RecordTarget;
 
@@ -76,7 +76,7 @@ impl ItemPlan<'_> {
         self.state
             .last
             .as_ref()
-            .is_some_and(|last| !last.slip && (last.mark != Mark::Right || last.help != Help::None))
+            .is_some_and(|last| last.kind == Kind::Gap)
     }
 }
 
@@ -179,12 +179,12 @@ pub(crate) fn pass_days<'a>(book: &'a Book) -> BTreeMap<(i64, &'a str), usize> {
         let mut days = BTreeSet::new();
         for event in &history.events {
             match event.kind {
-                Kind::Pass => {
+                Kind::Pass { .. } | Kind::StepPass => {
                     days.insert(event.day);
                     out.insert((event.answer, &**item), days.len());
                 }
-                Kind::Reset => days.clear(),
-                Kind::Neutral => {}
+                Kind::Gap => days.clear(),
+                Kind::Slip | Kind::Practised(_) => {}
             }
         }
     }

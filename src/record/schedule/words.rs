@@ -12,6 +12,7 @@ use super::{ItemPlan, Schedule};
 use crate::closing::{Closing, FirstTried};
 use crate::course_map::{ItemKind, many};
 use crate::record::book::Unsure;
+use crate::record::state::Kind;
 
 const TASKS_NAMED: usize = 6;
 const IN_LINE: usize = 2;
@@ -113,7 +114,7 @@ impl Schedule<'_> {
             wire(last.mark),
             self.short_day(last.day)
         ));
-        if last.slip {
+        if last.kind == Kind::Slip {
             text.push_str(" (a slip)");
         }
         if last.help != Help::None {

@@ -62,11 +62,15 @@ impl Row {
         if self.saw == Saw::Gap || self.answer.is_none() {
             return None;
         }
-        let passes = || events.iter().filter(|event| event.kind == Kind::Pass);
         Some(match self.barred {
             Some(why) => json!(why),
-            None if passes().any(|event| event.step && event.turn == self.turn) => json!("pass"),
-            None if passes().any(|event| event.day == self.day) => json!("once"),
+            None if events
+                .iter()
+                .any(|e| e.kind == Kind::StepPass && e.turn == self.turn) =>
+            {
+                json!("pass")
+            }
+            None if events.iter().any(|e| e.kind.passed() && e.day == self.day) => json!("once"),
             None => json!("soon"),
         })
     }
@@ -138,15 +142,17 @@ pub(super) fn gaps(rows: &[Row], events: &[Event], state: &mut ItemState) {
     let recalled = || used().filter(|row| row.answer.is_some() && row.barred.is_none());
     let gap = kept(Saw::Gap).map(|row| (row.at, row.day)).max();
     state.shown_gap = gap.filter(|(at, day)| {
-        let mended =
-            |event: &Event| event.kind != Kind::Neutral || (event.day > *day && event.recalled());
+        let mended = |e: &Event| {
+            e.kind == Kind::Gap || e.kind.passed() || (e.day > *day && e.kind.recalled())
+        };
         !events.iter().any(|event| event.at > *at && mended(event))
             && !recalled().any(|row| row.day > *day)
     });
     state.gap_since = gap.is_some_and(|(at, _)| {
-        let mended = |event: &Event| event.kind == Kind::Pass || event.recalled();
         !used().any(|row| row.own_work() && row.at > at)
-            && !events.iter().any(|event| event.at > at && mended(event))
+            && !events
+                .iter()
+                .any(|event| event.at > at && event.kind.recalled())
     });
     state.missed_since = state.passes.is_empty()
         && state

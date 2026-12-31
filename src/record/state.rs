@@ -11,10 +11,55 @@ use super::turn::{Help, Mark, Outcome, Posed, SourceState, Sureness};
 use crate::sql::Sql;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Practice {
+    Recalled,
+    Supplied,
+    Looked,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Kind {
-    Pass,
-    Reset,
-    Neutral,
+    Gap,
+    Slip,
+    Practised(Practice),
+    Pass { new_setting: bool },
+    StepPass,
+}
+
+impl Kind {
+    fn of(answer: &Answer, part: &Part) -> Self {
+        let looked = matches!(answer.source, Some(SourceState::Open | SourceState::Peeked));
+        let supplied = answer.posed == Posed::StepSupplied;
+        if answer.passed(part) {
+            return Self::Pass {
+                new_setting: answer.is_test() || answer.posed == Posed::NewSetting,
+            };
+        }
+        match part.outcome {
+            _ if answer.slipped(part) => Self::Slip,
+            Outcome::Practised if looked => Self::Practised(Practice::Looked),
+            Outcome::Practised if supplied => Self::Practised(Practice::Supplied),
+            Outcome::Practised => Self::Practised(Practice::Recalled),
+            _ => Self::Gap,
+        }
+    }
+
+    pub(crate) fn passed(self) -> bool {
+        matches!(self, Self::Pass { .. } | Self::StepPass)
+    }
+
+    pub(crate) fn recalled(self) -> bool {
+        self.passed() || matches!(self, Self::Practised(how) if how != Practice::Looked)
+    }
+
+    fn order(self) -> u8 {
+        match self {
+            Self::Gap => 0,
+            Self::Slip | Self::Practised(_) => 1,
+            Self::Pass { .. } => 2,
+            Self::StepPass => 3,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -25,36 +70,18 @@ pub(crate) struct Event {
     pub(crate) answer: i64,
     pub(crate) day: NaiveDate,
     pub(crate) kind: Kind,
-    pub(crate) new_setting: bool,
-    pub(crate) step_supplied: bool,
     pub(crate) mark: Mark,
     pub(crate) help: Help,
     pub(crate) sure: Option<Sureness>,
-    pub(crate) slip: bool,
-    pub(crate) looked: bool,
-    pub(crate) step: bool,
 }
 
 impl Event {
     fn of(book: &Book, answer: &Answer, part: &Part) -> Self {
-        let test = answer.is_test();
-        let slip = answer.slipped(part);
-        let passed = answer.passed(part);
-        let missed = !matches!(part.outcome, Outcome::Pass | Outcome::Practised);
         Self {
-            kind: match () {
-                () if passed => Kind::Pass,
-                () if missed && !slip => Kind::Reset,
-                () => Kind::Neutral,
-            },
-            new_setting: passed && (test || answer.posed == Posed::NewSetting),
-            step_supplied: answer.posed == Posed::StepSupplied,
+            kind: Kind::of(answer, part),
             mark: part.mark,
             help: answer.help,
             sure: answer.sure,
-            slip,
-            looked: matches!(answer.source, Some(SourceState::Open | SourceState::Peeked)),
-            step: false,
             ..Self::step(book, answer)
         }
     }
@@ -66,39 +93,21 @@ impl Event {
             turn: answer.turn,
             answer: answer.no,
             day: answer.day,
-            kind: Kind::Pass,
-            new_setting: false,
-            step_supplied: false,
+            kind: Kind::StepPass,
             mark: Mark::Right,
             help: Help::None,
             sure: None,
-            slip: false,
-            looked: false,
-            step: true,
         }
     }
 
     fn rating(&self) -> Option<Rating> {
-        if self.slip {
-            return None;
+        match (self.kind, self.sure) {
+            (Kind::Slip | Kind::Practised(_), _) => None,
+            (Kind::Gap, _) => Some(Rating::Again),
+            (Kind::StepPass, _) => Some(Rating::Hard),
+            (Kind::Pass { .. }, Some(Sureness::Unsure | Sureness::Guess)) => Some(Rating::Hard),
+            (Kind::Pass { .. }, _) => Some(Rating::Good),
         }
-        if self.step {
-            return Some(Rating::Hard);
-        }
-        if self.help != Help::None || self.mark != Mark::Right {
-            return Some(Rating::Again);
-        }
-        if self.kind != Kind::Pass || self.looked || self.step_supplied {
-            return None;
-        }
-        Some(match self.sure {
-            Some(Sureness::Unsure | Sureness::Guess) => Rating::Hard,
-            _ => Rating::Good,
-        })
-    }
-
-    pub(crate) fn recalled(&self) -> bool {
-        self.mark == Mark::Right && self.help == Help::None && !self.looked
     }
 }
 
@@ -119,6 +128,17 @@ pub(crate) struct ItemState {
     pub(crate) shown_gap: Option<(i64, NaiveDate)>,
     pub(crate) gap_since: bool,
     pub(crate) missed_since: bool,
+}
+
+impl ItemState {
+    fn pass(&mut self, event: &Event, new_setting: bool) {
+        self.sure_wrong = false;
+        self.last_pass_at = Some(event.at);
+        match self.passes.iter_mut().find(|(day, _)| *day == event.day) {
+            Some(found) => found.1 |= new_setting,
+            None => self.passes.push((event.day, new_setting)),
+        }
+    }
 }
 
 #[derive(Debug, Default)]
@@ -187,14 +207,9 @@ pub(crate) fn write_moves(
 }
 
 fn arranged(mut list: Vec<Event>) -> Vec<Event> {
-    let rank = |kind: Kind| match kind {
-        Kind::Reset => 0,
-        Kind::Neutral => 1,
-        Kind::Pass => 2,
-    };
-    list.sort_by_key(|e| (e.answer, rank(e.kind), e.step));
+    list.sort_by_key(|e| (e.answer, e.kind.order()));
     list.dedup_by_key(|e| e.answer);
-    let place = |e: &Event| (e.turn, e.kind == Kind::Reset, e.answer);
+    let place = |e: &Event| (e.turn, e.kind == Kind::Gap, e.answer);
     list.sort_by_key(place);
     let (mut late, mut list): (Vec<Event>, Vec<Event>) =
         list.into_iter().partition(|e| e.at < e.recorded);
@@ -203,12 +218,9 @@ fn arranged(mut list: Vec<Event>) -> Vec<Event> {
         let next = list.iter().position(|e| e.at > event.at);
         list.insert(next.unwrap_or(list.len()), event);
     }
-    let mut passed: BTreeSet<NaiveDate> = list
-        .iter()
-        .filter(|e| !e.step && e.kind == Kind::Pass)
-        .map(|e| e.day)
-        .collect();
-    list.retain(|e| !e.step || passed.insert(e.day));
+    let whole = |e: &&Event| matches!(e.kind, Kind::Pass { .. });
+    let mut passed: BTreeSet<NaiveDate> = list.iter().filter(whole).map(|e| e.day).collect();
+    list.retain(|e| e.kind != Kind::StepPass || passed.insert(e.day));
     list
 }
 
@@ -216,24 +228,18 @@ fn fold(list: &[Event], seen: &[Row]) -> ItemState {
     let mut state = ItemState::default();
     for event in list {
         let right = event.mark == Mark::Right;
-        let whole = !event.step && event.help == Help::None;
-        if whole {
+        if event.kind != Kind::StepPass && event.help == Help::None {
             state.unaided_right = Some(right);
         }
-        state.sure_wrong |= event.sure == Some(Sureness::Sure) && !right && !event.slip;
+        state.sure_wrong |= event.sure == Some(Sureness::Sure) && event.kind == Kind::Gap && !right;
         match event.kind {
-            Kind::Pass => {
-                state.sure_wrong = false;
-                state.last_pass_at = Some(event.at);
-                if !event.step {
-                    state.answer_passed = state.answer_passed.max(Some(event.day));
-                }
-                match state.passes.iter_mut().find(|(day, _)| *day == event.day) {
-                    Some(found) => found.1 |= event.new_setting,
-                    None => state.passes.push((event.day, event.new_setting)),
-                }
+            Kind::Pass { new_setting } => {
+                state.rights += 1;
+                state.answer_passed = state.answer_passed.max(Some(event.day));
+                state.pass(event, new_setting);
             }
-            Kind::Reset => {
+            Kind::StepPass => state.pass(event, false),
+            Kind::Gap => {
                 state.reset = true;
                 state.rights = 0;
                 state.passes.clear();
@@ -241,20 +247,19 @@ fn fold(list: &[Event], seen: &[Row]) -> ItemState {
                 state.anchor = Some(event.day);
                 state.last_gap_at = Some(event.at);
             }
-            Kind::Neutral if state.passes.is_empty() => state.anchor = Some(event.day),
-            Kind::Neutral => {}
-        }
-        if event.kind != Kind::Reset && right && whole && !event.looked && !event.step_supplied {
-            state.rights += 1;
+            Kind::Slip | Kind::Practised(_) => {
+                state.rights += u32::from(event.kind == Kind::Practised(Practice::Recalled));
+                if state.passes.is_empty() {
+                    state.anchor = Some(event.day);
+                }
+            }
         }
     }
-    let mut marked = list.iter().filter(|event| !event.step);
+    let mut marked = list.iter().filter(|event| event.kind != Kind::StepPass);
     state.last = marked.next_back().cloned();
     state.earlier_at = marked.map(|event| event.at).max();
-    state.memory = Memory::after(
-        list.iter()
-            .filter_map(|event| Some((event.rating()?, event.day))),
-    );
+    let rated = |event: &Event| Some((event.rating()?, event.day));
+    state.memory = Memory::after(list.iter().filter_map(rated));
     noticed::gaps(seen, list, &mut state);
     state
 }

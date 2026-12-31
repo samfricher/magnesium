@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 use super::adapt::PlanEvidence;
 use super::book::{Answer, Book, Part};
 use super::schedule::{Schedule, current_target};
+use super::state::Kind;
 use super::turn::{Choice, ErrorKind, Help, Mark, Outcome, Sureness, wire};
 use super::{adapt, facts, noticed};
 
@@ -95,7 +96,11 @@ pub(crate) fn read(book: &Book, viewed: Option<&str>) -> Evidence {
         let history = book.items().get(&item).unwrap_or(&nothing);
         let forms = forms.remove(&item).unwrap_or_default();
         let entry = evidence.items.entry(item).or_default();
-        entry.steps = history.events.iter().filter(|event| event.step).count();
+        entry.steps = history
+            .events
+            .iter()
+            .filter(|event| event.kind == Kind::StepPass)
+            .count();
         entry.noticed = Some(noticed::to_json(book, history, &forms));
     }
     let slug = viewed
