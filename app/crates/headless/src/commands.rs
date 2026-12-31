@@ -10,7 +10,7 @@ static STAND_INS: &[(&str, Handler)] = commands![manager, args;
         json(())
     };
     close_window() => {
-        manager.shut_down();
+        manager.quit();
         std::process::exit(0)
     };
     set_menu() => json(());

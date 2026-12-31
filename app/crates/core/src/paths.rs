@@ -71,7 +71,9 @@ pub fn full_command(program: &Path) -> Command {
 
 pub fn command(program: &Path) -> Command {
     let mut command = Command::new(program);
-    command.env("PATH", &*QUICK_PATH);
+    let beside = program.parent().map(Path::to_path_buf);
+    let path = env::join_paths(env::split_paths(&*QUICK_PATH).chain(beside));
+    command.env("PATH", path.as_ref().unwrap_or(&QUICK_PATH));
     command.env_remove("CLAUDECODE");
     command.env_remove("CLAUDE_CODE_ENTRYPOINT");
     command
@@ -135,7 +137,25 @@ pub fn wait_or_kill(child: &mut Child, limit: Duration) -> Option<ExitStatus> {
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
+    use std::os::unix::fs::PermissionsExt;
+
     use super::*;
+
+    #[test]
+    fn a_program_finds_what_was_installed_beside_it() {
+        let folder = tempfile::tempdir().unwrap();
+        let script = |name: &str, text: &str| {
+            let path = folder.path().join(name);
+            fs::write(&path, text).unwrap();
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+            path
+        };
+        script("its-own-node", "#!/bin/sh\necho signed in\n");
+        let claude = script("claude", "#!/usr/bin/env its-own-node\n");
+        let said = answer(command(&claude), "", Duration::from_secs(10));
+        assert_eq!(said.as_deref(), Ok("signed in\n"));
+    }
 
     #[test]
     fn a_program_that_leaves_another_running_is_heard_at_once() {

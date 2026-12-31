@@ -70,7 +70,9 @@ impl Process {
     }
 
     pub(crate) fn kill(&self) {
-        let _ = lock(&self.child).kill();
+        if let Ok(mut child) = self.child.try_lock() {
+            let _ = child.kill();
+        }
     }
 
     pub(crate) fn end_in(

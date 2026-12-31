@@ -30,6 +30,7 @@ pub(crate) struct Desk {
 pub struct Manager {
     pub(crate) desk: Arc<Desk>,
     current: Mutex<Option<Arc<Lesson>>>,
+    opening: Mutex<()>,
     pub(crate) asking_models: Mutex<()>,
 }
 
@@ -111,6 +112,7 @@ impl Manager {
         Self {
             desk: Arc::new(desk),
             current: Mutex::default(),
+            opening: Mutex::default(),
             asking_models: Mutex::default(),
         }
     }
@@ -200,7 +202,8 @@ impl Manager {
                 note.title = note.title.take().or_else(|| title.clone());
             });
         }
-        let mut current = lock(&self.current);
+        let _one_at_a_time = lock(&self.opening);
+        let current = lock(&self.current).clone();
         let goes_on = current.as_ref().is_some_and(|lesson| {
             let same = session.is_none_or(|id| lesson.id() == Some(id));
             same && lesson.folder == folder && lesson.runs()
@@ -209,7 +212,8 @@ impl Manager {
             return Ok(());
         }
         let lesson = Lesson::new(&self.desk, folder, session, title);
-        if let Some(earlier) = current.replace(Arc::clone(&lesson)) {
+        let earlier = lock(&self.current).replace(Arc::clone(&lesson));
+        if let Some(earlier) = earlier {
             earlier.close();
         }
         lesson.start()
@@ -236,10 +240,17 @@ impl Manager {
             lesson.close();
         }
     }
+
+    pub fn quit(&self) {
+        self.shut_down();
+        for planning in lock(&self.desk.planning).values() {
+            planning.stop();
+        }
+    }
 }
 
 impl Drop for Manager {
     fn drop(&mut self) {
-        self.shut_down();
+        self.quit();
     }
 }

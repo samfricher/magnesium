@@ -32,6 +32,8 @@ use crate::{asks, paths, study};
 const REFUSED: &str = "The learner refused this. Carry on without it, or say why it is needed.";
 pub(crate) const NOT_RUNNING: &str =
     "The tutor is not running. Send your message again to start it.";
+const STILL_ANSWERING: &str =
+    "The tutor is still answering. Send your message again when it finishes.";
 const NO_LONGER: &str = "That request is no longer waiting.";
 
 pub(crate) struct Lesson {
@@ -61,6 +63,7 @@ struct State {
     turn: Phase,
     stopping: Option<Instant>,
     sent: Option<Sent>,
+    telling: Option<String>,
     reply: Reply,
     cards: HashMap<String, Card>,
     asked: HashMap<String, Sender<Result<(), String>>>,
@@ -204,11 +207,14 @@ impl Lesson {
         }
     }
 
-    fn is_over(&self, id: &str, note: &SessionNote) -> bool {
+    fn was_left(id: &str, note: &SessionNote) -> bool {
+        note.over.as_deref() == Some(note.conversation(id))
+    }
+
+    fn is_quiet(&self, id: &str, note: &SessionNote) -> bool {
         let last = self.desk.store.last_turn_ms(&self.folder, id);
         let began = note.conversations.last().map_or(0, |later| later.began_ms);
-        note.over.as_deref() == Some(note.conversation(id))
-            || last.is_some_and(|last| now_ms() - last.max(began) >= self.desk.quiet_ms)
+        last.is_some_and(|last| now_ms() - last.max(began) >= self.desk.quiet_ms)
     }
 
     pub(crate) fn start(self: &Arc<Self>) -> Result<(), String> {
@@ -218,7 +224,8 @@ impl Lesson {
     fn start_it(self: &Arc<Self>, _starting: &MutexGuard<()>) -> Result<(), String> {
         let resumed = self.id().and_then(|id| {
             let note = self.desk.store.lesson(&self.folder, id);
-            (!self.is_over(id, &note)).then(|| note.conversation(id).to_owned())
+            let goes_on = !Self::was_left(id, &note) && !self.is_quiet(id, &note);
+            goes_on.then(|| note.conversation(id).to_owned())
         });
         let settings = self.desk.store.settings();
         let claude = self.desk.claude()?;
@@ -240,10 +247,14 @@ impl Lesson {
         state.ready = false;
         drop(state);
         let hooks = json!({"PostToolBatch": [{"hookCallbackIds": ["step"]}]});
-        let hello = process.request("hello", &json!({"subtype": "initialize", "hooks": hooks}));
+        let _ = process.request("hello", &json!({"subtype": "initialize", "hooks": hooks}));
         let lesson = Arc::clone(self);
         thread::spawn(move || lesson.listen(&process, out));
-        hello
+        if *lock(&self.on_page) {
+            return Ok(());
+        }
+        self.close();
+        Err(NOT_RUNNING.to_owned())
     }
 
     fn is_running(&self, process: &Arc<Process>) -> bool {
@@ -282,16 +293,12 @@ impl Lesson {
         } else {
             state.resumed.take()
         };
-        let sent = state.sent.clone();
         drop(state);
         let signed_out = trouble::signed_out(&complaints);
-        if let Some(conversation) = unheard.filter(|_| *lock(&self.on_page) && !signed_out) {
+        let goes_on = !stopped && !signed_out && *lock(&self.on_page);
+        if let Some(conversation) = unheard.filter(|_| goes_on) {
             self.note(|note| note.over = Some(conversation));
-            let again = self.start_it(&starting);
-            if again
-                .and_then(|()| sent.map_or(Ok(()), |sent| self.hand_over(sent)))
-                .is_ok()
-            {
+            if self.start_it(&starting).is_ok() && self.hand_over_again().is_ok() {
                 return;
             }
         }
@@ -346,6 +353,7 @@ impl Lesson {
             Line::User { message } => message
                 .blocks()
                 .into_iter()
+                .filter(|block| matches!(block, Block::ToolResult { .. }))
                 .for_each(|block| self.on_block(block)),
             Line::Result(ended) => self.on_result(&ended),
             Line::RateLimitEvent { rate_limit_info } => {
@@ -382,7 +390,8 @@ impl Lesson {
     fn on_init(&self, init: &Init) {
         let mut state = self.state();
         if mem::replace(&mut state.ready, true) {
-            return;
+            drop(state);
+            return self.leave_if_cleared(&init.session_id);
         }
         if let Some(model) = &init.model {
             state.on.model = Some(models::id_in(&self.desk.store.models().models, model));
@@ -405,6 +414,16 @@ impl Lesson {
             plugin_missing: trouble::plugin_missing(init),
             model: init.model.clone(),
         });
+    }
+
+    fn leave_if_cleared(&self, now: &str) {
+        if let Some(id) = self.id() {
+            let note = self.desk.store.lesson(&self.folder, id);
+            let conversation = note.conversation(id);
+            if conversation != now {
+                self.note(|note| note.over = Some(conversation.to_owned()));
+            }
+        }
     }
 
     fn on_answer(&self, response: Answered) {
@@ -438,7 +457,11 @@ impl Lesson {
         match event {
             Stream::MessageStart => {
                 self.drop_what_was_begun();
-                let before = mem::replace(&mut self.state().turn, Phase::Running);
+                let mut state = self.state();
+                let before = mem::replace(&mut state.turn, Phase::Running);
+                let heard = state.telling.take();
+                drop(state);
+                self.planning.heard(heard.as_ref());
                 if before != Phase::Running {
                     self.emit(AgentEvent::TurnStarted);
                 }
@@ -577,22 +600,24 @@ impl Lesson {
     }
 
     fn tell_what_was_unheard(&self) {
-        let Ok(process) = self.process() else {
+        let Ok(_no_message_is_going) = self.starting.try_lock() else {
             return;
         };
-        lock(&self.planning.unheard).retain(|report| {
-            let unheard = process.say(report).is_err();
-            if !unheard {
-                self.await_a_reply();
-            }
-            unheard
-        });
-    }
-
-    fn await_a_reply(&self) {
+        let was_left = self
+            .id()
+            .is_some_and(|id| Self::was_left(id, &self.desk.store.lesson(&self.folder, id)));
+        let on_page = lock(&self.on_page);
         let mut state = self.state();
-        if state.turn == Phase::Idle {
-            state.turn = Phase::Awaited;
+        if was_left || !*on_page || !state.ready || state.turn != Phase::Idle {
+            return;
+        }
+        let report = lock(&self.planning.unheard).first().cloned();
+        let process = state.process.as_ref();
+        let told = report.filter(|report| process.is_some_and(|it| it.say(report).is_ok()));
+        if told.is_some() {
+            state.telling = told;
+            state.turn = Phase::Running;
+            (self.desk.out)(AgentEvent::TurnStarted);
         }
     }
 
@@ -656,15 +681,13 @@ impl Lesson {
         if unopened {
             self.notice(trouble::unopened(&self.on(), &models));
         }
-        if ok && !stopped {
-            self.tell_what_was_unheard();
-        }
     }
 
     fn turn_over(&self, ok: bool, error: Option<String>) {
         let mut marks = lock(&self.marks);
         let mut state = self.state();
         state.turn = Phase::Idle;
+        let told = state.telling.take();
         state.cards.clear();
         let interrupted = state.stopping.take().is_some();
         let sent = state.sent.take();
@@ -676,10 +699,9 @@ impl Lesson {
             .chain(iter::once(unfinished));
         let tutor: Vec<String> = tutor.filter(|part| !part.trim().is_empty()).collect();
         drop(state);
-        let told = sent.as_ref().is_some_and(|sent| sent.signals.is_some());
-        if told || half.is_some() {
-            self.note(|note| note.cut_off = half);
-        }
+        self.planning
+            .heard(told.as_ref().filter(|_| ok && !interrupted));
+        self.keep_the_half(sent.as_ref(), half);
         self.emit(AgentEvent::TurnEnded {
             ok,
             interrupted,
@@ -709,7 +731,17 @@ impl Lesson {
                 self.notice((NoticeKind::Other, text));
             }
         }
+        if ok && !interrupted {
+            self.tell_what_was_unheard();
+        }
         self.emit(AgentEvent::Settled);
+    }
+
+    fn keep_the_half(&self, sent: Option<&Sent>, half: Option<String>) {
+        let told = sent.is_some_and(|sent| sent.signals.is_some());
+        if told || half.is_some() {
+            self.note(|note| note.cut_off = half);
+        }
     }
 
     fn settle(&self, marks: &mut Marks) -> AfterTurn {
@@ -849,18 +881,13 @@ impl Lesson {
         Ok(())
     }
 
-    fn at_work(&self) -> bool {
-        if self.planning.going() {
-            return true;
-        }
-        let state = self.state();
-        state.turn != Phase::Idle || !state.cards.is_empty()
-    }
-
     fn is_due_a_clean_start(&self) -> bool {
-        self.id().is_some_and(|id| {
+        let state = self.state();
+        let rests = state.ready && state.turn == Phase::Idle && state.cards.is_empty();
+        drop(state);
+        self.id().filter(|_| rests).is_some_and(|id| {
             let note = self.desk.store.lesson(&self.folder, id);
-            self.is_over(id, &note) && !self.at_work()
+            Self::was_left(id, &note) || self.is_quiet(id, &note) && !self.planning.going()
         })
     }
 
@@ -882,20 +909,34 @@ impl Lesson {
             let rows = runtime::marks(&self.folder).map(Vec::into_iter);
             marks.known = rows.map(|rows| rows.map(|mark| (mark.id.clone(), mark)).collect());
         }
-        marks.sent_ms = now_ms();
-        drop(marks);
+        let sent_ms = now_ms();
         self.hand_over(Sent {
             shown: shown.to_owned(),
             words,
             signals,
-        })
+        })?;
+        marks.sent_ms = sent_ms;
+        Ok(())
+    }
+
+    fn hand_over_again(&self) -> Result<(), String> {
+        let mut state = self.state();
+        state.turn = Phase::Idle;
+        let sent = state.sent.take();
+        drop(state);
+        sent.map_or(Ok(()), |sent| self.hand_over(sent))
     }
 
     fn hand_over(&self, sent: Sent) -> Result<(), String> {
         let process = self.process()?;
         let words = sent.words.clone();
-        self.state().sent = Some(sent);
-        self.await_a_reply();
+        let mut state = self.state();
+        if state.turn != Phase::Idle {
+            return Err(STILL_ANSWERING.to_owned());
+        }
+        state.sent = Some(sent);
+        state.turn = Phase::Awaited;
+        drop(state);
         process.say(&words).or_else(|why| {
             let mut state = self.state();
             if !state.ready && state.resumed.is_some() {
@@ -1001,10 +1042,10 @@ impl Lesson {
         };
         if state.turn != Phase::Idle {
             state.stopping = Some(Instant::now());
-            let half = state.reply.half();
+            let (sent, half) = (state.sent.clone(), state.reply.half());
             drop(state);
             let _ = process.interrupt();
-            self.note(|note| note.cut_off = half);
+            self.keep_the_half(sent.as_ref(), half);
         }
         process.hang_up();
         process.end_in(Duration::from_secs(6), || true);

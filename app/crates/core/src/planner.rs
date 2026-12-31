@@ -128,15 +128,16 @@ impl Run {
     }
 
     fn watch(&self, process: &Arc<Process>) {
-        let (
-            process,
-            Time {
-                limit,
-                warned_before,
-            },
-        ) = (Arc::clone(process), self.time);
+        let Time {
+            limit,
+            warned_before,
+        } = self.time;
+        let process = Arc::downgrade(process);
         thread::spawn(move || {
             thread::sleep(limit.saturating_sub(warned_before));
+            let Some(process) = process.upgrade() else {
+                return;
+            };
             let left = minutes(warned_before);
             let _ = process.say(&format!("Time is nearly up: the window stops this run in {left}. Start nothing new. Finish the write you are making, save what you have, and send your report now, saying what is done and what is left for another planning run."));
             thread::sleep(warned_before);
@@ -197,6 +198,16 @@ fn is_slug(target: &str) -> bool {
 impl Planning {
     pub(crate) fn going(&self) -> bool {
         lock(&self.now).is_some()
+    }
+
+    pub(crate) fn stop(&self) {
+        if let Some(going) = &*lock(&self.now) {
+            going.process.kill();
+        }
+    }
+
+    pub(crate) fn heard(&self, told: Option<&String>) {
+        lock(&self.unheard).retain(|report| Some(report) != told);
     }
 
     fn hear(&self, report: &str) {

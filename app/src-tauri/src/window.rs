@@ -86,7 +86,7 @@ pub fn show_window(app: AppHandle) {
 
 fn leave(app: &AppHandle) {
     if !LEFT.swap(true, Ordering::SeqCst) {
-        app.state::<Manager>().shut_down();
+        app.state::<Manager>().quit();
         app.exit(0);
     }
 }
