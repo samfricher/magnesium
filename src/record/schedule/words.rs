@@ -250,7 +250,7 @@ impl Schedule<'_> {
                 " An \"again\" was missed: it comes back even when the learner wants no review checks.",
             ),
             (
-                entries.iter().any(|entry| matches!(entry.ask, Ask::Due(_))),
+                entries.iter().any(|entry| matches!(entry.ask, Ask::Due)),
                 " A \"due\" was right last time: leave it out if they want no review checks.",
             ),
             (
@@ -286,6 +286,11 @@ impl Schedule<'_> {
         let due = self.on_list().filter(|plan| plan.due_on(today));
         let (left_out, due): (Vec<&ItemPlan>, Vec<&ItemPlan>) =
             due.partition(|plan| self.leaves_out(plan));
+        let held_back: Vec<String> = due
+            .iter()
+            .filter(|plan| self.waits_for_the_untried(plan))
+            .map(|plan| plan.item.to_owned())
+            .collect();
         let entries = self.sitting();
         let mut lines = Vec::new();
         if on_list > 0 {
@@ -322,6 +327,12 @@ impl Schedule<'_> {
                 "They want no review checks, so {} right last time and due now {} left out of the line. Taking the wish back in `standing` brings them back.",
                 many(left_out.len(), "item"),
                 if left_out.len() == 1 { "is" } else { "are" }
+            ));
+        }
+        if !held_back.is_empty() {
+            lines.push(format!(
+                "Right at least twice with no gap since, so left out of the line while anything is untried; ask one only inside a larger task: {}.",
+                named(&held_back, TASKS_NAMED, ", ", name)
             ));
         }
         if on_list > 0 {

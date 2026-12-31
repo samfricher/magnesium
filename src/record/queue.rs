@@ -13,7 +13,7 @@ pub(crate) struct Form {
 #[derive(Clone, Debug)]
 pub(crate) enum Ask {
     Again(Option<Form>),
-    Due(Option<Form>),
+    Due,
     New { tries: Vec<String> },
     Paper { tasks: Vec<String> },
 }
@@ -27,6 +27,7 @@ pub(crate) struct Entry {
     pub(crate) first_pass: bool,
     pub(crate) likely: Vec<String>,
     pub(crate) minutes: f64,
+    sure_wrong: bool,
     need: f64,
 }
 
@@ -34,19 +35,19 @@ impl Entry {
     pub(crate) const fn why(&self) -> &'static str {
         match self.ask {
             Ask::Again(_) => "again",
-            Ask::Due(_) => "due",
+            Ask::Due => "due",
             Ask::New { .. } | Ask::Paper { .. } => "new",
         }
     }
 
     pub(crate) const fn is_check(&self) -> bool {
-        matches!(self.ask, Ask::Again(_) | Ask::Due(_))
+        matches!(self.ask, Ask::Again(_) | Ask::Due)
     }
 
     pub(crate) const fn form(&self) -> Option<&Form> {
         match &self.ask {
-            Ask::Again(form) | Ask::Due(form) => form.as_ref(),
-            Ask::New { .. } | Ask::Paper { .. } => None,
+            Ask::Again(form) => form.as_ref(),
+            Ask::Due | Ask::New { .. } | Ask::Paper { .. } => None,
         }
     }
 
@@ -73,6 +74,11 @@ impl Entry {
             .chain(&self.carries)
             .chain(form)
             .map(String::as_str)
+    }
+
+    fn carry(&mut self, plan: &ItemPlan) {
+        self.carries.push(plan.item.to_owned());
+        self.sure_wrong |= plan.state.sure_wrong;
     }
 
     pub(crate) fn asks(&self, item: &str) -> bool {
@@ -121,9 +127,6 @@ impl<'a> Homes<'a> {
     fn stakes(&self, entry: &'a Entry) -> BTreeMap<Home<'a>, f64> {
         let mut stakes: BTreeMap<Home, f64> = BTreeMap::new();
         for item in entry.named() {
-            let Some(item) = self.map.item(item).map(|item| &*item.id) else {
-                continue;
-            };
             for home in self.of(item) {
                 let marks = match home {
                     Home::Slot(n) => self.slots()[n].share * self.slots()[n].asks[item],
@@ -191,6 +194,7 @@ fn new_work(
                     .and_then(|block| block.minutes.map(|minutes| minutes as f64))
                     .or_else(|| map.minutes_for(set))
                     .unwrap_or(usual),
+                sure_wrong: false,
                 need: 1.0,
             }),
         }
@@ -213,7 +217,7 @@ fn add_check(
         form.is_some_and(|form| uses_it(form.inside.as_ref().unwrap_or(&form.item)))
     });
     if let Some(entry) = formed {
-        entry.carries.push(plan.item.to_owned());
+        entry.carry(plan);
         return;
     }
     let mut single = None;
@@ -222,12 +226,12 @@ fn add_check(
             continue;
         };
         let form = tries.iter().find(|tried| asks_it(tried));
-        if form.is_some() && tries.len() == 1 && entry.carries.is_empty() {
+        if form.is_some() && tries.len() == 1 && entry.carries.is_empty() && !plan.held() {
             single = Some(at);
             break;
         }
         if form.is_some() || uses_it(&entry.item) {
-            entry.carries.push(plan.item.to_owned());
+            entry.carry(plan);
             return;
         }
     }
@@ -237,7 +241,7 @@ fn add_check(
         inside: (entry.item != entry.tries()[0]).then(|| entry.item.clone()),
     });
     let (ask, need) = match plan.held() {
-        true => (Ask::Due(form), 1.0 - plan.recall_then),
+        true => (Ask::Due, 1.0 - plan.recall_then),
         false => (Ask::Again(form), 1.0 / plan.missed_days.max(1) as f64),
     };
     checks.push(Entry {
@@ -248,6 +252,7 @@ fn add_check(
         first_pass: false,
         likely: Vec::new(),
         minutes: usual,
+        sure_wrong: plan.state.sure_wrong,
         need,
     });
 }
@@ -308,7 +313,7 @@ pub(super) fn line_up(waiting: &Waiting) -> Vec<Entry> {
                 marks / f64::from(1 + given.get(home).copied().unwrap_or_default())
             });
             let worth = marks.sum::<f64>() * all[at].need / all[at].minutes.max(0.5);
-            (opens, worth)
+            ((all[at].sure_wrong, opens), worth)
         };
         let best = left.iter().rev().map(|at| (value(*at), *at));
         let best = best.max_by(|(a, _), (b, _)| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
@@ -357,7 +362,7 @@ pub(super) fn line_up(waiting: &Waiting) -> Vec<Entry> {
         .collect();
     drop(stakes);
     let line = order.into_iter().map(|(at, first)| Entry {
-        first_pass: first && !matches!(all[at].ask, Ask::Due(_)),
+        first_pass: first && !matches!(all[at].ask, Ask::Due),
         likely: likely[at].clone(),
         ..all[at].clone()
     });

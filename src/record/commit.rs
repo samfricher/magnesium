@@ -846,7 +846,7 @@ fn record(
     if let Some(plan) = planning(Some(&conn), request) {
         out["planning"] = plan;
     }
-    if let Some(closing) = closing {
+    if let Some(closing) = closing.filter(|closing| !closing.lines().is_empty()) {
         out["closing"] = json!(match window_surface() {
             true => CLOSING.to_owned(),
             false => format!("{CLOSING_HERE}\n{}", closing.lines().join("\n")),

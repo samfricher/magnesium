@@ -178,9 +178,7 @@ fn stopped(
     if let Some(last) = last {
         crate::record::keep_reply(workspace, &context, &turn, last)?;
     }
-    if let Some(earlier) =
-        transcript.and_then(|path| crate::asides::said_before(path, prompt_id, last, said))
-    {
+    if let Some(earlier) = crate::asides::said_before(transcript, prompt_id, last, said) {
         crate::record::keep_aside(workspace, &context, &turn, &earlier)?;
     }
     Ok(())

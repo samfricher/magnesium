@@ -189,7 +189,7 @@ fn turns_follow_the_conversation_claude_code_clears_or_resumes_over_its_own_prot
         assert_ne!(answer["isError"], true, "{answer}");
     };
     turn(3);
-    run_hook(&e, "SessionStart", start("conv-2", "clear"));
+    run_hook(&e, "SessionStart", start("conv-2", "fork"));
     turn(4);
     run_hook(&e, "SessionStart", start("conv", "resume"));
     turn(5);

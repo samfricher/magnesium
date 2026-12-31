@@ -18,16 +18,20 @@ pub(crate) struct Said {
 }
 
 pub(crate) fn said_before(
-    transcript: &Path,
+    transcript: Option<&Path>,
     prompt: &str,
     last: Option<&str>,
     said: &[String],
 ) -> Option<String> {
-    let mut whole = read_back(transcript, |entries| {
-        prompts(entries)
+    let past_it = |entries: &[Value]| {
+        let mut prompts = prompts(entries);
+        prompts
             .position(|one| one == prompt)
             .is_some_and(|at| at > 0)
-    })?;
+    };
+    let mut whole = transcript
+        .and_then(|transcript| read_back(transcript, past_it))
+        .unwrap_or_default();
     whole.push(json!({"type": "user", "promptId": prompt}));
     whole.extend(said.iter().map(|text| {
         json!({"type": "assistant", "message": {"content": [{"type": "text", "text": text}]}})
@@ -173,7 +177,7 @@ mod tests {
         ];
         let file = std::env::temp_dir().join(crate::ids::new_id("asides").unwrap());
         std::fs::write(&file, whole.join("\n")).unwrap();
-        let said = said_before(&file, "p1", Some("Now try it."), &[]);
+        let said = said_before(Some(&file), "p1", Some("Now try it."), &[]);
         assert_eq!(said.as_deref(), Some("Swap the order first."));
         std::fs::remove_file(file).unwrap();
     }

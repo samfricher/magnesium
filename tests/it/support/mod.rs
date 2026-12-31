@@ -142,7 +142,10 @@ pub(crate) fn plugin_command(from: &str, at: &str) -> Vec<String> {
     let whole: Value = serde_json::from_slice(&fs::read(file).unwrap()).unwrap();
     let found = &whole.pointer(at).unwrap_or_else(|| panic!("{from}: {at}"));
     let words: Vec<String> = match found {
-        Value::String(line) => line.split(' ').map(str::to_owned).collect(),
+        Value::String(line) => {
+            let line = line.trim_start_matches("exec ");
+            line.split(' ').map(str::to_owned).collect()
+        }
         server => std::iter::once(&server["command"])
             .chain(server["args"].as_array().unwrap())
             .map(|word| word.as_str().unwrap().to_owned())

@@ -252,9 +252,11 @@ pub(super) fn text(book: &Book, thread: &str, room: usize) -> String {
             Vec::new()
         }
     };
-    let taken = out.iter().chain(&end).map(|text| size(text) + 2);
-    let left = room.saturating_sub(taken.sum::<usize>() + 3 * LEAST);
+    let end = end.join("\n\n");
+    let room = room.saturating_sub(size(&end) + 3 * LEAST);
+    let mut out = vec![start_of(&out.join("\n\n"), room).to_owned()];
+    let left = room.saturating_sub(size(&out[0]));
     out.extend(exchanges(book, &spoken, &unmarked, left));
-    out.extend(end);
-    start_of(&out.join("\n\n"), room).to_owned()
+    out.push(end);
+    out.join("\n\n").trim_end().to_owned()
 }

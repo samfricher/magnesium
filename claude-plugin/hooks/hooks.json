@@ -3,15 +3,14 @@
   "hooks": {
     "SessionStart": [
       {
-        "matcher": "startup|resume|clear|compact",
-        "hooks": [{ "type": "command", "command": "magnesium _internal hook", "timeout": 30 }]
+        "hooks": [{ "type": "command", "command": "exec magnesium _internal hook", "timeout": 30 }]
       }
     ],
     "UserPromptSubmit": [
-      { "hooks": [{ "type": "command", "command": "magnesium _internal hook", "timeout": 10 }] }
+      { "hooks": [{ "type": "command", "command": "exec magnesium _internal hook", "timeout": 10 }] }
     ],
     "Stop": [
-      { "hooks": [{ "type": "command", "command": "magnesium _internal hook", "timeout": 10 }] }
+      { "hooks": [{ "type": "command", "command": "exec magnesium _internal hook", "timeout": 10 }] }
     ]
   }
 }

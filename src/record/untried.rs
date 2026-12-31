@@ -25,48 +25,88 @@ impl Untried {
     }
 }
 
-fn numbered(text: &str) -> Option<(&str, &str)> {
-    let at = text.find(|c: char| c.is_ascii_digit())?;
-    let (word, number) = text.split_at(at);
-    let past = |c: char| !c.is_ascii_digit() && c != '.';
-    let number = number.split(past).next()?.trim_end_matches('.');
-    let word = word.trim_end_matches(['.', '-', ' ']);
-    number.contains('.').then_some((word, number))
+#[derive(PartialEq)]
+struct Number<'a> {
+    example: bool,
+    number: &'a str,
 }
 
-fn named_by<'a>(map: &'a Map, reference: &str) -> Option<&'a str> {
-    let reference = reference.trim().to_lowercase();
-    let ends = reference.char_indices().map(|(at, c)| at + c.len_utf8());
-    let whole = |end: &usize| {
-        let after = reference[*end..].chars().next();
-        let last = reference[..*end].chars().next_back();
-        let within = if last.is_some_and(|c| c.is_ascii_digit()) {
-            char::is_numeric
-        } else {
-            char::is_alphanumeric
-        };
-        !after.is_some_and(within)
+fn numbered(text: &str) -> Option<(Number<'_>, Option<char>)> {
+    let (word, rest) = text.split_at(text.find(|c: char| c.is_ascii_digit())?);
+    let example = match word.trim_end_matches(['.', '-', '_', ' ']) {
+        "eg" | "example" => true,
+        "" | "e" | "ex" | "exercise" | "p" | "prob" | "problem" | "q" | "question" => false,
+        _ => return None,
     };
-    let own = ends
-        .rev()
-        .filter(whole)
-        .find_map(|end| map.item(&reference[..end]));
-    let by_number = || {
-        let (word, number) = numbered(&reference)?;
-        let kind = if word.starts_with("exam") || word == "eg" {
-            ItemKind::Example
-        } else {
-            ItemKind::Exercise
+    let past = |c: char| !c.is_ascii_digit() && c != '.';
+    let number = rest.split(past).next()?;
+    let mut after = rest[number.len()..].trim_start_matches('(').chars();
+    let letter = after.next().filter(|c| c.is_alphabetic());
+    let letter = letter.filter(|_| !after.next().is_some_and(char::is_alphanumeric));
+    let number = number.trim_end_matches('.');
+    number
+        .contains('.')
+        .then_some((Number { example, number }, letter))
+}
+
+fn ends_there(name: &str, rest: &str) -> bool {
+    let after_a_digit = name.ends_with(|c: char| c.is_ascii_digit());
+    let mut next = rest.chars();
+    match next.next() {
+        Some('.') if after_a_digit => !next.next().is_some_and(|c| c.is_ascii_digit()),
+        Some(c) if c.is_alphanumeric() => after_a_digit && c.is_alphabetic(),
+        _ => true,
+    }
+}
+
+struct Names<'a> {
+    map: &'a Map,
+    by_reference: BTreeMap<String, Option<&'a str>>,
+    titles: Vec<(&'a str, String)>,
+}
+
+impl<'a> Names<'a> {
+    fn of(map: &'a Map) -> Self {
+        let mut by_reference = BTreeMap::new();
+        for item in &map.items {
+            let reference = item.r#ref.as_deref().unwrap_or("").trim();
+            let named = by_reference.entry(reference.to_lowercase());
+            named
+                .and_modify(|only| *only = None)
+                .or_insert(Some(&*item.id));
+        }
+        let problems = map.items.iter().filter(|item| item.kind.is_problem());
+        Self {
+            map,
+            by_reference,
+            titles: problems
+                .map(|item| (&*item.id, item.title.trim().to_lowercase()))
+                .collect(),
+        }
+    }
+
+    fn named_by(&self, reference: &str) -> Vec<&'a str> {
+        let reference = reference.trim().to_lowercase();
+        let ends = reference.char_indices().map(|(at, c)| at + c.len_utf8());
+        let mut names = ends.rev().map(|end| reference.split_at(end));
+        let own = names.find_map(|(name, rest)| {
+            let item = self.map.item(name).map(|item| &*item.id);
+            item.or_else(|| *self.by_reference.get(name)?)
+                .filter(|_| ends_there(name, rest))
+        });
+        let by_number = || {
+            let (number, letter) = numbered(&reference)?;
+            let same = self.titles.iter().filter(|(_, title)| {
+                numbered(title).is_some_and(|(own, part)| {
+                    own == number && (letter.is_none() || part.is_none() || part == letter)
+                })
+            });
+            Some(same.map(|(item, _)| *item).collect())
         };
-        let mut problems = map.items.iter().filter(|item| item.kind == kind);
-        problems.find(|item| {
-            let title = item.title.to_lowercase();
-            numbered(&title).is_some_and(|(said, own)| {
-                own == number && (word == "eg" || said.starts_with(word))
-            })
-        })
-    };
-    own.or_else(by_number).map(|item| &*item.id)
+        own.map(|item| vec![item])
+            .or_else(by_number)
+            .unwrap_or_default()
+    }
 }
 
 fn note(tried: &mut Tried, item: &str, first: First) {
@@ -76,6 +116,7 @@ fn note(tried: &mut Tried, item: &str, first: First) {
 
 pub(super) fn tried(book: &Book) -> Tried {
     let map = &*book.course.map;
+    let names = Names::of(map);
     let mut tried = Tried::new();
     for (answer, part) in book.marks() {
         if answer.guess || part.mark == super::turn::Mark::Blank {
@@ -85,7 +126,7 @@ pub(super) fn tried(book: &Book) -> Tried {
         note(&mut tried, &part.home, first);
         let task = book.task(answer.task).map(|task| &task.reference);
         for reference in answer.reference.iter().chain(task) {
-            if let Some(item) = named_by(map, reference) {
+            for item in names.named_by(reference) {
                 note(&mut tried, item, first);
             }
         }

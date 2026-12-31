@@ -27,7 +27,7 @@ pub(crate) const HELP_AFTER: f64 = 4.0 / 3.0;
 const AT_LEAST: usize = 4;
 const AT_MOST: usize = 8;
 const LAST_DAY_REST_MS: i64 = 2 * 60 * 60 * 1000;
-const RIGHT_ENOUGH_FOR_TODAY: u32 = 2;
+const RIGHT_ENOUGH: u32 = 2;
 const NOTE_CHARS: usize = 120;
 
 pub(crate) struct ItemPlan<'a> {
@@ -340,7 +340,7 @@ impl<'a> Schedule<'a> {
             && state.last.is_some()
             && due > today
             && now - last_at >= LAST_DAY_REST_MS
-            && state.rights < RIGHT_ENOUGH_FOR_TODAY;
+            && !self.rested_and_right(item, state);
         if recheck {
             due = today;
         }
@@ -415,6 +415,28 @@ impl<'a> Schedule<'a> {
             .is_some_and(|test| (test - self.book.today).num_days() <= TRIAGE_DAYS)
     }
 
+    fn rested_and_right(&self, item: &str, state: &ItemState) -> bool {
+        let today = self.book.today;
+        let last = state.last.as_ref().filter(|last| last.day == today);
+        last.filter(|last| last.kind.recalled())
+            .is_some_and(|last| {
+                let touches = self.book.touches.iter().filter(|touch| touch.home == item);
+                let shown = touches.map(|touch| self.book.turn(touch.turn).at);
+                let shown = shown.filter(|at| *at < last.at).max();
+                let before = shown.max(state.earlier_at);
+                before.is_some_and(|at| last.at - at >= LAST_DAY_REST_MS)
+            })
+    }
+
+    pub(super) fn waits_for_the_untried(&self, plan: &ItemPlan) -> bool {
+        let unlike_it = |one: &Untried| one.idea.as_deref() != Some(plan.item);
+        let shaky = plan.state.sure_wrong || plan.aside || plan.has_gap();
+        plan.state.rights >= RIGHT_ENOUGH
+            && !shaky
+            && !self.untried.is_empty()
+            && self.untried.iter().all(unlike_it)
+    }
+
     pub(crate) fn on_list(&self) -> impl Iterator<Item = &ItemPlan<'a>> {
         self.items.values().filter(|plan| plan.on_list())
     }
@@ -430,7 +452,10 @@ impl<'a> Schedule<'a> {
             plan.held() || last.is_some_and(|last| last.day == today)
         };
         let due = self.items.values().filter(|plan| {
-            plan.due_on(today) && !self.leaves_out(plan) && !self.rides_with_its_idea(plan)
+            plan.due_on(today)
+                && !self.leaves_out(plan)
+                && !self.rides_with_its_idea(plan)
+                && !self.waits_for_the_untried(plan)
         });
         let mut checks: Vec<&ItemPlan> = due.collect();
         checks.sort_by_key(|plan| (!plan.state.sure_wrong, plan.held(), plan.due));

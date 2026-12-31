@@ -213,7 +213,12 @@ fn the_largest_lesson_is_handed_over_whole_enough_and_within_what_claude_code_ta
                 "UNMARKED-6 ",
             ],
         );
-        for part in ["UNMARKED-5 ", "NOT ON THE RECORD YET: record read from "] {
+        for part in [
+            "UNMARKED-5 ",
+            "NOT ON THE RECORD YET: record read from ",
+            "never recorded: this message's turn records both",
+            "It was set yesterday",
+        ] {
             assert!(handed.contains(part), "{part}: {handed}");
         }
     }
