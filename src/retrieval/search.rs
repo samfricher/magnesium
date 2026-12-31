@@ -25,7 +25,7 @@ GROUP BY passages.id
 ORDER BY sum(score) * iif(
     path GLOB 'Study/*' AND path NOT GLOB '*/materials/*' AND path NOT GLOB '*/past-papers/*',
     0.6, 1.0
-) DESC, path, first";
+) * iif(lists_pages, 0.3, 1.0) DESC, path, first";
 
 const FILLER_WORDS: &str = " a about am an and are as at be been being but by can could did do does
  doing don for from get got had has have he her here his how i if in into is isn it its just know

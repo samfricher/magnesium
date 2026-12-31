@@ -5,8 +5,8 @@ use pdf_extract::{Document, Object, content::Operation, dictionary};
 use serde_json::{Value, json};
 
 use crate::support::sources::{
-    Course, eventually, open_index, paths, pdf, search_words_match_the_passages, source_test_guard,
-    with_operations, write_source,
+    Course, PdfLine, eventually, open_index, paths, pdf, pdf_with, search_words_match_the_passages,
+    source_test_guard, with_operations, write_source,
 };
 use crate::support::{TestEnvironment, files_under, mcp::McpClient};
 
@@ -325,6 +325,19 @@ fn the_passage_that_answers_the_question_comes_first() {
     let scoped = course.search(json!({"query": "glacier", "path_prefix": "Books/"}));
     assert_eq!(paths(&scoped), ["Books/index.txt"]);
     assert!(course.found("zeppelin").is_empty());
+    let entries = (1..=20).map(|at| format!("walrus tusk {at}, {at}"));
+    let entries = entries.collect::<Vec<_>>();
+    let lines = entries.iter().zip(1..).map(|(text, at)| PdfLine {
+        size: 10,
+        y: 720 - at * 20,
+        text,
+    });
+    course.write("Books/book index.pdf", pdf_with(&[lines.collect()], &[]));
+    course.write("Lectures/walrus.md", format!("{}walrus\n", filler("tusks")));
+    assert_eq!(
+        course.found("walrus tusk"),
+        ["Lectures/walrus.md", "Books/book index.pdf"]
+    );
 
     let hit = &course.search(json!({"query": "glacier erosion", "limit": 1}))["hits"][0];
     assert_eq!(

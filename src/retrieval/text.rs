@@ -17,6 +17,8 @@ fn pattern(pattern: &str) -> Regex {
 
 static LIGATURE: LazyLock<Regex> = LazyLock::new(|| pattern("[\u{fb00}-\u{fb06}]"));
 static NAME_PART: LazyLock<Regex> = LazyLock::new(|| pattern("[0-9]+|[A-Z]*[a-z]+|[A-Z]+"));
+static PAGE_ENTRY: LazyLock<Regex> =
+    LazyLock::new(|| pattern(r"(?m)^.*[^\W\d_]{3}.*[, ]\d+(?:[-–, ]+\d+)*\s*$"));
 static MARKDOWN_TITLE: LazyLock<Regex> =
     LazyLock::new(|| pattern(r"^ {0,3}(#{1,6})[ \t]+(.*?)[ \t]*#*[ \t]*(?:\{[#.][^}]*\})?\s*$"));
 static FENCE: LazyLock<Regex> = LazyLock::new(|| pattern(r"^\s*(```|~~~)"));
@@ -49,6 +51,11 @@ pub(super) fn plain_letters(text: &str) -> Cow<'_, str> {
         let letter = found[0].chars().next().unwrap_or('\u{fb00}');
         PLAIN[letter as usize - 0xfb00]
     })
+}
+
+pub(super) fn lists_pages(page: &str) -> bool {
+    let lines = page.lines().filter(|line| !line.trim().is_empty()).count();
+    lines >= 12 && PAGE_ENTRY.find_iter(page).count() * 2 >= lines
 }
 
 pub(super) fn path_words(path: &str) -> String {

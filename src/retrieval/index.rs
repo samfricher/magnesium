@@ -10,8 +10,8 @@ use rusqlite::{Connection, ErrorCode, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 
 use super::Result;
-use super::policy::{LeftOut, Policy, by_kind};
-use super::text::{Passage, path_words, plain_letters};
+use super::policy::{LeftOut, Policy, by_kind, is_pdf};
+use super::text::{Passage, lists_pages, path_words, plain_letters};
 use crate::sql::Sql;
 use crate::workspace::{apply_sync_policy, open_private_lock, private_database, shown_path};
 
@@ -34,7 +34,8 @@ CREATE TABLE passages (
     first INTEGER NOT NULL,
     last INTEGER NOT NULL,
     title TEXT,
-    body TEXT NOT NULL
+    body TEXT NOT NULL,
+    lists_pages INTEGER NOT NULL
 ) STRICT;
 CREATE INDEX passages_by_file ON passages(file, first);
 CREATE VIRTUAL TABLE words USING fts5(
@@ -240,14 +241,16 @@ impl Index {
             ])?;
         for passage in passages.iter().filter(|_| still_waiting == 1) {
             self.prepare_cached(
-                "INSERT INTO passages(file, first, last, title, body) VALUES (?1, ?2, ?3, ?4, ?5)",
+                "INSERT INTO passages(file, first, last, title, body, lists_pages)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
             )?
             .execute(params![
                 id,
                 passage.first,
                 passage.last,
                 passage.title,
-                passage.body
+                passage.body,
+                is_pdf(Path::new(path)) && lists_pages(&passage.body)
             ])?;
             let title = passage.title.as_deref().map(plain_letters);
             self.prepare_cached(
