@@ -1,12 +1,12 @@
 use std::collections::HashSet;
-use std::path::Path;
+use std::path::{Component, Path, PathBuf};
 use std::sync::LazyLock;
 
 use regex::Regex;
 
 use super::Result;
 use super::index::Index;
-use super::text::plain_letters;
+use super::text::{operator_word, operators, plain_letters};
 use crate::sql::{Sql, rows_of};
 use crate::workspace::shown_path;
 
@@ -27,11 +27,13 @@ ORDER BY sum(score) * iif(
     0.6, 1.0
 ) * iif(lists_pages, 0.3, 1.0) DESC, path, first";
 
-const FILLER_WORDS: &str = "a about am an and are as at be been being but by can could did do does
- doing don for from get got had has have he her here his how i if in into is isn it its just know
- may me might must my need no not of on one only onto or our shall she should so still than that
- the their them then there these they this those to use used using was we were what when where
- which who whom whose why will with without won would you your";
+const FILLER_WORDS: &str =
+    "a about am an and are aren as at be been being but by can could couldn did didn do does doesn
+ doing don for from get got had hadn has hasn have haven he her here his how i if in into is
+ isn it its just know may me might must my need no not of on one only onto or our shall she
+ should shouldn so still than that the their them then there these they this those to use used
+ using was wasn we were weren what when where which who whom whose why will with without won
+ would wouldn you your";
 
 static SHORT_ENDING: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)(\w)['’](?:t|s|re|ll|ve|d|m)\b").expect("the pattern is valid")
@@ -42,33 +44,65 @@ rows_of! {
         path: String,
         first: u32,
         last: u32,
+        title: Option<String>,
         body: String,
     }
 }
 
+impl Hit {
+    fn says(&self, phrases: &[String]) -> bool {
+        if phrases.is_empty() {
+            return true;
+        }
+        let title = self.title.as_deref().unwrap_or_default();
+        let said = all_words(&format!("{} {title} {}", self.path, self.body));
+        let said = format!(" {} ", said.join(" "));
+        let mut phrases = phrases.iter();
+        phrases.all(|phrase| said.contains(&format!(" {phrase} ")))
+    }
+}
+
 pub(crate) fn search(index: &Path, query: &str, folder: &Path, limit: usize) -> Result<Vec<Hit>> {
-    let (words, pairs) = asked(query);
+    let quotes = in_quotes(query);
+    let spoken = quotes
+        .iter()
+        .filter(|part| part.contains(char::is_alphanumeric));
+    let phrases: Vec<_> = spoken
+        .clone()
+        .map(|part| all_words(part).join(" "))
+        .collect();
+    let required: Vec<_> = spoken
+        .map(|part| format!("\"{part}\""))
+        .chain(quotes.iter().flat_map(|part| operator_words(part)))
+        .collect();
+    let (mut words, mut pairs) = asked(query);
+    words.extend(operator_words(query).into_iter().chain(required.clone()));
     if words.is_empty() {
         return Err("the query has no words to look for".into());
     }
-    let words = words.join(" OR ");
-    let pairs = if pairs.is_empty() {
-        words.clone()
-    } else {
-        pairs.join(" OR ")
-    };
-    let folder = shown_path(&folder.components().collect::<std::path::PathBuf>());
+    if pairs.is_empty() {
+        pairs.clone_from(&words);
+    }
+    let [words, pairs] = [words, pairs].map(|any| {
+        let any = format!("({})", any.join(" OR "));
+        required
+            .iter()
+            .fold(any, |wanted, part| format!("{wanted} AND {part}"))
+    });
+    let folder = folder.components();
+    let folder = folder.filter(|part| matches!(part, Component::Normal(_)));
+    let folder = shown_path(&folder.collect::<PathBuf>());
     Index::with(index, |index| {
         let ranked: Vec<i64> = index.values(RANKED, [&words, &pairs, &folder])?;
         let mut hits = Vec::new();
         let mut shown = HashSet::new();
         for id in ranked {
             let hit: Option<Hit> = index.row(
-                "SELECT path, first, last, body FROM passages JOIN files ON files.id = file
+                "SELECT path, first, last, title, body FROM passages JOIN files ON files.id = file
                  WHERE passages.id = ?1",
                 [id],
             )?;
-            hits.extend(hit.filter(|hit| shown.insert(hit.body.clone())));
+            hits.extend(hit.filter(|hit| hit.says(&phrases) && shown.insert(hit.body.clone())));
             if hits.len() == limit {
                 break;
             }
@@ -87,14 +121,28 @@ fn all_words(query: &str) -> Vec<String> {
         .collect()
 }
 
-fn asked_places(words: &[String]) -> Vec<usize> {
+fn in_quotes(query: &str) -> Vec<String> {
+    let query = plain_letters(query).replace(['“', '”'], "\"");
+    let parts = query.split('"').collect::<Vec<_>>();
+    let closed = parts.windows(3).step_by(2);
+    closed.map(|around| around[1].to_owned()).collect()
+}
+
+fn operator_words(query: &str) -> Vec<String> {
+    let found = operators(query).into_iter();
+    found
+        .map(|operator| format!("\"{}\"", operator_word(operator)))
+        .collect()
+}
+
+fn asked_places(query: &str, words: &[String]) -> Vec<usize> {
     let is_filler = |at: &usize| {
         FILLER_WORDS
             .split_whitespace()
             .any(|word| word == words[*at])
     };
     let asked: Vec<_> = (0..words.len()).filter(|at| !is_filler(at)).collect();
-    if asked.is_empty() {
+    if asked.is_empty() && operators(query).is_empty() {
         (0..words.len()).collect()
     } else {
         asked
@@ -103,7 +151,7 @@ fn asked_places(words: &[String]) -> Vec<usize> {
 
 fn asked(query: &str) -> (Vec<String>, Vec<String>) {
     let all = all_words(query);
-    let mut places = asked_places(&all);
+    let mut places = asked_places(query, &all);
     places.truncate(MOST_WORDS);
     let quoted = |from: usize, to: usize| format!("\"{}\"", all[from..=to].join(" "));
     let words = places.iter().map(|at| quoted(*at, *at)).collect();
@@ -114,7 +162,7 @@ fn asked(query: &str) -> (Vec<String>, Vec<String>) {
 pub(crate) fn query_words(query: &str) -> Vec<String> {
     let all = all_words(query);
     let mut words: Vec<String> = Vec::new();
-    for at in asked_places(&all) {
+    for at in asked_places(query, &all) {
         if !words.contains(&all[at]) {
             words.push(all[at].clone());
         }

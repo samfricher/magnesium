@@ -5,7 +5,7 @@ use std::process::ExitCode;
 use serde_json::{Value, json};
 
 use super::index::State;
-use super::policy::{LeftOut, Policy, credential_word};
+use super::policy::{LeftOut, Policy, credential_word, is_pdf};
 use super::read::look_at;
 use crate::workspace::Workspace;
 
@@ -29,11 +29,12 @@ fn problem(policy: &Policy, relative: &Path) -> Option<(&'static str, String)> {
         (State::Waiting | State::Failed(_), ..) => {
             Some(("unreadable", "its text could not be read".to_owned()))
         }
-        (State::Read { .. }, 0, _) => None,
+        (State::Read { .. }, ..) if !is_pdf(relative) => None,
         (State::Read { .. }, blank, pages) if blank == pages => Some((
             "scanned",
             "it is a scan with no text, so it cannot be searched".to_owned(),
         )),
+        (State::Read { .. }, 0, _) => None,
         (State::Read { .. }, blank, pages) => {
             let why =
                 format!("{blank} of its {pages} pages have no text, so those cannot be searched");
@@ -44,9 +45,11 @@ fn problem(policy: &Policy, relative: &Path) -> Option<(&'static str, String)> {
 
 fn within(root: &Path, given: &Path) -> Option<PathBuf> {
     let full = std::path::absolute(given).ok()?;
-    let folder = fs::canonicalize(full.parent()?).ok()?;
-    let real = folder.join(full.file_name()?);
-    real.strip_prefix(root).ok().map(Path::to_path_buf)
+    let real = full.ancestors().skip(1).find_map(|folder| {
+        let rest = full.strip_prefix(folder).ok()?;
+        Some(fs::canonicalize(folder).ok()?.join(rest))
+    });
+    real?.strip_prefix(root).ok().map(Path::to_path_buf)
 }
 
 fn verdict(policy: &Policy, given: &Path) -> Value {

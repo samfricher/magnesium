@@ -124,6 +124,17 @@ fn a_pdf_page_is_shown_by_number_and_pages_without_text_are_named() {
     course.close();
 }
 
+#[test]
+fn the_course_map_says_that_a_scan_was_not_read_as_text() {
+    let mut course = Course::new(&[("scan.pdf", &pdf(&[""]))]);
+    course.read_everything();
+    let files = json!([{"path": "scan.pdf"}]);
+    let added = course.call("course_map", json!({"action": "add_files", "files": files}));
+    let added = added.unwrap().to_string();
+    assert!(added.contains("cannot read this file as text"), "{added}");
+    course.close();
+}
+
 fn headings(view: &Value) -> Vec<(&str, u64, u64)> {
     view["sections"]
         .as_array()
@@ -163,7 +174,18 @@ fn sections_come_from_headings_bookmarks_or_the_title_on_each_slide() {
         &[("Preface", 0), ("1. Sets", 1)],
     );
     let notes = "intro\n\n# Networks\n\n## Parity\n\nbody\n\n## Parity\n\ntwo\n\n# Wrap Up\n";
+    let cell = |kind: &str, source: &str| json!({"cell_type": kind, "source": source});
+    let code = "def fit():\n    \"\"\"\n    ```\n    fit()\n    \"\"\"\n# not a heading";
+    let lab = json!({"cells": [
+        cell("markdown", "# Setup"), cell("code", code), cell("markdown", "# Training"),
+    ]})
+    .to_string();
     let mut course = Course::new(&[
+        ("lab.ipynb", lab.as_bytes()),
+        (
+            "week.tex",
+            b"\\section{Limits}\n~~~indented\n\\section{Series}\n",
+        ),
         ("deck.pdf", &deck),
         ("book.pdf", &book),
         ("notes.qmd", notes.as_bytes()),
@@ -193,5 +215,9 @@ fn sections_come_from_headings_bookmarks_or_the_title_on_each_slide() {
     assert_eq!(view["anchor_kind"], "line", "{view}");
     let view = sections("plain.txt");
     assert_eq!(headings(&view), []);
+    let view = sections("lab.ipynb");
+    assert_eq!(headings(&view), [("Setup", 1, 11), ("Training", 12, 13)]);
+    let view = sections("week.tex");
+    assert_eq!(headings(&view), [("Limits", 1, 2), ("Series", 3, 3)]);
     course.close();
 }

@@ -171,12 +171,18 @@ fn a_file_that_holds_a_secret_is_never_stored_or_shown() {
             format!("-----BEGIN RSA PRIVATE KEY-----\n{secret}\n"),
         ),
         ("my keys.md", format!("The lab key is\n\n    `{KEY}`\n")),
+        ("under.md", format!("# Lab\n\n## password: {secret}\n")),
+        ("list.md", format!("- user: me\n- **Password**: {secret}\n")),
     ];
     let mut course = Course::new(&[
         ("plain.md", b"A password is a secret word; walrus.\n"),
         ("key terms.md", b"Keyword: primary key. walrus\n"),
         ("parser.hs", b"token :: Parser a -> Parser a\n-- walrus\n"),
         ("lab.py", b"token = IDX[\"<BOS>\"]\n# walrus\n"),
+        (
+            "queries, keys.md",
+            b"walrus\n\ntorch.nn.MultiheadAttention\nwww.example.edu/courses/attention\n",
+        ),
     ]);
     course.write(
         "boundary.py",
@@ -189,7 +195,8 @@ fn a_file_that_holds_a_secret_is_never_stored_or_shown() {
     course.read_everything();
     let mut found = course.found("walrus");
     found.sort();
-    assert_eq!(found, ["key terms.md", "lab.py", "parser.hs", "plain.md"]);
+    let ordinary = ["key terms.md", "lab.py", "parser.hs", "plain.md"];
+    assert_eq!(found, [&ordinary[..], &["queries, keys.md"]].concat());
     assert_eq!(course.found("walrus9"), ["boundary.py"]);
     for path in files.iter().map(|(path, _)| *path).chain(["slides.pdf"]) {
         let view = course.inspect(path);
@@ -203,7 +210,10 @@ fn a_file_that_holds_a_secret_is_never_stored_or_shown() {
     course.write("plain.md", format!("token = {secret}\n"));
     let mut found = course.found("walrus");
     found.sort();
-    assert_eq!(found, ["key terms.md", "lab.py", "parser.hs"]);
+    assert_eq!(
+        found,
+        ["key terms.md", "lab.py", "parser.hs", "queries, keys.md"]
+    );
     assert!(course.found(secret).is_empty());
     course.close();
 }
@@ -325,8 +335,12 @@ fn the_passage_that_answers_the_question_comes_first() {
     );
     let scoped = course.search(json!({"query": "glacier", "path_prefix": "Books"}));
     assert_eq!(paths(&scoped), ["Books/index.txt"]);
-    let scoped = course.search(json!({"query": "glacier", "path_prefix": "Books/"}));
-    assert_eq!(paths(&scoped), ["Books/index.txt"]);
+    for folder in ["Books/", "./Books"] {
+        let scoped = course.search(json!({"query": "glacier", "path_prefix": folder}));
+        assert_eq!(paths(&scoped), ["Books/index.txt"]);
+    }
+    let here = course.search(json!({"query": "glacier", "path_prefix": "."}));
+    assert!(paths(&here).len() > 1, "{here}");
     assert!(course.found("zeppelin").is_empty());
 
     let hit = &course.search(json!({"query": "glacier erosion", "limit": 1}))["hits"][0];
@@ -343,6 +357,27 @@ fn the_passage_that_answers_the_question_comes_first() {
         hit["snippet"],
         "## Glacier erosion\n\nA glacier carves a valley by plucking rock.\n"
     );
+    course.close();
+}
+
+#[test]
+fn a_quoted_phrase_or_an_operator_finds_only_or_first_what_holds_it() {
+    let mut course = Course::new(&[
+        (
+            "ice.md",
+            b"A glacier cuts valleys. It cut a V, a glacier.\n",
+        ),
+        ("rivers.md", b"A river, unlike a glacier, cuts a V.\n"),
+        ("till.md", b"Till doesn't cut a glacier.\n"),
+        ("ops.hs", b"f <$> x\nf <*> x\ncompose = (>>=)\n"),
+        ("do.md", b"What does it do, and what do you do with it?\n"),
+    ]);
+    assert_eq!(course.found("\"cuts a V\" glacier"), ["rivers.md"]);
+    assert_eq!(course.found("\u{201c}doesn't cut\u{201d}"), ["till.md"]);
+    for query in ["<$>", "what does <*> do", "`>>=`.", "\"<*>\""] {
+        let found = course.found(query);
+        assert_eq!(found.first().unwrap(), "ops.hs", "{query}: {found:?}");
+    }
     course.close();
 }
 
@@ -429,14 +464,18 @@ fn one_broken_pdf_never_keeps_the_rest_from_being_read() {
             b"%PDF-1.4 no parser accepts this ((((\x00\x01",
         ),
         ("b empty.pdf", b""),
-        ("c bytes.md", b"caf\xe9 \xff\xfe\n"),
+        ("c bytes.csv", b"the narrow caf\xe9 \x96 \x93walrus\x94\n"),
         ("faulty page.pdf", &faulty),
         ("lecture.pdf", &pdf(&["cover", "the walrus theorem"])),
         ("notes.md", b"walrus\n"),
     ]);
     course.read_everything();
     let found = course.search(json!({"query": "walrus theorem"}));
-    assert_eq!(paths(&found), ["lecture.pdf", "notes.md"]);
+    assert_eq!(paths(&found), ["lecture.pdf", "notes.md", "c bytes.csv"]);
+    assert_eq!(
+        course.inspect("c bytes.csv")["text"],
+        "the narrow café – “walrus”\n"
+    );
     assert_eq!(found["hits"][0]["anchor_kind"], "page");
     assert_eq!(found["hits"][0]["anchor_start"], 2);
     for path in ["a broken.pdf", "b empty.pdf"] {
