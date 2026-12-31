@@ -211,7 +211,8 @@ impl Bench {
     fn logged(&self, kind: &str) -> Vec<Value> {
         let log = fs::read_to_string(self.dir.path().join("log")).unwrap();
         let entries = log
-            .lines()
+            .split_inclusive('\n')
+            .filter(|line| line.ends_with('\n'))
             .map(|line| serde_json::from_str::<Value>(line).unwrap());
         let entries = entries.filter(|entry| entry["kind"] == kind);
         entries.map(|entry| entry["value"].clone()).collect()
