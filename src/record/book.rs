@@ -8,7 +8,9 @@ use rusqlite::{Connection, Result, Transaction};
 use super::noticed::{self, Form, Row};
 use super::rules;
 use super::state::{self, History, ItemState, Moves};
-use super::turn::{AnswerKind, Choice, ErrorKind, Help, Mark, Posed, SourceState, Sureness};
+use super::turn::{
+    AnswerKind, Choice, ErrorKind, Help, How, Mark, Outcome, Posed, SourceState, Sureness,
+};
 use crate::course_map::Course;
 use crate::sql::{Sql, rows_of};
 use crate::study_day::SITTING_GAP_MS;
@@ -30,7 +32,16 @@ rows_of! {
     struct Touch {
         turn: i64,
         item: String,
-        how: String,
+        how: How,
+    } and {
+        home: String,
+    }
+
+    struct Asked {
+        item: String,
+        task: i64,
+        turn: i64,
+        at: i64,
     } and {
         home: String,
     }
@@ -69,10 +80,10 @@ rows_of! {
         answer: i64,
         item: String,
         mark: Mark,
-        outcome: String,
+        outcome: Outcome,
+        why: String,
         error: Option<ErrorKind>,
         note: Option<String>,
-        sent: i64,
         fix_note: Option<String>,
         corrected: bool,
     } and {
@@ -90,16 +101,17 @@ rows_of! {
     }
 }
 
+#[derive(Clone)]
 pub(crate) struct Rows {
     version: i64,
     pub(crate) moves: Moves,
-    pub(crate) mapped_from: Option<i64>,
+    pub(super) mapped_from: Option<i64>,
     pub(crate) turns: Vec<Turn>,
     pub(crate) touches: Vec<Touch>,
     pub(crate) tasks: Vec<Task>,
     pub(crate) answers: Vec<Answer>,
     pub(crate) choices: Vec<Chosen>,
-    pub(super) asked: Vec<(String, i64, i64, i64)>,
+    pub(super) asked: Vec<Asked>,
     pub(super) remarks: Vec<Row>,
     pub(super) told: Vec<Form>,
 }
@@ -127,6 +139,13 @@ impl Answer {
         self.kind == AnswerKind::Test
     }
 
+    pub(crate) fn passed(&self, part: &Part) -> bool {
+        match part.outcome {
+            Outcome::Test => part.mark == Mark::Right,
+            outcome => outcome == Outcome::Pass,
+        }
+    }
+
     pub(crate) fn recalled(&self, part: &Part) -> bool {
         self.help == Help::None && part.mark == Mark::Right
     }
@@ -146,10 +165,10 @@ impl Part {
     }
 
     fn credit(&self) -> u8 {
-        match &*self.outcome {
-            "pass" => 2,
-            "practised" => 1,
-            _ => 0,
+        match self.outcome {
+            Outcome::Pass => 2,
+            Outcome::Practised => 1,
+            Outcome::Helped | Outcome::Missed | Outcome::Test => 0,
         }
     }
 }
@@ -209,6 +228,9 @@ impl Rows {
         for touch in &mut rows.touches {
             touch.home = rows.moves.home(&touch.item);
         }
+        for asked in &mut rows.asked {
+            asked.home = rows.moves.home(&asked.item);
+        }
         for part in rows.answers.iter_mut().flat_map(|answer| &mut answer.parts) {
             part.home = rows.moves.home(&part.item);
         }
@@ -235,12 +257,13 @@ impl Rows {
         Some(&self.tasks[self.task_at(no?)?])
     }
 
+    pub(super) fn answer_at(&self, no: i64) -> Option<usize> {
+        let found = self.answers.binary_search_by_key(&no, |answer| answer.no);
+        found.ok()
+    }
+
     pub(crate) fn answer(&self, no: i64) -> Option<&Answer> {
-        let at = self
-            .answers
-            .binary_search_by_key(&no, |answer| answer.no)
-            .ok()?;
-        Some(&self.answers[at])
+        Some(&self.answers[self.answer_at(no)?])
     }
 
     pub(crate) fn marks(&self) -> impl DoubleEndedIterator<Item = (&Answer, &Part)> {
@@ -357,14 +380,14 @@ fn answers(conn: &Connection, now: i64) -> Result<Vec<Answer>> {
         [now],
     )?;
     let parts = conn.rows::<Part>(
-        "SELECT m.answer_no AS answer, m.item, m.mark, m.outcome, m.error, n.text AS note,
-                    (SELECT i.rowid FROM answer_items i WHERE i.answer_no = m.answer_no AND i.item = m.item) AS sent,
+        "SELECT m.answer_no AS answer, m.item, m.mark, m.outcome, m.why, m.error, n.text AS note,
                     (SELECT c.note FROM corrections c
                       WHERE c.answer_no = m.answer_no AND c.item = m.item AND c.note IS NOT NULL
                       ORDER BY c.correction_no DESC LIMIT 1) AS fix_note,
                     m.corrected_turn IS NOT NULL AS corrected
                FROM marks m LEFT JOIN notes n ON n.answer_no = m.answer_no AND n.item = m.item
-              WHERE m.why <> ?1 ORDER BY m.answer_no, m.item",
+              WHERE m.why <> ?1 ORDER BY m.answer_no,
+                    (SELECT i.rowid FROM answer_items i WHERE i.answer_no = m.answer_no AND i.item = m.item)",
         [rules::NO_ANSWER],
     )?;
     for part in parts {

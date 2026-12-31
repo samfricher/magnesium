@@ -83,7 +83,28 @@ pub(crate) enum Choice {
     Back,
 }
 
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Outcome {
+    Pass,
+    Practised,
+    Helped,
+    Missed,
+    Test,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum How {
+    Explained,
+    Hinted,
+    Worked,
+    Read,
+}
+
 stored_as_its_name!(
+    Outcome,
+    How,
     Message,
     Mark,
     ErrorKind,

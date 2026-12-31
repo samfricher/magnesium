@@ -1,11 +1,11 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use chrono::NaiveDate;
 use rusqlite::{Connection, Transaction, TransactionBehavior, params};
 use serde_json::{Value, json};
 
 use super::book::{self, Answer, Book, Rows, Task};
-use super::rules::{FOREVER, Fix, Past, Verdict};
+use super::rules::{FOREVER, Fix};
 use super::said::{Captured, Said};
 use super::schedule::{Schedule, current_target, only_test_to_come};
 use super::shape::{SAT_ON_DAY, check_shape, place_items};
@@ -31,21 +31,16 @@ const PLANNER_BY_WINDOW: &str = "The window starts the planning run with this br
 const PLANNER_BY_TUTOR: &str =
     "Start the magnesium:planner agent with this brief, then reply as usual.";
 
-pub(crate) struct Marked {
+pub(crate) struct Corrected {
+    pub(crate) answer: i64,
     pub(crate) item: String,
-    pub(crate) mark: Mark,
-    pub(crate) verdict: Verdict,
-}
-
-pub(crate) struct Answered {
-    pub(crate) answer: Answer,
-    pub(crate) marks: Vec<Marked>,
+    pub(crate) no_answer: bool,
 }
 
 pub(crate) struct Disputed {
     pub(crate) answer: String,
     pub(crate) item: String,
-    pub(crate) mark: String,
+    pub(crate) mark: Mark,
     pub(crate) note: Option<String>,
 }
 
@@ -57,14 +52,14 @@ pub(crate) struct Cut {
 
 pub(crate) struct Committed {
     pub(crate) thread: String,
-    pub(crate) corrected: Vec<(String, Marked)>,
+    pub(crate) corrected: Vec<Corrected>,
     pub(crate) disputed: Vec<Disputed>,
     pub(crate) turn_no: i64,
     pub(crate) task: Option<i64>,
     pub(crate) turn_id: String,
     pub(crate) first: bool,
     pub(crate) amended: bool,
-    pub(crate) answers: Vec<Answered>,
+    pub(crate) answers: Vec<i64>,
     pub(crate) cuts: Vec<Cut>,
     pub(crate) target: Option<String>,
     pub(crate) standing: Vec<String>,
@@ -291,11 +286,11 @@ fn marked_before(book: &Book, said: &Said, answer: &AnswerRecord, on: Option<&Ta
 fn write_answers(
     tx: &Connection,
     book: &Book,
-    past: &mut Past,
+    after: &mut Rows,
     turn: &book::Turn,
     sent: &Sent,
     sent_ms: i64,
-) -> Done<Vec<Answered>> {
+) -> Done<Vec<Answer>> {
     let Sent { request, said, .. } = sent;
     let open = book.open_before(sent.thread, turn.no);
     let mut answers = Vec::new();
@@ -340,13 +335,11 @@ fn write_answers(
             ],
         )?;
         answer.no = tx.last_insert_rowid();
-        past.answers.insert(answer.no, answer.clone());
-        let mut marks = Vec::new();
         for part in &marked.items {
-            let verdict = past.mark(answer.no, &part.item, part.mark, part.error, sent.now_ms);
+            let judged = after.judged(&answer, part, sent.now_ms);
             tx.execute(
                 "INSERT INTO answer_items(answer_no, item, mark, outcome, why, error) VALUES(?1, ?2, ?3, ?4, ?5, ?6)",
-                params![answer.no, part.item, part.mark, verdict.outcome, verdict.why, verdict.error],
+                params![answer.no, part.item, part.mark, judged.outcome, judged.why, judged.error],
             )?;
             let beside =
                 || request.noticed_beside(part, named.filter(|_| request.answers.len() > 1));
@@ -356,13 +349,10 @@ fn write_answers(
                     params![answer.no, part.item, note],
                 )?;
             }
-            marks.push(Marked {
-                item: part.item.clone(),
-                mark: part.mark,
-                verdict,
-            });
+            answer.parts.push(judged);
         }
-        answers.push(Answered { answer, marks });
+        after.answers.push(answer.clone());
+        answers.push(answer);
     }
     if let Some(task) = closes {
         tx.execute(
@@ -386,10 +376,10 @@ fn write_reply(tx: &Connection, sent: &Sent, turn_no: i64) -> Done<Option<i64>> 
         }
     }
     for (how, items) in [
-        ("explained", &reply.explained_items()),
-        ("hinted", &reply.hinted),
-        ("worked", &reply.worked),
-        ("read", &reply.read),
+        (How::Explained, &reply.explained_items()),
+        (How::Hinted, &reply.hinted),
+        (How::Worked, &reply.worked),
+        (How::Read, &reply.read),
     ] {
         for item in items {
             tx.execute(
@@ -437,11 +427,10 @@ fn write_reply(tx: &Connection, sent: &Sent, turn_no: i64) -> Done<Option<i64>> 
 fn correct(
     tx: &Connection,
     book: &Book,
-    past: &mut Past,
+    after: &mut Rows,
     turn_no: i64,
     sent: &Sent,
-) -> Done<Vec<(String, Marked)>> {
-    let mut ids = BTreeMap::new();
+) -> Done<Vec<Corrected>> {
     let mut fixes = Vec::new();
     let mut notes = Vec::new();
     for fix in &sent.request.correct {
@@ -466,7 +455,6 @@ fn correct(
             )
             .into());
         }
-        ids.insert(answer.no, id);
         for item in named {
             fixes.push(Fix {
                 answer: answer.no,
@@ -481,7 +469,7 @@ fn correct(
     }
     let notes = notes.into_iter().chain(std::iter::repeat(None));
     let mut corrected = Vec::new();
-    for ((fix, verdict), note) in past.correct(&fixes, sent.now_ms).into_iter().zip(notes) {
+    for ((fix, verdict), note) in after.correct(&fixes, sent.now_ms).into_iter().zip(notes) {
         tx.execute(
             "INSERT INTO corrections(answer_no, item, turn_no, mark, outcome, why, note, at_ms, error, source)
              VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
@@ -490,12 +478,11 @@ fn correct(
                 sent.now_ms, verdict.error, fix.source
             ],
         )?;
-        let marked = Marked {
+        corrected.push(Corrected {
+            answer: fix.answer,
             item: fix.item,
-            mark: fix.mark,
-            verdict,
-        };
-        corrected.push((ids[&fix.answer].to_owned(), marked));
+            no_answer: fix.no_answer,
+        });
     }
     Ok(corrected)
 }
@@ -520,16 +507,16 @@ fn dispute(
     Ok(Some(Disputed {
         answer: answer.id.clone(),
         item: part.item.clone(),
-        mark: wire(part.mark),
+        mark: part.mark,
         note: part.fix_note.clone().or_else(|| part.note.clone()),
     }))
 }
 
-fn misplaced(noticed: &Noticed, answers: &[Answered]) -> Option<String> {
+fn misplaced(noticed: &Noticed, answers: &[Answer]) -> Option<String> {
     let named = noticed.named_answer()?;
     let refs: Vec<&str> = answers
         .iter()
-        .filter_map(|a| a.answer.reference.as_deref())
+        .filter_map(|a| a.reference.as_deref())
         .collect();
     if answers.len() == 1 || refs.contains(&named) {
         return None;
@@ -565,15 +552,16 @@ pub(crate) fn write(conn: &Connection, course: &Course, read: Rows, sent: Sent) 
         false => Rows::read(&tx, FOREVER)?,
     };
     let book = Book::of(&tx, &rows, course, FOREVER);
-    let mut past = Past::of(&book);
+    let mut after = rows.clone();
     let first = book.on_thread(thread).next().is_none();
     let turn = write_call(&tx, &book, &sent)?;
     let sent_ms = said.sent_ms.map_or(turn.at, |sent| sent.min(turn.at));
-    let answers = write_answers(&tx, &book, &mut past, &turn, &sent, sent_ms)?;
-    let task = write_reply(&tx, &sent, turn.no)?;
     if !course.map.items.is_empty() {
+        after.mapped_from.get_or_insert(turn.no);
         noticed::mark_mapped(&tx, turn.no)?;
     }
+    let answers = write_answers(&tx, &book, &mut after, &turn, &sent, sent_ms)?;
+    let task = write_reply(&tx, &sent, turn.no)?;
     let mut saw: Vec<&Noticed> = request.noticed.iter().collect();
     saw.retain(|noticed| noticed.saw == Saw::Gap || !said.assent);
     let warned = saw
@@ -619,7 +607,7 @@ pub(crate) fn write(conn: &Connection, course: &Course, read: Rows, sent: Sent) 
             )),
         }
     }
-    let corrected = correct(&tx, &book, &mut past, turn.no, &sent)?;
+    let corrected = correct(&tx, &book, &mut after, turn.no, &sent)?;
     if request.end_sitting {
         tx.execute(
             "INSERT INTO sitting_ends(turn_no, at_ms) VALUES(?1, ?2)",
@@ -645,7 +633,7 @@ pub(crate) fn write(conn: &Connection, course: &Course, read: Rows, sent: Sent) 
         turn_no: turn.no,
         task,
         turn_id: turn.id,
-        answers,
+        answers: answers.iter().map(|answer| answer.no).collect(),
         cuts,
         target: turn.target,
         standing,

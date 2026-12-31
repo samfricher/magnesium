@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use super::adapt::PlanEvidence;
 use super::book::{Answer, Book, Part};
 use super::schedule::{Schedule, current_target};
-use super::turn::{Choice, ErrorKind, Help, Mark, Sureness, wire};
+use super::turn::{Choice, ErrorKind, Help, Mark, Outcome, Sureness, wire};
 use super::{adapt, facts, noticed};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -43,12 +43,12 @@ fn count(entry: &mut ItemEvidence, answer: &Answer, part: &Part) {
         return;
     }
     entry.answers += 1;
-    match &*part.outcome {
-        "pass" => entry.passes += 1,
-        "practised" => entry.practised += 1,
-        "helped" => entry.helped += 1,
-        "missed" => entry.missed += 1,
-        _ => {}
+    match part.outcome {
+        Outcome::Pass => entry.passes += 1,
+        Outcome::Practised => entry.practised += 1,
+        Outcome::Helped => entry.helped += 1,
+        Outcome::Missed => entry.missed += 1,
+        Outcome::Test => {}
     }
 }
 
@@ -117,7 +117,7 @@ fn errors_in<'a>(book: &'a Book) -> (Vec<(&'a Answer, &'a Part)>, usize, usize) 
     missed.retain(|(answer, part)| {
         part.mark != Mark::Right && answer.help == Help::None && !answer.guess
     });
-    missed.sort_by_key(|(answer, part)| (Reverse((answer.at, answer.no)), part.sent));
+    missed.sort_by_key(|(answer, _)| Reverse((answer.at, answer.no)));
     let count = |kind| missed.iter().filter(|(_, part)| part.error == kind).count();
     let (gaps, unsaid) = (count(Some(ErrorKind::Gap)), count(None));
     missed.retain(|(_, part)| part.is_slip());

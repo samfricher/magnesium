@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 
 use super::book::{Answer, Book, Part, Task};
 use super::schedule::{Schedule, current_target, pass_days};
-use super::turn::Mark;
+use super::turn::{Mark, Outcome};
 use crate::attempts::local_time;
 use crate::course_map::Map;
 use crate::pass_receipts::{Miss, receipt};
@@ -63,7 +63,7 @@ pub(super) fn rows(book: &Book) -> Vec<Value> {
     for (answer, part) in book.marks_by_time() {
         let mut row = row(map, answer, part, book.task(answer.task));
         let pass = pass_day.get(&(answer.no, &*part.home));
-        row["cold"] = json!(part.outcome == "pass");
+        row["cold"] = json!(part.outcome == Outcome::Pass);
         row["outcome"] = json!(part.outcome);
         row["error"] = json!(part.error);
         row["pass"] = json!(pass);

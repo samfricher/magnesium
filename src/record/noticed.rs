@@ -2,11 +2,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use chrono::NaiveDate;
 use rusqlite::{Connection, params};
+use serde::Serialize;
 use serde_json::{Value, json};
 
 use super::book::{Answer, Book};
-use super::commit::Answered;
-use super::rules::Past;
 use super::state::{Event, History, ItemState, Kind};
 use super::turn::{Help, Noticed, Posed, Saw, SourceState};
 use crate::sql::{Sql, rows_of};
@@ -22,7 +21,7 @@ rows_of! {
         at: i64,
     } and {
         day: NaiveDate,
-        barred: Option<&'static str>,
+        barred: Option<Barred>,
     }
 
     struct Form {
@@ -30,38 +29,58 @@ rows_of! {
         item: String,
         form: String,
     } and {
-        after: &'static str,
+        after: After,
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Barred {
+    Guess,
+    Helped,
+    Supplied,
+    Unsaid,
+    Open,
+}
+
+#[derive(Clone, Copy, Debug, Default, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum After {
+    Right,
+    Broke,
+    Again,
+    #[default]
+    Nothing,
 }
 
 impl Row {
     fn own_work(&self) -> bool {
-        matches!(self.barred, None | Some("unsaid"))
+        matches!(self.barred, None | Some(Barred::Unsaid))
     }
 
-    fn credit(&self, events: &[Event]) -> Option<&'static str> {
+    fn credit(&self, events: &[Event]) -> Option<Value> {
         if self.saw == Saw::Gap || self.answer.is_none() {
             return None;
         }
         let passes = || events.iter().filter(|event| event.kind == Kind::Pass);
         Some(match self.barred {
-            Some(why) => why,
-            None if passes().any(|event| event.step && event.turn == self.turn) => "pass",
-            None if passes().any(|event| event.day == self.day) => "once",
-            None => "soon",
+            Some(why) => json!(why),
+            None if passes().any(|event| event.step && event.turn == self.turn) => json!("pass"),
+            None if passes().any(|event| event.day == self.day) => json!("once"),
+            None => json!("soon"),
         })
     }
 }
 
-fn barred(answer: &Answer) -> Option<&'static str> {
+fn barred(answer: &Answer) -> Option<Barred> {
     match answer.source {
         _ if answer.is_test() => None,
-        _ if answer.guess => Some("guess"),
-        _ if answer.help != Help::None => Some("helped"),
-        _ if answer.posed == Posed::StepSupplied => Some("supplied"),
-        None => Some("unsaid"),
+        _ if answer.guess => Some(Barred::Guess),
+        _ if answer.help != Help::None => Some(Barred::Helped),
+        _ if answer.posed == Posed::StepSupplied => Some(Barred::Supplied),
+        None => Some(Barred::Unsaid),
         Some(SourceState::Closed) => None,
-        Some(_) => Some("open"),
+        Some(_) => Some(Barred::Open),
     }
 }
 
@@ -108,14 +127,7 @@ pub(super) fn steps(book: &Book, rows: &BTreeMap<String, Vec<Row>>) -> Vec<(Stri
         let kept = rows.iter().filter(|row| row.saw == Saw::Used);
         used.extend(kept.filter_map(|row| Some((home, row, book.answer(row.answer?)?))));
     }
-    if used.is_empty() {
-        return Vec::new();
-    }
-    let mut past = Past::of(book);
-    used.retain(|(_, row, answer)| {
-        past.own_ids = book.mapped_from.is_none_or(|from| row.turn < from);
-        past.step_passes(answer.no, &row.item)
-    });
+    used.retain(|(_, row, answer)| book.step_passes(answer, &row.item));
     let step = |(home, _, answer): (&String, _, _)| (home.clone(), Event::step(book, answer));
     used.into_iter().map(step).collect()
 }
@@ -154,21 +166,21 @@ pub(super) fn write(
     turn_no: i64,
     at_ms: i64,
     found: &[&Noticed],
-    answers: &[Answered],
+    answers: &[Answer],
 ) -> rusqlite::Result<Vec<String>> {
     let mut told = Vec::new();
     for saw in [Saw::Gap, Saw::Used] {
         for one in found.iter().filter(|one| one.saw == saw) {
             let named = one.named_answer();
             let answer = answers.iter().find(|one| {
-                named.is_some() && (answers.len() == 1 || one.answer.reference.as_deref() == named)
+                named.is_some() && (answers.len() == 1 || one.reference.as_deref() == named)
             });
             let kept = tx.execute(
                 "INSERT OR IGNORE INTO observations(turn_no, answer_no, item, kind, text, at_ms)
                  VALUES(?1, ?2, ?3, ?4, ?5, ?6)",
                 params![
                     turn_no,
-                    answer.map(|one| one.answer.no),
+                    answer.map(|one| one.no),
                     one.item.trim(),
                     saw,
                     one.words.trim(),
@@ -217,10 +229,10 @@ pub(crate) fn forms(book: &Book) -> BTreeMap<String, Vec<Form>> {
             let next = turns.iter().copied().find(|turn| *turn > form.turn);
             let shown = evidence.iter().find(|(turn, _)| *turn > form.turn);
             form.after = match shown.filter(|(turn, _)| next.is_none_or(|next| *turn <= next)) {
-                Some((_, true)) => "right",
-                Some((_, false)) => "broke",
-                None if next.is_some() => "again",
-                None => "nothing",
+                Some((_, true)) => After::Right,
+                Some((_, false)) => After::Broke,
+                None if next.is_some() => After::Again,
+                None => After::Nothing,
             };
         }
     }

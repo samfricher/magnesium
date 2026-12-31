@@ -6,7 +6,7 @@ use super::book::{Book, Rows, Turn};
 use super::commit::Committed;
 use super::facts::{clip, named};
 use super::schedule::Schedule;
-use super::turn::{Mark, PLANNER_BRIEF_BYTES, TurnRequest};
+use super::turn::{Outcome, PLANNER_BRIEF_BYTES, TurnRequest};
 use crate::course_map::{PlanFacts, replan_asked};
 use crate::workspace::Workspace;
 
@@ -33,15 +33,9 @@ pub(crate) fn read(rows: &Rows, without_turn: Option<i64>) -> PlanEvidence {
             continue;
         }
         evidence.marked.insert(part.home.clone(), answer.at);
-        let pass = match &*part.outcome {
-            "pass" => Some(true),
-            "missed" | "test" if answer.slipped(part) => None,
-            "helped" | "missed" => Some(false),
-            "test" => Some(part.mark == Mark::Right),
-            _ => None,
-        };
-        if let Some(pass) = pass {
-            evidence.latest.insert(part.home.clone(), (pass, answer.at));
+        if part.outcome != Outcome::Practised && !answer.slipped(part) {
+            let latest = (answer.passed(part), answer.at);
+            evidence.latest.insert(part.home.clone(), latest);
         }
     }
     for answer in &rows.answers {

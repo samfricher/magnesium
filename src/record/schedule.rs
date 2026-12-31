@@ -6,7 +6,7 @@ use super::book::{Answer, Book, Chosen, Part, Task, Unsure};
 use super::memory::{Memory, Rating, recall_after, stability_after};
 use super::queue::{self, Costs, Entry, Home, Why};
 use super::state::{History, ItemState, Kind};
-use super::turn::{Choice, Help, Mark, day_in};
+use super::turn::{Choice, Help, How, Mark, day_in};
 use super::untried::{self, Askable, Untried};
 use crate::course_map::{Map, RecordTarget};
 use crate::study_day::SITTING_GAP_MS;
@@ -473,7 +473,7 @@ impl<'a> Schedule<'a> {
             schedule.askable = Some(askable);
         }
         let given_away = book.touches.iter().filter(|touch| {
-            matches!(&*touch.how, "worked" | "read") && book.turn(touch.turn).at >= book.since
+            matches!(touch.how, How::Worked | How::Read) && book.turn(touch.turn).at >= book.since
         });
         let mut put_off: BTreeSet<String> = given_away.map(|touch| touch.home.clone()).collect();
         let aside = chosen

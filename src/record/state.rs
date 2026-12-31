@@ -7,7 +7,7 @@ use super::book::{Answer, Book, Part};
 use super::memory::{Memory, Rating};
 use super::noticed::{self, Row};
 use super::store::{Done, fail};
-use super::turn::{Help, Mark, Posed, SourceState, Sureness};
+use super::turn::{Help, Mark, Outcome, Posed, SourceState, Sureness};
 use crate::sql::Sql;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -39,12 +39,8 @@ impl Event {
     fn of(book: &Book, answer: &Answer, part: &Part) -> Self {
         let test = answer.is_test();
         let slip = answer.slipped(part);
-        let passed = if test {
-            part.mark == Mark::Right
-        } else {
-            part.outcome == "pass"
-        };
-        let missed = test || matches!(&*part.outcome, "helped" | "missed");
+        let passed = answer.passed(part);
+        let missed = !matches!(part.outcome, Outcome::Pass | Outcome::Practised);
         Self {
             kind: match () {
                 () if passed => Kind::Pass,

@@ -319,11 +319,11 @@ fn asked_again_today(book: &Book, target: Option<&str>, task: &Task) -> bool {
 }
 
 fn can_pass(book: &Book, task: &Task) -> bool {
-    let past = rules::Past::of(book);
+    let own_ids = book.course.map.items.is_empty() && book.own_ids(i64::MAX);
     task.items.iter().any(|item| {
-        let shown = past.last_shown(item, i64::MAX, Some(task.no));
+        let shown = book.last_shown(item, i64::MAX, Some(task.no));
         crate::study_day::pass_wait(shown, book.now).is_open()
-            && past.named_beside(item, Some(task.no), book.now).is_none()
+            && !(own_ids && book.named_beside(item, Some(task.no), book.now).is_some())
     })
 }
 
