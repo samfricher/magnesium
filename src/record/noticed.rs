@@ -154,13 +154,6 @@ pub(super) fn gaps(rows: &[Row], events: &[Event], state: &mut ItemState) {
             .is_some_and(|at| !recalled().any(|row| row.at > at));
 }
 
-pub(super) fn mark_mapped(tx: &Connection, turn_no: i64) -> rusqlite::Result<usize> {
-    tx.execute(
-        "INSERT OR IGNORE INTO meta(key, value) VALUES('mapped_from_turn', ?1)",
-        [turn_no.to_string()],
-    )
-}
-
 pub(super) fn write(
     tx: &Connection,
     turn_no: i64,

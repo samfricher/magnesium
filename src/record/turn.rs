@@ -7,7 +7,6 @@ use crate::sql::stored_as_its_name;
 pub(crate) use crate::sql::wire;
 
 pub(crate) const PLANNER_BRIEF_BYTES: usize = 8000;
-pub(super) const IF_FROM_MEMORY: &str = "Right. It counts as a pass if you did it from memory.";
 
 #[derive(Clone, Copy, Debug, Deserialize, JsonSchema, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]

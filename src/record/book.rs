@@ -105,7 +105,6 @@ rows_of! {
 pub(crate) struct Rows {
     version: i64,
     pub(crate) moves: Moves,
-    pub(super) mapped_from: Option<i64>,
     pub(crate) turns: Vec<Turn>,
     pub(crate) touches: Vec<Touch>,
     pub(crate) tasks: Vec<Task>,
@@ -192,9 +191,6 @@ impl Rows {
             version: version(conn)?,
             moves: Moves::load(conn)?,
             turns: turns(conn, now)?,
-            mapped_from: conn
-                .row("SELECT CAST(value AS INTEGER) FROM meta WHERE key = 'mapped_from_turn'", [])?
-                .map(|(turn,)| turn),
             touches: conn.rows(
                 "SELECT turn_no AS turn, item, how FROM touches ORDER BY turn_no, item, how",
                 [],

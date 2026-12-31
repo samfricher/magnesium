@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use super::book::{Answer, Part, Rows};
 use super::turn::{
-    AnswerKind, ErrorKind, Help, How, ItemMark, Mark, Outcome, Posed, SourceState, day_in, wire,
+    AnswerKind, ErrorKind, Help, ItemMark, Mark, Outcome, Posed, SourceState, day_in, wire,
 };
 use crate::attempts::local_time;
 use crate::study_day::{PassWait, earliest_pass_ms, pass_wait};
@@ -49,10 +49,6 @@ pub(super) const ASKED: &str = "SELECT i.item, i.task_no AS task, coalesce(
   FROM task_items i JOIN tasks k ON k.task_no = i.task_no JOIN turns t ON t.turn_no = k.turn_no";
 
 impl Rows {
-    pub(super) fn own_ids(&self, turn: i64) -> bool {
-        self.mapped_from.is_none_or(|from| turn < from)
-    }
-
     pub(super) fn last_shown(&self, item: &str, before: i64, except: Option<i64>) -> Option<i64> {
         let home = self.moves.home(item);
         let taught = self.touches.iter();
@@ -68,37 +64,6 @@ impl Rows {
             .chain(asked.map(|asked| asked.at))
             .chain(answered.map(|(answer, _)| answer.at))
             .max()
-    }
-
-    pub(super) fn named_beside(
-        &self,
-        item: &str,
-        task: Option<i64>,
-        now_ms: i64,
-    ) -> Option<String> {
-        let posed = self.task(task)?.turn;
-        let home = self.moves.home(item);
-        let mut taught = self.touches.iter().filter(|touch| touch.turn == posed);
-        let other = taught.find(|touch| touch.home != home)?;
-        let reply_ms = self.turn(posed).at;
-        let answered = |(answer, _): (&Answer, &Part)| answer.turn <= posed;
-        if self.last_shown(item, posed, None).is_some()
-            || self.on(&home).any(answered)
-            || pass_wait(Some(reply_ms), now_ms).is_open()
-        {
-            return None;
-        }
-        let how = match other.how {
-            How::Hinted => "hinted at",
-            How::Worked => "worked",
-            How::Read => "set reading on",
-            How::Explained => "explained",
-        };
-        Some(format!(
-            "first named in the reply at {} that {how} {}: with no course map the record cannot tell the two apart",
-            clock(reply_ms),
-            other.home
-        ))
     }
 
     fn second_slip(&self, item: &str, given: &Answer) -> bool {
@@ -157,7 +122,7 @@ impl Rows {
             );
         }
         let shown = self.last_shown(item, given.turn, given.task);
-        if let Some(why) = self.too_soon(given, item, shown, now_ms) {
+        if let Some(why) = too_soon(given, shown, now_ms) {
             return verdict(Outcome::Practised, why);
         }
         match given.source {
@@ -174,37 +139,6 @@ impl Rows {
                 },
             ),
         }
-    }
-
-    fn too_soon(
-        &self,
-        given: &Answer,
-        item: &str,
-        shown: Option<i64>,
-        now_ms: i64,
-    ) -> Option<String> {
-        let why = match pass_wait(shown, given.at) {
-            PassWait::SameDay { shown_ms } => {
-                format!(
-                    "shown or asked earlier the same day, at {}",
-                    clock(shown_ms)
-                )
-            }
-            PassWait::TooSoon { shown_ms } => format!(
-                "shown or asked at {}, under 6 hours before: a pass needs a night's sleep and 6 hours between",
-                clock(shown_ms)
-            ),
-            PassWait::Open if self.own_ids(given.turn) => {
-                self.named_beside(item, given.task, given.at)?
-            }
-            PassWait::Open => return None,
-        };
-        let from = earliest_pass_ms(given.at);
-        Some(if from > now_ms {
-            format!("{why}, so it can count from {}", moment(from, now_ms))
-        } else {
-            why
-        })
     }
 
     pub(super) fn judged(&self, given: &Answer, sent: &ItemMark, now_ms: i64) -> Part {
@@ -288,6 +222,28 @@ impl Rows {
         };
         all.into_iter().filter_map(fixed).collect()
     }
+}
+
+fn too_soon(given: &Answer, shown: Option<i64>, now_ms: i64) -> Option<String> {
+    let why = match pass_wait(shown, given.at) {
+        PassWait::SameDay { shown_ms } => {
+            format!(
+                "shown or asked earlier the same day, at {}",
+                clock(shown_ms)
+            )
+        }
+        PassWait::TooSoon { shown_ms } => format!(
+            "shown or asked at {}, under 6 hours before: a pass needs a night's sleep and 6 hours between",
+            clock(shown_ms)
+        ),
+        PassWait::Open => return None,
+    };
+    let from = earliest_pass_ms(given.at);
+    Some(if from > now_ms {
+        format!("{why}, so it can count from {}", moment(from, now_ms))
+    } else {
+        why
+    })
 }
 
 pub(super) fn clock(at_ms: i64) -> String {

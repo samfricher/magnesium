@@ -556,10 +556,6 @@ pub(crate) fn write(conn: &Connection, course: &Course, read: Rows, sent: Sent) 
     let first = book.on_thread(thread).next().is_none();
     let turn = write_call(&tx, &book, &sent)?;
     let sent_ms = said.sent_ms.map_or(turn.at, |sent| sent.min(turn.at));
-    if !course.map.items.is_empty() {
-        after.mapped_from.get_or_insert(turn.no);
-        noticed::mark_mapped(&tx, turn.no)?;
-    }
     let answers = write_answers(&tx, &book, &mut after, &turn, &sent, sent_ms)?;
     let task = write_reply(&tx, &sent, turn.no)?;
     let mut saw: Vec<&Noticed> = request.noticed.iter().collect();

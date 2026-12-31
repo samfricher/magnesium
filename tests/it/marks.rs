@@ -56,15 +56,7 @@ fn what_was_taught_earns_no_pass_until_a_later_study_day_and_six_hours_on() {
 }
 
 #[test]
-fn on_a_course_map_a_first_sight_right_answer_passes_and_without_one_an_id_named_beside_another_does_not()
- {
-    let beside = json!({"explained": [{"item": "a", "form": ""}], "task": {"ref": "b", "items": ["b"], "posed": "as_source"}});
-    let l = Lesson::new();
-    l.teaches(beside);
-    l.wait(5);
-    l.answers(marked("b", "right"));
-    assert_eq!(l.outcome("b"), "practised");
-
+fn a_first_sight_right_answer_passes() {
     let l = Lesson::mapped(
         json!({"target": "m", "facts": {"label": "Midterm", "at": "2027-03-01 09:00"},
         "items": [{"kind": "task", "title": "one", "ref": "a"}, {"kind": "task", "title": "two", "ref": "b"}]}),
