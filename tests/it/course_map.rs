@@ -419,7 +419,6 @@ fn no_plan_is_written_or_shown_from_a_record_that_cannot_be_read() {
     assert!(!read.status.success(), "{read:?}");
 }
 
-#[cfg(unix)]
 #[test]
 fn nothing_is_read_or_written_through_a_link_out_of_the_folder() {
     use std::os::unix::fs::symlink;

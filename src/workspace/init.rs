@@ -161,7 +161,7 @@ fn git_exclude_file(root: &Path) -> Result<Option<PathBuf>, String> {
         return Ok(None);
     }
     let text = String::from_utf8(output.stdout).map_err(|_| "Git returned a non-UTF-8 path")?;
-    Ok(Some(root.join(text.trim_end_matches(['\r', '\n']))))
+    Ok(Some(root.join(text.trim_end_matches('\n'))))
 }
 
 fn set_in_environment(name: &str) -> Option<OsString> {
@@ -173,15 +173,10 @@ fn set_up_plugin(root: &Path, plugin: &Path, warnings: &mut Vec<String>) -> Resu
     let user_settings = set_in_environment("CLAUDE_CONFIG_DIR")
         .map(PathBuf::from)
         .or_else(|| {
-            let home = set_in_environment("HOME")
-                .or_else(|| set_in_environment("USERPROFILE").filter(|_| cfg!(windows)))?;
+            let home = set_in_environment("HOME")?;
             Some(Path::new(&home).join(".claude"))
         })
-        .ok_or(if cfg!(windows) {
-            "no Claude Code settings directory (set HOME, USERPROFILE or CLAUDE_CONFIG_DIR)"
-        } else {
-            "no Claude Code settings directory (set HOME or CLAUDE_CONFIG_DIR)"
-        })?
+        .ok_or("no Claude Code settings directory (set HOME or CLAUDE_CONFIG_DIR)")?
         .join("settings.json");
     declare_marketplace(&user_settings, plugin)?;
     let local = root.join(LOCAL_SETTINGS);
@@ -317,23 +312,11 @@ fn permission_rules(plugin: &Path) -> Vec<String> {
         .map(|skill| format!("Skill(magnesium:{skill})"));
     [
         TOOLS_RULE.to_owned(),
-        format!("Read({}/**)", absolute_for_claude(plugin)),
+        format!("Read(/{}/**)", plugin.display()),
     ]
     .into_iter()
     .chain(skills)
     .collect()
-}
-
-fn absolute_for_claude(path: &Path) -> String {
-    let path = path.to_string_lossy();
-    if !cfg!(windows) {
-        return format!("/{path}");
-    }
-    let path = path.replace('\\', "/");
-    match path.split_once(':') {
-        Some((drive, rest)) => format!("//{}{rest}", drive.to_ascii_lowercase()),
-        None => format!("/{path}"),
-    }
 }
 
 fn enable_here(

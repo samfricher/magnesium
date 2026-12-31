@@ -63,7 +63,6 @@ fn a_request_for_every_course_is_read_in_another_course_and_moving_it_leaves_it_
     assert_eq!(listed["standing"][0]["words"], "short answers", "{listed}");
     there(&["_internal", "standing", "--move", "e1"]);
     assert_eq!(wishes(&l, &[]), Vec::<Value>::new());
-    #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         let file = l.e.data_dir().join("standing.jsonl");

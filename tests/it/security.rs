@@ -12,7 +12,6 @@ fn a_damaged_config_is_reported_without_its_text() {
     assert!(!said.contains("SECURITY_CONFIG_SENTINEL_7f3c"), "{said}");
 }
 
-#[cfg(unix)]
 #[test]
 fn a_store_that_is_a_link_is_refused_and_what_it_points_at_is_left_alone() {
     use crate::support::v2;

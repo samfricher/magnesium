@@ -133,7 +133,6 @@ fn a_citation_of_a_changed_or_deleted_file_shows_nothing() {
     course.close();
 }
 
-#[cfg(unix)]
 #[test]
 fn a_file_that_could_not_be_opened_is_read_once_it_can_be_and_known_as_deleted_once_it_is() {
     use std::os::unix::fs::PermissionsExt;
@@ -164,9 +163,7 @@ fn a_file_is_opened_by_its_exact_name_whatever_is_in_the_name() {
             .collect::<Vec<_>>()
             .join(" "),
     ];
-    if cfg!(unix) {
-        names.extend(["lesson\"draft".to_owned(), "lesson*draft".to_owned()]);
-    }
+    names.extend(["lesson\"draft".to_owned(), "lesson*draft".to_owned()]);
     let slides = pdf(&["cover", "the walrus theorem"]);
     let mut course = Course::new(&[]);
     for name in &names {

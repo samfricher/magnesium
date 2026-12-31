@@ -40,11 +40,7 @@ fn plugin_dir(report: &Value) -> PathBuf {
 }
 
 fn rules(report: &Value) -> Value {
-    let folder = plugin_dir(report).to_str().unwrap().replace('\\', "/");
-    let folder = match folder.split_once(':') {
-        Some((drive, rest)) if cfg!(windows) => format!("/{}{rest}", drive.to_ascii_lowercase()),
-        _ => folder,
-    };
+    let folder = plugin_dir(report).display().to_string();
     json!([
         "mcp__plugin_magnesium_magnesium__*",
         format!("Read(/{folder}/**)"),
@@ -91,11 +87,8 @@ fn init_makes_an_empty_study_folder_once_and_leaves_the_learners_files_alone() {
 
     let nested = e.workspace.join("statistics");
     fs::create_dir(&nested).unwrap();
-    let mut command = e.command_in(&e.root);
-    if cfg!(windows) {
-        command.env_remove("HOME");
-    }
-    let output = command
+    let output = e
+        .command_in(&e.root)
         .env("PATH", &e.root)
         .args(["init"])
         .arg(&nested)
@@ -114,7 +107,6 @@ fn init_makes_an_empty_study_folder_once_and_leaves_the_learners_files_alone() {
     assert_eq!(shared, ["claude-plugin"], "no learner state is shared");
 }
 
-#[cfg(unix)]
 #[test]
 fn init_does_not_write_through_a_link_in_place_of_the_git_exclude_file() {
     let e = new_folder();
@@ -263,7 +255,6 @@ fn a_store_init_cannot_use_is_refused_and_left_as_it_is() {
     assert_eq!(fs::read(&copied).unwrap(), before);
 }
 
-#[cfg(unix)]
 #[test]
 fn what_init_makes_is_private_and_never_written_through_a_link() {
     use std::os::unix::fs::{PermissionsExt, symlink};
