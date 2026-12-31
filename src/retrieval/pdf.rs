@@ -114,7 +114,7 @@ fn pages_of(bytes: &[u8]) -> Result<Vec<Page>, String> {
         for (page, read) in group.iter().zip(read.0) {
             pages[*page] = read.lines;
         }
-        let done = done.unwrap_or_else(|_| Err(OutputError::FormatError(std::fmt::Error)));
+        let done = done.unwrap_or(Err(OutputError::FormatError(std::fmt::Error)));
         finished += begun - usize::from(done.is_err());
         if let Err(error) = done {
             failure = Some(failed(error));
@@ -193,8 +193,15 @@ struct Pages(Vec<PageLines>);
 
 struct Line {
     text: String,
-    size: f64,
+    sizes: f64,
+    letters: f64,
     top: f64,
+}
+
+impl Line {
+    fn size(&self) -> f64 {
+        (2.0 * self.sizes / self.letters).round() / 2.0
+    }
 }
 
 #[derive(Default)]
@@ -251,10 +258,13 @@ impl OutputDev for Pages {
                     line.text.push(' ');
                 }
                 line.text.push_str(text);
+                line.sizes += size;
+                line.letters += 1.0;
             }
             _ => page.lines.push(Line {
                 text: text.to_owned(),
-                size,
+                sizes: size,
+                letters: 1.0,
                 top: (page.top - at.m32) / page.height,
             }),
         }
@@ -291,7 +301,7 @@ fn titles(mut outline: Toc, pages: &[Vec<Line>]) -> Vec<Option<String>> {
     let mut on_pages: HashMap<String, usize> = HashMap::new();
     for page in pages {
         for line in page {
-            *sizes.entry((line.size * 2.0).round() as i64).or_default() += line.text.len();
+            *sizes.entry((line.size() * 2.0) as i64).or_default() += line.text.len();
         }
         let near_the_top = page.iter().filter(|line| line.top <= TOP_SHARE);
         let distinct: HashSet<_> = near_the_top
@@ -308,20 +318,22 @@ fn titles(mut outline: Toc, pages: &[Vec<Line>]) -> Vec<Option<String>> {
     let could_be_one = |line: &&Line| {
         let words = line.text.split_whitespace().count();
         line.top <= TOP_SHARE
-            && line.size >= body * TITLE_OVER_BODY
+            && line.size() >= body * TITLE_OVER_BODY
             && (1..=MOST_TITLE_WORDS).contains(&words)
             && line.text.chars().count() <= MOST_TITLE_CHARS
             && line.text.contains(char::is_alphabetic)
+            && !line.text.contains(char::is_control)
             && !line.text.trim_end().ends_with(',')
             && on_pages[&without_numbers(&line.text)] < HEADER_PAGES.max(pages.len() / 2)
     };
     let largest = |page: &Vec<Line>| {
         let lines = page.iter().rev().filter(could_be_one);
-        let line = lines.max_by(|a, b| a.size.total_cmp(&b.size));
+        let line = lines.max_by(|a, b| a.size().total_cmp(&b.size()));
         line.map(|line| one_line(&line.text))
     };
     let mut own: Vec<_> = pages.iter().map(largest).collect();
-    let with_text = pages.iter().filter(|page| !page.is_empty()).count();
+    let has_a_top = |page: &&Vec<Line>| page.iter().any(|line| line.top <= TOP_SHARE);
+    let with_text = pages.iter().filter(has_a_top).count();
     if own.iter().flatten().count() * 2 < with_text {
         own.fill(None);
     }

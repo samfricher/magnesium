@@ -34,16 +34,13 @@ pub fn eventually(what: &str, mut happened: impl FnMut() -> bool) {
 
 pub fn prepare_text_fixture(environment: &TestEnvironment, path: &str, bytes: impl AsRef<[u8]>) {
     let hash = fixture_hash(bytes);
-    let mut client = McpClient::spawn(environment, &[]);
-    client.initialize();
-    let mut id = 1;
-    eventually(&format!("{path} is indexed"), || {
-        id += 1;
-        let request = json!({"query": path, "path_prefix": path});
-        let found = client.call_value(id, "search_sources", request);
-        found["hits"][0]["content_sha256"] == hash
-    });
-    client.close_cleanly();
+    environment.json(&["_internal", "index"]);
+    let read: String = open_index(environment)
+        .query_row("SELECT state FROM files WHERE path = ?1", [path], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    assert!(read.contains(&hash), "{path}: {read}");
 }
 
 pub fn write_source(root: &Path, path: &str, bytes: impl AsRef<[u8]>) {
@@ -101,7 +98,7 @@ impl Course {
         let mut found = Value::Null;
         eventually("every file is read", || {
             found = self.search(arguments.clone());
-            found["reconciliation"].is_null() && found["files"]["waiting"] == 0
+            found["still_reading"].is_null()
         });
         found
     }
@@ -137,15 +134,13 @@ pub fn open_index(environment: &TestEnvironment) -> Connection {
 }
 
 pub fn search_words_match_the_passages(environment: &TestEnvironment) {
-    let index = Connection::open(environment.control("index/source-search.sqlite")).unwrap();
-    for table in ["source_search", "source_search_ranked"] {
-        index
-            .execute(
-                &format!("INSERT INTO {table}({table}, rank) VALUES ('integrity-check', 1)"),
-                [],
-            )
-            .unwrap_or_else(|error| panic!("{table}: {error}"));
-    }
+    let sql = "SELECT count(*) FROM (SELECT id FROM passages WHERE file IN (SELECT id FROM files)
+        INTERSECT SELECT id FROM words_docsize)
+        UNION SELECT count(*) FROM passages UNION SELECT count(*) FROM words_docsize";
+    let index = open_index(environment);
+    let mut counts = index.prepare(sql).unwrap();
+    let counts = counts.query_map([], |row| row.get::<_, i64>(0)).unwrap();
+    assert_eq!(counts.count(), 1, "words were left behind or lost");
 }
 
 pub fn paths(found: &Value) -> Vec<String> {

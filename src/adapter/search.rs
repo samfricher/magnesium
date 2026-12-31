@@ -101,10 +101,12 @@ fn snippet<'a>(body: &'a str, words: &[String]) -> &'a str {
             length = 0;
         }
     }
-    let best = (0..starts.len())
-        .max_by_key(|at| held(&starts[*at]))
-        .unwrap_or(0);
-    from(starts[best.saturating_sub(1)])
+    let best = (0..starts.len()).map(|at| (held(&starts[at]), at)).max();
+    let line_before = match best {
+        Some((1.., at)) => at.saturating_sub(1),
+        _ => 0,
+    };
+    from(starts[line_before])
 }
 
 #[cfg(test)]
@@ -122,7 +124,7 @@ mod tests {
             "{filler}Tides\nThe moon pulls the ocean into two bulges, so high tides come twice.\n{filler}"
         );
         let excerpt = snippet(&body, "why does the moon cause a high tide twice");
-        assert_eq!(excerpt.lines().position(|line| line == "Tides"), Some(1));
+        assert_eq!(excerpt.lines().position(|line| line == "Tides"), Some(0));
         assert!(excerpt.chars().count() <= SNIPPET_CHARS);
     }
 

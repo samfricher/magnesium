@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 
 use super::Result;
 use super::policy::{LeftOut, Policy, by_kind};
-use super::text::{Passage, plain_letters};
+use super::text::{Passage, path_words, plain_letters};
 use crate::sql::Sql;
 use crate::workspace::{apply_sync_policy, open_private_lock, private_database, shown_path};
 
@@ -255,7 +255,7 @@ impl Index {
             )?
             .execute(params![
                 self.last_insert_rowid(),
-                path,
+                path_words(path),
                 title,
                 plain_letters(&passage.body)
             ])?;

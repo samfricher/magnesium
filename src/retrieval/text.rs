@@ -16,6 +16,7 @@ fn pattern(pattern: &str) -> Regex {
 }
 
 static LIGATURE: LazyLock<Regex> = LazyLock::new(|| pattern("[\u{fb00}-\u{fb06}]"));
+static NAME_PART: LazyLock<Regex> = LazyLock::new(|| pattern("[0-9]+|[A-Z]*[a-z]+|[A-Z]+"));
 static MARKDOWN_TITLE: LazyLock<Regex> =
     LazyLock::new(|| pattern(r"^ {0,3}(#{1,6})[ \t]+(.*?)[ \t]*#*[ \t]*(?:\{[#.][^}]*\})?\s*$"));
 static FENCE: LazyLock<Regex> = LazyLock::new(|| pattern(r"^\s*(```|~~~)"));
@@ -48,6 +49,14 @@ pub(super) fn plain_letters(text: &str) -> Cow<'_, str> {
         let letter = found[0].chars().next().unwrap_or('\u{fb00}');
         PLAIN[letter as usize - 0xfb00]
     })
+}
+
+pub(super) fn path_words(path: &str) -> String {
+    let parts = NAME_PART.find_iter(path).map(|part| part.as_str());
+    std::iter::once(path)
+        .chain(parts)
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 pub(super) fn text_of(path: &Path, bytes: Vec<u8>) -> Option<String> {
