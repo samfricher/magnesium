@@ -336,6 +336,29 @@ const startsAgainInVain = async (on) => {
   await on.page.getByText("is not on this Mac").waitFor();
   assert.equal(await front(on, ".turn").count(), 3, "the lesson stays on the page");
 };
+const refusesWhileBusy = async (on) => {
+  const [turns, refused] = [front(on, ".turn"), "The tutor is still answering. Send your message again when it finishes."];
+  const before = await turns.count();
+  on.answers.send = async () => {
+    await on.say({ type: "turn_started" });
+    await on.say({ type: "text_delta", text: "The plan is " });
+    await sleep(200);
+    throw refused;
+  };
+  await on.send("and the units?");
+  await on.page.getByText(refused).waitFor();
+  assert.equal(await line(on).innerText(), "and the units?", "the words are back in the box");
+  await turns.last().getByText("The plan is").waitFor({ timeout: 1000 });
+  await on.say({ type: "text_done", text: "The plan is ready." });
+  await on.say({ type: "turn_ended", ok: true, interrupted: false, error: null });
+  await on.say({ type: "settled" });
+  await turns.last().getByText("The plan is ready.").waitFor();
+  assert.deepEqual([await turns.count(), await turns.last().locator(".you").count()], [before + 1, 0], "the reply stands as a turn of its own");
+  on.answers.send = () => null;
+  const again = on.page.waitForRequest((request) => /"cmd":"send/.test(request.postData()));
+  await line(on).press("Enter");
+  await again;
+};
 const drawsDiagrams = async (on) => {
   await on.send("Draw the cycle");
   await on.say({ type: "turn_started" });
@@ -496,6 +519,7 @@ const SCENES = {
   "two-lessons": { ...lesson(secondTakesTheTutor), ...ofThree },
   "page-keys": lesson(erasesNothing),
   "start-fails": fresh(failsToStart),
+  "refused-while-busy": answered(refusesWhileBusy),
   "start-again-fails": answered(startsAgainInVain),
   diagram: lesson(drawsDiagrams),
   "model-list-reading-up": answered(readsUp, seesMore, seesModels),
@@ -526,4 +550,4 @@ export const VIEWS = [
   ...["s2-answer", "panel", "model-lesson"].map((scene) => ({ name: `${scene}-narrow`, scene, size: NARROW })),
   { name: "symbols-no-hints", scene: "symbols", size: WIDE, prefs: { hints: false } },
 ];
-export const SMOKE = ["s1-cold", "s2-answer", "s2-answer-large", "s2-answer-narrow", "workspace", "new-session", "panel-large", "panel-narrow", "long-lesson", "settings", "symbols", "symbols-no-hints", "start-fails", "start-again-fails", "two-lessons", "page-keys", "diagram", "model-list-reading-up", "links-closed", "document-picker"];
+export const SMOKE = ["s1-cold", "s2-answer", "s2-answer-large", "s2-answer-narrow", "workspace", "new-session", "panel-large", "panel-narrow", "long-lesson", "settings", "symbols", "symbols-no-hints", "start-fails", "start-again-fails", "refused-while-busy", "two-lessons", "page-keys", "diagram", "model-list-reading-up", "links-closed", "document-picker"];

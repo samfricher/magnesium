@@ -224,8 +224,8 @@ export function Session({ tab }: { tab: SessionTab }) {
       onTitle(tab.key, "");
       dispatch({ type: "reset" });
     }
-    dispatch({ type: "failed", error: said(problem) });
-    dispatch({ type: "released" });
+    note(String(problem));
+    if (shell.busy !== tab.key) dispatch({ type: "released" });
     if (back && placeOf(place).sent?.ms === back.ms) comesBack(back);
   });
   const went = (sending: Promise<void>, back: Sent | null) => sending.catch((problem: unknown) => failed(problem, back, !inLesson));

@@ -42,6 +42,12 @@ const ended = { type: "turn_ended", ok: true, interrupted: false, error: null };
 }
 
 {
+  const answered = heard(send(emptySession, { learner: "x = 2", ms: 1 }), { type: "turn_started" }, { type: "text_done", text: "Right." }, ended);
+  const unasked = heard(answered, { type: "turn_started" }, { type: "text_done", text: "The plan is ready." }, ended);
+  assert.deepEqual(turnsOf(unasked).map(({ learner, tutor }) => [learner, tutor]), [["x = 2", "Right."], ["", "The plan is ready."]], "a reply nobody asked for is a turn of its own, as it is in the record");
+}
+
+{
   const kept = { ms: 1, learner: "x = 2", tutor: "Right.", interrupted: false };
   const marks = [{ id: "e1:slope", mark: "right" }];
   const opened = reduce(reduce(emptySession, { type: "shown", turns: [kept], task: null }), { type: "reopened" });
