@@ -179,7 +179,9 @@ pub(crate) fn of_a_turn(
             (NoticeKind::SignIn, SIGN_IN.into())
         }
         _ if ended.subtype == "error_max_turns" => {
-            return Err("The tutor ran out of steps for one reply. Send your message again.".into());
+            return Err(
+                "The tutor ran out of steps for one reply. Send your message again.".into(),
+            );
         }
         _ if said.is_empty() => {
             return Err("The reply ended with an error. Send your message again.".into());

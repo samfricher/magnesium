@@ -8,9 +8,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use mg_core::agent::{AgentEvent, lock};
-use mg_core::claude::ClaudeCode;
 use mg_core::commands::Out;
-use mg_core::{Manager, Store, files, visual};
+use mg_core::{Manager, Store, files, store, visual};
 use serde_json::{Value, json};
 
 static LISTENING: Mutex<Vec<TcpStream>> = Mutex::new(Vec::new());
@@ -89,8 +88,7 @@ fn main() -> io::Result<()> {
 
     let hear = |event: AgentEvent| tell(&json!({"event": "agent", "payload": event}).to_string());
     let manager = Arc::new(Manager::new(
-        Arc::new(Store::open()),
-        Arc::new(ClaudeCode::default()),
+        Store::at(store::default_root()),
         Arc::new(hear),
     ));
 

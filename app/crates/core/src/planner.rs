@@ -220,6 +220,7 @@ impl Planning {
             Some(earlier) if run.asked && !earlier.asked => earlier.process.kill(),
             Some(_) if run.asked => {
                 self.hear(&format!("A planning run for another request is still going, so this one for {} was not started. Send the brief again once its report arrives.", run.target));
+                drop(now);
                 return tell();
             }
             Some(_) => return,
@@ -234,6 +235,7 @@ impl Planning {
                     "The planning run for {} did not start: {error}.",
                     run.target
                 ));
+                drop(now);
                 return tell();
             }
         };

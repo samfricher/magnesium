@@ -1,39 +1,20 @@
-#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
-
 use std::path::Path;
 use std::sync::Arc;
 
 use mg_core::agent::AgentEvent;
-use mg_core::claude::ClaudeCode;
 use mg_core::commands::{self, Out};
-use mg_core::{files, Manager, Store};
+use mg_core::{files, store, Manager, Store};
 use serde::Serialize;
 use tauri::ipc::{Invoke, InvokeBody, InvokeResponseBody};
 use tauri::{Emitter, Manager as _, WindowEvent};
 
+mod drive;
 mod menu;
+mod share;
+mod still;
 mod visual;
 mod webkit;
 mod window;
-
-#[cfg(target_os = "macos")]
-mod drive;
-#[cfg(target_os = "macos")]
-mod share;
-#[cfg(target_os = "macos")]
-mod still;
-
-#[cfg(not(target_os = "macos"))]
-mod share {
-    #[tauri::command]
-    pub fn share_file() -> Result<(), &'static str> {
-        Err("Sharing is on the Mac only.")
-    }
-}
-
-fn plain<T, E: std::fmt::Display>(result: Result<T, E>) -> Result<T, String> {
-    result.map_err(|error| error.to_string())
-}
 
 #[tauri::command(async)]
 fn initial_folder() -> Option<String> {
@@ -95,7 +76,7 @@ fn answer(invoke: Invoke) -> bool {
         let manager = message.webview_ref().state::<Manager>();
         let said = match message.payload() {
             InvokeBody::Json(args) => handler(&manager, args),
-            InvokeBody::Raw(sent) => commands::attach_bytes(&manager, sent),
+            InvokeBody::Raw(sent) => commands::attach_bytes(sent),
         };
         match said? {
             Out::Json(text) => Ok(InvokeResponseBody::Json(text)),
@@ -106,27 +87,22 @@ fn answer(invoke: Invoke) -> bool {
 }
 
 fn main() {
-    #[cfg(target_os = "macos")]
     let picture = still::start_reading();
-    let builder = tauri::Builder::default()
+    tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .register_asynchronous_uri_scheme_protocol("firstframe", |_context, _request, script| {
             window::hold_first_frame(script)
         })
-        .register_uri_scheme_protocol("visual", |_context, request| visual::serve(&request));
-    #[cfg(target_os = "macos")]
-    let builder = builder.on_web_content_process_terminate(|webview| {
-        let _ = webview.reload();
-    });
-    builder
+        .register_uri_scheme_protocol("visual", |_context, request| visual::serve(&request))
+        .on_web_content_process_terminate(|webview| {
+            let _ = webview.reload();
+        })
         .setup(|app| {
-            #[cfg(target_os = "macos")]
             drive::start(app);
             mg_core::paths::warm_up();
             let handle = app.handle().clone();
             let manager = Manager::new(
-                Arc::new(Store::open()),
-                Arc::new(ClaudeCode::default()),
+                Store::at(store::default_root()),
                 Arc::new(move |event: AgentEvent| {
                     let _ = handle.emit("agent", event);
                 }),
@@ -139,10 +115,7 @@ fn main() {
                 app.state::<menu::MenuBar>()
                     .chosen(app, event.id().as_ref());
             });
-            #[cfg(target_os = "macos")]
             window::open(app, picture);
-            #[cfg(not(target_os = "macos"))]
-            window::open(app);
             Ok(())
         })
         .on_window_event(|window, event| {

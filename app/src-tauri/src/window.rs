@@ -6,17 +6,13 @@ use mg_core::Manager;
 use tauri::http::Response;
 use tauri::{App, AppHandle, Manager as _, UriSchemeResponder, WebviewWindow};
 
-#[cfg(target_os = "macos")]
-use crate::still;
-use crate::webkit;
+use crate::{still, webkit};
 
 const HOLD_AT_MOST: Duration = Duration::from_millis(500);
-#[cfg(target_os = "macos")]
 const SHOW_ANYWAY: Duration = Duration::from_millis(1500);
 const QUIT_ANYWAY: Duration = Duration::from_millis(600);
 
 static HELD: Mutex<Vec<UriSchemeResponder>> = Mutex::new(Vec::new());
-#[cfg(target_os = "macos")]
 static SHOWN: AtomicBool = AtomicBool::new(false);
 static LEFT: AtomicBool = AtomicBool::new(false);
 
@@ -48,7 +44,6 @@ pub fn first_frame() {
     }
 }
 
-#[cfg(target_os = "macos")]
 fn see_through(window: &WebviewWindow, unseen: bool) {
     let _ = webkit::on_view(window, move |_, window| {
         window.setAlphaValue(if unseen { 0.0 } else { 1.0 });
@@ -56,7 +51,6 @@ fn see_through(window: &WebviewWindow, unseen: bool) {
     });
 }
 
-#[cfg(target_os = "macos")]
 pub fn open(app: &App, picture: still::Reading) {
     let Some(window) = main(app.handle()) else {
         return;
@@ -75,16 +69,6 @@ pub fn open(app: &App, picture: still::Reading) {
     });
 }
 
-#[cfg(not(target_os = "macos"))]
-pub fn open(app: &App) {
-    if let Some(window) = main(app.handle()) {
-        webkit::prepare(&window);
-        let _ = window.show();
-        let _ = window.set_focus();
-    }
-}
-
-#[cfg(target_os = "macos")]
 #[tauri::command]
 pub fn show_window(app: AppHandle) {
     if SHOWN.swap(true, Ordering::SeqCst) {
@@ -99,10 +83,6 @@ pub fn show_window(app: AppHandle) {
     }
 }
 
-#[cfg(not(target_os = "macos"))]
-#[tauri::command]
-pub fn show_window() {}
-
 fn leave(app: &AppHandle) {
     if !LEFT.swap(true, Ordering::SeqCst) {
         app.state::<Manager>().shut_down();
@@ -113,7 +93,6 @@ fn leave(app: &AppHandle) {
 pub fn quit(app: &AppHandle) {
     let late = app.clone();
     after(QUIT_ANYWAY, move || leave(&late));
-    #[cfg(target_os = "macos")]
     if SHOWN.load(Ordering::SeqCst) && still::keep(app, leave).is_some() {
         return;
     }

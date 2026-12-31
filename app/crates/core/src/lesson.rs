@@ -458,10 +458,10 @@ impl Lesson {
                 }
             }
             Stream::ContentBlockDelta {
-                delta: Delta::TextDelta { text },
+                delta: Delta::Text { text },
             } => self.show(text),
             Stream::ContentBlockDelta {
-                delta: Delta::InputJsonDelta { partial_json },
+                delta: Delta::Input { partial_json },
             } => {
                 let more = self
                     .state()
@@ -867,8 +867,11 @@ impl Lesson {
     }
 
     fn at_work(&self) -> bool {
+        if self.planning.going() {
+            return true;
+        }
         let state = self.state();
-        state.turn != Phase::Idle || !state.cards.is_empty() || self.planning.going()
+        state.turn != Phase::Idle || !state.cards.is_empty()
     }
 
     fn is_due_a_clean_start(&self) -> bool {
