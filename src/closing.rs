@@ -1,9 +1,8 @@
 use std::process::ExitCode;
 
 use chrono::NaiveDate;
-use serde_json::{Value, json};
+use serde_json::json;
 
-use crate::cli::show;
 use crate::workspace::Workspace;
 
 const LINE_CHARS: usize = 64;
@@ -141,27 +140,15 @@ pub(crate) fn stop_hook_lines(workspace: &Workspace, by: &str) -> Option<String>
     (first && !lines.is_empty()).then(|| lines.join("\n"))
 }
 
-fn closing_here() -> Result<Value, String> {
-    let workspace = Workspace::needed_here()?;
-    workspace.id().map_err(|error| error.to_string())?;
-    let now_ms = crate::study_day::now_ms();
-    let sitting = crate::sittings::latest(&workspace).ok().flatten();
-    Ok(json!({
-        "sitting": sitting.map(|sitting| json!({
-            "ended_ms": sitting.ended_ms,
-        })),
-        "closing": crate::record::closing(&workspace, now_ms).map(|closing| json!({"lines": closing.lines()})),
-    }))
-}
-
-pub(crate) fn print_closing(as_json: bool) -> ExitCode {
-    show(closing_here(), as_json, |value| {
-        value["closing"]["lines"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .map(|line| format!("{}\n", line.as_str().unwrap_or_default()))
-            .collect()
+pub(crate) fn print_closing() -> ExitCode {
+    crate::record::by_hand(|workspace, now_ms| {
+        workspace.id().map_err(|error| error.to_string())?;
+        let sitting = crate::sittings::latest(workspace).ok().flatten();
+        let closing = crate::record::closing(workspace, now_ms);
+        Ok(json!({
+            "sitting": sitting.map(|sitting| json!({"ended_ms": sitting.ended_ms})),
+            "closing": closing.map(|closing| json!({"lines": closing.lines()})),
+        }))
     })
 }
 

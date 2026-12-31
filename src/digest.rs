@@ -16,7 +16,7 @@ const MAX_RECENT_SESSIONS: usize = 3;
 const SKIPPED_NAMES: [&str; 2] = ["AGENTS.md", "CLAUDE.md"];
 
 pub(crate) fn print_digest() -> ExitCode {
-    crate::cli::show(digest_here(), true, |_| String::new())
+    crate::cli::show(digest_here())
 }
 
 fn digest_here() -> Result<Value, String> {
@@ -83,7 +83,7 @@ fn plan_of(target: &Target, today: NaiveDate) -> Value {
 }
 
 pub(crate) fn print_for_window() -> ExitCode {
-    crate::cli::show(for_window(), true, |_| String::new())
+    crate::cli::show(for_window())
 }
 
 fn for_window() -> Result<Value, String> {

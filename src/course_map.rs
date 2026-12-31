@@ -16,7 +16,6 @@ mod views;
 mod write;
 
 use std::path::{Path, PathBuf};
-use std::process::ExitCode;
 
 use chrono::NaiveDate;
 use serde_json::{Value, json};
@@ -308,45 +307,6 @@ fn counts_line(name: &str, counts: &Value) -> String {
     )
 }
 
-pub(crate) fn print_map(target: Option<&str>, as_of: Option<&str>, as_json: bool) -> ExitCode {
-    let cwd = std::env::current_dir().map_err(|e| e.to_string());
-    let value = cwd.and_then(|cwd| told(&Workspace::needed_at(&cwd)?, target, as_of));
-    crate::cli::show(value, as_json, text_view)
-}
-
-fn told(workspace: &Workspace, target: Option<&str>, as_of: Option<&str>) -> Result<Value, String> {
-    workspace.id().map_err(|error| error.to_string())?;
-    let slug = target.map(target_slug).transpose()?;
-    let Some(open) = Open::existing(workspace)? else {
-        let map = Map::default();
-        let evidence = Evidence::on_file(workspace, &map, None, None)?;
-        return Ok(json!({"map": "none", "noticed_beside": views::noticed_beside(&evidence)}));
-    };
-    if let Some(text) = as_of {
-        let at = chrono::DateTime::parse_from_rfc3339(text)
-            .map_err(|e| format!("--as-of {text}: {e}"))?;
-        let mut facts = history::as_of(&open.conn, at.timestamp_millis())?;
-        if let Some(slug) = &slug {
-            facts.retain(|fact| fact["target"] == *slug || fact["target"] == history::FOLDER);
-        }
-        return Ok(json!({"as_of": text, "facts": facts}));
-    }
-    let evidence = &open.evidence(slug.as_deref())?;
-    if let Some(slug) = slug {
-        return Ok(views::target_view(
-            &open,
-            evidence,
-            &slug,
-            views::EVERYTHING,
-        ));
-    }
-    let mut value = views::overview(evidence);
-    if open.map.targets.is_empty() {
-        value["noticed_beside"] = views::noticed_beside(evidence);
-    }
-    Ok(value)
-}
-
 pub(crate) fn for_window(workspace: &Workspace, wanted: Option<&str>) -> Result<Value, String> {
     workspace.id().map_err(|error| error.to_string())?;
     let open = Open::existing(workspace)?;
@@ -356,8 +316,11 @@ pub(crate) fn for_window(workspace: &Workspace, wanted: Option<&str>) -> Result<
         .as_ref()
         .zip(known.or_else(|| nearest(targets.clone())))
     else {
-        let found = told(workspace, None, None)?;
-        return Ok(json!({"map": "none", "noticed_beside": found["noticed_beside"]}));
+        let nothing = Map::default();
+        let map = open.as_ref().map_or(&nothing, |open| &open.map);
+        let view = open.as_ref().map(|open| &open.view);
+        let evidence = Evidence::on_file(workspace, map, view, None)?;
+        return Ok(json!({"map": "none", "noticed_beside": views::noticed_beside(&evidence)}));
     };
     let evidence = open.evidence(Some(&target.slug))?;
     let mut view = views::target_view(open, &evidence, &target.slug, views::EVERYTHING);
@@ -365,50 +328,4 @@ pub(crate) fn for_window(workspace: &Workspace, wanted: Option<&str>) -> Result<
         .map(|target| json!({"target": target.slug, "label": target.label}))
         .collect();
     Ok(view)
-}
-
-fn text_view(value: &Value) -> String {
-    let word = |value: &Value| value.as_str().unwrap_or_default().to_owned();
-    let each = |list: &Value, line: &dyn Fn(&Value) -> String| -> String {
-        list.as_array().into_iter().flatten().map(line).collect()
-    };
-    if value["map"] == "none" {
-        let why = value["note"].as_str();
-        return format!("{}\n", why.unwrap_or("No course map in this folder yet."));
-    }
-    if value["facts"].is_array() {
-        let as_of = word(&value["as_of"]);
-        let lines = each(&value["facts"], &|fact| {
-            let named = [word(&fact["target"]), word(&fact["fact"])].join(" ");
-            let (named, was) = (named.trim_start(), word(&fact["value"]));
-            let until = fact["until"].as_str().map(|day| format!(", changed {day}"));
-            let (from, until) = (word(&fact["from"]), until.unwrap_or_default());
-            format!("  {named}: {was} (from {from}{until})\n")
-        });
-        if lines.is_empty() {
-            return format!("Nothing on the map had been written down by {as_of}.\n");
-        }
-        return format!("The map as it stood at {as_of}\n{lines}");
-    }
-    let counts = |value: &Value| counts_line(&word(&value["label"]), &value["coverage"]);
-    if value["targets"].is_array() {
-        let targets = each(&value["targets"], &|target| counts(target) + ".\n");
-        return format!(
-            "Course map: {} files, {} items, {} use links.\n{targets}",
-            value["files_on_map"], value["items"], value["links"]
-        );
-    }
-    let files = each(&value["files"], &|file| {
-        let name = file["file"].as_str().or(file["title"].as_str());
-        let (name, items) = (name.unwrap_or_default(), &file["items"]);
-        match items.as_u64() {
-            Some(0) => String::new(),
-            _ => format!(
-                "  {name}: {items} items, {} never asked\n",
-                file["never_asked"]
-            ),
-        }
-    });
-    let cut = &value["coverage"]["cut"];
-    format!("{}, {cut} cut.\n{files}", counts(value))
 }

@@ -410,18 +410,16 @@ pub(crate) fn for_window(workspace: &Workspace, now_ms: i64) -> Done<Option<Valu
     })
 }
 
-pub(crate) fn print_schedule(target: Option<&str>, as_json: bool) -> ExitCode {
-    let found = || {
-        let workspace = Workspace::needed_here()?;
-        let found = schedule_value(&workspace, target, now_ms())?;
+pub(crate) fn print_schedule(target: Option<&str>) -> ExitCode {
+    by_hand(|workspace, now_ms| {
+        let found = schedule_value(workspace, target, now_ms)?;
         Ok(found.unwrap_or_else(|| json!({"record": "none"})))
-    };
-    crate::cli::show(found(), as_json, |value| schedule::text(value) + "\n")
+    })
 }
 
 pub(crate) fn by_hand(change: impl FnOnce(&Workspace, i64) -> Result<Value, String>) -> ExitCode {
     let done = Workspace::needed_here().and_then(|workspace| change(&workspace, now_ms()));
-    crate::cli::show(done, true, |_| String::new())
+    crate::cli::show(done)
 }
 
 pub(crate) fn message_by_hand(workspace: &Workspace, event: &str) -> Result<Value, String> {

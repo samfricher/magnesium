@@ -52,34 +52,13 @@ impl<T> Told<T> for io::Result<T> {
     }
 }
 
-pub(crate) fn run_init(path: Option<&PathBuf>, as_json: bool) -> ExitCode {
-    match initialize(path.map_or(Path::new("."), PathBuf::as_path)) {
-        Ok(mut report) => {
-            let root = PathBuf::from(report["root"].as_str().unwrap_or_default());
-            let indexing = crate::retrieval::start_background_index(&root);
-            if as_json {
-                report["ok"] = json!(true);
-                report["indexing"] = json!(indexing);
-                println!("{report}");
-            } else {
-                print_report(&report);
-                if indexing {
-                    println!("Search: indexing this folder's files in the background");
-                }
-            }
-            ExitCode::SUCCESS
-        }
-        Err(error) => {
-            if as_json {
-                println!("{}", json!({"ok": false, "error": error}));
-            }
-            eprintln!("magnesium: {error}");
-            if !as_json {
-                eprintln!("Fix the reported path and rerun `magnesium init` to resume.");
-            }
-            ExitCode::FAILURE
-        }
+pub(crate) fn run_init(path: Option<&PathBuf>) -> ExitCode {
+    let mut report = initialize(path.map_or(Path::new("."), PathBuf::as_path));
+    if let Ok(report) = &mut report {
+        let root = PathBuf::from(report["root"].as_str().unwrap_or_default());
+        report["indexing"] = json!(crate::retrieval::start_background_index(&root));
     }
+    crate::cli::show(report)
 }
 
 fn initialize(folder: &Path) -> Result<Value, String> {
@@ -399,39 +378,4 @@ fn enable_here(
         write_settings(local, settings)?;
     }
     Ok(Some(added))
-}
-
-fn print_report(report: &Value) {
-    let texts = |value: &Value| -> Vec<String> {
-        let texts = value.as_array().into_iter().flatten();
-        texts.filter_map(Value::as_str).map(str::to_owned).collect()
-    };
-    let text = |value: &Value| value.as_str().unwrap_or_default().to_owned();
-    for warning in texts(&report["warnings"]) {
-        eprintln!("{warning}");
-    }
-    println!("Magnesium initialized at {}", text(&report["root"]));
-    let claude = &report["claude"];
-    let folder_settings = text(&claude["folder_settings"]);
-    match claude["status"].as_str() {
-        Some("enabled") => {
-            println!(
-                "Claude Code plugin: enabled for this folder ({folder_settings}); start a new Claude Code session here"
-            );
-            if !texts(&claude["added_rules"]).is_empty() {
-                println!(
-                    "Claude Code plugin: allowed Magnesium's tools, plugin files and skills in {LOCAL_SETTINGS}"
-                );
-            }
-        }
-        Some("disabled") => println!(
-            "Claude Code plugin: disabled for this folder by {folder_settings}; that choice was kept"
-        ),
-        _ => println!(
-            "Claude Code plugin: not enabled; {}",
-            text(&claude["reason"])
-        ),
-    }
-    println!("sessions: off until you type /magnesium:learn or /magnesium:papers");
-    println!("learner state: {}", text(&report["learner_state"]));
 }

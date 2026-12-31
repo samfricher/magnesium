@@ -12,7 +12,6 @@ use crate::course_map::{RecordTarget, RecordView};
 use crate::study_day::SITTING_GAP_MS;
 
 mod words;
-pub(crate) use words::text;
 
 const SETTLED_NEVER_MISSED: usize = 2;
 const SETTLED_AFTER_A_MISS: usize = 3;

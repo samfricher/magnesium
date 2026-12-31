@@ -32,20 +32,6 @@ pub(crate) fn keep(conn: &Connection, rollover: u8, now_ms: i64) -> Result<(), S
 
 type Span = (String, String, String, i64, Option<i64>);
 
-pub(crate) fn as_of(conn: &Connection, at_ms: i64) -> Result<Vec<Value>, String> {
-    let sql = "SELECT target, fact, value, valid_from_ms, valid_until_ms FROM facts_valid
-                WHERE value IS NOT NULL AND valid_from_ms <= ?1
-                  AND (valid_until_ms IS NULL OR ?1 < valid_until_ms)
-                ORDER BY target, fact";
-    let found: Vec<Span> = conn.rows(sql, [at_ms]).map_err(fail)?;
-    let told = |(target, fact, value, from, until): Span| {
-        json!({"target": target, "fact": fact, "value": value,
-               "from": day(from), "until": until.map(day),
-               "valid_from_ms": from, "valid_until_ms": until})
-    };
-    Ok(found.into_iter().map(told).collect())
-}
-
 pub(crate) fn earlier_values(conn: &Connection, target: &str) -> Vec<Value> {
     let sql = "SELECT target, fact, value, valid_from_ms, valid_until_ms FROM facts_valid
                 WHERE target = ?1 AND value IS NOT NULL AND valid_until_ms IS NOT NULL

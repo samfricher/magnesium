@@ -254,36 +254,14 @@ fn verdicts(root: &Path, cwd: &Path, given: &[PathBuf]) -> Vec<Verdict> {
         .collect()
 }
 
-fn render(verdicts: &[Verdict]) -> String {
-    verdicts
-        .iter()
-        .map(|verdict| {
-            let state = if verdict.searchable {
-                "search reads it"
-            } else {
-                "left out of search"
-            };
-            let note = match (verdict.searchable, verdict.reason) {
-                (true, None) => String::new(),
-                _ => format!(". {}", verdict.detail),
-            };
-            format!("{}: {state}{note}\n", verdict.path)
-        })
-        .collect()
-}
-
-pub(crate) fn run(paths: &[PathBuf], as_json: bool) -> ExitCode {
-    let result = (|| -> Result<Vec<Verdict>, String> {
+pub(crate) fn run(paths: &[PathBuf]) -> ExitCode {
+    let found = || {
         let cwd = std::env::current_dir()
             .and_then(fs::canonicalize)
             .map_err(|error| error.to_string())?;
-        let root = match Workspace::discover(&cwd).map_err(|error| error.to_string())? {
-            Some(workspace) => workspace.root().to_path_buf(),
-            None => cwd.clone(),
-        };
-        Ok(verdicts(&root, &cwd, paths))
-    })();
-    let text = result.as_deref().map(render).unwrap_or_default();
-    let found = result.map(|files| json!({ "files": files }));
-    crate::cli::show(found, as_json, |_| text)
+        let workspace = Workspace::discover(&cwd).map_err(|error| error.to_string())?;
+        let root = workspace.map_or_else(|| cwd.clone(), |found| found.root().to_path_buf());
+        Ok(json!({ "files": verdicts(&root, &cwd, paths) }))
+    };
+    crate::cli::show(found())
 }
