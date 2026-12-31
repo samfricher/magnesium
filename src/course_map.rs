@@ -190,8 +190,7 @@ fn write(
     let mut conn = store::open(workspace)?;
     let now_ms = now_ms();
     let marks = crate::record::plan_evidence(workspace)?.unwrap_or_default();
-    let tx = store::begin(&mut conn)?;
-    let map = store::read(&tx)?;
+    let (tx, map) = store::begin(&mut conn)?;
     let before = history::all_facts(&map);
     let mut writing = Writing {
         map,
@@ -287,7 +286,10 @@ fn nearest<'a>(targets: impl Iterator<Item = &'a Target>) -> Option<&'a Target> 
 }
 
 pub(crate) fn notice_clause(workspace: &Workspace) -> Option<String> {
-    let open = Open::existing(workspace).ok()??;
+    let open = match Open::existing(workspace) {
+        Ok(open) => open?,
+        Err(why) => return Some(format!(" Course map: {why}")),
+    };
     let target = nearest(
         open.course
             .map

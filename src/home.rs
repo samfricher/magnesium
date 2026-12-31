@@ -30,9 +30,11 @@ fn for_window() -> Result<Value, String> {
         return Ok(json!({"active": false}));
     };
     let now_ms = crate::study_day::now_ms();
+    let plans = plans(&workspace, now_ms);
     Ok(json!({
         "active": true,
-        "plans": plans(&workspace, now_ms)?,
+        "map_problem": plans.as_ref().err(),
+        "plans": plans.as_deref().unwrap_or_default(),
         "record": crate::record::for_window(&workspace, now_ms)?,
     }))
 }

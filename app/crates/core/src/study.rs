@@ -45,7 +45,8 @@ pub struct NextUp {
 pub struct Course {
     active: bool,
     pub plans: Vec<plan::Exam>,
-    record: Record,
+    map_problem: Option<String>,
+    record: Option<Record>,
 }
 
 #[derive(Default, Deserialize)]
@@ -115,14 +116,18 @@ pub fn named(folder: &Path) -> String {
 
 pub fn home(folder: &Path) -> Home {
     let (course, state, message) = match runtime::home(folder) {
-        Ok(course) if course.active => (course, HomeState::Ready, None),
+        Ok(mut course) if course.active => {
+            let why = course.map_problem.take();
+            let message = why.map(|why| format!("Your record is safe, but {why}"));
+            (course, HomeState::Ready, message)
+        }
         Ok(course) => (course, HomeState::NotSetUp, Some("This space isn’t set up for Magnesium yet. Setting it up adds a hidden folder for the record of your answers and leaves your own files as they are.".to_owned())),
         Err(error) => (Course::default(), HomeState::Unreadable, Some(format!("Magnesium could not read this space: {error}."))),
     };
     let Record {
         schedule,
         papers_sat,
-    } = course.record;
+    } = course.record.unwrap_or_default();
     let exam = plan::nearest(course.plans);
     Home {
         folder: folder.to_string_lossy().into_owned(),
@@ -177,6 +182,8 @@ mod tests {
         let day = Some("2026-12-03".to_owned());
         assert_eq!(first(json!([])), ("drill two".into(), day));
         assert_eq!(first(json!(["f25.q1"])), ("Certificates".into(), None));
+        let new = Course::deserialize(json!({"active": true, "plans": [], "record": null}));
+        assert!(new.unwrap().record.is_none());
         let empty = Schedule::deserialize(json!({"record": "none"})).unwrap();
         assert_eq!(empty.next_up(), None);
     }

@@ -216,7 +216,9 @@ impl<'a> Scoped<'a> {
             above.is_some_and(|above| above.marks.is_some())
         };
         for question in questions.filter(|item| !map.above(&item.id).into_iter().any(marked)) {
-            let hit = hit(&question.id);
+            let sources = map.uses(&question.id).filter(|used| map.is_problem(used));
+            let traced = std::iter::once(&*question.id).chain(sources);
+            let hit: BTreeSet<_> = traced.flat_map(hit).collect();
             for at in &hit {
                 rows[*at].paper_marks += question.marks.unwrap_or(0.0) / hit.len() as f64;
             }

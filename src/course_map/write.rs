@@ -10,6 +10,7 @@ use super::request::{
     BlockDone, BlockWrite, CarryWrite, CourseMapRequest, ForecastWrite, ItemKind, ItemWrite,
     LinkWrite, Quote, ScopeState, ScopeWrite, SlotWrite, TargetFacts,
 };
+use super::scope::Scoped;
 use crate::record::store::open_read;
 use crate::record::{PlanEvidence, day_in};
 use crate::sql::Sql;
@@ -145,6 +146,7 @@ impl Writing<'_> {
             return Err("facts, scope, forecast, blocks and carried need target".into());
         }
         let slug = slug.unwrap_or_default();
+        let owed = self.questions_owed(&slug);
         if let Some(facts) = &request.facts {
             self.at = "facts".to_owned();
             let set = self.set_facts(&slug, facts);
@@ -183,9 +185,13 @@ impl Writing<'_> {
             self.report.count("blocks", blocks.len());
         }
         if self.faults.is_empty() {
+            for n in 1..=request.blocks.as_ref().map_or(0, Vec::len) as i64 {
+                self.roll_forward(&slug, n);
+            }
             self.each("blocks_done", &request.blocks_done, |on, done| {
                 on.close_block(&slug, done)
             });
+            self.warn_of_dropped(&slug, &owed);
         }
         if let Some(forecast) = &request.forecast {
             self.set_forecast(&slug, forecast);
@@ -741,16 +747,33 @@ impl Writing<'_> {
     fn close_block(&mut self, slug: &str, done: &BlockDone) -> Result<(), String> {
         let n = i64::from(done.n);
         let day = valid_day(&done.done)?;
+        let mut blocks = self.map.target_mut(slug).blocks.iter_mut();
+        let block = blocks.find(|block| block.n == n);
+        let block = block.ok_or_else(|| format!("{slug} has no block {n}"))?;
+        block.done = Some(Done {
+            day,
+            spent: done.spent,
+        });
+        self.roll_forward(slug, n);
+        Ok(())
+    }
+
+    fn roll_forward(&mut self, slug: &str, n: i64) {
         let evidence = Evidence::of_marks(&self.map, self.marks);
-        let target = self.map.target(slug);
-        let missing = || format!("{slug} has no block {n}");
-        let target = target.ok_or_else(missing)?;
-        let closed = target.blocks.iter().find(|block| block.n == n);
-        let closed = closed.ok_or_else(missing)?.clone();
+        let Some(target) = self.map.target(slug) else {
+            return;
+        };
+        let mut done = target.blocks.iter().filter(|block| block.done.is_some());
+        let Some(closed) = done.find(|block| block.n == n).cloned() else {
+            return;
+        };
         let standing = Standing::new(&evidence, target);
-        let others = standing.open_blocks().filter(|block| block.n != n);
-        let elsewhere: BTreeSet<&str> = others.flat_map(|block| words(&block.tasks)).collect();
-        let owed = standing.still_owed(&closed);
+        let open = standing.open_blocks();
+        let elsewhere: BTreeSet<&str> = open.flat_map(|block| words(&block.tasks)).collect();
+        let mut owed = standing.still_owed(&closed);
+        owed.retain(|task| {
+            target.planned.get(*task) != Some(&self.now_ms) || evidence.answered_at(task).is_none()
+        });
         let moving = owed.iter().filter(|task| !elsewhere.contains(*task));
         let moving: Vec<(String, String)> = moving
             .map(|task| ((*task).to_owned(), self.map.title(task)))
@@ -764,13 +787,9 @@ impl Writing<'_> {
         for block in blocks.iter_mut().filter(|block| block.n == n) {
             block.tasks = kept.clone();
             block.minutes = block.minutes.map(|planned| planned - minutes);
-            block.done = Some(Done {
-                day: day.clone(),
-                spent: done.spent,
-            });
         }
         if moving.is_empty() {
-            return Ok(());
+            return;
         }
         let is_open = |block: &Block| block.done.is_none();
         let later = blocks
@@ -803,7 +822,46 @@ impl Writing<'_> {
                 }),
             );
         }
-        Ok(())
+    }
+
+    fn questions_owed(&self, slug: &str) -> Vec<(String, String)> {
+        let map = &self.map;
+        let evidence = Evidence::of_marks(map, self.marks);
+        let Some(target) = map.target(slug) else {
+            return Vec::new();
+        };
+        let standing = Standing::new(&evidence, target);
+        let blocks = target.blocks.iter();
+        let owed = blocks.flat_map(|block| standing.still_owed(block));
+        owed.filter(|id| map.is(id, ItemKind::Exercise) || map.is(id, ItemKind::Question))
+            .filter(|id| evidence.answered_at(id).is_none())
+            .map(|id| (id.to_owned(), map.title(id)))
+            .collect()
+    }
+
+    fn warn_of_dropped(&mut self, slug: &str, owed: &[(String, String)]) {
+        let map = &self.map;
+        let Some(target) = map.target(slug) else {
+            return;
+        };
+        let scoped = Scoped::new(map, target);
+        let tasks = target.blocks.iter().flat_map(|block| words(&block.tasks));
+        let set: BTreeSet<&str> = tasks
+            .flat_map(|task| std::iter::once(task).chain(map.uses(task)))
+            .collect();
+        let dropped = owed.iter().filter(|(id, _)| {
+            let moved = self.report.moved.iter().find(|(from, _)| from == id);
+            let id = moved.map_or(id, |(_, to)| to);
+            let near = map.under(id).into_iter().chain(map.above(id));
+            !scoped.is_cut(id) && !near.into_iter().any(|id| set.contains(id))
+        });
+        let dropped = dropped.map(|(id, title)| format!("{title} ({id})"));
+        let dropped = dropped.collect::<Vec<_>>().join("; ");
+        if !dropped.is_empty() {
+            self.report.list("warnings", format!(
+                "these course questions were planned and never answered, and no block sets them now: {dropped}. Put each back in a block, or cut it by name with its reason."
+            ));
+        }
     }
 
     fn slot(&mut self, slot: &SlotWrite) -> Result<SlotWrite, String> {
