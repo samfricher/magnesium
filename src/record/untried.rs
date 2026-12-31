@@ -25,12 +25,48 @@ impl Untried {
     }
 }
 
+fn numbered(text: &str) -> Option<(&str, &str)> {
+    let at = text.find(|c: char| c.is_ascii_digit())?;
+    let (word, number) = text.split_at(at);
+    let past = |c: char| !c.is_ascii_digit() && c != '.';
+    let number = number.split(past).next()?.trim_end_matches('.');
+    let word = word.trim_end_matches(['.', '-', ' ']);
+    number.contains('.').then_some((word, number))
+}
+
 fn named_by<'a>(map: &'a Map, reference: &str) -> Option<&'a str> {
     let reference = reference.trim().to_lowercase();
-    let ends = reference.match_indices(['.', '-', ' ']).map(|(at, _)| at);
-    let mut names = ends.chain([reference.len()]).rev();
-    let item = names.find_map(|end| map.item(&reference[..end]))?;
-    Some(&item.id)
+    let ends = reference.char_indices().map(|(at, c)| at + c.len_utf8());
+    let whole = |end: &usize| {
+        let after = reference[*end..].chars().next();
+        let last = reference[..*end].chars().next_back();
+        let within = if last.is_some_and(|c| c.is_ascii_digit()) {
+            char::is_numeric
+        } else {
+            char::is_alphanumeric
+        };
+        !after.is_some_and(within)
+    };
+    let own = ends
+        .rev()
+        .filter(whole)
+        .find_map(|end| map.item(&reference[..end]));
+    let by_number = || {
+        let (word, number) = numbered(&reference)?;
+        let kind = if word.starts_with("exam") || word == "eg" {
+            ItemKind::Example
+        } else {
+            ItemKind::Exercise
+        };
+        let mut problems = map.items.iter().filter(|item| item.kind == kind);
+        problems.find(|item| {
+            let title = item.title.to_lowercase();
+            numbered(&title).is_some_and(|(said, own)| {
+                own == number && (word == "eg" || said.starts_with(word))
+            })
+        })
+    };
+    own.or_else(by_number).map(|item| &*item.id)
 }
 
 fn note(tried: &mut Tried, item: &str, first: First) {

@@ -426,3 +426,25 @@ fn a_missed_idea_is_not_put_off_with_the_task_the_tutor_worked() {
     let line = l.line();
     assert!(line.contains(&"again outline.a".to_owned()), "{line:?}");
 }
+
+#[test]
+fn work_named_by_its_number_or_its_part_is_not_set_again() {
+    let named = |title: &str, name: &str| json!({"kind": "exercise", "title": title, "ref": name});
+    let scope = ["a", "x1", "x2", "e18.q2"];
+    let scope = scope.map(|name| json!({"ref": format!("outline.{name}"), "state": "in"}));
+    let l = Lesson::mapped(json!({
+        "target": "m",
+        "facts": {"label": "Midterm", "at": "2999-01-02 09:00"},
+        "items": [{"kind": "idea", "title": "A", "ref": "a"}, named("Exercise 9.81", "x1"), named("Exercise 9.8", "x2"), named("Question 2", "e18.q2")],
+        "scope": scope,
+    }));
+    for reference in ["ex9.81", "outline.e18.q2a"] {
+        l.answers(json!({"ref": reference, "items": [{"item": "outline.a", "mark": "right"}], "help": "none", "source": "closed", "posed": "as_source"}));
+        l.days(1);
+    }
+    let line = l.line();
+    assert!(line.contains(&"new outline.x2".into()), "{line:?}");
+    for done in ["new outline.x1", "new outline.e18.q2"] {
+        assert!(!line.contains(&done.to_owned()), "{line:?}");
+    }
+}
