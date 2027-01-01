@@ -51,10 +51,6 @@ impl Rollover {
             .map(Self)
     }
 
-    pub(crate) const fn hour(self) -> u8 {
-        self.0
-    }
-
     pub(crate) fn current() -> Self {
         Self(CURRENT.load(Ordering::Relaxed))
     }

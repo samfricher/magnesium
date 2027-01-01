@@ -29,10 +29,8 @@ fn the_server_offers_its_seven_tools_and_each_stage_of_guidance_and_nothing_else
         assert_eq!(served["status"], "served", "{stage}: {served}");
         assert!(served["text"].as_str().is_some_and(|text| text.len() > 500));
     }
-    if cfg!(unix) {
-        let sum = c.call_value(3, "compute", json!({"code": "print(equiv('1/2', '0.5'))"}));
-        assert_eq!(sum["stdout"], "True\n", "{sum}");
-    }
+    let sum = c.call_value(3, "compute", json!({"code": "print(equiv('1/2', '0.5'))"}));
+    assert_eq!(sum["stdout"], "True\n", "{sum}");
     c.close_cleanly();
 }
 
@@ -73,7 +71,7 @@ fn a_refused_batch_is_saved_whole_once_only_what_was_wrong_is_sent() {
     ] {
         assert!(said.contains(named), "{named}: {said}");
     }
-    assert_eq!(ask(json!({"action": "read"})).unwrap()["items"], 0);
+    assert_eq!(ask(json!({"action": "read"})).unwrap()["map"], "none");
     for (request, why) in [
         (fix("ffffff", json!({"blocks[0]": day})), "no batch"),
         (

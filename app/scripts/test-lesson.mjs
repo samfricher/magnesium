@@ -1,62 +1,63 @@
 import assert from "node:assert/strict";
-import { registerHooks } from "node:module";
 import "./resolve-ts.mjs";
 
-const drawnTasks = 'export const hasTask = (reply) => /\\*\\*task\\b/i.test(reply); export const poses = (reply, task) => reply.includes(task);';
-registerHooks({
-  resolve(name, context, next) {
-    if (name === "./render" && context.parentURL?.endsWith("/openTask.ts")) return { url: `data:text/javascript,${encodeURIComponent(drawnTasks)}`, shortCircuit: true };
-    return next(name, context);
-  },
-});
-const { askInShort, askOf, parkedAsk, taskPlain } = await import("../src/taskLine.ts");
+const { askInShort, askOf } = await import("../src/ask.ts");
 const { quotable } = await import("../src/selection.ts");
-const { mathsKey } = await import("../src/mathsKeys.ts");
+const { inSpan } = await import("../src/maths.ts");
 
 const stored = new Map();
 globalThis.localStorage = { getItem: (key) => stored.get(key) ?? null, setItem: (key, value) => stored.set(key, value) };
 globalThis.window = { localStorage, setTimeout: () => 0, clearTimeout() {}, addEventListener() {} };
 const { keptAmong, markedSince, marksSoFar, NO_DRAFT, together } = await import("../src/draft.ts");
-const { emptySession, fromMemory, linksOpenBeside, lookedAt, reduce, sentWords, sourceOf, splitAttached, splitQuote, turnMemory, unanswered } = await import("../src/lesson.ts");
-const { putOnLine, takeWords } = await import("../src/lineWords.ts");
+const { emptySession, fromMemory, linksOpenBeside, lookedAt, reduce, sentWords, sourceOf, splitAttached, splitQuote, heardSince, openTask, turnMemory, turnsOf } = await import("../src/lesson.ts");
 const { untriedGroups } = await import("../src/notTried.ts");
-const { openTaskOf } = await import("../src/openTask.ts");
 const { keepPlace, movePlace, placeKey, placeOf } = await import("../src/prefs.ts");
 const { passDay, passDaySpoken, passWords } = await import("../src/words.ts");
 
 const draft = (more = {}) => ({ ...NO_DRAFT, ...more });
 const heard = (state, ...events) => events.reduce((now, event) => reduce(now, { type: "event", event }), state);
 const send = (state, turn) => reduce(state, { type: "sent", turn });
-const turnsOf = (state) => (state.live ? [...state.earlier, state.live] : state.earlier);
 const ended = { type: "turn_ended", ok: true, interrupted: false, error: null };
 
 {
-  const typed = { text: "x = 2", files: [], quote: null, source: "closed" };
-  const card = { ...typed, role: "answer" };
-  const chat = { ...typed, role: "chat", besideTask: true };
   const photo = ["Study/working.png"];
   const beside = { source: "closed", line: true };
   const cases = [
-    [card, "x = 2", { answer: true, source: "closed" }],
-    [{ ...card, text: "", files: photo, source: "peeked" }, "Photo of my working: Study/working.png", { answer: true, source: "peeked" }],
-    [{ ...card, text: "Source: closed", source: "open" }, "Source: closed", { answer: true, source: "open" }],
-    [{ ...card, text: "/help me" }, "/help me", { answer: true, source: "closed" }],
-    [chat, "x = 2", beside],
-    [{ ...chat, source: null, besideTask: false }, "x = 2", {}],
-    [{ ...chat, text: "my work", files: photo }, "my work\n\nA file for you to read: Study/working.png. It may be my working or material I’m learning from.", beside],
-    [{ ...chat, text: "why?", quote: "the error" }, "> the error\n\nwhy?", beside],
-    [{ ...chat, text: "/magnesium:papers" }, "/magnesium:papers", undefined],
-    [{ ...typed, role: "rest" }, "x = 2", undefined],
+    ["answer", { text: "x = 2" }, "closed", true, "x = 2", { answer: true, source: "closed" }],
+    ["answer", { files: photo }, "peeked", true, "Photo of my working: Study/working.png", { answer: true, source: "peeked" }],
+    ["answer", { text: "6/2" }, null, true, "$\\frac{6}{2}$", { answer: true }],
+    ["answer", { text: "6/2", asTyped: true }, null, true, "6/2", { answer: true }],
+    ["answer", { text: "/help me" }, "closed", true, "/help me", { answer: true, source: "closed" }],
+    ["chat", { text: "x = 2" }, "closed", true, "x = 2", beside],
+    ["chat", { text: "x = 2" }, null, false, "x = 2", {}],
+    ["chat", { text: "my work", files: photo }, "closed", true, "my work\n\nA file for you to read: Study/working.png. It may be my working or material I’m learning from.", beside],
+    ["chat", { text: "why?", quote: "the error" }, "closed", true, "> the error\n\nwhy?", beside],
+    ["chat", { text: "/magnesium:papers" }, "closed", true, "/magnesium:papers", undefined],
+    ["rest", { text: "week 3/4" }, "closed", false, "week 3/4", undefined],
   ];
-  for (const [given, text, signals] of cases) assert.deepEqual(sentWords(given), signals ? { text, signals } : { text }, `${given.role}: ${text}`);
-  assert.deepEqual(splitQuote(cases[7][1]), { quote: "the error", text: "why?" });
-  assert.deepEqual(splitAttached(cases[6][1]), { text: "my work", files: photo, working: false });
-  assert.deepEqual(splitAttached(cases[1][1]), { text: "", files: photo, working: true });
+  for (const [role, given, source, besideTask, text, signals] of cases) assert.deepEqual(sentWords(role, draft(given), source, besideTask), signals ? { text, signals } : { text }, `${role}: ${text}`);
+  assert.deepEqual(splitQuote(cases[8][4]), { quote: "the error", text: "why?" });
+  assert.deepEqual(splitAttached(cases[7][4]), { text: "my work", files: photo, working: false });
+  assert.deepEqual(splitAttached(cases[1][4]), { text: "", files: photo, working: true });
+}
+
+{
+  const answered = heard(send(emptySession, { learner: "x = 2", ms: 1 }), { type: "turn_started" }, { type: "text_done", text: "Right." }, ended);
+  const unasked = heard(answered, { type: "turn_started" }, { type: "text_done", text: "The plan is ready." }, ended);
+  assert.deepEqual(turnsOf(unasked).map(({ learner, tutor }) => [learner, tutor]), [["x = 2", "Right."], ["", "The plan is ready."]], "a reply nobody asked for is a turn of its own, as it is in the record");
+}
+
+{
+  const kept = { ms: 1, learner: "x = 2", tutor: "Right.", interrupted: false };
+  const marks = [{ id: "e1:slope", mark: "right" }];
+  const opened = reduce(reduce(emptySession, { type: "shown", turns: [kept], task: null }), { type: "reopened" });
+  const later = reduce(send(opened, { ms: 2, learner: "next" }), { type: "marks", turns: [{ ...kept, marks }] });
+  assert.deepEqual(turnsOf(later).map((turn) => turn.marks), [marks, undefined], "marks read after the learner has already sent still reach their turns");
 }
 
 {
   const check = { text: "a check", check: true };
-  const practice = { text: "a task" };
+  const practice = { text: "a task", check: false };
   const off = turnMemory(check, null, false);
   const read = lookedAt(practice, null);
   const sources = [
@@ -71,25 +72,17 @@ const ended = { type: "turn_ended", ok: true, interrupted: false, error: null };
   ];
   for (const [task, kept, source] of sources) assert.equal(sourceOf(task, kept), source, `${task.text} ${JSON.stringify(kept)}`);
   assert.equal(fromMemory(check, null), true);
-  assert.equal(lookedAt({ ...check, known: false }, null), null, "a look counts only against a task whose kind is known");
 }
 
 {
   const asks = heard(send(emptySession, { learner: "Go", ms: 1 }), { type: "turn_started" }, { type: "text_done", text: "**Task.** Find b." });
   const told = (task, more) => heard(asks, ended, { type: "open_task", task, posed: true, ...more });
-  const openIn = (state) => openTaskOf(state, turnsOf(state));
-  assert.deepEqual([openIn(asks).known, linksOpenBeside(asks, false)], [false, false], "until the record says, a task may be a check, so its links stay plain");
+  assert.deepEqual([openTask(asks), linksOpenBeside(asks, false)], [null, false], "until the record says, a task may be a check, so its links stay plain");
   const check = told("Find b.", { check: true });
-  assert.deepEqual(openIn(check), { text: "Find b.", at: 0, check: true, known: true });
+  assert.deepEqual([openTask(check), check.live.posed], [{ text: "Find b.", check: true }, "Find b."]);
   assert.deepEqual([linksOpenBeside(check, true), linksOpenBeside(check, false)], [false, true]);
-  assert.equal(openIn(reduce(asks, { type: "shown", turns: turnsOf(asks), task: { task: null } })), null, "a task the record has closed is not opened again from its words");
-
-  const unrecorded = told(null, { posed: false });
-  const answered = (turn) => openIn({ ...unrecorded, earlier: [{ ...unrecorded.live, posed: undefined }], live: { ms: 2, learner: "10", tutor: "", interrupted: false, ...turn } })?.at;
-  const mark = { id: "7:0", mark: "right" };
-  assert.equal(answered({}), 0, "words on the line close nothing until the tutor has marked them");
-  assert.equal(answered({ said: "answer" }), undefined);
-  assert.equal(answered({ marks: [mark] }), undefined);
+  assert.equal(openTask(told(null, { posed: false })), null, "a task the record has closed is not opened again from its words");
+  assert.deepEqual([heardSince(send(asks, { learner: "x", ms: 9 }), 9), heardSince(asks, 1)], [false, true], "only a message nothing answered comes back");
 }
 
 {
@@ -107,19 +100,14 @@ const ended = { type: "turn_ended", ok: true, interrupted: false, error: null };
   assert.deepEqual(heard(talking, { type: "unmarked", id: "a1:b" }).earlier[0].marks.map((each) => each.id), ["a2:c"], "a mark that was no answer leaves its turn");
   assert.equal(marked("a0:z", {}, true).live.marks, undefined, "a change that only follows from another answer is not a new mark");
 
-  const plan = (...titles) => ({ title: "Midterm", exam_date: null, text: null, items: titles.map((title) => ({ id: title, title, status: "todo" })) });
-  const saved = reduce(talking, { type: "planned", from: plan(), to: plan("Lines", "Mock") });
-  const savedAgain = reduce(saved, { type: "planned", from: plan(), to: plan("Lines", "Paper") });
-  assert.deepEqual(savedAgain.live.change.changes.map((each) => each.what), ["Lines", "Paper"], "a plan saved twice in one turn is told as it now stands");
 }
 
 {
-  const answer = draft({ text: "the mean is", field: "\\frac{1}{2}", files: ["a.png"] });
+  const answer = draft({ text: "the mean is", files: ["a.png"] });
   const joined = [
     [answer, NO_DRAFT, answer],
     [NO_DRAFT, answer, answer],
-    [answer, draft({ text: "and then", files: ["a.png", "b.png"] }), draft({ text: "the mean is $\\frac{1}{2}$\nand then", files: ["a.png", "b.png"] })],
-    [draft({ text: "first" }), draft({ field: "x^2" }), draft({ text: "first", field: "x^2" })],
+    [answer, draft({ text: "and then", files: ["a.png", "b.png"] }), draft({ text: "the mean is\nand then", files: ["a.png", "b.png"] })],
     [draft({ text: "why?", quote: "one" }), draft({ text: "and this?", quote: "two" }), draft({ text: "why?\n\n> two\n\nand this?", quote: "one" })],
     [draft({ text: "a", asTyped: true, files: ["a.png"] }), draft({ text: "b" }), draft({ text: "a\nb", asTyped: true, files: ["a.png"] })],
   ];
@@ -133,15 +121,12 @@ const ended = { type: "turn_ended", ok: true, interrupted: false, error: null };
   assert.deepEqual(marksSoFar([mark("a0:t", 38), mark("a1:t", 41)], at), ["a1:t"]);
   const already = [mark("a1:t", 41), mark("a2:t", 41), mark("a2:t", 40)].map((each) => markedSince(sent, [each]));
   assert.deepEqual(already, [false, true, false], "only a new mark of this answer keeps it from coming back");
-  const outcomes = [[false, false, false], [false, false, true], [false, true, false], [true, false, false]].map(([ok, interrupted, words]) => unanswered({ ok, interrupted }, words));
-  assert.deepEqual(outcomes, [true, false, false, false], "only a message nothing answered comes back");
-
   const first = placeKey("/a", null, "tab");
   const named = placeKey("/a", "s", "tab");
-  keepPlace(first, { answer, sent });
+  keepPlace(first, { answer: { ...answer, task: "t" }, sent });
   keepPlace(first, { fromFoot: 12 });
   movePlace(first, named);
-  assert.deepEqual([placeOf(named).answer, placeOf(named).sent, placeOf(first).sent], [answer, sent, null], "what is typed and on its way goes with the session when it gets its name");
+  assert.deepEqual([placeOf(named).answer, placeOf(named).sent, placeOf(first).sent], [{ ...answer, task: "t" }, sent, null], "what is typed and on its way goes with the session when it gets its name");
 
   const learnerIn = (state) => turnsOf(state).map((turn) => turn.learner);
   const said = send(heard(send(emptySession, { learner: "start", ms: 1 }), { type: "text_done", text: "Hello." }), { learner: "x = 2", ms: 2 });
@@ -150,32 +135,17 @@ const ended = { type: "turn_ended", ok: true, interrupted: false, error: null };
 }
 
 {
-  let line = "half an answer";
-  const write = (next) => (line = next);
-  putOnLine("k", "Set me a");
-  takeWords("k", { text: () => line, write });
-  assert.equal(line, "half an answer\nSet me a", "what he was typing stays, and words put before the line is on screen wait for it");
-  putOnLine("k", "Set me b");
-  assert.equal(line, "half an answer\nSet me b");
-
-  assert.deepEqual(mathsKey({ key: "/" }, "x+1", { from: 0, to: 3 }, 0), { head: "(x+1)/", tail: "", pairs: 0 });
-  assert.deepEqual(mathsKey({ key: "(" }, "2", { from: 1, to: 1 }, 0), { head: "2(", tail: ")", pairs: 1 });
-  assert.equal(mathsKey({ key: "(" }, "cost $x", { from: 7, to: 7 }, 0), null, "nothing is closed inside maths typed by hand");
-  for (const before of ["it costs $5\nso f", "use `x` then ", "$a$$b$\nso f", "$a$$b$ so f", "it costs $$ a lot\nso f", "$$x$$\nso f"]) assert.equal(mathsKey({ key: "\\" }, before, { from: before.length, to: before.length }, 0), "find", before);
-  for (const before of ["$$", "$$x", "$$\nx", "so $$x"]) assert.equal(mathsKey({ key: "\\" }, before, { from: before.length, to: before.length }, 0), null, `inside maths typed by hand: ${before}`);
+  for (const before of ["it costs $5\nso f", "use `x` then ", "$a$$b$\nso f", "$a$$b$ so f", "it costs $$ a lot\nso f", "$$x$$\nso f"]) assert.equal(inSpan(before), false, before);
+  for (const before of ["cost $x", "$$", "$$x", "$$\nx", "so $$x"]) assert.equal(inSpan(before), true, `inside maths typed by hand: ${before}`);
 }
 
 {
   const problem = "## Problem 2: same shape\n\nTest $H_0$ against $H_1$.\n\n**(a)** Give the region.";
   const reply = `**(a) is right.** The rest follows.\n\n## Why\n\nThe errors cancel.\n\n---\n\n${problem}`;
   const code = "Run this:\n\n```\n**Task.** not this\n```\n\nWhat does it print?";
-  const earlier = "Teaching that goes on.\n\n".repeat(10);
   assert.equal(askOf(reply), problem, "the question is the last headed part, with its lettered parts");
   assert.equal(askOf(code), code, "nothing inside code begins a question");
   assert.equal(askInShort(reply), "Problem 2: same shape");
-  assert.equal(parkedAsk(`${earlier}**Task.** What is 7 + 7?`), "**Task.** What is 7 + 7?");
-  assert.equal(parkedAsk(`${earlier}What is 7 + 7?`), null, "a whole reply is never parked on the line");
-  assert.equal(taskPlain("What is $V_{\\text{max}}$ in `a_b`, at $5 a go?"), "What is V_max in a_b, at $5 a go?");
 
   assert.equal(quotable(`${"x ".repeat(285)}$a + b + c + d + e + f + g + h + i + j + k + l$ ${"y ".repeat(40)}`).includes("$"), false, "a cut inside a formula stops before it");
 }

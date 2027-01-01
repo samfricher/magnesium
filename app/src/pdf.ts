@@ -23,13 +23,21 @@ function fontsApart(): Document {
   const frame = document.createElement("iframe");
   frame.style.cssText = "position:fixed;width:0;height:0;border:0;visibility:hidden";
   document.body.append(frame);
-  return (apart = frame.contentDocument!);
+  return (apart = frame.contentDocument ?? document);
+}
+
+export const pagesOf = (root: HTMLElement): HTMLElement[] => Array.from(root.querySelectorAll<HTMLElement>(":scope > .doc-page"));
+
+function pen(canvas: HTMLCanvasElement): CanvasRenderingContext2D {
+  const context = canvas.getContext("2d");
+  if (!context) throw new Error("this Mac gave no canvas to draw on");
+  return context;
 }
 
 export async function openPdf(bytes: ArrayBuffer): Promise<Pdf> {
   const lib = await pdfLib();
   const opening = lib.getDocument({ data: new Uint8Array(bytes), ownerDocument: fontsApart() });
-  return opening.promise.catch((problem) => {
+  return opening.promise.catch((problem: unknown) => {
     void opening.destroy();
     throw problem;
   });
@@ -39,7 +47,7 @@ export async function pageSizes(pdf: Pdf): Promise<PageSize[]> {
   const pages = await Promise.all(Array.from({ length: pdf.numPages }, (_, at) => pdf.getPage(at + 1).catch(() => null)));
   const sizes: PageSize[] = [];
   for (const page of pages) {
-    const { width, height } = page?.getViewport({ scale: 1 }) ?? sizes[sizes.length - 1] ?? LETTER;
+    const { width, height } = page?.getViewport({ scale: 1 }) ?? sizes.at(-1) ?? LETTER;
     sizes.push({ width, height });
   }
   return sizes;
@@ -56,12 +64,12 @@ export async function inkAcross(pdf: Pdf, n: number): Promise<Across | null> {
   const canvas = fontsApart().createElement("canvas");
   const width = (canvas.width = Math.max(1, Math.ceil(viewport.width)));
   const height = (canvas.height = Math.max(1, Math.ceil(viewport.height)));
-  const canvasContext = canvas.getContext("2d", { willReadFrequently: true })!;
+  const canvasContext = pen(canvas);
   try {
     await page.render({ canvasContext, viewport }).promise;
     const { data } = canvasContext.getImageData(0, 0, width, height);
     const ink = (x: number) => {
-      for (let at = x * 4; at < data.length; at += width * 4) if (Math.min(data[at], data[at + 1], data[at + 2]) < INK_BELOW) return true;
+      for (let at = x * 4; at < data.length; at += width * 4) if (Math.min(...data.subarray(at, at + 3)) < INK_BELOW) return true;
       return false;
     };
     let left = 0;
@@ -103,7 +111,7 @@ export function paintPages(root: HTMLElement, pdf: Pdf, scale: number, onPainted
       const canvas = fontsApart().createElement("canvas");
       canvas.width = Math.floor(viewport.width * ratio);
       canvas.height = Math.floor(viewport.height * ratio);
-      const picture = source.render({ canvasContext: canvas.getContext("2d")!, viewport: source.getViewport({ scale: mine.scale * ratio }) });
+      const picture = source.render({ canvasContext: pen(canvas), viewport: source.getViewport({ scale: mine.scale * ratio }) });
       mine.cancel = () => picture.cancel();
       await picture.promise;
       if (gone()) return;
@@ -118,13 +126,13 @@ export function paintPages(root: HTMLElement, pdf: Pdf, scale: number, onPainted
       onPainted(n);
     } catch (error) {
       if (!gone()) drawings.delete(page);
-      if (!/cancel/i.test(String(error))) onFailed(`A page could not be drawn: ${error}`);
+      if (!/cancel/i.test(String(error))) onFailed(`A page could not be drawn: ${String(error)}`);
     }
   };
 
   const watch = (rootMargin: string, seen: (page: HTMLElement, here: boolean) => void) => {
-    const observer = new IntersectionObserver((entries) => entries.forEach((entry) => seen(entry.target as HTMLElement, entry.isIntersecting)), { root, rootMargin });
-    Array.from(root.children).forEach((page) => observer.observe(page));
+    const observer = new IntersectionObserver((entries) => entries.forEach(({ target, isIntersecting }) => target instanceof HTMLElement && seen(target, isIntersecting)), { root, rootMargin });
+    pagesOf(root).forEach((page) => observer.observe(page));
     return observer;
   };
   const observers = [

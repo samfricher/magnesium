@@ -1,21 +1,7 @@
 import assert from "node:assert/strict";
 import "./resolve-ts.mjs";
 
-const { fieldFromLine, fieldMaths, findSymbols, lineFromTex, mathsAmongWords, sentMaths, typeOnto, wordsFor } = await import("../src/maths.ts");
-const { wholeTex } = await import("../src/visual/tex.ts");
-
-const typedOut = (keys) => typeOnto("", `${keys} `).trimEnd();
-
-for (const typed of [
-  "1/(1+1/x)",
-  "sum i=1 to n (x_i-xbar)^2",
-  "int 0 to inf x e^(-2x) dx",
-  "(xbar-mu)/(sigma/sqrt n)",
-  "betahat_1=Sxy/Sxx",
-  "P(|X-mu|>=k sigma)<=1/k^2",
-  "[1,2;3,4]",
-  "0.0228",
-]) assert.equal(sentMaths(typedOut(typed)), sentMaths(typed), `the line as it builds up says the same: ${typed}`);
+const { findSymbols, drawsMaths, sentMaths, wordsFor } = await import("../src/maths.ts");
 
 for (const [typed, text] of [
   ["s/sqrt(n)", "$\\frac{s}{\\sqrt{n}}$"],
@@ -61,6 +47,7 @@ for (const [typed, text] of [
   ["P = F/dA", "$P = \\frac{F}{d} A$"],
   ["2 10/5", "$\\frac{2 \\cdot 10}{5}$"],
   ["5!=120", "5!=120"],
+  ["sin^2 a is", "$\\sin^{2} a$ is"],
   ["x^2 = 3 and 5!/3!=20", "$x^{2} = 3$ and 5!/3!=20"],
   ["3 x 10^2 + 2 x 10 + 1", "$3 \\cdot 10^{2} + 2 \\cdot 10 + 1$"],
   ["log_{2}{8}", "$\\log_{2}\\left( 8 \\right)$"],
@@ -74,14 +61,6 @@ for (const [typed, text] of [
   ["$t^*$ is 2.1", "$t^*$ is 2.1"],
 ]) assert.equal(sentMaths(typed), text);
 
-for (const [keys, text] of [
-  ["sin^2 a is", "$\\sin^{2} a$ is"],
-  ["cos^2 A.", "$\\cos^{2} A$."],
-  ["sin^(-1) a is", "$\\sin^{-1} a$ is"],
-  ["log_{2} a is", "$\\log_{2} a$ is"],
-  ["sin^2 A = 1 - cos^2 A so", "$\\sin^{2} A = 1 - \\cos^{2} A$ so"],
-]) assert.equal(sentMaths(typedOut(keys)), text, `typed key by key: ${keys}`);
-
 const WORDS = [
   "I choose 5", "N/A", "what is that", "What is the mean?", "the max is 4", "and/or both", "it is a line", "No", "YEP",
   "a 50% chance", "see page 3/4", "Question 2/5 is wrong", "95% CI", "sum of squares", "root cause", "12/08/2026", "10 cm", "t = 5 ms", "at 2 pm", "the sum I get is 5",
@@ -89,43 +68,12 @@ const WORDS = [
 ];
 for (const words of WORDS) {
   assert.equal(sentMaths(words), words, `words, not maths: ${words}`);
-  assert.equal(typedOut(words), words, `words stay as they are typed: ${words}`);
-  assert.equal(mathsAmongWords(words), false, words);
+  assert.equal(drawsMaths(words), false, words);
 }
 for (const words of ["see https://example.com/a_b^2", "/magnesium:plan x^2", "sqrt No"]) assert.equal(sentMaths(words), words);
-assert.equal(mathsAmongWords("the odds are 3/4"), true);
-
-for (const [keys, line] of [
-  ["(xbar - mu)/(sigma/sqrt n)", "(x̄ - μ)/(σ/√n)"],
-  ["x^2 + y_1", "x² + y₁"],
-  ["betahat_1 <= 2", "β̂₁ ≤ 2"],
-  ["the total is sum i=1 to n x_i", "the total is ∑i=1 to n xᵢ"],
-  ["5!=120", "5!=120"],
-  ["x!=5", "x≠5"],
-  ["1/2 != 2/3", "1/2 ≠ 2/3"],
-  ["$a <= b$ and b != c", "$a <= b$ and b ≠ c"],
-  ["$$\nmu <= 2", "$$\nmu <= 2"],
-]) assert.equal(typedOut(keys), line, keys);
-
-for (const [latex, line] of [
-  ["\\frac{\\bar{x}-\\mu}{2}", "(xbar - mu)/2"],
-  ["\\sin^{-1}(x)", "sin^(-1)(x)"],
-  ["V_{max}=4", "V_(max)=4"],
-  ["x = 5", "x = 5"],
-  ["\\frac{\\placeholder{}}{2}", "/2"],
-  ["x\\in\\left\\{1,2\\right\\}", "x ∈ {1,2}"],
-  ["\\weird{a}", "$\\weird{a}$"],
-]) assert.equal(lineFromTex(latex), line);
-assert.equal(sentMaths(lineFromTex("5\\ne120")), "$5 \\ne 120$");
-assert.equal(fieldMaths("2\\cdot\\exponentialE^{-x}"), "2\\cdot e^{-x}");
-assert.deepEqual(fieldFromLine("so z is (xbar-mu)/"), { before: "so z is ", tex: "\\frac{\\bar{x} - \\mu}{\\placeholder{}}" });
+assert.equal(drawsMaths("the odds are 3/4"), true);
 
 for (const [asked, type] of [["mean", "xbar"], ["std", "sigma"], ["not equal", "!="], ["sq", "sqrt n"], ["y-hat", "yhat"], ["infinity", "inf"], ["what", undefined]]) assert.equal(findSymbols(asked)[0]?.type, type, asked);
 assert.deepEqual(wordsFor(["\\frac{K_m}{V_{max}}", "\\mu_0 \\le \\bar{x}"]).map((each) => each.type), ["xbar", "mu", "<=", "K_m", "V_max", "a/b"]);
-
-for (const before of ["const x = 1 /* can't */ + ", "f(x) // can't\n + ", "a / b + ", "s.replace(/'/g, b) + "]) assert.equal(wholeTex(`${before}'$\\beta$'`), `${before}'$\\\\beta$'`, before);
-
-assert.equal(wholeTex("'echo $HOME\\nls'"), "'echo $HOME\\nls'");
-assert.equal(wholeTex("'$\\nu \\le \\frac{1}{2}$'"), "'$\\\\nu \\\\le \\\\frac{1}{2}$'");
 
 console.log("maths: ok");

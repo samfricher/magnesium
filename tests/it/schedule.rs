@@ -158,7 +158,7 @@ fn a_cut_leaves_the_plan_a_set_aside_waits_for_the_next_sitting_and_either_can_c
     let scope = json!([{"ref": "outline.b1", "state": "in"}]);
     let later = format!("{} 09:00", first_day() + Days::new(60));
     l.tool("course_map", json!({"action": "write", "target": "n", "facts": {"label": "Final", "at": later}, "scope": scope}));
-    let other = l.read(&["schedule", "--target", "n"])["ranked"].to_string();
+    let other = l.read(&["schedule", "--target", "n"])["items"].to_string();
     assert!(
         other.contains("outline.b1"),
         "cut from one test only: {other}"
@@ -204,8 +204,10 @@ fn an_idea_is_asked_in_the_form_never_tried_and_two_look_alikes_come_back_to_bac
         l.answers_alone(item, "wrong");
     }
     l.days(1);
-    let sitting = l.read(&["schedule"])["sitting"].clone();
-    assert_eq!(sitting["asked_as"], json!({"outline.a": "outline.a.plain"}));
+    let queue = l.read(&["schedule"])["sitting"]["queue"].clone();
+    let mut queue = queue.as_array().unwrap().iter();
+    let asked = queue.find(|entry| entry["item"] == "outline.a").unwrap();
+    assert_eq!(asked["form"], "outline.a.plain");
     let told = l.starts();
     let pair = told
         .lines()
@@ -423,4 +425,106 @@ fn a_missed_idea_is_not_put_off_with_the_task_the_tutor_worked() {
     l.teaches(json!({"explained": [], "worked": ["outline.a1", "outline.a2"]}));
     let line = l.line();
     assert!(line.contains(&"again outline.a".to_owned()), "{line:?}");
+}
+
+#[test]
+fn work_named_by_its_number_or_its_part_is_not_set_again() {
+    let named = |title: &str, name: &str| json!({"kind": "exercise", "title": title, "ref": name});
+    let scope = [
+        "a", "ex", "x1", "x2", "e18.q2", "x3a", "x3b", "x4a", "x4b", "thm5.2",
+    ];
+    let scope = scope.map(|name| json!({"ref": format!("outline.{name}"), "state": "in"}));
+    let l = Lesson::mapped(json!({
+        "target": "m",
+        "facts": {"label": "Midterm", "at": "2999-01-02 09:00"},
+        "items": [{"kind": "idea", "title": "A", "ref": "a"}, {"kind": "idea", "title": "Expectation", "ref": "ex"}, named("Exercise 7.2(a)", "x4a"), named("Exercise 7.2(b)", "x4b"), named("Exercise 9.81", "x1"), named("Exercise 9.8", "x2"), named("Question 2", "e18.q2"),
+                  named("Exercise 7.1(a)", "x3a"), named("Exercise 7.1(b)", "x3b"), named("The long proof", "Thm 5.2")],
+        "scope": scope,
+    }));
+    for reference in [
+        "ex9.81",
+        "outline.e18.q2a",
+        "ex 7.1b",
+        "ex 7.2 (b)",
+        "thm5.2",
+        "exam 9.8",
+        "outline.x2.4",
+    ] {
+        l.answers(json!({"ref": reference, "items": [{"item": "outline.a", "mark": "right"}], "help": "none", "source": "closed", "posed": "as_source"}));
+        l.days(1);
+    }
+    let line = l.line();
+    for left in ["new outline.x2", "new outline.x3a", "new outline.x4a"] {
+        assert!(line.contains(&left.to_owned()), "{left}: {line:?}");
+    }
+    for done in ["x1", "e18.q2", "x3b", "x4b", "thm5.2"] {
+        let done = format!("new outline.{done}");
+        assert!(!line.contains(&done.to_owned()), "{line:?}");
+    }
+}
+
+#[test]
+fn a_right_answer_on_a_real_test_that_was_helped_comes_back_sooner_than_one_done_alone() {
+    let due_after = |how: Value| {
+        let l = Lesson::new();
+        l.says("the quiz went well");
+        let test = json!({"kind": "test", "test": "Quiz 1", "sat_on": "2027-01-11"});
+        l.answers(with(with(marked("a", "right"), test), how));
+        l.due_in("a")
+    };
+    let alone = due_after(json!({}));
+    for how in [json!({"help": "hint"}), json!({"source": "open"})] {
+        assert!(due_after(how.clone()) < alone, "{how}");
+    }
+}
+
+#[test]
+fn what_is_held_never_takes_an_untried_form_or_the_place_of_untried_work() {
+    let l = two_topics(20);
+    l.answers_alone("outline.c", "right");
+    l.days(l.due_in("outline.c") as u64);
+    l.answers_alone("outline.c", "right");
+    l.days(l.due_in("outline.c") as u64);
+    assert_eq!(l.plan("outline.c")["due_now"], true);
+    let line = l.line();
+    assert!(!line.contains(&"due outline.c".to_owned()), "{line:?}");
+    let l = course(20, &[("idea", "a"), ("idea", "b")], json!({}));
+    let form = json!({"kind": "form", "title": "F", "ref": "f", "parent": "outline.a"});
+    l.tool(
+        "course_map",
+        json!({"action": "write", "target": "m", "items": [form]}),
+    );
+    l.answers_alone("outline.a", "right");
+    l.days(l.due_in("outline.a") as u64);
+    let line = l.line();
+    assert!(line.contains(&"new outline.a.f".to_owned()), "{line:?}");
+}
+
+#[test]
+fn on_the_last_day_a_miss_is_asked_again_until_it_is_right_after_a_rest() {
+    let l = course(1, &[("idea", "a"), ("idea", "b")], json!({}));
+    let due = |l: &Lesson| l.plan("outline.a")["due_now"] == true;
+    l.answers_alone("outline.a", "wrong");
+    l.answers_alone("outline.a", "right");
+    l.answers_alone("outline.a", "right");
+    l.wait(121);
+    assert!(due(&l), "right twice only while it was fresh");
+    l.answers_alone("outline.a", "right");
+    l.wait(121);
+    assert!(!due(&l), "right after a rest");
+}
+
+#[test]
+fn a_sitting_holds_no_more_than_the_time_their_questions_really_take() {
+    let items = ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k"];
+    let l = course(10, &items.map(|name| ("idea", name)), json!({}));
+    assert_eq!(l.line().len(), 5);
+    for item in ["outline.a", "outline.b", "outline.c"] {
+        l.asks(&[item]);
+        l.wait(5);
+        l.answers(marked(item, "right"));
+        l.wait(25);
+    }
+    l.asks(&["outline.d"]);
+    assert_eq!(l.line().len(), 4, "half an hour each, not five minutes");
 }

@@ -6,11 +6,9 @@ use crate::message::{
     ASIDE, DELIVERY, HostContext, Metadata, NewMessage, Origin, Speaker, TEXT_BYTES, WindowSaid,
 };
 use crate::sql::{Sql, rows_of};
-use crate::study_day::{local_day, now_ms};
+use crate::study_day::{SITTING_GAP_MS, local_day, now_ms};
 use crate::workspace::Workspace;
 
-pub(crate) const INACTIVE: &str =
-    "learning_inactive: no lesson is open in this conversation, so this message was not kept";
 const ALREADY_KEPT: &str = "event_key_conflict";
 const MOST_ASIDES: usize = 40;
 const SPOKEN_AT_MOST: i64 = 400;
@@ -55,9 +53,16 @@ pub(crate) fn metadata(conn: &Connection, event: &str) -> Option<Metadata> {
     metadata_of(&kept(conn, event)?.metadata)
 }
 
-pub(crate) fn lesson_open(conn: &Connection, host: &HostContext) -> Result<bool, String> {
-    let open = "SELECT EXISTS(SELECT 1 FROM threads WHERE thread = ?1)";
-    conn.value(open, [thread_key(host)]).map_err(fail)
+pub(crate) fn lesson_begun(conn: &Connection, host: &HostContext) -> Result<bool, String> {
+    let begun = "SELECT EXISTS(SELECT 1 FROM turns WHERE thread = ?1)";
+    conn.value(begun, [thread_key(host)]).map_err(fail)
+}
+
+pub(crate) fn sitting_begins(conn: &Connection, now_ms: i64) -> Result<bool, String> {
+    let last = "SELECT captured_ms FROM messages WHERE speaker = 'learner'
+                 ORDER BY message_no DESC LIMIT 1";
+    let last = conn.row::<(i64,)>(last, []).map_err(fail)?;
+    Ok(last.is_none_or(|(at,)| now_ms - at >= SITTING_GAP_MS))
 }
 
 pub(crate) fn last_day(conn: &Connection, thread: &str) -> Option<chrono::NaiveDate> {
@@ -68,33 +73,20 @@ pub(crate) fn last_day(conn: &Connection, thread: &str) -> Option<chrono::NaiveD
     last.ok().flatten().map(local_day)
 }
 
-pub(crate) fn open_lesson(
-    conn: &Connection,
-    host: &HostContext,
-    now_ms: i64,
-) -> Result<(), String> {
-    if !lesson_open(conn, host)? {
-        conn.execute(
-            "INSERT OR IGNORE INTO threads(thread, opened_ms) VALUES(?1, ?2)",
-            params![thread_key(host), now_ms],
-        )
-        .map_err(fail)?;
-    }
-    Ok(())
-}
-
 pub(crate) fn capture(
     conn: &Connection,
     host: &HostContext,
     message: &NewMessage,
+    origin: Origin,
     now_ms: i64,
 ) -> Result<String, String> {
-    in_one_step(conn, |tx| {
-        if !lesson_open(tx, host)? {
-            return Err(INACTIVE.into());
-        }
-        keep(tx, host, message, Origin::HostObserved, now_ms)
-    })
+    let kept = || {
+        let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
+        let event = keep(&tx, host, message, origin, now_ms)?;
+        tx.commit()?;
+        Ok::<_, store::Refused>(event)
+    };
+    Ok(kept()?)
 }
 
 pub(crate) fn capture_prompt(
@@ -103,43 +95,17 @@ pub(crate) fn capture_prompt(
     message: &NewMessage,
     now_ms: i64,
 ) -> Result<String, String> {
-    match capture(conn, host, message, now_ms) {
+    match capture(conn, host, message, Origin::HostObserved, now_ms) {
         Err(error) if error.starts_with(ALREADY_KEPT) => {
             let said = serde_json::to_vec(&(&message.text, &message.metadata)).map_err(fail)?;
             let queued = NewMessage {
                 key: format!("{}:{}", message.key, crate::adapter::sha256_hex(&said)),
                 ..message.clone()
             };
-            capture(conn, host, &queued, now_ms)
+            capture(conn, host, &queued, Origin::HostObserved, now_ms)
         }
         kept => kept,
     }
-}
-
-pub(crate) fn capture_opening(
-    conn: &Connection,
-    host: &HostContext,
-    message: &NewMessage,
-    origin: Origin,
-    now_ms: i64,
-) -> Result<String, String> {
-    in_one_step(conn, |tx| {
-        open_lesson(tx, host, now_ms)?;
-        keep(tx, host, message, origin, now_ms)
-    })
-}
-
-fn in_one_step(
-    conn: &Connection,
-    write: impl FnOnce(&Connection) -> Done<String>,
-) -> Result<String, String> {
-    let kept = || {
-        let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
-        let event = write(&tx)?;
-        tx.commit()?;
-        Ok::<_, store::Refused>(event)
-    };
-    Ok(kept()?)
 }
 
 fn keep(
@@ -263,24 +229,17 @@ fn tutor_said(key: String, kind: &str, text: &str) -> NewMessage {
     }
 }
 
-fn in_lesson(workspace: &Workspace, host: &HostContext) -> Result<Option<Connection>, String> {
-    let Some(conn) = store::open_read(workspace)? else {
-        return Ok(None);
-    };
-    Ok(lesson_open(&conn, host)?.then_some(conn))
-}
-
 pub(crate) fn keep_reply(
     workspace: &Workspace,
     host: &HostContext,
     key: &str,
     text: &str,
 ) -> Result<(), String> {
-    let Some(conn) = in_lesson(workspace, host)? else {
+    let Some(conn) = store::open_read(workspace)? else {
         return Ok(());
     };
     let reply = tutor_said(key.to_owned(), DELIVERY, text);
-    let event = match capture(&conn, host, &reply, now_ms()) {
+    let event = match capture(&conn, host, &reply, Origin::HostObserved, now_ms()) {
         Err(error) if error.starts_with(ALREADY_KEPT) => {
             return aside(&conn, host, key, text, now_ms());
         }
@@ -311,7 +270,7 @@ pub(crate) fn keep_reply(
 }
 
 pub(crate) fn unrecorded(workspace: &Workspace, host: &HostContext) -> Result<bool, String> {
-    let Some(conn) = in_lesson(workspace, host)? else {
+    let Some(conn) = store::open_read(workspace)? else {
         return Ok(false);
     };
     conn.value(
@@ -329,7 +288,7 @@ pub(crate) fn keep_cut_reply(
     host: &HostContext,
     words: &str,
 ) -> Result<(), String> {
-    let Some(conn) = in_lesson(workspace, host)? else {
+    let Some(conn) = store::open_read(workspace)? else {
         return Ok(());
     };
     let answered = conn.row::<(i64,)>(
@@ -349,7 +308,7 @@ pub(crate) fn keep_aside(
     key: &str,
     text: &str,
 ) -> Result<(), String> {
-    match in_lesson(workspace, host)? {
+    match store::open_read(workspace)? {
         Some(conn) => aside(&conn, host, key, text, now_ms()),
         None => Ok(()),
     }
@@ -368,7 +327,7 @@ fn aside(
             nth => format!("{key}:{nth}"),
         };
         let words = tutor_said(key, ASIDE, text);
-        match capture(conn, host, &words, at_ms) {
+        match capture(conn, host, &words, Origin::HostObserved, at_ms) {
             Err(error) if error.starts_with(ALREADY_KEPT) => {}
             kept => return kept.map(drop),
         }
@@ -390,7 +349,7 @@ pub(crate) fn keep_replies_cut_short(
     if replies.is_empty() {
         return Ok(());
     }
-    let Some(conn) = in_lesson(workspace, host)? else {
+    let Some(conn) = store::open_read(workspace)? else {
         return Ok(());
     };
     for CutShort {

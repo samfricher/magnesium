@@ -1,11 +1,13 @@
-export type FormatBlock = { kind: "steps" | "compare" | "predict" | "visual"; body: string; start: number; end: number; closed: boolean };
+type FormatKind = "steps" | "compare" | "predict";
+export type FormatBlock = { kind: FormatKind; body: string; start: number; end: number; closed: boolean };
+
+const KINDS: FormatKind[] = ["steps", "compare", "predict"];
 
 export const FENCED = /^ {0,3}(?<fence>(?<mark>[`~])\k<mark>{2,})(?<info>[^\n]*)(?:\n(?:(?<body>[^]*?)^[^\S\n]*\k<fence>\k<mark>*[^\S\n]*(?:\n|$)|(?<cut>[^]*)))?/gm;
 
 export function formatBlocks(src: string): FormatBlock[] {
-  return Array.from(src.matchAll(FENCED)).flatMap(({ 0: whole, index: start, groups }) => {
-    const kind = /^\s*(steps|compare|predict|visual)\s*$/.exec(groups!.info)?.[1] as FormatBlock["kind"] | undefined;
-    const { body, cut = "" } = groups!;
+  return Array.from(src.matchAll(FENCED)).flatMap(({ 0: whole, index: start, groups: { info = "", body, cut = "" } = {} }) => {
+    const kind = KINDS.find((each) => each === info.trim());
     return kind ? [{ kind, body: (body ?? cut).replace(/\n$/, ""), start, end: start + whole.length, closed: body !== undefined }] : [];
   });
 }
@@ -35,11 +37,11 @@ export function stepsOf(body: string, closed = true): { intro: string; steps: St
     const words = line.trim();
     const item = numbered ? STEP.exec(line) : null;
     const last = texts.length - 1;
-    if (item) texts.push(`${item[1] && !item[2] && !item[3] ? "**" : ""}${item[4].trim()}`);
+    if (item) texts.push(`${item[1] && !item[2] && !item[3] ? "**" : ""}${(item[4] ?? "").trim()}`);
     else if (last < 0 && !byLine) intro.push(line);
     else if (words === "") continue;
     else if (byLine && (last < 0 || !/^\s/.test(line))) texts.push(words.replace(BULLET, ""));
-    else if (!byLine && ALONE.test(words) && !UNFINISHED.test(texts[last])) texts.push(words);
+    else if (!byLine && ALONE.test(words) && !UNFINISHED.test(texts[last] ?? "")) texts.push(words);
     else texts[last] += `\n${words}`;
   }
   const steps = texts.map((text, at) => {
@@ -50,8 +52,8 @@ export function stepsOf(body: string, closed = true): { intro: string; steps: St
 }
 
 export function casesOf(body: string): { intro: string; cases: { title: string; body: string }[] } {
-  const [intro, ...parts] = body.split(/^[^\S\n]*#{2,3}[^\S\n]+(.*)$/m);
-  const cases = parts.flatMap((title, at) => (at % 2 === 0 ? [{ title: title.trim(), body: parts[at + 1].trim() }] : []));
+  const [intro = "", ...parts] = body.split(/^[^\S\n]*#{2,3}[^\S\n]+(.*)$/m);
+  const cases = parts.flatMap((title, at) => (at % 2 === 0 ? [{ title: title.trim(), body: (parts[at + 1] ?? "").trim() }] : []));
   return { intro: intro.trim(), cases };
 }
 
@@ -59,7 +61,8 @@ export function answerLabel(reply: string): string | null {
   for (const block of formatBlocks(reply).reverse()) {
     if (block.kind === "predict") return "Your prediction";
     const blanks = block.kind === "steps" ? stepsOf(block.body, block.closed).steps.filter((step) => step.blank) : [];
-    if (blanks.length === 1) return `Step ${blanks[0].n}`;
+    const [blank, ...more] = blanks;
+    if (blank && more.length === 0) return `Step ${blank.n}`;
   }
   return null;
 }

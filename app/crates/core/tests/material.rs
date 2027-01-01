@@ -1,4 +1,7 @@
-#![cfg(unix)]
+#![expect(
+    clippy::unwrap_used,
+    reason = "a test stops at the first thing that is not there"
+)]
 
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -26,11 +29,11 @@ fn built_program() -> PathBuf {
 
 fn found_by_the_tutor(program: &Path, folder: &Path, query: &str) -> Vec<String> {
     let asked = json!({"query": query, "limit": 5}).to_string();
-    let mut command = runtime::command(program);
+    let mut command = paths::command(program);
     command
         .current_dir(folder)
         .args(["adapter", "call", "search_sources"]);
-    let said = paths::run_with(command, &asked, Duration::from_secs(60)).unwrap();
+    let said = paths::answer(command, &asked, Duration::from_secs(60)).unwrap();
     let found: Value = serde_json::from_str(&said).unwrap();
     let hits = found["hits"].as_array().unwrap().iter();
     hits.map(|hit| hit["path"].as_str().unwrap().to_owned())
@@ -47,7 +50,7 @@ fn what_is_dropped_on_a_course_is_found_by_the_tutors_search_or_said_not_to_be()
     }
     let program = root.join("magnesium");
     let script = format!(
-        "#!/bin/sh\nexec env -i PATH=/usr/bin:/bin HOME='{}' MAGNESIUM_SESSION=on CLAUDE_CODE_SESSION_ID=material '{}' \"$@\"\n",
+        "#!/bin/sh\nexec env -i PATH=/usr/bin:/bin HOME='{}' CLAUDE_CODE_SESSION_ID=material '{}' \"$@\"\n",
         home.display(),
         built_program().display()
     );

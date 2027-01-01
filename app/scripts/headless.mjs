@@ -18,7 +18,7 @@ const LESSON = [
   { when: "Mark my Mock A", say: "Handed in: one page." },
   { when: "^/magnesium:learn", say: "A line is $y = mx + b$.\n\n**Task.** What is the slope of $y = \\frac{6}{2}x + 1$?", calls: [["turn", { message: "talk", ...setting("t1", "as_source") }]] },
   { when: "^\\$\\\\frac\\{6\\}", say: "Right, the slope is $3$.\n\n**Task.** What is the slope from $(0, 0)$ to $(2, 5)$?", calls: [["turn", answered("right", "t2")]] },
-  { when: "^\\$\\\\frac25", say: "Not quite: that is run over rise.\n\n**Task.** What is the slope from $(0, 0)$ to $(4, 8)$?", calls: [["turn", answered("wrong", "t3")]] },
+  { when: "^\\$\\\\frac\\{2\\}", say: "Not quite: that is run over rise.\n\n**Task.** What is the slope from $(0, 0)$ to $(4, 8)$?", calls: [["turn", answered("wrong", "t3")]] },
   {
     when: "^Plan the midterm",
     say: "The plan is ready.",
@@ -43,7 +43,7 @@ env.MAGNESIUM_HEADLESS_PICK = join(work, "my work.pdf");
 writeFileSync(env.MAGNESIUM_HEADLESS_PICK, solutions);
 const log = createWriteStream(join(work, "host.log"));
 const asked = (...args) => JSON.parse(execFileSync(magnesium, args, { cwd: course, env, encoding: "utf8" }));
-const attempts = () => asked("attempts", "--json").attempts;
+const attempts = () => asked("attempts").attempts;
 const heard = () =>
   readFileSync(env.STAND_IN_LOG, "utf8")
     .split("\n")
@@ -109,7 +109,6 @@ async function check(name, run) {
 
 await check("a lesson starts, and its formula and its question are drawn", async () => {
   await launch();
-  await page.route("**/KaTeX_*", () => {});
   await press(by("new-session"));
   await send("STA237 week 3/4, the slope of a line");
   await said("What is the slope of");
@@ -130,10 +129,8 @@ await check("an answer reaches the tutor as typed, and the mark in the record is
   assert.deepEqual([kept.mark, kept.help], ["right", "none"]);
 });
 
-await check("the maths field opens though its fonts never come, and a wrong answer from it is marked wrong in the record", async () => {
-  await press(page.locator('.in-front .for-answer [data-drive="more"]'));
-  await press(page.locator('.in-front button[data-drive="maths-field"]'));
-  await page.locator(".in-front math-field").waitFor();
+await check("a wrong answer is marked wrong in the record", async () => {
+  await press(by("answer"));
   await page.keyboard.type("2/5");
   await page.keyboard.press("Enter");
   await said("Not quite");
@@ -378,7 +375,7 @@ await check("a press let go beside the link leaves no old answer for the next on
   await page.mouse.move(2, 2);
   await page.mouse.up();
   const change = { action: "write", items: [{ id: "task.two-points", title: "Slope from a graph" }] };
-  execFileSync(magnesium, ["adapter", "call", "course_map"], { cwd: course, env: { ...env, MAGNESIUM_SESSION: "on", CLAUDE_CODE_SESSION_ID: "beside" }, input: JSON.stringify(change) });
+  execFileSync(magnesium, ["adapter", "call", "course_map"], { cwd: course, env: { ...env, CLAUDE_CODE_SESSION_ID: "beside" }, input: JSON.stringify(change) });
   await sleep(300);
   await press(by("your-work"));
   await said("Slope from a graph");
@@ -392,5 +389,5 @@ await check("a setting is kept after the app starts again", async () => {
 });
 
 console.log(`${passed.length} checks passed`);
-rmSync(work, { recursive: true, force: true });
+rmSync(work, { recursive: true, force: true, maxRetries: 10 });
 process.exit(0);

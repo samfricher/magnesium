@@ -19,16 +19,20 @@ pub(crate) enum SourceAction {
     Sections,
 }
 
+#[derive(Clone, Copy, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum AnchorKind {
+    Line,
+    Page,
+}
+
 #[derive(Clone, Debug, Deserialize, JsonSchema, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct SourcesRequest {
     pub(crate) action: SourceAction,
     #[schemars(length(min = 1))]
     pub(crate) path: String,
-    #[schemars(length(min = 64, max = 64))]
-    pub(crate) content_sha256: Option<String>,
-    #[schemars(length(min = 1, max = 16))]
-    pub(crate) anchor_kind: Option<String>,
+    pub(crate) anchor_kind: Option<AnchorKind>,
     pub(crate) anchor_start: Option<u32>,
     pub(crate) anchor_end: Option<u32>,
 }

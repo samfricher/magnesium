@@ -25,7 +25,7 @@ export function sourceRef(href: string): SourceRef | null {
   if (!isLocalHref(href)) return null;
   const found = SPLIT.exec(href.replace(/^file:\/\//, "").trim());
   if (!found) return null;
-  const path = decode(found[1]).trim();
+  const path = decode(found[1] ?? "").trim();
   const place = found[2] ?? "";
   if (path === "" || /^\.[a-z0-9]+$/i.test(path)) return null;
   const page = /(?:^|&)page=(\d{1,5})(?:&|$)/.exec(place)?.[1];

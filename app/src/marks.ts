@@ -10,7 +10,8 @@ export function marksOfTurns(turns: { ms: number; mark_ids?: string[] | null }[]
   return turns.map((turn, at) => {
     if (turn.mark_ids) return [...new Set(turn.mark_ids)].flatMap((id) => byId.get(id) ?? []);
     if (!byMinute(at)) return [];
-    const from = at > 0 ? minuteOf(turns[at - 1].ms) : beforeMs !== null ? minuteOf(beforeMs) : "";
+    const before = turns[at - 1]?.ms ?? beforeMs;
+    const from = before === null ? "" : minuteOf(before);
     const to = minuteOf(turn.ms);
     const mine = free.filter((mark) => mark.at >= from && mark.at <= to);
     for (const mark of mine) free.splice(free.indexOf(mark), 1);

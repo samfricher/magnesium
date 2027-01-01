@@ -9,6 +9,7 @@ case "$PART" in
   -h|--help) echo "$USAGE"; exit 0 ;;
   *) echo "$USAGE" >&2; exit 64 ;;
 esac
+[ "$(uname)" = Darwin ] && CRATES=--workspace || CRATES="--workspace --exclude magnesium-window"
 wants() { [ -z "$PART" ] || [ "$PART" = "$1" ]; }
 cd "$(dirname "$0")/.."
 APP=$PWD
@@ -21,7 +22,7 @@ fi
 [ -d node_modules ] || { [ "$PART" = --rust ] && [ -d dist ]; } || npm ci
 
 if wants --pages; then
-  npx tsc --noEmit & TYPES=$!
+  npx tsc --noEmit && npx oxlint src & TYPES=$!
   npx vite build --logLevel warn & BUILD=$!
   node --test --test-reporter=spec scripts/test-*.mjs
   wait "$TYPES"
@@ -31,12 +32,12 @@ fi
 if wants --rust; then
   [ -d dist ] || npx vite build --logLevel warn
   cargo fmt --all --check
-  cargo clippy --locked --workspace --all-targets -- -D warnings
+  cargo clippy --locked $CRATES --all-targets -- -D warnings
   program_built
   if command -v cargo-nextest >/dev/null 2>&1; then
-    cargo nextest run --locked --workspace --status-level=fail
+    cargo nextest run --locked $CRATES --status-level=fail
   else
-    cargo test --locked --workspace
+    cargo test --locked $CRATES
   fi
 fi
 if wants --headless; then
@@ -44,11 +45,7 @@ if wants --headless; then
   cargo build --locked --workspace --bin mg-headless
   program_built
   export MAGNESIUM_HEADLESS_HOST="$APP/target/debug/mg-headless" MAGNESIUM_HEADLESS_DIST="${MAGNESIUM_HEADLESS_DIST:-$APP/dist}"
-  node scripts/pictures.mjs & PICTURES=$!
-  FAILED=0
-  node scripts/headless.mjs || FAILED=1
-  wait "$PICTURES" || FAILED=1
-  [ "$FAILED" = 0 ] || exit 1
+  node scripts/headless.mjs
 fi
 if [ "$PART" = --window ]; then
   npx tauri build --debug --no-bundle

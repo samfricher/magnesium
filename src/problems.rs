@@ -47,9 +47,3 @@ pub(crate) fn note(
         .and_then(|mut file| file.write_all(format!("{line}\n").as_bytes()))
         .map_err(fail)
 }
-
-pub(crate) fn on_file(workspace: &Workspace) -> Option<Value> {
-    let (path, kept) = read(workspace).ok()?;
-    let count = kept.lines().filter(|line| !line.trim().is_empty()).count();
-    (count > 0).then(|| json!({"count": count, "file": path.to_string_lossy()}))
-}

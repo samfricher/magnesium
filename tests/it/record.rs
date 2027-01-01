@@ -116,9 +116,7 @@ fn the_commands_that_print_the_lesson_change_nothing() {
     let before = std::fs::read(file(&l)).unwrap();
     for command in ["lesson", "attempts", "schedule", "closing", "map", "info"] {
         l.read(&[command]);
-        l.prints(&[command]);
     }
-    l.prints(&["digest"]);
     assert_eq!(std::fs::read(file(&l)).unwrap(), before);
 }
 

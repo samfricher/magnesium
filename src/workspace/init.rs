@@ -21,7 +21,7 @@ macro_rules! plugin_files {
     };
 }
 
-const PLUGIN_FILES: [(&str, &str); 14] = plugin_files![
+const PLUGIN_FILES: [(&str, &str); 13] = plugin_files![
     ".claude-plugin/marketplace.json",
     ".claude-plugin/plugin.json",
     ".mcp.json",
@@ -32,15 +32,10 @@ const PLUGIN_FILES: [(&str, &str); 14] = plugin_files![
     "skills/papers/templates/preamble.tex",
     "skills/papers/templates/build.sh",
     "skills/papers/templates/paper.md",
-    "skills/help/SKILL.md",
     "agents/planner.md",
     "agents/lookup.md",
     "agents/examiner.md",
 ];
-const USER_GUIDE: (&str, &str) = (
-    "skills/help/user-guide.md",
-    include_str!("../../docs/user-guide.md"),
-);
 
 trait Told<T> {
     fn told(self, action: &str, path: &Path) -> Result<T, String>;
@@ -52,34 +47,13 @@ impl<T> Told<T> for io::Result<T> {
     }
 }
 
-pub(crate) fn run_init(path: Option<&PathBuf>, as_json: bool) -> ExitCode {
-    match initialize(path.map_or(Path::new("."), PathBuf::as_path)) {
-        Ok(mut report) => {
-            let root = PathBuf::from(report["root"].as_str().unwrap_or_default());
-            let indexing = crate::retrieval::start_background_index(&root);
-            if as_json {
-                report["ok"] = json!(true);
-                report["indexing"] = json!(indexing);
-                println!("{report}");
-            } else {
-                print_report(&report);
-                if indexing {
-                    println!("Search: indexing this folder's files in the background");
-                }
-            }
-            ExitCode::SUCCESS
-        }
-        Err(error) => {
-            if as_json {
-                println!("{}", json!({"ok": false, "error": error}));
-            }
-            eprintln!("magnesium: {error}");
-            if !as_json {
-                eprintln!("Fix the reported path and rerun `magnesium init` to resume.");
-            }
-            ExitCode::FAILURE
-        }
+pub(crate) fn run_init(path: Option<&PathBuf>) -> ExitCode {
+    let mut report = initialize(path.map_or(Path::new("."), PathBuf::as_path));
+    if let Ok(report) = &mut report {
+        let root = PathBuf::from(report["root"].as_str().unwrap_or_default());
+        report["indexing"] = json!(crate::retrieval::start_background_index(&root));
     }
+    crate::cli::show(report)
 }
 
 fn initialize(folder: &Path) -> Result<Value, String> {
@@ -186,8 +160,9 @@ fn git_exclude_file(root: &Path) -> Result<Option<PathBuf>, String> {
     if !output.status.success() {
         return Ok(None);
     }
-    let text = String::from_utf8(output.stdout).map_err(|_| "Git returned a non-UTF-8 path")?;
-    Ok(Some(root.join(text.trim_end_matches(['\r', '\n']))))
+    let text = String::from_utf8(output.stdout)
+        .map_err(|error| format!("Git returned a path that is not UTF-8: {error}"))?;
+    Ok(Some(root.join(text.trim_end_matches('\n'))))
 }
 
 fn set_in_environment(name: &str) -> Option<OsString> {
@@ -199,15 +174,10 @@ fn set_up_plugin(root: &Path, plugin: &Path, warnings: &mut Vec<String>) -> Resu
     let user_settings = set_in_environment("CLAUDE_CONFIG_DIR")
         .map(PathBuf::from)
         .or_else(|| {
-            let home = set_in_environment("HOME")
-                .or_else(|| set_in_environment("USERPROFILE").filter(|_| cfg!(windows)))?;
+            let home = set_in_environment("HOME")?;
             Some(Path::new(&home).join(".claude"))
         })
-        .ok_or(if cfg!(windows) {
-            "no Claude Code settings directory (set HOME, USERPROFILE or CLAUDE_CONFIG_DIR)"
-        } else {
-            "no Claude Code settings directory (set HOME or CLAUDE_CONFIG_DIR)"
-        })?
+        .ok_or("no Claude Code settings directory (set HOME or CLAUDE_CONFIG_DIR)")?
         .join("settings.json");
     declare_marketplace(&user_settings, plugin)?;
     let local = root.join(LOCAL_SETTINGS);
@@ -223,12 +193,8 @@ fn set_up_plugin(root: &Path, plugin: &Path, warnings: &mut Vec<String>) -> Resu
     })
 }
 
-fn shipped_files() -> impl Iterator<Item = (&'static str, &'static str)> {
-    PLUGIN_FILES.into_iter().chain([USER_GUIDE])
-}
-
 fn write_plugin_files(plugin: &Path) -> Result<(), String> {
-    for (relative, content) in shipped_files() {
+    for (relative, content) in PLUGIN_FILES {
         let path = plugin.join(relative);
         reject_symlink_components(&path, plugin).map_err(|error| {
             format!(
@@ -249,7 +215,10 @@ fn remove_files_no_longer_shipped(folder: &Path, plugin: &Path) -> Result<(), St
         let entry = entry.told("read", folder)?;
         let path = entry.path();
         let is_folder = entry.file_type().told("read", &path)?.is_dir();
-        if shipped_files().any(|(file, _)| plugin.join(file).starts_with(&path)) {
+        if PLUGIN_FILES
+            .iter()
+            .any(|(file, _)| plugin.join(file).starts_with(&path))
+        {
             if is_folder {
                 remove_files_no_longer_shipped(&path, plugin)?;
             }
@@ -279,9 +248,9 @@ fn read_settings(path: &Path) -> Result<Map<String, Value>, String> {
         ));
     }
     match fs::read(path) {
-        Ok(bytes) => serde_json::from_slice(&bytes).map_err(|_| {
+        Ok(bytes) => serde_json::from_slice(&bytes).map_err(|error| {
             format!(
-                "{} is not a JSON object; Magnesium did not change it",
+                "{} is not a JSON object ({error}); Magnesium did not change it",
                 path.display()
             )
         }),
@@ -344,24 +313,11 @@ fn permission_rules(plugin: &Path) -> Vec<String> {
         .map(|skill| format!("Skill(magnesium:{skill})"));
     [
         TOOLS_RULE.to_owned(),
-        format!("Read({}/**)", absolute_for_claude(plugin)),
+        format!("Read(/{}/**)", plugin.display()),
     ]
     .into_iter()
     .chain(skills)
-    .chain(["Bash(magnesium digest)".to_owned()])
     .collect()
-}
-
-fn absolute_for_claude(path: &Path) -> String {
-    let path = path.to_string_lossy();
-    if !cfg!(windows) {
-        return format!("/{path}");
-    }
-    let path = path.replace('\\', "/");
-    match path.split_once(':') {
-        Some((drive, rest)) => format!("//{}{rest}", drive.to_ascii_lowercase()),
-        None => format!("/{path}"),
-    }
 }
 
 fn enable_here(
@@ -399,39 +355,4 @@ fn enable_here(
         write_settings(local, settings)?;
     }
     Ok(Some(added))
-}
-
-fn print_report(report: &Value) {
-    let texts = |value: &Value| -> Vec<String> {
-        let texts = value.as_array().into_iter().flatten();
-        texts.filter_map(Value::as_str).map(str::to_owned).collect()
-    };
-    let text = |value: &Value| value.as_str().unwrap_or_default().to_owned();
-    for warning in texts(&report["warnings"]) {
-        eprintln!("{warning}");
-    }
-    println!("Magnesium initialized at {}", text(&report["root"]));
-    let claude = &report["claude"];
-    let folder_settings = text(&claude["folder_settings"]);
-    match claude["status"].as_str() {
-        Some("enabled") => {
-            println!(
-                "Claude Code plugin: enabled for this folder ({folder_settings}); start a new Claude Code session here"
-            );
-            if !texts(&claude["added_rules"]).is_empty() {
-                println!(
-                    "Claude Code plugin: allowed Magnesium's tools, plugin files and skills in {LOCAL_SETTINGS}"
-                );
-            }
-        }
-        Some("disabled") => println!(
-            "Claude Code plugin: disabled for this folder by {folder_settings}; that choice was kept"
-        ),
-        _ => println!(
-            "Claude Code plugin: not enabled; {}",
-            text(&claude["reason"])
-        ),
-    }
-    println!("sessions: off until you type /magnesium:learn or /magnesium:papers");
-    println!("learner state: {}", text(&report["learner_state"]));
 }

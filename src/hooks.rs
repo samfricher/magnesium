@@ -20,6 +20,7 @@ struct Input {
     session_id: String,
     transcript_path: Option<PathBuf>,
     cwd: PathBuf,
+    agent_id: Option<String>,
     #[serde(flatten)]
     event: Event,
 }
@@ -40,7 +41,6 @@ enum Event {
         #[serde(default)]
         said: Vec<String>,
     },
-    SessionEnd,
 }
 
 impl Event {
@@ -49,14 +49,6 @@ impl Event {
             Self::SessionStart => "SessionStart",
             Self::UserPromptSubmit { .. } => "UserPromptSubmit",
             Self::Stop { .. } => "Stop",
-            Self::SessionEnd => "SessionEnd",
-        }
-    }
-
-    const fn waits_for_locks(&self) -> Duration {
-        match self {
-            Self::SessionEnd => Duration::from_secs(1),
-            _ => Duration::from_secs(5),
         }
     }
 }
@@ -68,7 +60,10 @@ pub(crate) fn run() -> ExitCode {
         }
         return ExitCode::SUCCESS;
     };
-    crate::locks::wait_at_most(input.event.waits_for_locks());
+    if input.agent_id.is_some() {
+        return ExitCode::SUCCESS;
+    }
+    crate::locks::wait_at_most(Duration::from_secs(5));
     match Workspace::discover(&input.cwd) {
         Ok(Some(workspace)) => match handle(&input, &workspace) {
             Ok(Some(output)) => {
@@ -94,26 +89,12 @@ pub(crate) fn run() -> ExitCode {
 
 fn handle(input: &Input, workspace: &Workspace) -> Result<Option<Value>, String> {
     let host = HostIdentity::new(&input.session_id)?.in_this_process();
-    let session = host.stored_session_id();
-    match &input.event {
-        Event::SessionStart => host::unmark(workspace, &session, host::ENDED)?,
-        Event::SessionEnd => {
-            host::mark(workspace, &session, host::ENDED, "")?;
-            return Ok(None);
-        }
-        _ => {}
-    }
-    if !host::session_on(workspace, &session)? {
-        match &input.event {
-            Event::UserPromptSubmit { prompt, .. } if host::turns_on(prompt) => {
-                host::mark(workspace, &session, host::ON, "")?;
-            }
-            _ => return Ok(None),
-        }
-    }
     let transcript = input.transcript_path.as_deref();
     let notice = match &input.event {
-        Event::SessionStart => notices::session_start(workspace, &host)?,
+        Event::SessionStart => {
+            host::begins(workspace, &host)?;
+            notices::session_start(workspace, &host)?
+        }
         Event::UserPromptSubmit { prompt, prompt_id } => {
             let told = prompted(workspace, &host, transcript, prompt, prompt_id.as_deref());
             told.unwrap_or_else(|_| {
@@ -126,10 +107,16 @@ fn handle(input: &Input, workspace: &Workspace) -> Result<Option<Value>, String>
             last_assistant_message: last,
             said,
         } => {
-            let last = last.as_deref();
-            return stopped(workspace, &host, transcript, prompt_id, last, said).map(Some);
+            stopped(
+                workspace,
+                &host,
+                transcript,
+                prompt_id,
+                last.as_deref(),
+                said,
+            )?;
+            return Ok(None);
         }
-        Event::SessionEnd => return Ok(None),
     };
     Ok(Some(json!({
         "hookSpecificOutput": {
@@ -155,11 +142,8 @@ fn prompted(
     if from_claude_code(prompt) {
         return Ok(FROM_CLAUDE_CODE.to_owned());
     }
-    if host::turns_on(prompt) {
-        crate::record::open_lesson(workspace, &host.context())?;
-    }
     let turn = match prompt_id {
-        Some(id) => host.stored_turn_id(id)?,
+        Some(id) => host::stored_turn_id(id)?,
         None => crate::ids::new_id("prompt")?,
     };
     notices::prompt(workspace, host, &turn, prompt)
@@ -174,7 +158,7 @@ fn keep_replies_cut_short(
     let unkept = crate::asides::said_to_earlier_prompts(transcript, prompt_id)
         .into_iter()
         .map(|said| {
-            let turn = host.stored_turn_id(&said.prompt)?;
+            let turn = host::stored_turn_id(&said.prompt)?;
             Ok(crate::record::CutShort {
                 answers: event_key(&turn),
                 turn,
@@ -192,21 +176,14 @@ fn stopped(
     prompt_id: &str,
     last: Option<&str>,
     said: &[String],
-) -> Result<Value, String> {
+) -> Result<(), String> {
     let context = host.context();
-    let turn = host.stored_turn_id(prompt_id)?;
+    let turn = host::stored_turn_id(prompt_id)?;
     if let Some(last) = last {
         crate::record::keep_reply(workspace, &context, &turn, last)?;
     }
-    if let Some(earlier) =
-        transcript.and_then(|path| crate::asides::said_before(path, prompt_id, last, said))
-    {
+    if let Some(earlier) = crate::asides::said_before(transcript, prompt_id, last, said) {
         crate::record::keep_aside(workspace, &context, &turn, &earlier)?;
     }
-    Ok(
-        match crate::closing::stop_hook_lines(workspace, &context.host_thread_id) {
-            Some(lines) => json!({"systemMessage": lines}),
-            None => json!({}),
-        },
-    )
+    Ok(())
 }

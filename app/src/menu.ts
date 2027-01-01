@@ -1,16 +1,16 @@
 import { api } from "./bridge";
-import { docCommandsOff, type Docs } from "./docs";
+import { docCommandsOff, docsOf, NONE_OPEN, onDocs, sessionDocsKey, workspaceDocsKey, type Docs } from "./docs";
 import { actionOf, type KeyAction } from "./prefs";
 import { frontTab, goWorkspace, handles, press, saveOpen, spacePanel, tabTitle } from "./shell";
-import { docsBeside } from "./space";
+import { composing } from "./stable";
 import { onChange, state } from "./state";
 import type { MenuSpec } from "./types";
 import { displayName } from "./words";
 
-export function docsInFront(): Docs | null {
+export function docsInFront(): Docs {
   const tab = frontTab();
-  if (tab.kind === "session") return state.lessons[tab.key]?.docs ?? null;
-  return tab.kind === "home" && tab.folder ? docsBeside(tab.folder) : null;
+  if (tab.kind === "session") return docsOf(sessionDocsKey(tab.folder, tab.session, tab.key));
+  return tab.kind === "home" && tab.folder ? docsOf(workspaceDocsKey(tab.folder)) : NONE_OPEN;
 }
 
 function commandsOff(): string[] {
@@ -23,18 +23,17 @@ function commandsOff(): string[] {
     symbols: !inSession,
     model: !inSession,
     plan: !inSession,
-    "look-back": !lesson?.page,
     "open-document": folder === null,
     "stop-reply": state.busy === null,
   };
-  return [...Object.keys(off).filter((command) => off[command as KeyAction]), ...docCommandsOff(docsInFront(), { session: inSession, panel: state.panel, covered: lesson?.covered ?? false })];
+  return [...Object.entries(off).flatMap(([command, is]) => (is ? [command] : [])), ...docCommandsOff(docsInFront(), { session: inSession, panel: state.panel, covered: lesson?.covered ?? false })];
 }
 
 function menuSpec(): MenuSpec {
   const tab = frontTab();
   const docs = docsInFront();
   const page = tab.kind === "session" ? "Lesson" : "Page";
-  const filling = docs !== null && docs.expanded && !docs.lessonFront;
+  const filling = docs.expanded && !docs.lessonFront;
   return {
     workspaces: state.spaces.map((space) => ({ id: space.folder, title: displayName(space.name) })),
     tabs: state.tabs.map((each) => ({ id: each.key, title: tabTitle(each) })),
@@ -43,7 +42,6 @@ function menuSpec(): MenuSpec {
       plan: state.panel ? "Hide Plan" : "Show Plan",
       "expand-panel": filling ? `Put the Panel Beside the ${page}` : "Expand Panel",
       "flip-panel": filling ? `Switch to the ${page}` : "Switch to the Document",
-      "look-back": state.lessons[tab.key]?.page === "open" ? "Hide the Lesson" : "Show the Lesson",
       ...(tab.kind !== "session" && { "close-session": tab.kind === "settings" ? "Close Settings" : "Close Tab" }),
     },
   };
@@ -66,11 +64,12 @@ export function keepWindowTold(): () => void {
     timer = window.setTimeout(tellWindow, 100);
   };
   soon();
-  return onChange(soon);
+  const quiet = [onChange(soon), onDocs(soon)];
+  return () => quiet.forEach((stop) => stop());
 }
 
 export function onKey(event: KeyboardEvent): void {
-  if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
+  if (event.defaultPrevented || composing(event)) return;
   const tab = frontTab();
   const action = actionOf(event);
   const now = (act: () => void) => {
@@ -79,7 +78,6 @@ export function onKey(event: KeyboardEvent): void {
   };
   if (action) {
     if (state.overlay && action !== "commands") return;
-    if (action === "look-back" && !state.lessons[tab.key]?.page) return;
     return now(() => press(action));
   }
   if (state.overlay) return;
@@ -91,6 +89,8 @@ export function onKey(event: KeyboardEvent): void {
   }
   if (event.key !== "Escape") return;
   if (tab.kind === "session" && handles[tab.key]?.escape()) event.preventDefault();
-  if (tab.kind === "home" && tab.folder) now(() => spacePanel.run?.("escape") || goWorkspace(null));
+  if (tab.kind !== "home" || !tab.folder) return;
+  event.preventDefault();
+  if (spacePanel.run?.("escape") !== true) goWorkspace(null);
 }
 

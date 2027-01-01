@@ -1,199 +1,127 @@
-use super::helpers::resolve_workspace;
-use super::types::SearchRequest;
-use crate::retrieval::{
-    FolderFiles, MAX_SEARCH_RESULTS, SourceSearchRequest, folder_files, plain_letters, query_words,
-    search_sources, words_of,
-};
+use std::collections::BTreeMap;
+use std::path::{Component, Path};
+
 use serde_json::{Value, json};
-use std::path::{Path, PathBuf};
+
+use super::helpers::resolve_workspace;
+use super::types::{AnchorKind, SearchRequest};
+use crate::retrieval::{
+    State, catch_up, is_pdf, list_files, operators, plain_letters, query_words, search,
+};
+use crate::workspace::source_index_path;
+
+const MOST_HITS: usize = 64;
+const MOST_QUERY_CHARS: usize = 1_024;
+const SNIPPET_CHARS: usize = 1_200;
+const LINE_CHARS: usize = 240;
+const SHORTEST_STEM: usize = 4;
+const LONGEST_ENDING: usize = 3;
 
 pub(crate) fn handle_search(cwd: &Path, request: &SearchRequest) -> Result<Value, String> {
     let limit = request.limit.unwrap_or(10);
-    if !(1..=MAX_SEARCH_RESULTS).contains(&limit) {
-        return Err("invalid source search bounds".into());
+    if !(1..=MOST_HITS).contains(&limit) || request.query.chars().count() > MOST_QUERY_CHARS {
+        return Err(format!(
+            "limit is 1 to {MOST_HITS} and query up to {MOST_QUERY_CHARS} characters"
+        ));
+    }
+    let folder = request.path_prefix.as_deref().unwrap_or("");
+    let inside = |part| matches!(part, Component::Normal(_) | Component::CurDir);
+    if !Path::new(folder).components().all(inside) {
+        return Err("path_prefix must be workspace-relative".to_owned());
     }
     let workspace = resolve_workspace(cwd)?.ok_or("workspace_not_initialized")?;
-    let root = workspace.root();
-    let path_prefix: Option<PathBuf> = request
-        .path_prefix
-        .as_ref()
-        .map(|prefix| Path::new(prefix).components().collect());
-    let lexical = SourceSearchRequest {
-        query: request.query.clone(),
-        path_prefix: path_prefix.clone(),
-        limit,
-    };
-    let report = search_sources(root, &lexical).map_err(|error| error.to_string())?;
-    let hits = report
-        .hits
+    let index = source_index_path(workspace.root());
+    catch_up(workspace.root(), None).map_err(|error| error.to_string())?;
+    let hits = search(&index, &request.query, Path::new(folder), limit)
+        .map_err(|error| error.to_string())?;
+    let mut words = query_words(&request.query);
+    words.extend(operators(&request.query).into_iter().map(str::to_owned));
+    let hits: Vec<_> = hits
         .iter()
         .map(|hit| {
+            let page = is_pdf(Path::new(&hit.path));
             json!({
                 "path": hit.path,
-                "content_sha256": hit.content_sha256,
-                "anchor_kind": hit.anchor_kind,
-                "anchor_start": hit.anchor_start,
-                "anchor_end": hit.anchor_end,
-                "snippet": source_snippet(&hit.body, &request.query),
+                "anchor_kind": if page { AnchorKind::Page } else { AnchorKind::Line },
+                "anchor_start": hit.first,
+                "anchor_end": hit.last,
+                "snippet": snippet(&hit.body, &words),
             })
         })
-        .collect::<Vec<_>>();
-    let files = folder_files(&crate::workspace::source_index_path(root)).ok();
-    let unread = files.as_ref().and_then(still_reading);
-    let files = files.map(|files| files_view(&files, !report.walked && files.first_scan_done));
-    let on_the_map = crate::course_map::found_on_the_map(
-        &workspace,
-        &request.query,
-        path_prefix.as_deref().and_then(Path::to_str),
-    );
-    let mut found = json!({
-        "coverage": report.coverage,
-        "reconciliation": report.deferred,
-        "hits": hits,
-        "files": files,
-    });
-    if let Some(unread) = unread {
-        found["still_reading"] = json!(unread);
+        .collect();
+    let mut found = json!({"hits": hits});
+    let files = list_files(&index).map_err(|error| error.to_string())?;
+    let mut cannot_read: BTreeMap<&str, usize> = BTreeMap::new();
+    let mut waiting = 0;
+    for file in &files {
+        let why = match &file.state {
+            State::Waiting => {
+                waiting += 1;
+                continue;
+            }
+            State::Read { .. } if file.has_text || !is_pdf(Path::new(&file.path)) => continue,
+            State::Read { .. } => "it is a scan with no text: read it by eye",
+            State::Failed(_) => "its text could not be extracted: read it by eye",
+            State::LeftOut(reason) => reason.why(),
+        };
+        *cannot_read.entry(why).or_default() += 1;
     }
+    found["files_not_searched"] = json!(cannot_read);
+    if waiting > 0 {
+        found["still_reading"] = json!(format!(
+            "{waiting} of this folder's {} files are not read for search yet, so the best passage may be missing here. Search again in a few seconds before you rely on this or say something is not in the course.",
+            files.len()
+        ));
+    }
+    let on_the_map = crate::course_map::found_on_the_map(&workspace, &request.query, Some(folder));
     if !on_the_map.is_empty() {
         found["on_the_map"] = json!(on_the_map);
     }
     Ok(found)
 }
 
-fn still_reading(files: &FolderFiles) -> Option<String> {
-    let unread = if !files.first_scan_done {
-        "This folder's files are being read for search for the first time".to_owned()
-    } else if files.waiting > 0 {
-        format!(
-            "{} of this folder's {} files are not read for search yet",
-            files.waiting, files.readable
-        )
-    } else {
-        return None;
+fn snippet<'a>(body: &'a str, words: &[String]) -> &'a str {
+    let stems = words.iter().map(|word| {
+        let letters = word.chars().count();
+        let kept = letters.saturating_sub(LONGEST_ENDING).max(SHORTEST_STEM);
+        word.chars().take(kept).collect::<String>()
+    });
+    let stems: Vec<_> = stems.collect();
+    let from = |start: usize| {
+        let end = body[start..].char_indices().nth(SNIPPET_CHARS);
+        &body[start..end.map_or(body.len(), |(end, _)| start + end)]
     };
-    Some(format!(
-        "{unread}, so the best passage may be missing here. Search again in a few seconds before you rely on this or say something is not in the course."
-    ))
-}
-
-fn kind_words(kind: &str) -> &'static str {
-    match kind {
-        "image" => "images, which search cannot read; read them by eye",
-        "document" => "office documents, which search cannot read; open them, or save them as PDF",
-        "scan" => "PDFs with no text layer, such as scans; read them by eye",
-        "no_titles" => {
-            "PDFs with text but no section titles the runtime can find; read them by eye to name their sections"
-        }
-        "failed" => "files whose text could not be extracted",
-        "name_word" => {
-            "files left out because a word in the name looks like a password or key file"
-        }
-        "password_like" => "files left out because their text looks like it holds a password",
-        "too_large" => "files too large to read",
-        "unreadable" => "files that could not be opened",
-        _ => "files of a kind search does not read",
-    }
-}
-
-fn files_view(files: &FolderFiles, rechecking: bool) -> Value {
-    json!({
-        "indexed": files.indexed,
-        "readable": files.readable,
-        "waiting": files.waiting,
-        "first_scan_done": files.first_scan_done,
-        "rechecking": rechecking,
-        "left_out_by_ignore_list": files.ignored,
-        "cannot_read": files.unreadable.iter().map(|group| json!({
-            "kind": group.kind,
-            "what": kind_words(group.kind),
-            "count": group.count,
-            "folders": group.folders.iter().map(|(folder, files)| json!({"folder": folder, "files": files})).collect::<Vec<_>>(),
-            "examples": group.examples,
-        })).collect::<Vec<_>>(),
-    })
-}
-
-const SNIPPET_CHARS: usize = 1200;
-const STRETCH_CHARS: usize = 240;
-
-fn same_word(left: &str, right: &str) -> bool {
-    let shared = left
-        .chars()
-        .zip(right.chars())
-        .take_while(|(left, right)| left == right)
-        .count();
-    let longest = left.chars().count().max(right.chars().count());
-    shared == longest || shared >= 4 && shared + 3 >= longest
-}
-
-fn stretches(body: &str) -> Vec<(usize, &str)> {
-    let mut stretches = Vec::new();
-    let mut start = 0;
-    let mut space = None;
+    let held = |start: &usize| {
+        let text = plain_letters(from(*start)).to_lowercase();
+        stems.iter().filter(|stem| text.contains(*stem)).count()
+    };
+    let mut starts = vec![0];
     let mut length = 0;
-    for (place, character) in body.char_indices() {
+    for (at, letter) in body.char_indices() {
+        if body.len() - starts[starts.len() - 1] <= SNIPPET_CHARS {
+            break;
+        }
         length += 1;
-        let next = place + character.len_utf8();
-        if character.is_whitespace() {
-            space = Some(next);
-        }
-        if character == '\n' || length >= STRETCH_CHARS {
-            let end = if character == '\n' {
-                next
-            } else {
-                space.unwrap_or(next)
-            };
-            stretches.push((start, &body[start..end]));
-            length = body[end..next].chars().count();
-            start = end;
-            space = None;
+        if letter == '\n' || length >= LINE_CHARS && letter == ' ' {
+            starts.push(at + 1);
+            length = 0;
         }
     }
-    if start < body.len() {
-        stretches.push((start, &body[start..]));
-    }
-    stretches
-}
-
-fn source_snippet(body: &str, query: &str) -> String {
-    let asked = query_words(query);
-    let stretches = stretches(body);
-    let found = stretches
-        .iter()
-        .map(|(_, stretch)| {
-            let words = words_of(&plain_letters(stretch)).collect::<Vec<_>>();
-            (0..asked.len())
-                .filter(|ask| words.iter().any(|word| same_word(word, &asked[*ask])))
-                .collect::<Vec<_>>()
-        })
-        .collect::<Vec<_>>();
-    let mut best = (0, 0, 0);
-    for start in (0..stretches.len()).filter(|start| !found[*start].is_empty()) {
-        let mut seen = vec![false; asked.len()];
-        let (mut length, mut total) = (0, 0);
-        for place in start..stretches.len() {
-            length += stretches[place].1.chars().count();
-            if length > SNIPPET_CHARS {
-                break;
-            }
-            total += found[place].len();
-            found[place].iter().for_each(|ask| seen[*ask] = true);
-        }
-        let different = seen.iter().filter(|seen| **seen).count();
-        if (different, total) > (best.0, best.1) {
-            best = (different, total, start);
-        }
-    }
-    let start = stretches
-        .get(best.2.saturating_sub(1))
-        .map_or(0, |(start, _)| *start);
-    body[start..].chars().take(SNIPPET_CHARS).collect()
+    let best = (0..starts.len()).map(|at| (held(&starts[at]), at)).max();
+    let line_before = match best {
+        Some((1.., at)) => at.saturating_sub(1),
+        _ => 0,
+    };
+    from(starts[line_before])
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{SNIPPET_CHARS, source_snippet};
+    use super::{SNIPPET_CHARS, query_words};
+
+    fn snippet<'a>(body: &'a str, query: &str) -> &'a str {
+        super::snippet(body, &query_words(query))
+    }
 
     #[test]
     fn the_excerpt_starts_where_the_question_is_answered() {
@@ -201,8 +129,8 @@ mod tests {
         let body = format!(
             "{filler}Tides\nThe moon pulls the ocean into two bulges, so high tides come twice.\n{filler}"
         );
-        let excerpt = source_snippet(&body, "why does the moon cause a high tide twice");
-        assert_eq!(excerpt.lines().position(|line| line == "Tides"), Some(1));
+        let excerpt = snippet(&body, "why does the moon cause a high tide twice");
+        assert_eq!(excerpt.lines().position(|line| line == "Tides"), Some(0));
         assert!(excerpt.chars().count() <= SNIPPET_CHARS);
     }
 
@@ -210,16 +138,14 @@ mod tests {
     fn the_excerpt_reaches_the_answer_inside_one_very_long_line() {
         let filler = "words about other things entirely ".repeat(120);
         let body = format!("{filler} the glacier carves the valley {filler}");
-        let excerpt = source_snippet(&body, "how do glaciers carve valleys");
+        let excerpt = snippet(&body, "how do glaciers carve valleys");
         assert!(excerpt.contains("glacier carves the valley"), "{excerpt}");
     }
 
     #[test]
     fn a_passage_without_the_words_is_shown_from_its_start() {
-        assert_eq!(
-            source_snippet("first\nsecond\n", "absent"),
-            "first\nsecond\n"
-        );
-        assert_eq!(source_snippet("", "absent"), "");
+        assert_eq!(snippet("first\nsecond\n", "absent"), "first\nsecond\n");
+        assert_eq!(snippet("", "absent"), "");
+        assert_eq!(snippet("first\nsecond\n", "second"), "first\nsecond\n");
     }
 }

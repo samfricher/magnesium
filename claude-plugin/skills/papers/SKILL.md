@@ -1,12 +1,11 @@
 ---
 name: papers
-description: Build or continue a study plan for a test from course files, with practice papers and marking, and turn Magnesium on.
-disable-model-invocation: true
+description: Build or continue a study plan for a test from the course files in this study folder, with practice papers and marking. Use it when the learner wants to plan for a test, or to write, sit or mark a practice paper.
 ---
 
 # Magnesium papers
 
-`/magnesium:papers` turned Magnesium on for this session. Any words after it name the test/goal or action.
+Any words after `/magnesium:papers` name the test/goal or action.
 
 Call `turn` first with the target slug (`midterm-1`, `final`, `ch6-7`; reuse the sole plan under `Study/` if omitted, ask only if ambiguous) and read its result. The lesson's guidance, in your system prompt or else returned by turn 1, includes planning, paper building, marking, and test debrief rules—read no other instruction file. Never edit `Study/<target>/plan.md` or `map.md` (runtime-generated).
 

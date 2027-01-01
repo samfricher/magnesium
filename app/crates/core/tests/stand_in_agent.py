@@ -60,9 +60,10 @@ signed_out = os.path.join(STATE, "signed-out")
 key_source = os.environ.get("STAND_IN_KEY_SOURCE") or ("ANTHROPIC_API_KEY" if os.environ.get("ANTHROPIC_API_KEY") else "none")
 log("start", {
     "args": args,
+    "pid": os.getpid(),
     "api_key": "ANTHROPIC_API_KEY" in os.environ,
     **{name: os.environ.get(name) for name in (
-        "MAGNESIUM_SURFACE", "MAGNESIUM_SESSION", "MAGNESIUM_LESSON", "MAGNESIUM_GUIDANCE", "ENABLE_CLAUDEAI_MCP_SERVERS")},
+        "MAGNESIUM_SURFACE", "MAGNESIUM_LESSON", "MAGNESIUM_GUIDANCE", "ENABLE_CLAUDEAI_MCP_SERVERS")},
 })
 
 if args[:2] == ["auth", "status"]:
@@ -170,23 +171,25 @@ def use_tool(name, tool_input, answer=None):
 
 def wait_for(path):
     while not os.path.exists(path):
+        if os.getppid() == 1:
+            sys.exit()
         time.sleep(0.05)
 
 
 def save_plan(tool, *blocks):
-    with open("plan.json", "w", encoding="utf-8") as handle:
-        json.dump({"plans": [{"target": "midterm-2", "days_left": 5, "blocks": [{"title": title} for title in blocks]}]}, handle)
+    with open(".magnesium/home.json", "w", encoding="utf-8") as handle:
+        json.dump({"active": True, "plans": [{"target": "midterm-2", "days_left": 5, "blocks": [{"title": title, "done": False} for title in blocks]}]}, handle)
     use_tool(tool, {"action": "write"}, "{}")
 
 
 if "--agent" in args:
     sys.stdin.readline()
-    if os.path.exists("plan.json"):
-        wait_for("planner-saves")
+    if os.environ.get("STAND_IN_PLANNER_WAITS"):
+        wait_for(os.path.join(STATE, "planner-saves"))
         save_plan("mcp__magnesium__course_map", "Lines")
     if os.environ.get("STAND_IN_PLANNER_WAITS"):
         wait_for(os.path.join(STATE, "planner-goes"))
-    emit({"type": "result", "subtype": "success", "is_error": False, "result": "Plan built."})
+    emit({"type": "result", "subtype": "success", "is_error": False, "result": os.environ.get("STAND_IN_REPORT", "Plan built.")})
     sys.exit(0)
 
 
@@ -206,6 +209,7 @@ def result(text, error=None, **fields):
 
 
 def stopped():
+    message("user", [{"type": "text", "text": "[Request interrupted by user]"}])
     result("", error="error_during_execution", errors=["[ede_diagnostic] result_type=user last_content_type=n/a stop_reason=null"])
 
 
@@ -289,7 +293,13 @@ def reply_to(text, count):
 
 
 def turn(text):
-    global opened_record
+    global opened_record, session
+    if "STALLS" in text and once("stalls"):
+        time.sleep(60)
+    if text == "/clear":
+        session = str(uuid.uuid4())
+        send_init()
+        return result("")
     send_init()
     count = remember(text)
     if SCRIPT and scripted(text, count):
@@ -322,14 +332,13 @@ def turn(text):
         use_tool("Bash" if "PRINTED" in text else OWN + "turn", {}, json.dumps({"planning": {"target": "midterm-2", "brief": "Plan it.", "by": "tutor"}}))
     elif "MAPPED" in text:
         save_plan(OWN + "course_map", "Lines", "Practice")
-        wait_for("seen-plan")
-    elif "MARKED" in text:
-        for said, mark in (("recorded", "wrong"), ("corrected", "right")):
-            with open("marks.json", "w", encoding="utf-8") as handle:
-                json.dump({"attempts": [{"attempt_id": "a:1", "answered_at": "2099-12-01 10:00", "label": "Bayes",
-                                         "mark": mark, "help": "none", "cold": True, "corrected": said == "corrected"}]}, handle)
-            use_tool(OWN + "turn", {}, json.dumps({said: [f"bayes {mark}"]}))
-            wait_for(f"seen-{mark}")
+        wait_for(os.path.join(STATE, "seen-plan"))
+    elif os.path.exists(os.path.join(STATE, "marks.json")):
+        opened_record = True
+        os.replace(os.path.join(STATE, "marks.json"), ".magnesium/attempts.json")
+        use_tool(OWN + "turn", {}, json.dumps({"recorded": []}))
+        if "WAITS" in text:
+            wait_for(os.path.join(STATE, "seen-mark"))
     elif not opened_record and "UNOPENED" not in text:
         opened_record = True
         use_tool(OWN + "turn", {"message": text}, "{}")
@@ -349,7 +358,8 @@ def turn(text):
 def turn_after(earlier, text):
     if earlier is not None:
         earlier.join()
-        interrupted.clear()
+        if interrupted.is_set():
+            return
     turn(text)
 
 
@@ -364,8 +374,6 @@ def control(request):
         running["model"] = next(row["resolvedModel"] for row in MODELS if request["model"] in (row["value"], row["resolvedModel"]))
     if subtype == "apply_flag_settings":
         running["effort"] = request["settings"]["effortLevel"] or "medium"
-    if subtype == "get_settings":
-        return {"applied": running}
     return {}
 
 

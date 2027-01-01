@@ -10,14 +10,13 @@ pub(crate) const STORE_FILE: &str = "record.sqlite";
 pub(crate) const VERSION: i64 = 10;
 const WAIT: Duration = Duration::from_secs(5);
 const SCHEMA: &str = include_str!("schema.sql");
-const WRITTEN_ONCE: [&str; 20] = [
+const WRITTEN_ONCE: [&str; 19] = [
     "touches",
     "task_items",
     "answers",
     "answer_items",
     "notes",
     "choices",
-    "threads",
     "corrections",
     "disputes",
     "sitting_ends",
@@ -160,7 +159,22 @@ pub(super) fn prepare(conn: Connection) -> Done<Connection> {
         "PRAGMA foreign_keys=ON; PRAGMA recursive_triggers=ON; PRAGMA synchronous=NORMAL; PRAGMA temp_store=MEMORY;",
     )?;
     crate::workspace::apply_sync_policy(&conn)?;
-    if !made {
+    if made {
+        let has = || {
+            conn.value::<bool>(
+                "SELECT EXISTS(SELECT 1 FROM pragma_table_info('standing') WHERE name = 'no_checks')",
+                [],
+            )
+        };
+        if !has()? {
+            let added = conn.execute_batch(
+                "ALTER TABLE standing ADD COLUMN no_checks INTEGER NOT NULL DEFAULT 0 CHECK (no_checks IN (0,1))",
+            );
+            if !has()? {
+                added?;
+            }
+        }
+    } else {
         create(&conn)?;
     }
     Ok(conn)

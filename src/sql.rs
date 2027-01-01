@@ -1,5 +1,6 @@
 use rusqlite::types::FromSql;
 use rusqlite::{Connection, Error, OptionalExtension, Params, Result, Row};
+use serde::Serialize;
 
 pub(crate) trait Columns: for<'r> TryFrom<&'r Row<'r>, Error = Error> {}
 
@@ -60,3 +61,29 @@ macro_rules! rows_of {
 }
 
 pub(crate) use rows_of;
+
+pub(crate) fn wire(named: impl Serialize) -> String {
+    let word = serde_json::to_value(named).unwrap_or_default();
+    word.as_str().unwrap_or_default().to_owned()
+}
+
+macro_rules! stored_as_its_name {
+    ($($kind:ty),* $(,)?) => {$(
+        impl rusqlite::ToSql for $kind {
+            fn to_sql(&self) -> rusqlite::Result<rusqlite::types::ToSqlOutput<'_>> {
+                Ok($crate::sql::wire(self).into())
+            }
+        }
+
+        impl rusqlite::types::FromSql for $kind {
+            fn column_result(
+                value: rusqlite::types::ValueRef<'_>,
+            ) -> rusqlite::types::FromSqlResult<Self> {
+                serde_json::from_value(value.as_str()?.into())
+                    .map_err(|error| rusqlite::types::FromSqlError::Other(error.into()))
+            }
+        }
+    )*};
+}
+
+pub(crate) use stored_as_its_name;

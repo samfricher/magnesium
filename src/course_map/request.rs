@@ -3,11 +3,6 @@ use std::collections::BTreeMap;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-pub(crate) fn word(named: impl Serialize) -> String {
-    let word = serde_json::to_value(named).unwrap_or_default();
-    word.as_str().unwrap_or_default().to_owned()
-}
-
 #[derive(Clone, Copy, Debug, Deserialize, JsonSchema, PartialEq)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum MapAction {
@@ -25,9 +20,12 @@ pub(crate) enum KnowledgeType {
     Causal,
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, JsonSchema, PartialEq, Serialize)]
+#[derive(
+    Clone, Copy, Debug, Default, Deserialize, JsonSchema, PartialEq, Eq, PartialOrd, Ord, Serialize,
+)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum ItemKind {
+    #[default]
     Section,
     Idea,
     Form,
@@ -38,6 +36,32 @@ pub(crate) enum ItemKind {
     Reading,
     Foundation,
     Task,
+}
+
+impl ItemKind {
+    pub(crate) const fn is_problem(self) -> bool {
+        matches!(self, Self::Exercise | Self::Question | Self::Example)
+    }
+
+    pub(crate) const fn is_idea(self) -> bool {
+        matches!(self, Self::Idea | Self::Foundation)
+    }
+
+    pub(crate) const fn is_form(self) -> bool {
+        matches!(self, Self::Form | Self::Bridge)
+    }
+
+    pub(crate) const fn asks_what_it_uses(self) -> bool {
+        self.is_problem() || matches!(self, Self::Task | Self::Bridge)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, JsonSchema, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum OpensWith {
+    Worked,
+    Test,
+    Paper,
 }
 
 #[derive(Clone, Debug, Deserialize, JsonSchema)]
@@ -80,8 +104,6 @@ pub(crate) struct CourseMapRequest {
     pub(crate) blocks_done: Vec<BlockDone>,
     #[schemars(description = "write: carried ideas (replaces existing).")]
     pub(crate) carried: Option<Vec<CarryWrite>>,
-    #[serde(default)]
-    pub(crate) traces: Vec<TraceWrite>,
     #[schemars(description = "write: the paper to expect (replaces existing).")]
     pub(crate) forecast: Option<ForecastWrite>,
     #[schemars(description = "write: corrections to a refused batch, as its refusal says.")]
@@ -162,10 +184,6 @@ pub(crate) struct TargetFacts {
         description = "Practice rules: \"If it is <days> at <HH:MM>, then I ...\" + \"If I miss ...\"."
     )]
     pub(crate) sessions: Option<Vec<String>>,
-    #[schemars(
-        description = "One rule the learner set after a test: \"If <situation>, then I <action>\"."
-    )]
-    pub(crate) study_rule: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, JsonSchema, Serialize)]
@@ -211,7 +229,7 @@ pub(crate) struct BlockWrite {
     pub(crate) takes: Vec<u32>,
     pub(crate) minutes: Option<u32>,
     #[schemars(description = "worked (guided steps), test (problem first) or paper.")]
-    pub(crate) opens_with: Option<String>,
+    pub(crate) opens_with: Option<OpensWith>,
     pub(crate) note: Option<String>,
     #[schemars(description = "YYYY-MM-DD.")]
     pub(crate) done: Option<String>,
@@ -235,15 +253,6 @@ pub(crate) struct CarryWrite {
     pub(crate) by: String,
     #[schemars(description = "Small reserve task id if it breaks.")]
     pub(crate) reserve: Option<String>,
-}
-
-#[derive(Clone, Debug, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct TraceWrite {
-    pub(crate) question: String,
-    #[schemars(description = "Source item id.")]
-    pub(crate) source: String,
-    pub(crate) changed: String,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, JsonSchema, PartialEq, Serialize)]

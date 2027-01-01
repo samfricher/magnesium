@@ -5,11 +5,8 @@ use std::path::{Component, Path, PathBuf};
 use directories::BaseDirs;
 
 pub(crate) fn shared_folder() -> io::Result<PathBuf> {
-    std::env::var_os("LOCALAPPDATA")
-        .filter(|folder| cfg!(windows) && !folder.is_empty())
-        .map(PathBuf::from)
-        .or_else(|| BaseDirs::new().map(|base| base.data_local_dir().to_path_buf()))
-        .map(|data| data.join("magnesium"))
+    BaseDirs::new()
+        .map(|base| base.data_local_dir().join("magnesium"))
         .ok_or_else(|| {
             io::Error::other("the operating system did not provide a per-user data directory")
         })
@@ -49,10 +46,5 @@ pub(super) fn found(path: &Path) -> io::Result<Option<Metadata>> {
 }
 
 pub(crate) fn shown_path(path: &Path) -> String {
-    let path = path.to_string_lossy();
-    if cfg!(windows) {
-        path.replace('\\', "/")
-    } else {
-        path.into_owned()
-    }
+    path.to_string_lossy().into_owned()
 }

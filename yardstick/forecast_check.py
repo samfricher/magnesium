@@ -16,8 +16,8 @@ from contextlib import closing
 from datetime import datetime
 from pathlib import Path
 
-from common import RESULTS, luck, save, table
-from earlier import complete, study_day
+from common import RESULTS, fit_map, luck, save, table
+from earlier import study_day
 
 STORE = ("record.sqlite", "record.sqlite-wal", "map.sqlite", "map.sqlite-wal", "config.toml")
 MARKS = ("right", "partly", "wrong", "blank")
@@ -32,8 +32,6 @@ def copied(folder: Path, into: Path) -> Path:
             shutil.copyfile(folder / ".magnesium" / name, store / name)
     if not (store / "record.sqlite").is_file():
         raise SystemExit(f"{folder} holds no Magnesium record")
-    if (store / "map.sqlite").is_file():
-        complete(store / "map.sqlite")
     return store
 
 
@@ -74,14 +72,17 @@ def home(moves: dict[str, str], item: str) -> str:
 def said_at(folder: Path, binary: Path, moment_ms: int) -> dict[str, float]:
     root = Path(tempfile.mkdtemp(prefix="magnesium-forecast-"))
     try:
-        copied(folder, root)
+        kept = copied(folder, root) / "map.sqlite"
+        if kept.is_file():
+            fit_map(kept, binary)
         (root / "home").mkdir()
         (root / "ahead").write_text(str(int(moment_ms - time.time() * 1000)))
         env = {"HOME": str(root / "home"), "PATH": "/usr/bin:/bin", "TMPDIR": str(root), "MAGNESIUM_TEST_AHEAD": str(root / "ahead"), "MAGNESIUM_SESSION": "on", "CLAUDE_CODE_SESSION_ID": "forecast"}
         out = subprocess.run([str(Path(binary).resolve()), "schedule", "--json"], cwd=root / "folder", env=env, capture_output=True, text=True, timeout=300)
         if out.returncode:
             raise SystemExit(f"{binary} could not read {folder} as it stood: {(out.stderr or out.stdout).strip()[:400]}")
-        return {row["item"]: row["forecast"]["recall_today"] for row in json.loads(out.stdout)["items"] if (row.get("forecast") or {}).get("recall_today") is not None}
+        said = {row["item"]: row.get("forecast", row).get("recall_today") for row in json.loads(out.stdout)["items"]}
+        return {item: chance for item, chance in said.items() if chance is not None}
     finally:
         shutil.rmtree(root, ignore_errors=True)
 

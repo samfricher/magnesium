@@ -1,715 +1,171 @@
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::HashSet;
 use std::path::{Component, Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::sync::LazyLock;
 
-use rusqlite::{Connection, ErrorCode, params};
+use regex::Regex;
 
-use super::facts::page_code_folder;
+use super::Result;
 use super::index::Index;
-use super::policy::Policy;
-use super::ranking::{operator_words, plain_letters};
-use super::refresh::{Stamp, read_pending, refresh_folder};
-use super::{SourceError, worker};
-use crate::request::OperationCancellation;
-use crate::sql::Sql;
-use crate::workspace::{shown_path, source_index_path};
+use super::text::{operator_word, operators, plain_letters};
+use crate::sql::{Sql, rows_of};
+use crate::workspace::shown_path;
 
-const MAX_QUERY_CHARS: usize = 1_024;
-const MAX_QUERY_TERMS: usize = 32;
-const SHORTEST_PREFIX: usize = 3;
-pub(crate) const MAX_RESULTS: usize = 64;
-const DEFINITIONS_FIRST: usize = 3;
+const MOST_WORDS: usize = 32;
 
-const FIRST_READ_LIMIT: Duration = Duration::from_secs(5);
-const FIRST_READ_TICK: Duration = Duration::from_millis(20);
-const WALK_LIMIT: Duration = Duration::from_millis(100);
-const PREPARE_LIMIT: Duration = Duration::from_millis(150);
-const QUERY_LIMIT: Duration = Duration::from_secs(1);
-const LAST_START: Duration = Duration::from_millis(75);
-const ALWAYS_READ: usize = 4;
-const MOST_READ: usize = 32;
+const RANKED: &str = "
+WITH scores(id, score) AS (
+    SELECT rowid, -bm25(words, 1.0, 4.0, 1.0) FROM words WHERE words MATCH ?1
+    UNION ALL
+    SELECT rowid, -0.5 * bm25(words, 1.0, 4.0, 1.0) FROM words WHERE words MATCH ?2
+)
+SELECT passages.id
+FROM scores JOIN passages USING (id) JOIN files ON files.id = file
+WHERE ?3 = '' OR lower(path) = lower(?3) OR substr(lower(path), 1, length(?3) + 1) = lower(?3) || '/'
+GROUP BY passages.id
+ORDER BY sum(score) * iif(
+    path GLOB 'Study/*' AND path NOT GLOB '*/materials/*' AND path NOT GLOB '*/past-papers/*',
+    0.6, 1.0
+) * iif(lists_pages, 0.3, 1.0) DESC, path, first";
 
-const PAIR_SHARE: f64 = 0.5;
-const NEIGHBOUR_SHARE: f64 = 0.4;
-const OWN_WORK_SHARE: f64 = 0.6;
-const NEXT_FROM_SAME_FILE: f64 = 0.95;
-const TWIN_SHARE: f64 = 0.8;
-const SHORTEST_TWIN: usize = 8;
+const FILLER_WORDS: &str =
+    "a about am an and are aren as at be been being but by can could couldn did didn do does doesn
+ doing don for from get got had hadn has hasn have haven he her here his how i if in into is
+ isn it its just know may me might must my need no not of on one only onto or our shall she
+ should shouldn so still than that the their them then there these they this those to use used
+ using was wasn we were weren what when where which who whom whose why will with without won
+ would wouldn you your";
 
-const WORDS_SQL: &str = "SELECT rowid, -bm25(source_search, 1.0, 3.0, 1.0, 1.0)
-    FROM source_search WHERE source_search MATCH ?1";
+static SHORT_ENDING: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)(\w)['’](?:t|s|re|ll|ve|d|m)\b").expect("the pattern is valid")
+});
 
-const STEMS_SQL: &str = "SELECT rowid, -bm25(source_search_ranked, 1.0, 3.0, 1.0, 1.0)
-    FROM source_search_ranked WHERE source_search_ranked MATCH ?1";
-
-const FILES_SQL: &str = "SELECT manifest_id, display_path, content_sha256, file_size,
-           modified_unix_ns
-    FROM source_manifest WHERE index_status = 'indexed'";
-
-const PASSAGES_SQL: &str = "SELECT candidate_no, manifest_id, anchor_start
-    FROM source_candidates ORDER BY manifest_id, anchor_start, candidate_no";
-
-const NAMED_SQL: &str = "SELECT candidate_no,
-           coalesce(structural_path = ?2 COLLATE NOCASE, 0),
-           EXISTS(SELECT 1 FROM json_each(defined_names_json) WHERE value = ?2 COLLATE NOCASE)
-    FROM source_candidates
-    WHERE candidate_no IN (SELECT rowid FROM source_search WHERE source_search MATCH ?1)";
-
-const HIT_SQL: &str =
-    "SELECT iif(chunk_kind = 'page', 'page', 'line'), anchor_start, anchor_end, body
-    FROM source_candidates WHERE candidate_no = ?1";
-
-const BEFORE_AN_AVERAGE: &[&str] = &[
-    "the",
-    "a",
-    "an",
-    "its",
-    "sample",
-    "population",
-    "true",
-    "arithmetic",
-    "geometric",
-    "harmonic",
-    "weighted",
-    "trimmed",
-    "conditional",
-    "prior",
-    "posterior",
-    "grand",
-    "group",
-];
-
-pub(crate) struct SourceSearchRequest {
-    pub(crate) query: String,
-    pub(crate) path_prefix: Option<PathBuf>,
-    pub(crate) limit: usize,
-}
-
-#[derive(Clone, Debug)]
-pub(crate) struct SourceSearchHit {
-    pub(crate) path: String,
-    pub(crate) content_sha256: String,
-    pub(crate) anchor_kind: String,
-    pub(crate) anchor_start: u32,
-    pub(crate) anchor_end: u32,
-    pub(crate) body: String,
-}
-
-pub(crate) struct SourceSearchReport {
-    pub(crate) coverage: &'static str,
-    pub(crate) deferred: Option<&'static str>,
-    pub(crate) walked: bool,
-    pub(crate) hits: Vec<SourceSearchHit>,
-}
-
-pub(crate) fn search_sources(
-    root: &Path,
-    request: &SourceSearchRequest,
-) -> Result<SourceSearchReport, SourceError> {
-    let plan = check_request(request)?;
-    let policy = Policy::read(root)?;
-    let path = source_index_path(&policy.root);
-    let caller = OperationCancellation::none();
-    wait_for_the_first_read(&path, &caller);
-    let prepared = prepare(&policy, &path, &wanted_paths(&policy.root, request))?;
-    let within = OperationCancellation::until(Instant::now() + QUERY_LIMIT);
-    let answered = Index::open(&path, &within).and_then(|index| {
-        let _snapshot = index.unchecked_transaction()?;
-        let (hits, all_current) = answer(&policy, &index, request, &plan)?;
-        let unread: bool = index.value(
-            "SELECT generation = 0 OR EXISTS(SELECT 1 FROM source_manifest
-                 WHERE index_status IN ('pending', 'failed'))
-             FROM source_index_metadata",
-            [],
-        )?;
-        Ok(SourceSearchReport {
-            coverage: if prepared.deferred.is_some() || !all_current || unread {
-                "partial"
-            } else {
-                "complete"
-            },
-            deferred: prepared.deferred,
-            walked: prepared.walked,
-            hits,
-        })
-    });
-    match answered {
-        Err(SourceError::Cancelled) if !caller.is_cancelled() => Err(SourceError::BudgetExhausted),
-        answered => answered,
+rows_of! {
+    struct Hit {
+        path: String,
+        first: u32,
+        last: u32,
+        title: Option<String>,
+        body: String,
     }
 }
 
-fn wait_for_the_first_read(path: &Path, caller: &OperationCancellation) {
-    let ends = Instant::now() + FIRST_READ_LIMIT;
-    while worker::is_on_its_first_way_through()
-        && match course_files_are_read(path) {
-            Ok(read) => !read,
-            Err(error) => is_busy(&error),
+impl Hit {
+    fn says(&self, phrases: &[String]) -> bool {
+        if phrases.is_empty() {
+            return true;
         }
-        && Instant::now() < ends
-        && !caller.is_cancelled()
-    {
-        std::thread::sleep(FIRST_READ_TICK);
+        let title = self.title.as_deref().unwrap_or_default();
+        let said = all_words(&format!("{} {title} {}", self.path, self.body));
+        let said = format!(" {} ", said.join(" "));
+        let mut phrases = phrases.iter();
+        phrases.all(|phrase| said.contains(&format!(" {phrase} ")))
     }
 }
 
-fn course_files_are_read(path: &Path) -> Result<bool, SourceError> {
-    let index = Index::open(
-        path,
-        &OperationCancellation::until(Instant::now() + WALK_LIMIT),
-    )?;
-    let waiting: Vec<String> = index.values(
-        "SELECT display_path FROM source_manifest
-         WHERE index_status = 'pending'",
-        [],
-    )?;
-    Ok(index.generation()? > 0 && waiting.iter().all(|path| page_code_folder(path).is_some()))
-}
-
-fn is_busy(error: &SourceError) -> bool {
-    match error {
-        SourceError::Cancelled => true,
-        SourceError::Index(error) => error.sqlite_error_code() == Some(ErrorCode::DatabaseBusy),
-        _ => false,
+pub(crate) fn search(index: &Path, query: &str, folder: &Path, limit: usize) -> Result<Vec<Hit>> {
+    let quotes = in_quotes(query);
+    let spoken = quotes
+        .iter()
+        .filter(|part| part.contains(char::is_alphanumeric));
+    let phrases: Vec<_> = spoken
+        .clone()
+        .map(|part| all_words(part).join(" "))
+        .collect();
+    let required: Vec<_> = spoken
+        .map(|part| format!("\"{part}\""))
+        .chain(quotes.iter().flat_map(|part| operator_words(part)))
+        .collect();
+    let (mut words, mut pairs) = asked(query);
+    words.extend(operator_words(query).into_iter().chain(required.clone()));
+    if words.is_empty() {
+        return Err("the query has no words to look for".into());
     }
-}
-
-#[derive(Default)]
-struct Prepared {
-    walked: bool,
-    deferred: Option<&'static str>,
-}
-
-fn prepare(policy: &Policy, path: &Path, wanted: &[PathBuf]) -> Result<Prepared, SourceError> {
-    let started = Instant::now();
-    let walking = OperationCancellation::until(started + WALK_LIMIT);
-    let within = OperationCancellation::until(started + PREPARE_LIMIT);
-    let mut prepared = Prepared::default();
-    let done = Index::open(path, &within).and_then(|index| {
-        prepared.walked = refresh_folder(policy, &index, &walking)?;
-        let may_start =
-            |read| read < ALWAYS_READ || read < MOST_READ && started.elapsed() < LAST_START;
-        read_pending(policy, &index, wanted, &within, may_start)?;
-        Ok(())
-    });
-    prepared.deferred = match done {
-        Ok(()) if prepared.walked => None,
-        Ok(()) | Err(SourceError::Cancelled) => Some("deferred_budget"),
-        Err(error) if is_busy(&error) => Some("deferred_concurrent_update"),
-        Err(error) => return Err(error),
-    };
-    Ok(prepared)
-}
-
-fn check_request(request: &SourceSearchRequest) -> Result<QueryPlan, SourceError> {
-    if let Some(prefix) = &request.path_prefix
-        && !is_inside(prefix)
-    {
-        return Err(SourceError::Invalid(format!(
-            "source search path prefix {} must be workspace-relative",
-            prefix.display()
-        )));
+    if pairs.is_empty() {
+        pairs.clone_from(&words);
     }
-    if request.query.trim().is_empty()
-        || request.query.chars().count() > MAX_QUERY_CHARS
-        || request
-            .query
-            .chars()
-            .any(|character| character.is_control() && !character.is_whitespace())
-    {
-        return Err(SourceError::Invalid(
-            "source search query must be bounded printable text".to_owned(),
-        ));
-    }
-    compile_query_plan(&request.query)
-}
-
-fn is_inside(path: &Path) -> bool {
-    path.components()
-        .all(|component| matches!(component, Component::Normal(_)))
-}
-
-fn wanted_paths(root: &Path, request: &SourceSearchRequest) -> Vec<PathBuf> {
-    let named = PathBuf::from(request.query.trim().trim_matches('"'));
-    let named = (is_inside(&named) && root.join(&named).is_file()).then_some(named);
-    let prefix = request.path_prefix.clone();
-    let prefix = prefix.filter(|prefix| !prefix.as_os_str().is_empty());
-    named.into_iter().chain(prefix).collect()
-}
-
-struct IndexedSource {
-    path: String,
-    content_sha256: String,
-    stamp: Stamp,
-}
-
-fn sources_under(
-    index: &Index,
-    prefix: Option<&Path>,
-) -> Result<HashMap<i64, IndexedSource>, SourceError> {
-    let prefix = prefix.map(shown_path).unwrap_or_default().to_lowercase();
-    let rows: Vec<(i64, String, String, i64, i64)> = index.rows(FILES_SQL, [])?;
-    Ok(rows
-        .into_iter()
-        .filter(|(_, path, ..)| Path::new(&path.to_lowercase()).starts_with(&prefix))
-        .map(|(manifest_id, path, content_sha256, size, modified)| {
-            let source = IndexedSource {
-                path,
-                content_sha256,
-                stamp: Stamp { size, modified },
-            };
-            (manifest_id, source)
-        })
-        .collect())
-}
-
-fn answer(
-    policy: &Policy,
-    index: &Index,
-    request: &SourceSearchRequest,
-    plan: &QueryPlan,
-) -> Result<(Vec<SourceSearchHit>, bool), SourceError> {
-    let raw_query = request.query.trim().trim_matches('"');
-    let sources = sources_under(index, request.path_prefix.as_deref())?;
-    let mut fetch = index.prepare(HIT_SQL)?;
-    let (mut first, mut after) = (Vec::with_capacity(request.limit), Vec::new());
-    let mut all_current = true;
-    for passage in rank_passages(index, plan, raw_query, &sources)? {
-        let source = passage.source;
-        if Stamp::at(&policy.root.join(&source.path)) != Some(source.stamp)
-            || policy.exclusion(Path::new(&source.path))?.is_some()
-        {
-            all_current = false;
-            continue;
-        }
-        let hit = fetch.query_row([passage.candidate_no], |row| {
-            Ok(SourceSearchHit {
-                path: source.path.clone(),
-                content_sha256: source.content_sha256.clone(),
-                anchor_kind: row.get(0)?,
-                anchor_start: row.get(1)?,
-                anchor_end: row.get(2)?,
-                body: row.get(3)?,
-            })
-        })?;
-        let words = words_of(&hit.body).collect::<HashSet<_>>();
-        if is_book_index(&hit.body) || first.iter().any(|(_, given)| are_twins(given, &words)) {
-            after.push(hit);
-        } else {
-            first.push((hit, words));
-        }
-        if first.len() == request.limit || first.len() + after.len() >= request.limit * 4 {
-            break;
-        }
-    }
-    let first = first.into_iter().map(|(hit, _)| hit);
-    let hits = first.chain(after).take(request.limit).collect();
-    Ok((hits, all_current))
-}
-
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
-enum Tier {
-    Path,
-    Name,
-    Words,
-}
-
-struct RankedPassage<'a> {
-    candidate_no: i64,
-    source: &'a IndexedSource,
-    anchor_start: i64,
-    tier: Tier,
-    score: f64,
-}
-
-fn word_scores(
-    connection: &Connection,
-    sql: &str,
-    words: &str,
-) -> rusqlite::Result<HashMap<i64, f64>> {
-    let scores: Vec<(i64, f64)> = connection.rows(sql, [words])?;
-    Ok(scores.into_iter().collect())
-}
-
-fn rank_passages<'a>(
-    connection: &Connection,
-    plan: &QueryPlan,
-    raw_query: &str,
-    sources: &'a HashMap<i64, IndexedSource>,
-) -> rusqlite::Result<Vec<RankedPassage<'a>>> {
-    let exact = word_scores(connection, WORDS_SQL, &plan.words)?;
-    let mut scores = word_scores(connection, STEMS_SQL, &plan.words)?;
-    if plan.exact {
-        scores.retain(|candidate_no, _| exact.contains_key(candidate_no));
-    }
-    for (candidate_no, score) in exact {
-        *scores.entry(candidate_no).or_default() += score;
-    }
-    scores.values_mut().for_each(|score| *score /= 2.0);
-    if let Some(pairs) = &plan.pairs {
-        for (candidate_no, score) in word_scores(connection, STEMS_SQL, pairs)? {
-            *scores.entry(candidate_no).or_default() += score * PAIR_SHARE;
-        }
-    }
-
-    let mut named = BTreeSet::new();
-    let mut defining = BTreeSet::new();
-    let phrase = quoted(raw_query);
-    let names: Vec<(i64, bool, bool)> = connection.rows(
-        NAMED_SQL,
-        params![format!("{{structural_path symbols}} : {phrase}"), raw_query],
-    )?;
-    for (candidate_no, is_titled, is_defined) in names {
-        if is_titled {
-            named.insert(candidate_no);
-        } else if is_defined {
-            defining.insert(candidate_no);
-        }
-    }
-
-    let layout: Vec<(i64, i64, i64)> = connection.rows(PASSAGES_SQL, [])?;
-    let score_at = |place: Option<usize>, manifest_id: i64| {
-        place
-            .and_then(|place| layout.get(place))
-            .filter(|(_, neighbour, _)| *neighbour == manifest_id)
-            .and_then(|(candidate_no, ..)| scores.get(candidate_no))
-            .copied()
-            .unwrap_or_default()
-    };
-    let mut passages = Vec::with_capacity(scores.len());
-    for (place, &(candidate_no, manifest_id, anchor_start)) in layout.iter().enumerate() {
-        let (Some(&own), Some(source)) = (scores.get(&candidate_no), sources.get(&manifest_id))
-        else {
-            continue;
-        };
-        let beside = score_at(place.checked_sub(1), manifest_id)
-            .max(score_at(place.checked_add(1), manifest_id));
-        let share = if is_magnesiums_own_work(&source.path) {
-            OWN_WORK_SHARE
-        } else {
-            1.0
-        };
-        passages.push(RankedPassage {
-            candidate_no,
-            source,
-            anchor_start,
-            tier: if is_named_by(&source.path, raw_query) {
-                Tier::Path
-            } else if named.contains(&candidate_no) {
-                Tier::Name
-            } else {
-                Tier::Words
-            },
-            score: share * (own + NEIGHBOUR_SHARE * beside.min(2.0 * own)),
-        });
-    }
-    let in_order = |left: &RankedPassage, right: &RankedPassage| {
-        left.tier
-            .cmp(&right.tier)
-            .then_with(|| right.score.total_cmp(&left.score))
-            .then_with(|| left.source.path.cmp(&right.source.path))
-            .then_with(|| left.anchor_start.cmp(&right.anchor_start))
-            .then_with(|| left.candidate_no.cmp(&right.candidate_no))
-    };
-    passages.sort_unstable_by(in_order);
-    passages
-        .iter_mut()
-        .filter(|passage| passage.tier == Tier::Words && defining.contains(&passage.candidate_no))
-        .take(DEFINITIONS_FIRST)
-        .for_each(|passage| passage.tier = Tier::Name);
-    passages.sort_unstable_by(in_order);
-    let mut earlier: HashMap<&str, i32> = HashMap::new();
-    for passage in &mut passages {
-        let before = earlier.entry(&passage.source.path).or_default();
-        passage.score *= NEXT_FROM_SAME_FILE.powi(*before);
-        *before += 1;
-    }
-    passages.sort_unstable_by(in_order);
-    Ok(passages)
-}
-
-fn is_named_by(path: &str, query: &str) -> bool {
-    path == query
-        || path
-            .rsplit(['/', '\\'])
-            .next()
-            .is_some_and(|name| name.contains('.') && name.eq_ignore_ascii_case(query))
-}
-
-fn is_magnesiums_own_work(path: &str) -> bool {
-    let mut folders = path.split(['/', '\\']);
-    folders.next() == Some("Study")
-        && folders.all(|folder| folder != "materials" && folder != "past-papers")
-}
-
-fn are_twins(left: &HashSet<String>, right: &HashSet<String>) -> bool {
-    let (few, many) = if left.len() <= right.len() {
-        (left, right)
-    } else {
-        (right, left)
-    };
-    if few.len() < SHORTEST_TWIN || many.len() > 2 * few.len() {
-        return false;
-    }
-    let shared = few.intersection(many).count();
-    shared as f64 >= TWIN_SHARE * few.len() as f64
-}
-
-fn is_book_index(text: &str) -> bool {
-    let lines = text.lines().map(str::trim).filter(|line| !line.is_empty());
-    let (mut all, mut entries) = (0_usize, 0_usize);
-    for line in lines {
-        all += 1;
-        let words = line.trim_end_matches(|character: char| {
-            character.is_ascii_digit() || matches!(character, '–' | '-' | ',' | ' ')
-        });
-        let ends_in_a_page = line.ends_with(|character: char| character.is_ascii_digit())
-            && line[words.len()..].starts_with([',', ' ']);
-        if ends_in_a_page
-            && words
-                .chars()
-                .filter(|character| character.is_alphabetic())
-                .count()
-                >= 3
-        {
-            entries += 1;
-        }
-    }
-    all >= 12 && entries * 2 >= all
-}
-
-const FILLER_WORDS: &[&str] = &[
-    "a", "about", "am", "an", "and", "are", "as", "at", "be", "been", "being", "but", "by", "can",
-    "could", "did", "do", "does", "doing", "don", "for", "from", "get", "got", "had", "has",
-    "have", "he", "her", "here", "his", "how", "i", "if", "in", "into", "is", "isn", "it", "its",
-    "just", "know", "may", "me", "might", "must", "my", "need", "no", "not", "of", "on", "one",
-    "only", "onto", "or", "our", "shall", "she", "should", "so", "still", "than", "that", "the",
-    "their", "them", "then", "there", "these", "they", "this", "those", "to", "use", "used",
-    "using", "was", "we", "were", "what", "when", "where", "which", "who", "whom", "whose", "why",
-    "will", "with", "without", "won", "would", "you", "your",
-];
-const CONTRACTED: &[&str] = &["t", "s", "re", "ll", "ve", "d", "m"];
-
-struct QueryPlan {
-    words: String,
-    pairs: Option<String>,
-    exact: bool,
-}
-
-fn is_word_character(character: char) -> bool {
-    character.is_alphanumeric() || character == '_'
-}
-
-pub(crate) fn words_of(text: &str) -> impl Iterator<Item = String> + '_ {
-    text.split(|character| !is_word_character(character))
-        .filter(|word| !word.is_empty())
-        .map(str::to_lowercase)
-}
-
-fn quoted(term: &str) -> String {
-    format!("\"{}\"", term.replace('"', "\"\""))
-}
-
-fn push_new(terms: &mut Vec<String>, term: String) {
-    if !terms.contains(&term) {
-        terms.push(term);
-    }
-}
-
-fn asks_what_it_means(words: &[String], place: usize) -> bool {
-    let asked = &words[..place];
-    place + 1 == words.len()
-        && words[place] == "mean"
-        && asked.iter().any(|word| word == "what")
-        && asked
+    let [words, pairs] = [words, pairs].map(|any| {
+        let any = format!("({})", any.join(" OR "));
+        required
             .iter()
-            .any(|word| matches!(word.as_str(), "do" | "does" | "did"))
-        && !asked
-            .last()
-            .is_some_and(|before| BEFORE_AN_AVERAGE.contains(&before.as_str()))
+            .fold(any, |wanted, part| format!("{wanted} AND {part}"))
+    });
+    let folder = folder.components();
+    let folder = folder.filter(|part| matches!(part, Component::Normal(_)));
+    let folder = shown_path(&folder.collect::<PathBuf>());
+    Index::with(index, |index| {
+        let ranked: Vec<i64> = index.values(RANKED, [&words, &pairs, &folder])?;
+        let mut hits = Vec::new();
+        let mut shown = HashSet::new();
+        for id in ranked {
+            let hit: Option<Hit> = index.row(
+                "SELECT path, first, last, title, body FROM passages JOIN files ON files.id = file
+                 WHERE passages.id = ?1",
+                [id],
+            )?;
+            hits.extend(hit.filter(|hit| hit.says(&phrases) && shown.insert(hit.body.clone())));
+            if hits.len() == limit {
+                break;
+            }
+        }
+        Ok(hits)
+    })
 }
 
-fn words_asked(text: &str) -> (Vec<String>, Vec<usize>) {
-    let mut all = Vec::new();
-    for token in text.split_whitespace() {
-        let mut words = words_of(token).collect::<Vec<_>>();
-        if token.contains(['\'', '’'])
-            && words.len() > 1
-            && words
-                .last()
-                .is_some_and(|end| CONTRACTED.contains(&end.as_str()))
-        {
-            words.pop();
-        }
-        all.extend(words);
+fn all_words(query: &str) -> Vec<String> {
+    let query = plain_letters(query).to_lowercase();
+    let query = SHORT_ENDING.replace_all(&query, "$1");
+    let words = query.split(|letter: char| !letter.is_alphanumeric());
+    words
+        .filter(|word| !word.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
+fn in_quotes(query: &str) -> Vec<String> {
+    let query = plain_letters(query).replace(['“', '”'], "\"");
+    let parts = query.split('"').collect::<Vec<_>>();
+    let closed = parts.windows(3).step_by(2);
+    closed.map(|around| around[1].to_owned()).collect()
+}
+
+fn operator_words(query: &str) -> Vec<String> {
+    let found = operators(query).into_iter();
+    found
+        .map(|operator| format!("\"{}\"", operator_word(operator)))
+        .collect()
+}
+
+fn asked_places(query: &str, words: &[String]) -> Vec<usize> {
+    let is_filler = |at: &usize| {
+        FILLER_WORDS
+            .split_whitespace()
+            .any(|word| word == words[*at])
+    };
+    let asked: Vec<_> = (0..words.len()).filter(|at| !is_filler(at)).collect();
+    if asked.is_empty() && operators(query).is_empty() {
+        (0..words.len()).collect()
+    } else {
+        asked
     }
-    let mut asked = (0..all.len())
-        .filter(|place| !FILLER_WORDS.contains(&all[*place].as_str()))
-        .filter(|place| !asks_what_it_means(&all, *place))
-        .collect::<Vec<_>>();
-    if asked.is_empty() {
-        asked = (0..all.len()).collect();
-    }
-    (all, asked)
+}
+
+fn asked(query: &str) -> (Vec<String>, Vec<String>) {
+    let all = all_words(query);
+    let mut places = asked_places(query, &all);
+    places.truncate(MOST_WORDS);
+    let quoted = |from: usize, to: usize| format!("\"{}\"", all[from..=to].join(" "));
+    let words = places.iter().map(|at| quoted(*at, *at)).collect();
+    let near = places.windows(2).filter(|pair| pair[1] - pair[0] <= 2);
+    (words, near.map(|pair| quoted(pair[0], pair[1])).collect())
 }
 
 pub(crate) fn query_words(query: &str) -> Vec<String> {
-    let mut words = Vec::new();
-    let (all, asked) = words_asked(&plain_letters(query));
-    for place in asked {
-        push_new(&mut words, all[place].clone());
+    let all = all_words(query);
+    let mut words: Vec<String> = Vec::new();
+    for at in asked_places(query, &all) {
+        if !words.contains(&all[at]) {
+            words.push(all[at].clone());
+        }
     }
     words
-}
-
-fn words_and_operators(query: &str) -> (Vec<String>, Vec<usize>, Vec<String>) {
-    let (all, mut asked) = words_asked(query);
-    let operators = operator_words(query);
-    if !operators.is_empty()
-        && asked
-            .iter()
-            .all(|place| FILLER_WORDS.contains(&all[*place].as_str()))
-    {
-        asked.clear();
-    }
-    let mut terms = Vec::new();
-    for &place in &asked {
-        push_new(&mut terms, quoted(&all[place]));
-    }
-    for operator in operators {
-        push_new(&mut terms, quoted(&operator));
-    }
-    (all, asked, terms)
-}
-
-fn plain_plan(query: &str) -> Option<QueryPlan> {
-    let (all, asked, mut words) = words_and_operators(query);
-    let mut pairs = Vec::new();
-    for pair in asked.windows(2) {
-        if pair[1] - pair[0] <= 2 {
-            push_new(&mut pairs, quoted(&all[pair[0]..=pair[1]].join(" ")));
-        }
-    }
-    for token in query.split_whitespace() {
-        let parts = words_of(token).collect::<Vec<_>>();
-        if parts.len() > 1 && !token.contains(['\'', '’']) {
-            push_new(&mut pairs, quoted(&parts.join(" ")));
-        }
-    }
-    words.truncate(MAX_QUERY_TERMS);
-    pairs.truncate(MAX_QUERY_TERMS);
-    (!words.is_empty()).then(|| QueryPlan {
-        words: words.join(" OR "),
-        pairs: (!pairs.is_empty()).then(|| pairs.join(" OR ")),
-        exact: false,
-    })
-}
-
-fn is_a_prefix(token: &str) -> bool {
-    token.ends_with('*')
-        && words_of(token)
-            .last()
-            .is_some_and(|word| word.chars().count() >= SHORTEST_PREFIX)
-}
-
-fn compile_query_plan(query: &str) -> Result<QueryPlan, SourceError> {
-    let none = || {
-        SourceError::Invalid(format!(
-            "source search query must contain one to {MAX_QUERY_TERMS} terms"
-        ))
-    };
-    let query = plain_letters(query);
-    let query = query.as_ref();
-    if !query.contains('"') && !query.split_whitespace().any(is_a_prefix) {
-        return plain_plan(query).ok_or_else(none);
-    }
-    if !query.matches('"').count().is_multiple_of(2) {
-        return Err(SourceError::Invalid(
-            "source search query contains an unterminated phrase".to_owned(),
-        ));
-    }
-    let mut phrases = Vec::new();
-    let mut others = Vec::new();
-    let mut plain = Vec::new();
-    for (place, part) in query.split('"').enumerate() {
-        if place % 2 == 1 {
-            if words_of(part).next().is_some() {
-                push_new(&mut phrases, quoted(part.trim()));
-            } else {
-                plain.push(part);
-            }
-            continue;
-        }
-        for token in part.split_whitespace() {
-            if is_a_prefix(token) {
-                let start = quoted(token.trim_end_matches('*'));
-                push_new(&mut others, format!("{start}*"));
-            } else {
-                plain.push(token);
-            }
-        }
-    }
-    let (_, _, words) = words_and_operators(&plain.join(" "));
-    others.extend(words);
-    if phrases.len() > MAX_QUERY_TERMS || phrases.is_empty() && others.is_empty() {
-        return Err(none());
-    }
-    others.truncate(MAX_QUERY_TERMS - phrases.len());
-    let any = phrases
-        .iter()
-        .chain(&others)
-        .cloned()
-        .collect::<Vec<_>>()
-        .join(" OR ");
-    Ok(QueryPlan {
-        exact: !phrases.is_empty(),
-        pairs: None,
-        words: if phrases.is_empty() {
-            any
-        } else {
-            format!("({any}) AND {}", phrases.join(" AND "))
-        },
-    })
-}
-
-#[cfg(test)]
-mod tests {
-    use std::fs;
-
-    use super::*;
-
-    #[test]
-    fn a_file_that_changed_after_the_last_look_at_the_folder_is_not_answered_from() {
-        let root = std::env::temp_dir().join(crate::ids::new_id("search-test").unwrap());
-        fs::create_dir_all(root.join(".magnesium/index")).unwrap();
-        for name in ["changed.md", "deleted.md", "ignored.md", "kept.md"] {
-            fs::write(root.join(name), "an otter\n").unwrap();
-        }
-        let none = OperationCancellation::none();
-        let policy = Policy::read(&root).unwrap();
-        let index = Index::open(&source_index_path(&policy.root), &none).unwrap();
-        refresh_folder(&policy, &index, &none).unwrap();
-        read_pending(&policy, &index, &[], &none, |_| true).unwrap();
-        let request = SourceSearchRequest {
-            query: "otter".to_owned(),
-            path_prefix: None,
-            limit: 10,
-        };
-        let plan = check_request(&request).unwrap();
-        let found = |policy: &Policy| {
-            let (hits, all_current) = answer(policy, &index, &request, &plan).unwrap();
-            let paths = hits.into_iter().map(|hit| hit.path).collect::<Vec<_>>();
-            (
-                paths.len(),
-                paths.contains(&"kept.md".to_owned()),
-                all_current,
-            )
-        };
-        assert_eq!(found(&policy), (4, true, true));
-        fs::write(root.join("changed.md"), "a beaver\n").unwrap();
-        fs::remove_file(root.join("deleted.md")).unwrap();
-        fs::write(root.join(".magnesium/magnesiumignore"), "ignored.md\n").unwrap();
-        assert_eq!(found(&Policy::read(&root).unwrap()), (1, true, false));
-        fs::remove_dir_all(root).unwrap();
-    }
 }

@@ -10,13 +10,12 @@ static STAND_INS: &[(&str, Handler)] = commands![manager, args;
         json(())
     };
     close_window() => {
-        manager.shut_down();
+        manager.quit();
         std::process::exit(0)
     };
     set_menu() => json(());
     about() => json(json!({"version": env!("CARGO_PKG_VERSION"), "commit": null}));
     show_window() => json(());
-    visual_memory() => json(());
     first_frame() => json(());
     open_url() => json(());
 ];

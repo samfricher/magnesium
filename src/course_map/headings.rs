@@ -1,11 +1,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::map::{Item, Map};
-use crate::record::is_problem;
+use super::map::{Item, Map, Origin};
+use super::request::ItemKind;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Named {
-    pub(crate) kind: &'static str,
+    pub(crate) kind: ItemKind,
     pub(crate) number: Option<String>,
     pub(crate) part: Option<String>,
 }
@@ -27,12 +27,12 @@ fn listed(words: &str, word: &str) -> bool {
     words.split(' ').any(|known| known == word)
 }
 
-fn keyword(word: &str) -> Option<(&'static str, bool)> {
+fn keyword(word: &str) -> Option<(ItemKind, bool)> {
     match word {
-        "exercise" => Some(("exercise", false)),
-        "example" => Some(("example", false)),
-        "problem" | "prob" | "ex" => Some(("exercise", true)),
-        "question" | "q" => Some(("question", true)),
+        "exercise" => Some((ItemKind::Exercise, false)),
+        "example" => Some((ItemKind::Example, false)),
+        "problem" | "prob" | "ex" => Some((ItemKind::Exercise, true)),
+        "question" | "q" => Some((ItemKind::Question, true)),
         _ => None,
     }
 }
@@ -130,7 +130,7 @@ fn part(rest: &str) -> Option<(String, &str)> {
     Some((named, rest))
 }
 
-fn numbered(kind: &'static str, number: String, rest: &str) -> Option<Named> {
+fn numbered(kind: ItemKind, number: String, rest: &str) -> Option<Named> {
     let (part, rest) = match part(rest) {
         Some((part, rest)) => (Some(part), rest),
         None => (None, rest),
@@ -187,7 +187,7 @@ pub(crate) fn names(title: &str) -> Option<Named> {
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 struct Place<'a> {
     parent: Option<&'a str>,
-    kind: &'static str,
+    kind: ItemKind,
     number: String,
     part: Option<String>,
 }
@@ -226,13 +226,13 @@ fn read_by_hand<'a>(
     headings: &[Heading<'a>],
     wholes: &BTreeSet<Place<'a>>,
 ) -> BTreeSet<Place<'a>> {
-    let by_hand = |item: &&&Item| item.origin != "extracted" && is_problem(&item.kind);
+    let by_hand = |item: &&&Item| item.origin == Origin::Read && item.kind.is_problem();
     let mut by_hand = items.iter().filter(by_hand).collect::<Vec<_>>();
     by_hand.sort_by_key(|item| (item.parent.is_none(), item.anchor_start.is_none()));
     let mut taken = BTreeSet::new();
     for item in by_hand {
         let titled = names(&item.title).filter(|named| named.number.is_some());
-        let kind = titled.as_ref().map_or(&*item.kind, |named| named.kind);
+        let kind = titled.as_ref().map_or(item.kind, |named| named.kind);
         let from_ref = || {
             let reference = item.r#ref.as_deref()?;
             let number = reference.trim_start_matches(|c: char| !c.is_ascii_digit());
@@ -242,9 +242,9 @@ fn read_by_hand<'a>(
             continue;
         };
         let within = map.above(&item.id);
-        let alike = headings
-            .iter()
-            .filter(|heading| (heading.named.kind == "example") == (kind == "example"));
+        let alike = headings.iter().filter(|heading| {
+            (heading.named.kind == ItemKind::Example) == (kind == ItemKind::Example)
+        });
         let best = alike
             .filter_map(|heading| {
                 let whole = heading.place.whole();
@@ -279,10 +279,10 @@ pub(crate) fn become_items(
     map: &Map,
     code: &str,
     made: &BTreeSet<String>,
-) -> Vec<(String, &'static str)> {
+) -> Vec<(String, ItemKind)> {
     let mut items = map.in_file(code).collect::<Vec<_>>();
     items.sort_by_key(|item| (item.position, &item.id));
-    let extracted = items.iter().filter(|item| item.origin == "extracted");
+    let extracted = items.iter().filter(|item| item.origin == Origin::Extracted);
     let headings = extracted
         .filter_map(|item| heading(item))
         .collect::<Vec<_>>();
@@ -308,12 +308,12 @@ pub(crate) fn become_items(
     let by_hand = read_by_hand(map, &items, &headings, &wholes);
     let mut seen: BTreeSet<&Place<'_>> = headings
         .iter()
-        .filter(|heading| is_problem(&heading.item.kind))
+        .filter(|heading| heading.item.kind.is_problem())
         .map(|heading| &heading.place)
         .collect();
     let mut found = Vec::new();
     for heading in &headings {
-        if heading.item.kind == "section"
+        if heading.item.kind == ItemKind::Section
             && made.contains(&heading.item.id)
             && !in_a_whole(heading)
             && !by_hand.contains(&heading.place)

@@ -1,10 +1,7 @@
 use std::process::ExitCode;
 
 use chrono::NaiveDate;
-use serde_json::{Value, json};
-
-use crate::cli::show;
-use crate::workspace::Workspace;
+use serde_json::json;
 
 const LINE_CHARS: usize = 64;
 const NAMES_IN_LINE: usize = 3;
@@ -121,47 +118,11 @@ pub(crate) fn clip_at_word(name: &str, room: usize) -> String {
     kept.trim_end_matches([',', ';', ':']).to_owned()
 }
 
-pub(crate) fn end_sitting(workspace: &Workspace, by: &str, now_ms: i64) -> bool {
-    crate::sittings::end(workspace, by, now_ms).is_ok()
-        && crate::record::closing(workspace, now_ms).is_some()
-}
-
-pub(crate) fn stop_hook_lines(workspace: &Workspace, by: &str) -> Option<String> {
-    if crate::mcp::catalog::window_surface() {
-        return None;
-    }
-    let sitting = crate::sittings::latest(workspace).ok()??;
-    sitting.ended_ms?;
-    if sitting.ended_by.is_some_and(|ender| ender != by) {
-        return None;
-    }
-    let now_ms = crate::study_day::now_ms();
-    let lines = crate::record::closing(workspace, now_ms)?.lines();
-    let first = crate::sittings::claim_end_shown(workspace, now_ms) == Ok(true);
-    (first && !lines.is_empty()).then(|| lines.join("\n"))
-}
-
-fn closing_here() -> Result<Value, String> {
-    let workspace = Workspace::needed_here()?;
-    workspace.id().map_err(|error| error.to_string())?;
-    let now_ms = crate::study_day::now_ms();
-    let sitting = crate::sittings::latest(&workspace).ok().flatten();
-    Ok(json!({
-        "sitting": sitting.map(|sitting| json!({
-            "ended_ms": sitting.ended_ms,
-        })),
-        "closing": crate::record::closing(&workspace, now_ms).map(|closing| json!({"lines": closing.lines()})),
-    }))
-}
-
-pub(crate) fn print_closing(as_json: bool) -> ExitCode {
-    show(closing_here(), as_json, |value| {
-        value["closing"]["lines"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .map(|line| format!("{}\n", line.as_str().unwrap_or_default()))
-            .collect()
+pub(crate) fn print_closing() -> ExitCode {
+    crate::record::by_hand(|workspace, now_ms| {
+        workspace.id().map_err(|error| error.to_string())?;
+        let closing = crate::record::closing(workspace, now_ms);
+        Ok(json!({"closing": closing.map(|closing| json!({"lines": closing.lines()}))}))
     })
 }
 

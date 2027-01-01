@@ -14,7 +14,6 @@ The build in step 3 needs no permission. Ask before every other install, before 
 | --- | --- | --- |
 | Rust, through rustup | Builds Magnesium. rustup fetches the version that `rust-toolchain.toml` pins on the first build | `cargo --version` |
 | Git | Gets the newest release, now and at each update | `git --version` |
-| Git Bash (Windows only) | Claude Code runs Magnesium's hooks through it. PowerShell alone does not work | `bash --version`, from a Git Bash prompt |
 
 ## 3. Build the newest release
 
@@ -35,7 +34,7 @@ The files on disk are now the release's own. Open its copy of `docs/install.md`,
 cargo build --locked --release
 ```
 
-The program is `target/release/magnesium`, or `target\release\magnesium.exe` on Windows. Claude Code starts it by name, so put it on the user's `PATH`. Ask first, then copy it into a folder that is already there, such as `~/.local/bin` on macOS or Linux, where Magnesium's Mac app also puts it. Or add `target/release` to `PATH` in their shell profile.
+The program is `target/release/magnesium`. Claude Code starts it by name, so put it on the user's `PATH`. Ask first, then copy it into a folder that is already there, such as `~/.local/bin` on macOS or Linux, where Magnesium's Mac app also puts it. Or add `target/release` to `PATH` in their shell profile.
 
 Check: in a new terminal, `magnesium --version` prints the version number in the tag.
 
@@ -44,12 +43,12 @@ Check: in a new terminal, `magnesium --version` prints the version number in the
 Ask the user which folder holds their course, and run `magnesium init` in it. It writes:
 
 - `.magnesium/` in the study folder, with the learning history (`record.sqlite`), the search cache and `config.toml`.
-- `.claude/settings.local.json` in the study folder. It turns the plugin on for this folder only, and lets Magnesium's own tools, skills and `magnesium digest` run without a prompt.
-- The plugin, in a folder for this user: `~/Library/Application Support/magnesium` on macOS, `$XDG_DATA_HOME/magnesium` or `~/.local/share/magnesium` on Linux, and `%LOCALAPPDATA%\magnesium` on Windows.
+- `.claude/settings.local.json` in the study folder. It turns the plugin on for this folder only, and lets Magnesium's own tools and skills run without a prompt.
+- The plugin, in a folder for this user: `~/Library/Application Support/magnesium` on macOS, and `$XDG_DATA_HOME/magnesium` or `~/.local/share/magnesium` on Linux.
 - One `extraKnownMarketplaces` entry in `~/.claude/settings.json`, or in `$CLAUDE_CONFIG_DIR/settings.json`. It names the plugin folder and turns nothing on.
 - In a Git repository, lines for `.magnesium/` and `**/.claude/settings.local.json` in `.git/info/exclude`.
 
-Check: in a new Claude Code session in the study folder, `/magnesium:help` answers with a short guide.
+Check: in a new Claude Code session in the study folder, ask "What is due today?": Claude calls Magnesium's `turn` tool before it answers.
 
 ## 5. Optional tools
 
@@ -74,4 +73,4 @@ Do step 3 again, then run `magnesium init` in each study folder and start a new 
 
 ## 7. Report
 
-Tell the user what `magnesium --version` prints, which study folders you set up, which optional tools were installed or declined, and anything you could not do, and why. On Windows, add that the tests pass there, but nobody has run the full learning loop yet.
+Tell the user what `magnesium --version` prints, which study folders you set up, which optional tools were installed or declined, and anything you could not do, and why.

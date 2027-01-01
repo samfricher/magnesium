@@ -1,14 +1,12 @@
 use chrono::NaiveDate;
-use rusqlite::ToSql;
-use rusqlite::types::{FromSql, FromSqlError, FromSqlResult, ToSqlOutput, ValueRef};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-pub(crate) use crate::course_map::word as wire;
 use crate::message::HostContext;
+use crate::sql::stored_as_its_name;
+pub(crate) use crate::sql::wire;
 
 pub(crate) const PLANNER_BRIEF_BYTES: usize = 8000;
-pub(super) const IF_FROM_MEMORY: &str = "Right. It counts as a pass if you did it from memory.";
 
 #[derive(Clone, Copy, Debug, Deserialize, JsonSchema, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -84,24 +82,28 @@ pub(crate) enum Choice {
     Back,
 }
 
-macro_rules! stored_as_its_name {
-    ($($kind:ty),*) => {$(
-        impl ToSql for $kind {
-            fn to_sql(&self) -> rusqlite::Result<ToSqlOutput<'_>> {
-                Ok(wire(self).into())
-            }
-        }
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Outcome {
+    Pass,
+    Practised,
+    Helped,
+    Missed,
+    Test,
+}
 
-        impl FromSql for $kind {
-            fn column_result(value: ValueRef<'_>) -> FromSqlResult<Self> {
-                serde_json::from_value(value.as_str()?.into())
-                    .map_err(|error| FromSqlError::Other(error.into()))
-            }
-        }
-    )*};
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum How {
+    Explained,
+    Hinted,
+    Worked,
+    Read,
 }
 
 stored_as_its_name!(
+    Outcome,
+    How,
     Message,
     Mark,
     ErrorKind,
@@ -123,12 +125,8 @@ pub(crate) struct TurnRequest {
         description = "Learner message kind: answer (default when answers is non-empty), question, explain (asks for an explanation or worked solution), or talk (anything else)."
     )]
     pub(crate) message: Option<Message>,
-    #[schemars(
-        description = "Exact learner message; omit unless paired with ticket or uncaptured."
-    )]
+    #[schemars(description = "Exact learner message; omit unless it was not captured.")]
     pub(crate) learner_text: Option<String>,
-    #[schemars(description = "Native capture ticket from notice on lesson start.")]
-    pub(crate) ticket: Option<String>,
     #[schemars(
         description = "Task answers: one entry, or one per question (each with ref) for papers/tests."
     )]

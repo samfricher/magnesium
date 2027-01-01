@@ -2,19 +2,20 @@ import { useSyncExternalStore } from "react";
 
 import type { Known } from "./space";
 import { loadPrefs } from "./prefs";
-import type { Docs } from "./docs";
-import type { AnswerPage, SessionTab } from "./surface/Session";
+import type { SessionTab } from "./surface/Session";
 import type { About, Added, Setup, Workspace } from "./types";
 import { withoutPaths } from "./words";
 
 export type HomeTab = { key: string; kind: "home"; folder: string | null };
 export type Tab = HomeTab | SessionTab | { key: "settings"; kind: "settings" };
 
-type Overlay = { kind: "commands" } | { kind: "paste"; folder: string };
+type Overlay = { kind: "commands" } | { kind: "document" } | { kind: "paste"; folder: string };
 
 export type Checking = Added & { folder: string; lesson?: string };
 
-export type LessonNow = { open: boolean; begun: boolean; asking: boolean; page: AnswerPage; docs: Docs; covered: boolean };
+export type LessonNow = { open: boolean; begun: boolean; asking: boolean; covered: boolean };
+
+export type Saved = { tabs: Tab[]; active: number; panel: boolean; checking?: Checking[]; seen_ms: number };
 
 type State = {
   setup: Setup | null;
@@ -34,11 +35,9 @@ type State = {
   signingIn: boolean;
   dragging: boolean;
   section: { name: string | null; asked: number };
-  wentTo: number;
   readAgain: number;
   checking: Checking[];
   drawn: boolean;
-  idle: boolean;
 };
 
 export const state: State = {
@@ -59,11 +58,9 @@ export const state: State = {
   signingIn: false,
   dragging: false,
   section: { name: null, asked: 0 },
-  wentTo: 0,
   readAgain: 0,
   checking: [],
   drawn: false,
-  idle: false,
 };
 
 const listeners = new Set<() => void>();

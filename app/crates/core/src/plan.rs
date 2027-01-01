@@ -1,18 +1,25 @@
+use std::fs;
 use std::path::Path;
 
-use serde::Serialize;
-use serde_json::Value;
+use serde::{Deserialize, Serialize};
 
 use crate::{runtime, study};
 
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Serialize)]
 pub struct PlanItem {
     pub id: String,
     pub title: String,
-    pub status: &'static str,
+    pub status: Status,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[derive(Debug, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Status {
+    Todo,
+    Done,
+}
+
+#[derive(Default, Serialize)]
 pub struct Plan {
     pub title: Option<String>,
     pub exam_date: Option<String>,
@@ -20,58 +27,56 @@ pub struct Plan {
     pub text: Option<String>,
 }
 
+#[derive(Clone, Default, Deserialize)]
+pub struct Exam {
+    pub target: String,
+    title: Option<String>,
+    date: Option<String>,
+    days_left: Option<i64>,
+    pub length_minutes: Option<u64>,
+    #[serde(default)]
+    blocks: Vec<Block>,
+}
+
+#[derive(Clone, Deserialize)]
+struct Block {
+    title: String,
+    done: bool,
+}
+
 pub fn read(folder: &Path) -> Result<Plan, String> {
-    let told = runtime::home(folder)?;
-    let plans = told["plans"].as_array();
-    Ok(of(folder, plans.map_or(&[], Vec::as_slice)))
+    let Some(exam) = nearest(runtime::home(folder)?.plans) else {
+        return Ok(Plan::default());
+    };
+    let place = study::enclosing_root(folder)
+        .join("Study")
+        .join(&exam.target);
+    Ok(Plan {
+        text: fs::read_to_string(place.join("plan.md")).ok(),
+        title: exam.title.or(Some(exam.target)),
+        exam_date: exam.date,
+        items: items(exam.blocks),
+    })
 }
 
-pub fn of(folder: &Path, plans: &[Value]) -> Plan {
-    let mut plan = Plan::default();
-    if let Some(chosen) = nearest(plans) {
-        let target = runtime::text(&chosen["target"]);
-        plan.text = target
-            .as_deref()
-            .and_then(|target| page(&study::enclosing_root(folder), target));
-        plan.items = items(&chosen["blocks"]);
-        plan.title = runtime::text(&chosen["title"]).or(target);
-        plan.exam_date = runtime::text(&chosen["date"]);
-    }
-    plan
+pub fn nearest(exams: Vec<Exam>) -> Option<Exam> {
+    exams.into_iter().min_by_key(|exam| match exam.days_left {
+        Some(days) if days >= 0 => (0, days),
+        None => (1, 0),
+        Some(past) => (2, -past),
+    })
 }
 
-pub fn nearest(plans: &[Value]) -> Option<&Value> {
-    plans
-        .iter()
-        .filter(|plan| plan["days_left"].as_i64().is_some_and(|days| days >= 0))
-        .min_by_key(|plan| plan["days_left"].as_i64())
-        .or_else(|| plans.iter().find(|plan| plan["days_left"].is_null()))
-        .or_else(|| plans.iter().max_by_key(|plan| plan["days_left"].as_i64()))
-}
-
-fn page(root: &Path, target: &str) -> Option<String> {
-    std::fs::read_to_string(root.join("Study").join(target).join("plan.md")).ok()
-}
-
-fn items(blocks: &Value) -> Vec<PlanItem> {
+fn items(blocks: Vec<Block>) -> Vec<PlanItem> {
     let mut items: Vec<PlanItem> = Vec::new();
-    for block in blocks.as_array().into_iter().flatten() {
-        let title = block["title"].as_str().unwrap_or_default().to_owned();
-        let mut id = title.clone();
-        let mut n = 1;
-        while items.iter().any(|item| item.id == id) {
-            n += 1;
-            id = format!("{title}-{n}");
-        }
-        items.push(PlanItem {
-            id,
-            title,
-            status: if block["done"] == true {
-                "done"
-            } else {
-                "todo"
-            },
-        });
+    for Block { title, done } in blocks {
+        let same = items.iter().filter(|item| item.title == title).count();
+        let id = match same {
+            0 => title.clone(),
+            earlier => format!("{title}-{}", earlier + 1),
+        };
+        let status = if done { Status::Done } else { Status::Todo };
+        items.push(PlanItem { id, title, status });
     }
     items
 }
@@ -79,26 +84,20 @@ fn items(blocks: &Value) -> Vec<PlanItem> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
 
     #[test]
     fn blocks_with_one_title_are_told_apart() {
-        let items = items(&json!([
-            {"title": "P(A | B)", "done": true},
-            {"title": "Redo", "done": false},
-            {"title": "Redo", "done": false},
-        ]));
-        let shown: Vec<_> = items
-            .iter()
-            .map(|item| (item.id.as_str(), item.title.as_str(), item.status))
-            .collect();
-        assert_eq!(
-            shown,
-            [
-                ("P(A | B)", "P(A | B)", "done"),
-                ("Redo", "Redo", "todo"),
-                ("Redo-2", "Redo", "todo")
-            ]
-        );
+        let block = |title: &str, done| Block {
+            title: title.into(),
+            done,
+        };
+        let items = items(vec![
+            block("Redo", true),
+            block("Bayes", false),
+            block("Redo", false),
+        ]);
+        let shown: Vec<_> = items.iter().map(|item| (&*item.id, &item.status)).collect();
+        let (todo, done) = (&Status::Todo, &Status::Done);
+        assert_eq!(shown, [("Redo", done), ("Bayes", todo), ("Redo-2", todo)]);
     }
 }
