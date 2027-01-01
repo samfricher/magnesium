@@ -48,7 +48,13 @@ export function untriedGroups(items: NotTriedItem[]): UntriedGroup[] {
 }
 
 export function untriedWords(found: NotTried): string {
-  const n = found.count;
+  const given = found.items.filter((item) => item.solution_given).length;
+  const never = found.count - given;
+  const solved = `${given} ${given === 1 ? "problem" : "problems"} with the solution given and never answered.`;
+  return [never > 0 && neverAsked(found, never), given > 0 && solved].filter(Boolean).join(" ");
+}
+
+function neverAsked(found: NotTried, n: number): string {
   const head = `${n} ${n === 1 ? "problem" : "problems"} you have never been asked.`;
   if (!found.planned) return head;
   const coming = found.items.filter((item) => item.coming_up).length;

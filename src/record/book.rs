@@ -262,6 +262,13 @@ impl Rows {
         Some(&self.answers[self.answer_at(no)?])
     }
 
+    pub(crate) fn solutions(&self) -> impl Iterator<Item = (&Touch, i64)> {
+        let given = self.touches.iter();
+        given
+            .filter(|touch| matches!(touch.how, How::Worked | How::Read))
+            .map(|touch| (touch, self.turn(touch.turn).at))
+    }
+
     pub(crate) fn marks(&self) -> impl DoubleEndedIterator<Item = (&Answer, &Part)> {
         self.answers
             .iter()

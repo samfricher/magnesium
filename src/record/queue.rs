@@ -27,6 +27,7 @@ pub(crate) struct Entry {
     pub(crate) first_pass: bool,
     pub(crate) likely: Vec<String>,
     pub(crate) minutes: f64,
+    pub(crate) solved: bool,
     need: f64,
 }
 
@@ -35,6 +36,7 @@ impl Entry {
         match self.ask {
             Ask::Again(_) => "again",
             Ask::Due => "due",
+            Ask::New { .. } | Ask::Paper { .. } if self.solved => "given",
             Ask::New { .. } | Ask::Paper { .. } => "new",
         }
     }
@@ -188,6 +190,7 @@ fn new_work(
                     .and_then(|block| block.minutes.map(|minutes| minutes as f64))
                     .or_else(|| map.minutes_for(set))
                     .unwrap_or(usual),
+                solved: false,
                 need: 1.0,
             }),
         }
@@ -245,6 +248,7 @@ fn add_check(
         first_pass: false,
         likely: Vec::new(),
         minutes: usual,
+        solved: false,
         need,
     });
 }
@@ -254,10 +258,19 @@ pub(super) struct Waiting<'a> {
     pub(super) target: Option<&'a RecordTarget>,
     pub(super) checks: Vec<&'a ItemPlan<'a>>,
     pub(super) untried: &'a [Untried],
+    pub(super) solved: &'a [Untried],
     pub(super) put_off: BTreeSet<String>,
     pub(super) met: Vec<&'a str>,
     pub(super) done: Vec<&'a str>,
     pub(super) usual: f64,
+}
+
+fn solved_last(waiting: &Waiting) -> impl Iterator<Item = Entry> {
+    let solved = new_work(waiting.map, None, waiting.solved, waiting.usual);
+    solved.into_iter().map(|entry| Entry {
+        solved: true,
+        ..entry
+    })
 }
 
 pub(super) fn line_up(waiting: &Waiting) -> Vec<Entry> {
@@ -358,5 +371,5 @@ pub(super) fn line_up(waiting: &Waiting) -> Vec<Entry> {
         likely: likely[at].clone(),
         ..all[at].clone()
     });
-    line.chain(put_off).collect()
+    line.chain(put_off).chain(solved_last(waiting)).collect()
 }

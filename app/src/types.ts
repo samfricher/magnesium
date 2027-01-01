@@ -70,6 +70,7 @@ export type PlanItem = {
   id: string;
   title: string;
   status: "todo" | "done";
+  solutions_given: number;
 };
 
 export type Plan = {
@@ -215,6 +216,7 @@ export type NotTriedItem = {
   file: string | null;
   page: number | null;
   coming_up: { n: number; title: string } | null;
+  solution_given: boolean;
 };
 
 export type NotTried = { count: number; planned: boolean; items: NotTriedItem[] };

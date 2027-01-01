@@ -389,6 +389,12 @@ fn write_reply(tx: &Connection, sent: &Sent, turn_no: i64) -> Done<Option<i64>> 
         }
     }
     let Some(task) = &reply.task else {
+        for solved in reply.worked.iter().chain(&reply.read) {
+            tx.execute(
+                "UPDATE tasks SET closed_turn = ?1 WHERE closed_turn IS NULL AND thread = ?2 AND ref = ?3",
+                params![turn_no, sent.thread, solved.trim()],
+            )?;
+        }
         return Ok(None);
     };
     let again = tx.row(

@@ -310,9 +310,13 @@ fn task_line(standing: &Standing<'_>, task: &str) -> Option<String> {
     if let Some(uses) = map.uses.get(task) {
         line += &format!(". Uses {}", ticked(uses));
     }
-    if standing.task_state(task) == TaskState::Skipped {
-        line += ". Skipped on evidence: every item it asks has a pass since it was planned";
-    }
+    line += match standing.task_state(task) {
+        TaskState::Skipped => {
+            ". Skipped on evidence: every item it asks has a pass since it was planned"
+        }
+        TaskState::Solved => ". Solution given, never answered: not done, and not owed",
+        TaskState::Left | TaskState::Done => "",
+    };
     Some(line)
 }
 

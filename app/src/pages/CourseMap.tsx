@@ -21,6 +21,7 @@ function UntriedName({ folder, row }: { folder: string; row: UntriedRow }) {
         <Line text={row.name} />
       </span>{" "}
       {row.where && <span className="map-untried-note">{row.where}</span>}{" "}
+      {row.solution_given && <span className="map-untried-note">solution given</span>}{" "}
       {row.coming_up && (
         <span className="map-untried-note" title={row.coming_up.title}>
           in the plan

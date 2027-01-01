@@ -112,7 +112,7 @@ pub(crate) fn beside_the_map(workspace: &Workspace, course: &Course, slug: &str)
         });
         let target = course.target(Some(slug));
         json!({
-            "not_tried": target.map(|target| untried::to_json(&course.map, target, &schedule.untried)),
+            "not_tried": target.map(|target| untried::to_json(&course.map, target, &schedule.untried, &schedule.solved)),
             "sureness": evidence::sureness(book),
             "carrying": carrying.collect::<Vec<_>>(),
             "errors": evidence::errors(book),

@@ -116,9 +116,32 @@ function parsed(html: string): HTMLTemplateElement {
   return holder;
 }
 
+const LONG_PIECE = 40;
+const long = (piece: Element) => piece.textContent.length > LONG_PIECE;
+const stretched = (row: Element) => row.querySelector(':scope > [stretchy="true"]') !== null && row.querySelector("mfrac, mtable, munder, mover, munderover") !== null;
+
+function broken(piece: Element): Element[] {
+  const copy = () => document.importNode(piece, false);
+  if (piece.localName === "mtext")
+    return piece.textContent.split(/(?<=\u00a0)/).map((word) => {
+      const part = copy();
+      part.textContent = word;
+      return part;
+    });
+  if (piece.localName !== "mrow" || !long(piece) || stretched(piece)) return [piece];
+  const rows = [copy()];
+  for (const child of Array.from(piece.children))
+    for (const [at, part] of broken(child).entries()) {
+      if (at > 0) rows.push(copy());
+      rows.at(-1)?.append(part);
+      if (part.matches("mo[separator]") || part.textContent.endsWith("\u00a0")) rows.push(copy());
+    }
+  return rows.filter((row) => row.childElementCount > 0);
+}
+
 function inPieces(drawn: string): string {
-  const pieces = parsed(drawn).content.firstElementChild?.children ?? [];
-  return pieces.length < 2 ? drawn : Array.from(pieces, (piece) => `<math>${piece.outerHTML}</math>`).join("");
+  const pieces = Array.from(parsed(drawn).content.firstElementChild?.children ?? []).flatMap((piece) => (long(piece) ? broken(piece) : [piece]));
+  return pieces.length < 2 ? drawn : pieces.map((piece) => `<math>${piece.outerHTML}</math>`).join("");
 }
 
 const TEX_AT_MOST = 20_000;

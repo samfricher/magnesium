@@ -481,7 +481,6 @@ button.next:hover { color: color-mix(in srgb, var(--text) 82%, var(--ink)); }
   margin: 2.6rem calc(-1 * var(--hang) - 8px) 0;
   padding: 0 calc(var(--hang) + 8px) clamp(2rem, 5vh, 3rem);
 }
-.foot.has-card { margin-top: 1.2rem; }
 .foot.asking { margin-top: 1rem; }
 .foot.away:is(:focus-within, :has(:popover-open)) {
   position: sticky;
@@ -661,7 +660,7 @@ button.maths-word:is(:hover, .on) { background: var(--ink-soft); }
   color: var(--quiet);
 }
 .answer-row .plus { position: static; flex: none; margin-left: -6px; background: transparent; }
-.memory { display: inline-flex; align-items: center; gap: 0.7rem; white-space: nowrap; }
+.memory { flex: 1 1 0; min-width: min-content; display: flex; flex-wrap: wrap; align-items: center; gap: 0 0.7rem; white-space: nowrap; }
 .memory-switch { display: inline-flex; align-items: center; gap: 0.5em; font: 400 0.765rem/1.6 var(--app); color: var(--quiet); }
 .memory-track {
   position: relative;

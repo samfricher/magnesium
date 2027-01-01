@@ -1,4 +1,5 @@
 use std::borrow::Cow;
+use std::collections::BTreeMap;
 use std::ops::Bound;
 
 use serde_json::{Value, json};
@@ -53,10 +54,21 @@ impl<'a> Evidence<'a> {
         self.record.items.get(id)
     }
 
+    fn by_own_ref<'m>(&self, found: &'m BTreeMap<String, i64>, id: &str) -> Option<&'m i64> {
+        let task = self.map.item(id).filter(|item| item.kind == ItemKind::Task);
+        task.and_then(|item| found.get(item.r#ref.as_deref()?))
+    }
+
+    pub(crate) fn solved_at(&self, id: &str) -> Option<i64> {
+        let solved = &self.marks.solved;
+        let asks = self.map.is_problem(id) || self.map.is(id, ItemKind::Task);
+        let found = solved.get(id).max(self.by_own_ref(solved, id));
+        found.copied().filter(|_| asks)
+    }
+
     pub(crate) fn answered_at(&self, id: &str) -> Option<i64> {
         let answered = &self.marks.answered;
-        let task = self.map.item(id).filter(|item| item.kind == ItemKind::Task);
-        let own_ref = task.and_then(|item| answered.get(item.r#ref.as_deref()?));
+        let own_ref = self.by_own_ref(answered, id);
         let parts = answered
             .range::<str, _>((Bound::Excluded(id), Bound::Unbounded))
             .take_while(|(part, _)| part.starts_with(id))

@@ -826,7 +826,7 @@ impl Writing<'_> {
     fn count_what_was_answered(&mut self, slug: &str, closed: &Block) {
         let evidence = Evidence::of_marks(&self.map, self.marks);
         let answered = closed.tasks.iter().filter_map(|task| {
-            let at = evidence.answered_at(task)?;
+            let at = evidence.answered_at(task).max(evidence.solved_at(task))?;
             Some((task.clone(), at - 1))
         });
         let answered: Vec<_> = answered.collect();

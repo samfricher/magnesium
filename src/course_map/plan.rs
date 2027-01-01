@@ -20,12 +20,14 @@ pub(crate) enum TaskState {
     Left,
     Done,
     Skipped,
+    Solved,
 }
 
 #[derive(Default)]
 pub(crate) struct Ahead<'a> {
     pub(crate) next: Option<&'a Block>,
     pub(crate) skipped: Vec<(i64, &'a str)>,
+    pub(crate) solved: Vec<&'a str>,
     pub(crate) broke: Vec<&'a str>,
 }
 
@@ -108,9 +110,16 @@ impl<'a> Standing<'a> {
             TaskState::Done
         } else if self.map.asks(task).into_iter().all(passed) {
             TaskState::Skipped
+        } else if self.solved(task) {
+            TaskState::Solved
         } else {
             TaskState::Left
         }
+    }
+
+    pub(crate) fn solved(&self, task: &str) -> bool {
+        let planned = self.target.planned.get(task).copied();
+        planned.is_some_and(|planned| self.evidence.solved_at(task) > Some(planned))
     }
 
     pub(crate) fn ahead(&self) -> Ahead<'a> {
@@ -121,6 +130,7 @@ impl<'a> Standing<'a> {
                 match self.task_state(task) {
                     TaskState::Left => left = true,
                     TaskState::Skipped => out.skipped.push((block.n, task)),
+                    TaskState::Solved => out.solved.push(task),
                     TaskState::Done => {}
                 }
                 let planned = self.target.planned.get(task);

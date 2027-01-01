@@ -44,6 +44,7 @@ export const PlanPanel = memo(function PlanPanel({ plan, changed, children }: { 
                     </span>
                     <span className="panel-item">
                       <Line text={item.title} />
+                      {item.solutions_given > 0 && <span className="panel-day">{item.solutions_given === 1 ? "1 solution given" : `${item.solutions_given} solutions given`}</span>}
                       {moved && <span className="panel-day">{MOVED_WORDS[moved]}</span>}
                     </span>
                   </li>

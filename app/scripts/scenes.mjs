@@ -90,7 +90,7 @@ const paper = (name, sat) => ({ target: "midterm-1", name, path: `Study/midterm-
 const plan = (exam_date, names) => ({
   title: "Midterm 1",
   exam_date,
-  items: names.map((title, at) => ({ id: title, title, status: at === 0 ? "done" : "todo" })),
+  items: names.map((title, at) => ({ id: title, title, status: at === 0 ? "done" : "todo", solutions_given: at < 2 ? 2 - at : 0 })),
   text: `# Midterm 1: study plan\n\n| # | Block |\n|---|---|\n${names.map((title, at) => `| ${at + 1} | ${title} |\n`).join("")}`,
 });
 const REPAIR = "Repair: reading $V_{max}$ and $K_m$";
@@ -150,7 +150,7 @@ const mapItem = (id, parent, title, evidence, more = {}) => ({
   ...more,
 });
 const noticed = (line, saw, words, more = {}) => ({ line, saw, words, day: "2026-11-05", event: `e${line}`, ...more });
-const untried = (n, coming_up = null) => ({ item: `q${n}`, title: `Problem ${n}: read $K_m$ from the slope`, idea: null, section: null, file: "Study/materials/Problem set 3.pdf", page: n, coming_up });
+const untried = (n, coming_up = null) => ({ item: `q${n}`, title: `Problem ${n}: read $K_m$ from the slope`, idea: null, section: null, file: "Study/materials/Problem set 3.pdf", page: n, coming_up, solution_given: n === 4 });
 const MAP = {
   target: "midterm-1",
   label: "Midterm 1",
@@ -474,12 +474,37 @@ const picksADocument = async (on) => {
   await front(on, ".side").waitFor();
 };
 
+const staysInside = (inner, outer) => async (on) => {
+  const past = await front(on, outer).last().evaluate((holder, inner) => {
+    const edge = holder.getBoundingClientRect().right;
+    return Math.max(...Array.from(holder.querySelectorAll(inner), (each) => Math.round(each.getBoundingClientRect().right - edge)));
+  }, inner);
+  if (!(past <= 1)) throw new Error(`${inner} runs ${past}px past the edge of ${outer}`);
+};
+const LONG_SET = "$\\text{DAG-PATH} = \\{\\langle G, s, t\\rangle : G \\text{ has vertices } 1..n, \\text{ every edge of } G \\text{ goes from a smaller number to a larger one, and } G \\text{ has a path from } s \\text{ to } t\\}$. Show that it is in $NL$.";
+const practises = async (on) => {
+  await menu("plan")(on);
+  await on.say({ type: "open_task", task: RIGHT, posed: true, check: true });
+  await front(on, '.answer-card [data-drive="from-memory"]').click();
+  await front(on, ".memory-note").waitFor();
+};
+const savesBesideTheCard = async (on) => {
+  await on.send("Leave that one for later and carry on from where we were before.");
+  await on.say({ type: "turn_started" });
+  await on.say({ type: "working", doing: "saving your work" });
+  await front(on, ".working").getByText("saving your work").waitFor();
+  const gap = await front(on, ".working").evaluate((status) => status.getBoundingClientRect().top - Array.from(document.querySelectorAll(".in-front .you")).at(-1).getBoundingClientRect().bottom);
+  if (gap < 0) throw new Error(`the status line covers ${Math.round(-gap)}px of the message above it`);
+};
 const SCENES = {
   "s1-cold": atHome,
   "s1-cold-first": { ...atHome, workspaces: () => [] },
   "s2-start": lesson(),
   "s2-answer": answered(),
   "long-lesson": { ...lesson(readsBack(200), keepsThePlace), ...ofThree, lesson_page: longPage },
+  "long-set": answered(writes("go on", LONG_SET, { task: LONG_SET }), staysInside(".formula math", ".prose")),
+  "practice-beside-plan": answered(practises, staysInside(".answer-row *", ".answer-card")),
+  "saves-beside-card": answered(savesBesideTheCard),
   "s3-before": answered(writes("I skipped three days and the midterm moved, change the plan", CHANGED, { cut: 120 })),
   "s3-after": answered(changes),
   "s4-return": answered(changes, asksAside, writes("OK, back to the task", BACK, { task: BACK.slice(BACK.indexOf("The line")) })),
@@ -565,6 +590,8 @@ export const VIEWS = [
     { name: `${scene}-large`, scene, size: WIDE, prefs: { size: 25 } },
   ]),
   ...["s2-answer", "panel", "model-lesson"].map((scene) => ({ name: `${scene}-narrow`, scene, size: NARROW })),
+  { name: "long-set-narrow", scene: "long-set", size: NARROW },
+  { name: "practice-beside-plan-tight", scene: "practice-beside-plan", size: NARROW, prefs: { size: 25 } },
   { name: "symbols-no-hints", scene: "symbols", size: WIDE, prefs: { hints: false } },
 ];
-export const SMOKE = ["s1-cold", "s2-answer", "s2-answer-large", "s2-answer-narrow", "workspace", "new-session", "panel-large", "panel-narrow", "long-lesson", "settings", "symbols", "symbols-no-hints", "start-fails", "start-again-fails", "start-while-busy", "refused-while-busy", "two-lessons", "page-keys", "diagram", "model-list-reading-up", "links-closed", "document-picker"];
+export const SMOKE = ["s1-cold", "s2-answer", "long-set-narrow", "practice-beside-plan-tight", "saves-beside-card", "s2-answer-large", "s2-answer-narrow", "workspace", "new-session", "panel-large", "panel-narrow", "long-lesson", "settings", "symbols", "symbols-no-hints", "start-fails", "start-again-fails", "start-while-busy", "refused-while-busy", "two-lessons", "page-keys", "diagram", "model-list-reading-up", "links-closed", "document-picker"];
