@@ -38,32 +38,27 @@ fn for_window() -> Result<Value, String> {
         return Ok(json!({"active": false}));
     };
     let now_ms = crate::study_day::now_ms();
-    let plans = plans(&workspace, now_ms);
+    let (course, record) = crate::record::for_window(&workspace, now_ms)?;
     Ok(json!({
         "active": true,
-        "map_problem": plans.as_ref().err(),
-        "plans": plans.as_deref().unwrap_or_default(),
-        "record": crate::record::for_window(&workspace, now_ms)?,
+        "map_problem": course.unread,
+        "plans": plans(&course, now_ms),
+        "record": record,
     }))
 }
 
-fn plans(workspace: &Workspace, now_ms: i64) -> Result<Vec<Value>, String> {
+fn plans(course: &Course, now_ms: i64) -> Vec<Value> {
     let today = crate::study_day::local_day(now_ms);
-    let Some(map) = crate::course_map::current(workspace)? else {
-        return Ok(Vec::new());
-    };
-    let marks = crate::record::plan_evidence(workspace)?.unwrap_or_default();
-    let course = Course::of(map).after_answers(&marks);
     let targets = course.map.targets.iter();
-    Ok(targets
-        .map(|target| plan_of(target, &course, today))
-        .collect())
+    targets
+        .map(|target| plan_of(target, course, today))
+        .collect()
 }
 
 pub(crate) fn after_a_reply(workspace: &Workspace, lesson: &str) -> Result<Value, String> {
     let now_ms = crate::study_day::now_ms();
     let thread = crate::lesson::thread_of(lesson)?;
-    let mut found = crate::record::after_a_reply(workspace, &thread, now_ms)?;
-    found["plans"] = json!(plans(workspace, now_ms).ok());
+    let (course, mut found) = crate::record::after_a_reply(workspace, &thread, now_ms)?;
+    found["plans"] = json!(course.unread.is_none().then(|| plans(&course, now_ms)));
     Ok(found)
 }

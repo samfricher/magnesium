@@ -652,7 +652,7 @@ button.maths-word:is(:hover, .on) { background: var(--ink-soft); }
 .answer-row {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
+  align-items: flex-start;
   gap: 0.25rem 1rem;
   min-height: 26px;
   margin-top: 0.8rem;
@@ -661,7 +661,7 @@ button.maths-word:is(:hover, .on) { background: var(--ink-soft); }
 }
 .answer-row .plus { position: static; flex: none; margin-left: -6px; background: transparent; }
 .memory { flex: 1 1 0; min-width: min-content; display: flex; flex-wrap: wrap; align-items: center; gap: 0 0.7rem; white-space: nowrap; }
-.memory-switch { display: inline-flex; align-items: center; gap: 0.5em; font: 400 0.765rem/1.6 var(--app); color: var(--quiet); }
+.memory-switch { display: inline-flex; align-items: center; gap: 0.5em; min-height: 26px; font: 400 0.765rem/1.6 var(--app); color: var(--quiet); }
 .memory-track {
   position: relative;
   flex: none;
@@ -684,7 +684,7 @@ button.maths-word:is(:hover, .on) { background: var(--ink-soft); }
 }
 .memory-switch.on .memory-track { background: var(--ink); border-color: var(--ink); }
 .memory-switch.on .memory-track::before { background: var(--ground); transform: translateX(9px); }
-.answer-end { display: inline-flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 0.25rem 1.4rem; margin-left: auto; }
+.answer-end { display: inline-flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 0.25rem 1.4rem; min-height: 26px; margin-left: auto; }
 :root[data-input="key"] .answer-row :is(.memory-switch, .quiet-act):focus-visible { outline: 1.5px solid color-mix(in srgb, var(--ink) 60%, transparent); outline-offset: 3px; border-radius: 4px; text-decoration: none; }
 .answer-row .line-tools { padding-bottom: 0; }
 .side-covered .memory-switch { font-size: 0.824rem; }

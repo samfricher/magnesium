@@ -118,7 +118,8 @@ impl Course {
             });
             seen.solved = target.blocks.clone();
             seen.solved.retain_mut(|block| {
-                block.tasks.retain(|task| standing.solved(task));
+                let solved = |task: &String| standing.task_state(task) == TaskState::Solved;
+                block.tasks.retain(solved);
                 !block.tasks.is_empty()
             });
         }
@@ -155,12 +156,13 @@ impl Course {
         };
         let not_agreed = cuts_not_agreed(&standing.scoped).into_iter();
         let skipped = ahead.skipped.iter().map(|(_, task)| *task);
+        let solved = standing.solved().into_iter();
         let calendar_day = crate::study_day::now().date_naive();
         Some(PlanFacts {
             blocks: open.map(block).collect(),
             next: ahead.next.map(|block| block.n),
             skipped: skipped.map(str::to_owned).collect(),
-            solved: owned(&ahead.solved),
+            solved: solved.map(|(_, task)| task.to_owned()).collect(),
             broke: owned(&ahead.broke),
             answered: done.cloned().collect(),
             untried: untried.map(|(id, _)| id.to_owned()).collect(),

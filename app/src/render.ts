@@ -118,7 +118,14 @@ function parsed(html: string): HTMLTemplateElement {
 
 const LONG_PIECE = 40;
 const long = (piece: Element) => piece.textContent.length > LONG_PIECE;
-const stretched = (row: Element) => row.querySelector(':scope > [stretchy="true"]') !== null && row.querySelector("mfrac, mtable, munder, mover, munderover") !== null;
+const TALL = "mfrac, mtable, munder, mover, munderover, msubsup";
+const ENDS_A_PIECE = /^[\s)\]}⟩]*$/;
+
+function strutsOf(row: Element): string {
+  if (!row.querySelector(':scope > [stretchy="true"]')) return "";
+  const tall = Array.from(row.children).filter((child) => child.matches(TALL) || child.querySelector(TALL) !== null);
+  return tall.map((child) => `<mpadded width="0"><mphantom>${child.outerHTML}</mphantom></mpadded>`).join("");
+}
 
 function broken(piece: Element): Element[] {
   const copy = () => document.importNode(piece, false);
@@ -128,7 +135,8 @@ function broken(piece: Element): Element[] {
       part.textContent = word;
       return part;
     });
-  if (piece.localName !== "mrow" || !long(piece) || stretched(piece)) return [piece];
+  if (piece.localName !== "mrow" || !long(piece)) return [piece];
+  const struts = strutsOf(piece);
   const rows = [copy()];
   for (const child of Array.from(piece.children))
     for (const [at, part] of broken(child).entries()) {
@@ -136,7 +144,16 @@ function broken(piece: Element): Element[] {
       rows.at(-1)?.append(part);
       if (part.matches("mo[separator]") || part.textContent.endsWith("\u00a0")) rows.push(copy());
     }
-  return rows.filter((row) => row.childElementCount > 0);
+  const kept: Element[] = [];
+  for (const row of rows) {
+    const before = kept.at(-1);
+    if (before && ENDS_A_PIECE.test(row.textContent)) before.append(...Array.from(row.children));
+    else kept.push(row);
+  }
+  if (struts && kept.length > 1)
+    for (const row of kept.filter((each) => each.querySelector(':scope > [stretchy="true"]')))
+      row.prepend(...Array.from(parsed(`<math>${struts}</math>`).content.firstElementChild?.children ?? []));
+  return kept;
 }
 
 function inPieces(drawn: string): string {

@@ -479,6 +479,80 @@ fn a_question_whose_solution_was_given_is_not_done_and_waits_behind_all_that_is_
     l.says("it is 4");
     l.answers(marked("outline.a1", "right"));
     assert!(!l.line().concat().contains("given"), "{:?}", l.line());
+    assert_eq!(
+        l.e.json(&["_internal", "home"])["plans"][0]["blocks"][0]["solutions_given"],
+        0
+    );
+}
+
+#[test]
+fn the_solution_of_an_open_task_closes_it_however_the_task_was_named() {
+    let set = |name: &str| json!({"explained": [], "task": {"ref": name, "items": ["outline.a"], "posed": "as_source"}});
+    for (named, solved, closes) in [
+        ("drill1", "task.drill1", true),
+        ("Outline.A1", "outline.a1", true),
+        ("outline.a1.b", "outline.a1", true),
+        ("outline.a1", "outline.a2", false),
+        ("outline.a.plain", "outline.a", false),
+    ] {
+        let l = course(20, &TWO_TOPICS, json!({}));
+        let drill = json!({"kind": "task", "title": "Drill", "ref": "drill1"});
+        l.tool(
+            "course_map",
+            json!({"action": "write", "target": "m", "items": [drill]}),
+        );
+        l.says("go on");
+        l.teaches(set(named));
+        l.says("show me how");
+        l.teaches(json!({"explained": [], "worked": [solved]}));
+        let open = l.says("and now?").contains("Open task");
+        assert_eq!(open, !closes, "{named} after the solution of {solved}");
+    }
+}
+
+#[test]
+fn a_solution_given_after_an_answer_leaves_the_task_done_in_a_block_written_as_closed() {
+    let l = two_topics(20);
+    l.answers_alone("outline.a1", "wrong");
+    l.wait(5);
+    l.teaches(json!({"explained": [], "worked": ["outline.a1"]}));
+    l.wait(5);
+    let blocks = json!([
+        {"title": "First", "tasks": ["outline.a1"], "minutes": 20, "done": l.today()},
+        {"title": "Second", "tasks": ["outline.b1"], "minutes": 20},
+    ]);
+    l.tool(
+        "course_map",
+        json!({"action": "write", "target": "m", "blocks": blocks}),
+    );
+    let home = l.e.json(&["_internal", "home"]);
+    assert_eq!(home["plans"][0]["blocks"][0]["solutions_given"], 0);
+}
+
+#[test]
+fn the_planner_sees_what_had_its_solution_given_and_the_form_only_it_asked() {
+    let form = json!({"kind": "form", "title": "Plain", "ref": "plain", "parent": "outline.a"});
+    let l = course(20, &TWO_TOPICS, json!({}));
+    l.tool(
+        "course_map",
+        json!({"action": "write", "target": "m", "items": [form],
+            "links": [{"item": "outline.a1", "uses": ["outline.a.plain"]}],
+            "blocks": [{"title": "First", "tasks": ["outline.a1"], "minutes": 20},
+                       {"title": "Second", "tasks": ["outline.b1"], "minutes": 20}]}),
+    );
+    l.wait(5);
+    l.teaches(json!({"explained": [], "worked": ["outline.a1"]}));
+    let read = || l.tool("course_map", json!({"action": "read", "target": "m"}));
+    let open = read();
+    assert_eq!(open["solutions_given"]["tasks"][0]["task"], "outline.a1");
+    assert_eq!(open["forms"]["no_task"], json!([]), "{open}");
+    l.tool(
+        "course_map",
+        json!({"action": "write", "target": "m", "blocks_done": [{"n": 1, "done": l.today()}]}),
+    );
+    let closed = read();
+    assert_eq!(closed["solutions_given"]["tasks"][0]["block"], 1);
+    assert_eq!(closed["forms"]["no_task"], json!(["outline.a.plain"]));
 }
 
 #[test]

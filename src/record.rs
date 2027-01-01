@@ -253,13 +253,29 @@ pub(crate) fn lesson_value(
     Ok(read(workspace, now_ms(), |book| lesson_in(book, thread))?.flatten())
 }
 
-pub(crate) fn after_a_reply(workspace: &Workspace, thread: &str, now_ms: i64) -> Done<Value> {
-    let found = read(
+fn with_course<T>(
+    workspace: &Workspace,
+    now_ms: i64,
+    then: impl FnOnce(&Book) -> T,
+) -> Done<(Course, Option<T>)> {
+    let found = read(workspace, now_ms, |book| (book.course.clone(), then(book)))?;
+    Ok(match found {
+        Some((course, found)) => (course, Some(found)),
+        None => (Course::load(workspace, &PlanEvidence::default()), None),
+    })
+}
+
+pub(crate) fn after_a_reply(
+    workspace: &Workspace,
+    thread: &str,
+    now_ms: i64,
+) -> Done<(Course, Value)> {
+    let (course, found) = with_course(
         workspace,
         now_ms,
         |book| json!({"attempts": attempts::rows(book), "lesson": lesson_in(book, Some(thread))}),
-    );
-    Ok(found?.unwrap_or_else(|| json!({"attempts": []})))
+    )?;
+    Ok((course, found.unwrap_or_else(|| json!({"attempts": []}))))
 }
 
 fn lesson_in(book: &Book, thread: Option<&str>) -> Option<Value> {
@@ -383,8 +399,8 @@ pub(crate) fn closing(workspace: &Workspace, now_ms: i64) -> Option<crate::closi
     read(workspace, now_ms, closing).ok()??
 }
 
-pub(crate) fn for_window(workspace: &Workspace, now_ms: i64) -> Done<Option<Value>> {
-    read(workspace, now_ms, |book| {
+pub(crate) fn for_window(workspace: &Workspace, now_ms: i64) -> Done<(Course, Option<Value>)> {
+    with_course(workspace, now_ms, |book| {
         let target = current_target(book, None);
         json!({
             "schedule": Schedule::of(book, target.as_deref()).to_json(),

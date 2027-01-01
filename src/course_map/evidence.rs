@@ -60,9 +60,8 @@ impl<'a> Evidence<'a> {
     }
 
     pub(crate) fn solved_at(&self, id: &str) -> Option<i64> {
-        let solved = &self.marks.solved;
         let asks = self.map.is_problem(id) || self.map.is(id, ItemKind::Task);
-        let found = solved.get(id).max(self.by_own_ref(solved, id));
+        let found = self.marks.solved.get(id);
         found.copied().filter(|_| asks)
     }
 

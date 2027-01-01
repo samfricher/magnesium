@@ -27,7 +27,6 @@ pub(crate) enum TaskState {
 pub(crate) struct Ahead<'a> {
     pub(crate) next: Option<&'a Block>,
     pub(crate) skipped: Vec<(i64, &'a str)>,
-    pub(crate) solved: Vec<&'a str>,
     pub(crate) broke: Vec<&'a str>,
 }
 
@@ -47,7 +46,8 @@ impl<'a> Standing<'a> {
                 standing.in_block.entry(id).or_insert(block.n);
             }
             for task in block.tasks.iter() {
-                if block.done.is_some() && standing.task_state(task) == TaskState::Left {
+                let unanswered = [TaskState::Left, TaskState::Solved];
+                if block.done.is_some() && unanswered.contains(&standing.task_state(task)) {
                     continue;
                 }
                 for id in map.reaches(task) {
@@ -110,16 +110,19 @@ impl<'a> Standing<'a> {
             TaskState::Done
         } else if self.map.asks(task).into_iter().all(passed) {
             TaskState::Skipped
-        } else if self.solved(task) {
+        } else if self.evidence.solved_at(task) > Some(*planned) {
             TaskState::Solved
         } else {
             TaskState::Left
         }
     }
 
-    pub(crate) fn solved(&self, task: &str) -> bool {
-        let planned = self.target.planned.get(task).copied();
-        planned.is_some_and(|planned| self.evidence.solved_at(task) > Some(planned))
+    pub(crate) fn solved(&self) -> Vec<(i64, &'a str)> {
+        let blocks = self.target.blocks.iter();
+        let tasks = blocks.flat_map(|block| words(&block.tasks).map(|task| (block.n, task)));
+        tasks
+            .filter(|(_, task)| self.task_state(task) == TaskState::Solved)
+            .collect()
     }
 
     pub(crate) fn ahead(&self) -> Ahead<'a> {
@@ -130,8 +133,7 @@ impl<'a> Standing<'a> {
                 match self.task_state(task) {
                     TaskState::Left => left = true,
                     TaskState::Skipped => out.skipped.push((block.n, task)),
-                    TaskState::Solved => out.solved.push(task),
-                    TaskState::Done => {}
+                    TaskState::Solved | TaskState::Done => {}
                 }
                 let planned = self.target.planned.get(task);
                 for id in self.map.asks(task) {

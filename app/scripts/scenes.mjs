@@ -475,18 +475,34 @@ const picksADocument = async (on) => {
 };
 
 const staysInside = (inner, outer) => async (on) => {
-  const past = await front(on, outer).last().evaluate((holder, inner) => {
+  const ends = await front(on, outer).last().evaluate((holder, inner) => {
     const edge = holder.getBoundingClientRect().right;
-    return Math.max(...Array.from(holder.querySelectorAll(inner), (each) => Math.round(each.getBoundingClientRect().right - edge)));
+    return Array.from(holder.querySelectorAll(inner), (each) => Math.round(each.getBoundingClientRect().right - edge));
   }, inner);
+  assert.ok(ends.length > 0, `${outer} holds no ${inner}`);
+  const past = Math.max(...ends);
   if (!(past <= 1)) throw new Error(`${inner} runs ${past}px past the edge of ${outer}`);
 };
 const LONG_SET = "$\\text{DAG-PATH} = \\{\\langle G, s, t\\rangle : G \\text{ has vertices } 1..n, \\text{ every edge of } G \\text{ goes from a smaller number to a larger one, and } G \\text{ has a path from } s \\text{ to } t\\}$. Show that it is in $NL$.";
+const LONG_LEFT = "$\\left\\{ x \\in \\mathbb{R} : \\text{the probability of } x \\text{ is at least } \\frac{1}{n} \\text{ and every smaller one is at most } \\frac{1}{2n} \\text{ for all } n \\right\\}$ is the set to describe.";
+const keepsBracketsTall = async (on) => {
+  const [open, close, tall] = await front(on, ".prose").last().evaluate((prose) => {
+    const high = (each) => each.getBoundingClientRect().height;
+    return [...Array.from(prose.querySelectorAll('mo[stretchy="true"]'), high), high(prose.querySelector("mfrac"))];
+  });
+  assert.ok(Math.min(open, close) >= tall, `brackets ${open} and ${close}px high around ${tall}px`);
+};
 const practises = async (on) => {
   await menu("plan")(on);
   await on.say({ type: "open_task", task: RIGHT, posed: true, check: true });
   await front(on, '.answer-card [data-drive="from-memory"]').click();
   await front(on, ".memory-note").waitFor();
+  await front(on, '[data-drive="answer"]').click();
+  await on.page.keyboard.type("K_m = 1/2 ");
+  await front(on, '.answer-end [data-drive="as-typed"]').waitFor();
+  const heads = await front(on, ".answer-row").evaluate((row) => [".plus", ".memory-switch"].map((part) => { const box = row.querySelector(part).getBoundingClientRect(); return (box.top + box.bottom) / 2; }));
+  assert.ok(Math.abs(heads[0] - heads[1]) <= 3, `the plus stands ${Math.round(heads[0] - heads[1])}px off the switch`);
+  await front(on, ".answer-row").scrollIntoViewIfNeeded();
 };
 const savesBesideTheCard = async (on) => {
   await on.send("Leave that one for later and carry on from where we were before.");
@@ -503,6 +519,7 @@ const SCENES = {
   "s2-answer": answered(),
   "long-lesson": { ...lesson(readsBack(200), keepsThePlace), ...ofThree, lesson_page: longPage },
   "long-set": answered(writes("go on", LONG_SET, { task: LONG_SET }), staysInside(".formula math", ".prose")),
+  "long-set-left": answered(writes("go on", LONG_LEFT, { task: LONG_LEFT }), staysInside(".formula math", ".prose"), keepsBracketsTall),
   "practice-beside-plan": answered(practises, staysInside(".answer-row *", ".answer-card")),
   "saves-beside-card": answered(savesBesideTheCard),
   "s3-before": answered(writes("I skipped three days and the midterm moved, change the plan", CHANGED, { cut: 120 })),
@@ -591,7 +608,8 @@ export const VIEWS = [
   ]),
   ...["s2-answer", "panel", "model-lesson"].map((scene) => ({ name: `${scene}-narrow`, scene, size: NARROW })),
   { name: "long-set-narrow", scene: "long-set", size: NARROW },
+  { name: "long-set-left-narrow", scene: "long-set-left", size: NARROW },
   { name: "practice-beside-plan-tight", scene: "practice-beside-plan", size: NARROW, prefs: { size: 25 } },
   { name: "symbols-no-hints", scene: "symbols", size: WIDE, prefs: { hints: false } },
 ];
-export const SMOKE = ["s1-cold", "s2-answer", "long-set-narrow", "practice-beside-plan-tight", "saves-beside-card", "s2-answer-large", "s2-answer-narrow", "workspace", "new-session", "panel-large", "panel-narrow", "long-lesson", "settings", "symbols", "symbols-no-hints", "start-fails", "start-again-fails", "start-while-busy", "refused-while-busy", "two-lessons", "page-keys", "diagram", "model-list-reading-up", "links-closed", "document-picker"];
+export const SMOKE = ["s1-cold", "s2-answer", "long-set-narrow", "long-set-left-narrow", "practice-beside-plan-tight", "saves-beside-card", "s2-answer-large", "s2-answer-narrow", "workspace", "new-session", "panel-large", "panel-narrow", "long-lesson", "settings", "symbols", "symbols-no-hints", "start-fails", "start-again-fails", "start-while-busy", "refused-while-busy", "two-lessons", "page-keys", "diagram", "model-list-reading-up", "links-closed", "document-picker"];

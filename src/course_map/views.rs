@@ -462,13 +462,14 @@ fn checks(standing: &Standing<'_>, assumed: Option<i64>) -> Value {
     let tasks = tasks.filter_map(|task| map.item(task));
     let no_words = tasks.filter(|item| item.file.is_none() && item.kind != ItemKind::Task);
     let no_words = no_words.map(|item| json!({"task": item.id, "title": item.title}));
-    let skipped = standing.ahead().skipped.into_iter();
-    let skipped =
-        skipped.map(|(n, task)| json!({"task": task, "title": map.title(task), "block": n}));
+    let named = |(n, task)| json!({"task": task, "title": map.title(task), "block": n});
+    let skipped = standing.ahead().skipped.into_iter().map(named);
+    let solved = standing.solved().into_iter().map(named);
     without_nulls(json!({
         "time_check": time_check(standing, assumed),
         "tasks_with_no_words": noted("tasks", no_words, "Planned questions that stand in no file: the learner would see a title and nothing to answer. Write each one out in full in drills.md, as a task with its own item and its link in the note, and set that task instead."),
         "skipped_on_evidence": noted("tasks", skipped, "Planned tasks the lesson no longer sets: every item each one asks has a blank-page pass since it was planned. A later miss on one of its items brings the task back. On a re-plan, leave them out and give their minutes to forms never tried, then to what broke."),
+        "solutions_given": noted("tasks", solved, "Planned tasks whose whole solution the learner was given and has not answered since: not done, and not owed. Set one again only if time is left over. Where a form or slot has no task because its only task is here, give it a different question if the hours allow, or else a named cut."),
     }))
 }
 
