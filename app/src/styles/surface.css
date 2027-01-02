@@ -594,7 +594,6 @@ button.maths-word:is(:hover, .on) { background: var(--ink-soft); }
 .now.rest .line.lesson { margin-top: 1.6rem; }
 .to-card .keys { margin-right: 0.15em; color: var(--quiet); }
 .answer-card .prose > :first-child { margin-top: 0; }
-.answer-card .prose > :last-child { margin-bottom: 0; }
 
 .line { anchor-scope: --plus; }
 .plus {
