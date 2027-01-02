@@ -11,7 +11,7 @@ use crate::adapter::native_capture::{event_key, from_claude_code, reply_cut_off}
 use crate::diagnostics::record_hook_error;
 use crate::workspace::Workspace;
 
-mod notices;
+pub(crate) mod notices;
 
 const FROM_CLAUDE_CODE: &str = "Magnesium: Claude Code sent this prompt, not the learner. It is not a learner message, and Magnesium recorded nothing for it.";
 
@@ -126,7 +126,7 @@ fn handle(input: &Input, workspace: &Workspace) -> Result<Option<Value>, String>
     })))
 }
 
-fn prompted(
+pub(crate) fn prompted(
     workspace: &Workspace,
     host: &HostIdentity,
     transcript: Option<&Path>,
@@ -169,7 +169,7 @@ fn keep_replies_cut_short(
     crate::record::keep_replies_cut_short(workspace, &host.context(), unkept)
 }
 
-fn stopped(
+pub(crate) fn stopped(
     workspace: &Workspace,
     host: &HostIdentity,
     transcript: Option<&Path>,

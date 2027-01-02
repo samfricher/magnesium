@@ -175,6 +175,15 @@ pub fn keep_reply(folder: &Path, lesson: &str, ending: &Value) {
     }
 }
 
+pub(crate) fn init_without_plugin(folder: &Path) -> Result<(), String> {
+    let mut command = paths::command(&program().ok_or("Missing Magnesium runtime")?);
+    command
+        .current_dir(folder)
+        .env("MAGNESIUM_NO_CLAUDE_PLUGIN", "1")
+        .args(["init", "--json"]);
+    paths::answer(command, "", Duration::from_secs(30)).map(drop)
+}
+
 pub fn init(folder: &Path) -> Result<(), String> {
     asked_within::<IgnoredAny>(folder, &["init", "--json"], 30).map(drop)
 }

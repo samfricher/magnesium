@@ -188,13 +188,14 @@ export function Session({ tab }: { tab: SessionTab }) {
   }, []);
 
   const openTutor = async (...lesson: Parameters<typeof api.openSession>) => {
+    const ready = setup ?? (await setupWait.catch(() => null));
+    const provider = (await api.sessionModels({folder,session: lesson[1].session,live:false})).provider;
+    if (ready?.runtime.state !== "ready" || !provider || !ready.accounts[provider]?.signed_in) throw "Choose a connected model or sign in from Settings before sending a message.";
     claim(tab.key);
     await api.openSession(...lesson);
     if (shell.live !== tab.key) throw "Another session took the tutor before this was sent.";
   };
   const begin = async (going: Going, title: string): Promise<void> => {
-    const ready = setup ?? (await setupWait.catch(() => null));
-    if (ready?.runtime.state !== "ready" || !ready.account.installed || !ready.account.signed_in) throw "This Mac is not set up for lessons yet. Home says what it needs.";
     if (home?.state === "not_set_up") setHome(await api.setUp(folder));
     onTitle(tab.key, title);
     const show = () => {
@@ -239,8 +240,8 @@ export function Session({ tab }: { tab: SessionTab }) {
     const first = turns[0]?.learner ?? "";
     if (first.trim() === "") return;
     const at = { folder, session: null, live: false };
-    const { pick } = atUsualEffort ? await api.sessionModels(at) : { pick: null };
-    if (pick) await api.setSessionModel(at, pick.model, null);
+    const choice = atUsualEffort && await api.sessionModels(at);
+    if (choice && choice.pick && choice.provider) await api.setSessionModel(at, choice.provider, choice.pick.model, null);
     await begin({ ms: Date.now(), learner: first, said: "opening" }, tab.title);
   };
 
@@ -441,7 +442,7 @@ export function Session({ tab }: { tab: SessionTab }) {
   const links = { folder, linksOpen: memory.linksOpen, onSource, onNote: note };
   const line = { place, busy, files, onEdit: edit, onSend };
   const takesKeys = active && !covered && !asking && (!inLesson || !reading.away);
-  const notices = <Notices notices={session.notices} onDismiss={(text) => dispatch({ type: "dismiss", text })} onStartAgain={(text, usual) => unlessBusy(() => startAgain(text, usual))} onSignIn={signIn} onPickModel={() => toggleMenu(models.id)} />;
+  const notices = <Notices notices={session.notices} onDismiss={(text) => dispatch({ type: "dismiss", text })} onStartAgain={(text, usual) => unlessBusy(() => startAgain(text, usual))} onSignIn={() => models.choice?.provider && void signIn(models.choice.provider)} onPickModel={() => toggleMenu(models.id)} />;
   const resting = restingOn(home, plan, folderName(folder));
   const layout = [active && "in-front", panel && "with-panel", expanded && "expanded", expanded && beside.docs.lessonFront && "lesson-front"].filter(Boolean).join(" ");
 
@@ -453,6 +454,7 @@ export function Session({ tab }: { tab: SessionTab }) {
             {phase === "rest" && (
               <Rest on={resting} onStart={startOnNext} onLookAgain={() => void refreshHome()}>
                 <Composer ref={lineBox} role="rest" placeholder={resting.can === "start" ? "↩ to start, or say what to work on" : undefined} begins={resting.can === "start"} active={takesKeys} queued={queue.includes("rest")} models={models} {...line} />
+                <button type="button" className="quiet-act pick-model" data-drive="pick-model" aria-haspopup="dialog" onClick={() => toggleMenu(models.id)}>{models.name ?? "Choose model"} ▾</button>
                 <ModelList {...models} />
                 {notices}
               </Rest>

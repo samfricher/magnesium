@@ -1,6 +1,6 @@
 # Using Magnesium
 
-Magnesium turns Claude Code into a tutor that remembers your work. It teaches from your own course files, marks what you answer, and asks for it again on later days until you can do it alone. This guide covers lessons in Claude Code and in the study window, the Mac app. The teaching is the same in both.
+Magnesium is a tutor that remembers your work. It teaches from your own course files, marks what you answer, and asks for it again on later days until you can do it alone. This guide covers lessons in Claude Code and in the study window, the Mac app. The study window supports ChatGPT through Codex and Claude through Claude Code.
 
 ## Setup
 
@@ -112,7 +112,9 @@ If it marked something you did not mean as an answer, say that too. The mark is 
 
 **A citation**, such as "Week 4 slides, p. 12", opens that page beside the lesson. The window never opens an answer key.
 
-**The model** a lesson runs on is behind the + before your line, or ⌘⇧J. The list and the effort levels come from Claude Code. You can change them during a lesson, and the change holds from the next reply and for new sessions.
+**Settings → Subscriptions** lets you connect ChatGPT, Claude or both. **Remove** disconnects an account from Magnesium and removes its models. The provider’s own app stays signed in.
+
+**Choose a model** under the message box in a new session or use **+ → Model** or ⌘⇧J during a lesson. Search the connected accounts by provider or model. Each provider supplies its own effort levels. Changing models affects the next reply and new sessions. Other lessons keep their model. [ChatGPT lessons](../README.md#accounts-and-models) use a fresh Codex thread with saved lesson context when reopened.
 
 ## Long lessons
 
@@ -138,7 +140,7 @@ Run these in the study folder. None of them changes your record. Each prints JSO
 
 - **What is kept.** Everything you type to Claude Code in a study folder, its replies, your answers and their marks are kept in `.magnesium/` in that folder, on your computer. When something fails, the tutor may note it in one line in `.magnesium/problems.jsonl`.
 - **To talk off the record**, use a folder that is not a study folder, or set `"magnesium@magnesium": false` in this one's `.claude/settings.local.json`. Claude Code keeps its own chat history either way.
-- **What leaves your computer** is what Claude Code sends to its model: your messages, and the parts of your record and files that the tutor looks up. Magnesium has no server and no account of its own.
+- **Your chosen provider receives** your messages, lesson context and the parts of your record and files that the tutor looks up. Switching providers sends that context to the new provider. Magnesium has no server and no account of its own.
 - **To hide files from search**, write one file or folder name per line in `.magnesium/magnesiumignore`. Search leaves out files whose text holds a password or key. It also leaves out notes, code and settings files named like one, such as `tokens.md`. It never leaves out a PDF because of its name.
 - **To keep a copy** of your record, copy the `.magnesium` folder.
 

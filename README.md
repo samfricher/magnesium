@@ -1,6 +1,6 @@
 # Magnesium
 
-A learning engine for Claude Code. The study window also supports [ChatGPT through Codex](#chatgpt-through-codex).
+A learning engine for studying with ChatGPT or Claude.
 
 In the brain, a single magnesium ion (Mg²⁺) sits in the channel of a synapse's NMDA receptor and blocks it. Weak or one-sided signals leave it in place. It moves aside only when both neurons fire together, and that lets the connection strengthen. Magnesium brings the same rule to your learning. It finds the missing piece in your mental model through Socratic questions, diagrams when they help, and active recall. Then it remembers what you know across every session in your study folder.
 
@@ -36,7 +36,7 @@ Magnesium works in a study folder: any course or project folder where you ran `m
 - **Correct a wrong mark.** Tell the tutor what really happened. It checks your original work again and corrects the record.
 - **Keep your record in your folder.** What you type in a lesson, your answers and their marks stay in `.magnesium/` in the study folder, on your computer. The [user guide](docs/user-guide.md#privacy) says what is kept and what the model is sent.
 
-Magnesium runs inside Claude Code and uses its model, limits and billing. It needs no API key, embedding model or database server of its own.
+The study window uses the models, limits and billing of the account you choose. It needs no API key, embedding model or database server of its own.
 
 ## Get started
 
@@ -49,11 +49,11 @@ I have a midterm Monday. Plan it with me and write practice papers.
 
 There is no command to learn: Magnesium is on in every study folder. The [user guide](docs/user-guide.md) covers the rest.
 
-**With the study window:** on an Apple Silicon Mac you can download an app instead, and need no terminal. It is a window made for studying, over the same Magnesium and the same Claude Code.
+The **study window** on Apple Silicon Macs lets you connect ChatGPT, Claude or both.
 
 ### Download
 
-You need [Claude Code](https://code.claude.com/docs/en/setup), and a paid Claude plan or an Anthropic Console account.
+For ChatGPT, install a recent [Codex CLI](https://developers.openai.com/codex/cli/) with ChatGPT sign-in and isolated tools. For Claude, install [Claude Code](https://code.claude.com/docs/en/setup) and use a paid Claude plan or an Anthropic Console account.
 
 1. From the [releases page](https://github.com/samfricher/magnesium/releases), download the newest `Magnesium-<version>-arm64.dmg` and open it.
 2. Drag Magnesium to Applications, then open it from Applications.
@@ -62,27 +62,16 @@ You need [Claude Code](https://code.claude.com/docs/en/setup), and a paid Claude
 
 Each new version needs step 4 once, because the app is signed ad hoc and not by Apple. If macOS says the app is damaged, the copy did not come from the release page: download it again.
 
-The first screen shows what the app sets up:
+### Accounts and models
 
-- **The `magnesium` program.** The app puts its own copy in `~/.local/bin`, and replaces any other version there without asking.
-- **Claude Code.** The app checks that it is installed and signed in, and offers Claude Code's own sign-in. It never installs Claude Code, and never reads or stores a credential.
-- **How lessons are paid for.** Choose your Claude plan, the default, or an API key. With the plan chosen, the app starts Claude Code without the `ANTHROPIC_API_KEY` and `ANTHROPIC_AUTH_TOKEN` variables. It cannot hold back a key that Claude Code keeps in its own settings, and says so when a lesson is not paid with the plan.
-- **Your study folders,** which the window calls spaces. Open a folder, make a new one, or let the app look through your home folder for ones you set up in a terminal. It looks only when you press the button, and reads only folder names.
+1. Open Magnesium. Choose **Connect** beside each subscription you want to use. If you’re signed out, choose **Sign in** and finish in your browser. Each provider’s own app handles login.
+2. Open a folder of study materials and start a session. Click the model name under the message box. Search by model or provider and choose an effort level.
+3. During a lesson, use **+ → Model** or **⌘⇧J** to change models. Your choice applies from the next reply and becomes the starting model for new sessions. Other lessons keep their own model. Changing providers shares lesson context and requested materials with the new provider.
+4. In **Settings → Subscriptions**, **Remove** stops that tutor and removes its models from Magnesium. It leaves saved lessons and the provider’s own sign-in intact. To continue an affected lesson, choose a different model or reconnect.
 
-### ChatGPT through Codex
+The window installs its copy of `magnesium` in `~/.local/bin`, replacing any existing copy there. ChatGPT sessions require subscription sign-in through Codex. They reopen with the saved lesson context. Codex can search indexed material, record marks and update plans. It cannot inspect photos, browse the web or write drill files here.
 
-Quit Magnesium. From this checkout on macOS, with Python 3.9+ and a recent [Codex CLI](https://developers.openai.com/codex/cli/) on your PATH, sign in with ChatGPT and launch the window:
-
-```sh
-codex login
-MAGNESIUM_APP_AGENT="$PWD/scripts/chatgpt.py" \
-MAGNESIUM_APP_HOME="$HOME/Library/Application Support/Magnesium-ChatGPT" \
-/Applications/Magnesium.app/Contents/MacOS/magnesium-window
-```
-
-Open your study folder. Lessons start on GPT-6.2-Sol at medium effort. The model menu lists your Codex models. Some labels still say Claude Code. Codex handles sign-in and usage under your ChatGPT account. The adapter refuses API-key sessions.
-
-The separate window folder keeps model choices and transcripts apart. Marks and course maps stay in the study folder. Reopening a lesson starts a fresh Codex thread with Magnesium’s saved context. Only Magnesium tools are available, so the tutor can read indexed text and save marks and plans, but cannot inspect photos, browse the web or write drill files. Launch Magnesium normally to use Claude Code again.
+Claude billing and tool permissions are in Settings. When you choose a Claude plan, Magnesium removes `ANTHROPIC_API_KEY` and `ANTHROPIC_AUTH_TOKEN` from the Claude Code process. Claude Code can still use credentials from its settings. The window warns you if billing differs.
 
 ## Contributing
 

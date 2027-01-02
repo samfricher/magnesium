@@ -2,7 +2,7 @@
 
 This guide is for a coding agent. The user handed you this repository and asked you to install Magnesium. Follow the steps in order, and run each check. If a check fails, stop and tell the user what failed.
 
-You are installing a command-line program, `magnesium`, and a plugin for Claude Code. It runs with the user's privileges and writes only to the folders that step 4 names. It is built and tested for Claude Code only. If the user wants it in another agent, tell them that no other agent is supported.
+You are installing a command-line program, `magnesium`, and a plugin for Claude Code. It runs with the user's privileges and writes only to the folders that step 4 names. For ChatGPT or both subscriptions, use the [Mac study window](../README.md#accounts-and-models).
 
 ## 1. Ask before you install anything
 

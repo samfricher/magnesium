@@ -6,6 +6,7 @@ use serde_json::Value;
 
 use crate::agent::{Answer, Decision, Payment, Permissions, Signals};
 use crate::manager::at;
+use crate::provider::Provider;
 use crate::runtime::{self, StandingChange};
 use crate::study;
 use crate::{Manager, files, find, material, paths, plan, workspace};
@@ -87,26 +88,28 @@ pub static SHARED: &[(&str, Handler)] = commands![manager, args;
     };
     set_up(folder: PathBuf) => {
         let folder = at(&folder)?;
-        runtime::init(&folder)
+        crate::manager::Desk::init(&folder,manager.desk.provider())
             .map_err(|e| format!("Magnesium could not set this space up: {e}."))?;
         json(study::home(&folder))
     };
     new_folder(path: PathBuf) => json(manager.new_folder(&path)?);
     setup() => json(manager.setup());
-    account() => json(manager.account());
+    connect(provider: Provider) => json(manager.connect(provider));
+    disconnect(provider: Provider) => json(manager.disconnect(provider));
     set_payment(payment: Payment) => json(manager.set_payment(payment));
     set_permissions(permissions: Permissions) => json(manager.set_permissions(permissions)?);
-    sign_in() => json(manager.sign_in()?);
-    ask_models() => json(manager.ask_models());
+    sign_in(provider: Provider) => json(manager.sign_in(provider)?);
+    ask_models(provider: Provider) => { manager.ask_models(provider); json(()) };
     session_models(folder: PathBuf, session: Option<String>, live: bool) =>
         json(manager.models_at(&at(&folder)?, session.as_deref(), live));
     set_session_model(
         folder: PathBuf,
         session: Option<String>,
         live: bool,
+        provider: Provider,
         model: String,
         effort: Option<String>
-    ) => json(manager.set_model_at(&at(&folder)?, session.as_deref(), live, &model, effort)?);
+    ) => json(manager.set_model_at(&at(&folder)?, session.as_deref(), live, provider, &model, effort)?);
     open_session(
         resume: bool,
         folder: PathBuf,

@@ -3,7 +3,7 @@ import { useSyncExternalStore } from "react";
 import type { Known } from "./space";
 import { loadPrefs } from "./prefs";
 import type { SessionTab } from "./surface/Session";
-import type { About, Added, Setup, Workspace } from "./types";
+import type { About, Added, Provider, Setup, Workspace } from "./types";
 import { withoutPaths } from "./words";
 
 export type HomeTab = { key: string; kind: "home"; folder: string | null };
@@ -32,7 +32,8 @@ type State = {
   panelWidth: number;
   overlay: Overlay | null;
   notes: string[];
-  signingIn: boolean;
+  checkingAccount: Provider | null;
+  signingIn: Provider | null;
   dragging: boolean;
   section: { name: string | null; asked: number };
   readAgain: number;
@@ -55,7 +56,8 @@ export const state: State = {
   panelWidth: 0,
   overlay: null,
   notes: [],
-  signingIn: false,
+  checkingAccount: null,
+  signingIn: null,
   dragging: false,
   section: { name: null, asked: 0 },
   readAgain: 0,

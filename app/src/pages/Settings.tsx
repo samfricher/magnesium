@@ -1,8 +1,9 @@
 import { useEffect, useId, useRef, type ReactNode } from "react";
 
 import { DEFAULTS, keyName, KEYS } from "../prefs";
-import { checkAgain, choosePayment, choosePermissions, prefer, signIn } from "../shell";
+import { choosePayment, choosePermissions, prefer } from "../shell";
 import { useShell } from "../state";
+import { Accounts } from "../surface/Accounts";
 import { Line } from "../surface/Line";
 
 function Setting({ name, id, className = "", children }: { name: string; id?: string; className?: string; children: ReactNode }) {
@@ -45,9 +46,13 @@ function Lessons() {
   const { setup } = useShell();
   return (
     <Section id="lessons" head="Lessons">
-      {setup && (
+      <Setting name="Subscriptions"><Accounts /></Setting>
+      {setup?.accounts.claude?.signed_in && (
+        <Choice name="Claude billing" options={[["plan", "Your Claude plan"], ["api_key", "An API key"]]} value={setup.payment} onPick={(payment) => void choosePayment(payment)} />
+      )}
+      {setup?.accounts.claude?.signed_in && (
         <Choice
-          name="Before the tutor uses a tool"
+          name="Before Claude uses a tool"
           options={[["auto", "Claude Code decides"], ["ask", "Ask me"]]}
           value={setup.permissions}
           onPick={choosePermissions}
@@ -56,23 +61,6 @@ function Lessons() {
             {setup.permissions === "auto"
               ? "Claude Code’s auto mode allows safe steps and refuses risky ones. You are asked only when it cannot decide."
               : "You are asked before each step that is not already allowed."}
-          </span>
-        </Choice>
-      )}
-      {setup && (
-        <Choice name="Paid with" options={[["plan", "Your Claude plan"], ["api_key", "An API key"]]} value={setup.payment} onPick={(payment) => void choosePayment(payment)}>
-          <span className="setting-note">
-            {setup.account.problem ?? "Claude Code is signed in."}
-            {!setup.account.signed_in && (
-              <button className="plain" onClick={() => void signIn()}>
-                Sign in
-              </button>
-            )}
-            {setup.account.problem && (
-              <button className="plain" onClick={() => void checkAgain()}>
-                Check again
-              </button>
-            )}
           </span>
         </Choice>
       )}
@@ -91,7 +79,7 @@ function About() {
         Magnesium {built}
         {program}
       </p>
-      <p className="setting-note wide">Your spaces stay on this Mac. The window makes no network request, and lessons use your own Claude Code.</p>
+      <p className="setting-note wide">Your study record stays on this Mac. Your chosen provider receives lesson messages and the materials the tutor reads.</p>
     </Section>
   );
 }
@@ -120,6 +108,7 @@ export function SettingsPage() {
         <header className="page-head">
           <h1 className="page-title">Settings</h1>
         </header>
+        <Lessons />
         <Section id="reading" head="Reading">
           <Setting name="Size" id="setting-size">
             <PrefSlider pref="size" least={12} most={28} aria-labelledby="setting-size" />
@@ -158,7 +147,6 @@ export function SettingsPage() {
           </div>
         </Section>
 
-        <Lessons />
         <About />
       </div>
     </div>

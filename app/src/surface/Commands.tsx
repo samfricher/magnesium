@@ -29,7 +29,7 @@ export function Commands() {
     { id: "switch", label: "Switch space…", text: "switch space workspace course folder open another go", drive: "command-switch", run: () => setSwitching(true) },
     row("new-tab", "New tab", "new tab home", "command-new-tab"),
     row("new-session", "New session", "new session lesson start", "command-new-session"),
-    inSession && row("model", "Model and effort…", "model effort opus sonnet haiku fable claude change switch", "command-model"),
+    inSession && row("model", "Model and effort…", "model effort gpt chatgpt codex sol luna opus sonnet haiku fable claude change switch", "command-model"),
     inSession && row("close-session", "Close session", "close session stop end tab", "command-close-session"),
     row("settings", "Settings", "settings preferences font size colour keys", "command-settings"),
     inSession && row("plan", panel ? "Hide plan" : "Show plan", "plan show hide panel tasks documents", "command-plan"),

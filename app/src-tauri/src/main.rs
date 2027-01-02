@@ -110,8 +110,6 @@ fn main() {
                 }),
             );
             app.manage(manager);
-            let asker = app.handle().clone();
-            std::thread::spawn(move || asker.state::<Manager>().ask_models());
             app.manage(menu::MenuBar::new(app.handle())?);
             app.on_menu_event(|app, event| {
                 app.state::<menu::MenuBar>()

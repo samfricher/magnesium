@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
@@ -5,10 +6,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::agent::{clip, lock};
-use crate::claude;
 use crate::clock::now_ms;
 use crate::manager::{Desk, Manager};
 use crate::paths::home;
+use crate::provider::Provider;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ModelOption {
@@ -53,8 +54,8 @@ impl Running {
 
 #[derive(Serialize)]
 pub struct ModelChoice {
-    pub models: Vec<ModelOption>,
-    pub failed: bool,
+    pub provider: Option<Provider>,
+    pub catalogs: BTreeMap<Provider, crate::store::ModelList>,
     pub pick: Option<Pick>,
     pub not_offered: bool,
     pub waiting: Vec<String>,
@@ -188,7 +189,10 @@ impl Desk {
         if let Some(id) = session {
             return self.store.lesson(folder, id).running();
         }
-        let list = self.store.models().models;
+        let Some(provider) = self.provider() else {
+            return Running::default();
+        };
+        let list = self.store.models(provider).models;
         let Some(pick) = self.store.settings().pick else {
             return Running::default();
         };
@@ -205,52 +209,71 @@ impl Desk {
 }
 
 impl Manager {
-    fn model_choice(&self, on: Option<On>) -> ModelChoice {
-        let list = self.store().models();
-        let pick = self.store().settings().pick;
-        let offered = |pick: &Pick| find(&list.models, &pick.model).is_some();
-        let known = !list.models.is_empty();
-        ModelChoice {
-            not_offered: known && !pick.as_ref().is_none_or(offered),
-            waiting: known
-                .then(|| waiting(&list.models))
-                .flatten()
-                .unwrap_or_default(),
-            models: list.models,
-            failed: list.failed,
-            pick,
-            on,
-        }
-    }
-
-    pub fn ask_models(&self) -> ModelChoice {
+    pub fn ask_models(&self, provider: Provider) {
         let _one_at_a_time = lock(&self.asking_models);
-        let kept = self.store().models();
+        let kept = self.store().models(provider);
         let fresh = !kept.failed && kept.at_ms.is_some_and(|at| now_ms() - at < 30_000);
-        if !fresh {
-            let claude = self.desk.claude().ok();
-            let listed = claude.and_then(|it| claude::models(&it, self.desk.payment()));
-            self.store().received_models(listed);
+        if !fresh && self.store().settings().providers.contains(&provider) {
+            let listed = self
+                .desk
+                .agent(provider)
+                .ok()
+                .and_then(|it| it.models(self.desk.payment()));
+            self.store().received_models(provider, listed);
         }
-        self.model_choice(None)
     }
 
     pub fn models_at(&self, folder: &Path, session: Option<&str>, live: bool) -> ModelChoice {
         let on = match self.lesson_at(folder, session, live) {
             Some(lesson) => Some((lesson.on(), lesson.runs())),
-            None => session.map(|id| (self.store().lesson(folder, id).running(), false)),
+            None => session.map(|id| (self.desk.starts_on(folder, Some(id)), false)),
         };
-        self.model_choice(on.and_then(|(Running { model, effort }, live)| {
+        let on = on.and_then(|(Running { model, effort }, live)| {
             model.map(|model| On {
                 model,
                 effort,
                 live,
             })
-        }))
+        });
+        let settings = self.store().settings();
+        let provider = self.desk.provider_at(folder, session);
+        let catalogs: BTreeMap<_, _> = settings
+            .providers
+            .into_iter()
+            .map(|p| (p, self.store().models(p)))
+            .collect();
+        let pick = settings.pick.filter(|_| provider == settings.provider);
+        let not_offered = provider.and_then(|p| catalogs.get(&p)).is_some_and(|list| {
+            !list.models.is_empty()
+                && pick
+                    .as_ref()
+                    .is_some_and(|pick| find(&list.models, &pick.model).is_none())
+        });
+        let waiting = catalogs
+            .get(&Provider::Claude)
+            .filter(|list| !list.models.is_empty())
+            .and_then(|list| waiting(&list.models))
+            .unwrap_or_default();
+        ModelChoice {
+            provider,
+            catalogs,
+            pick,
+            not_offered,
+            waiting,
+            on,
+        }
     }
 
-    fn checked(&self, model: &str, effort: Option<String>) -> Result<Pick, String> {
-        let list = self.store().models().models;
+    fn checked(
+        &self,
+        provider: Provider,
+        model: &str,
+        effort: Option<String>,
+    ) -> Result<Pick, String> {
+        if !self.store().settings().providers.contains(&provider) {
+            return Err("Connect that account first.".into());
+        }
+        let list = self.store().models(provider).models;
         match find(&list, model) {
             Some(row) if effort.as_ref().is_none_or(|it| row.efforts.contains(it)) => {
                 Ok(pick_of(&list, row, effort))
@@ -276,21 +299,36 @@ impl Manager {
         folder: &Path,
         session: Option<&str>,
         live: bool,
+        provider: Provider,
         model: &str,
         effort: Option<String>,
     ) -> Result<ModelChoice, String> {
-        let pick = self.checked(model, effort)?;
+        let pick = self.checked(provider, model, effort)?;
+        let _opening = lock(&self.opening);
         let lesson = self.lesson_at(folder, session, live);
         if let Some(lesson) = &lesson {
-            lesson.change_model(&pick)?;
+            if lesson.provider == provider {
+                lesson.change_model(&pick)?;
+            } else if lesson.busy() {
+                return Err("Wait for the reply before changing providers.".into());
+            } else {
+                self.shut_down();
+            }
         }
         if let Some(id) = session.or(lesson.as_ref().and_then(|lesson| lesson.id())) {
             self.store().note(folder, id, |note| {
+                if note.provider.unwrap_or(Provider::Claude) != provider {
+                    note.over = Some(note.conversation(id).into());
+                }
+                note.provider = Some(provider);
                 note.model = Some(pick.model.clone());
                 note.effort.clone_from(&pick.effort);
             });
         }
-        self.store().set(|all| all.pick = Some(pick));
+        self.store().set(|all| {
+            all.provider = Some(provider);
+            all.pick = Some(pick);
+        });
         Ok(self.models_at(folder, session, live))
     }
 }
@@ -299,6 +337,64 @@ impl Manager {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn picking_a_model_does_not_reroute_other_lessons() {
+        let home = tempfile::tempdir().unwrap();
+        let folder = home.path();
+        let store = crate::Store::at(folder.to_owned());
+        store.set(|s| s.providers.extend([Provider::ChatGPT, Provider::Claude]));
+        for provider in [Provider::ChatGPT, Provider::Claude] {
+            let models = parse(
+                &json!({"models":[{"value":"default","resolvedModel":format!("{provider:?}-model")}]}),
+            );
+            store.received_models(provider, models);
+        }
+        let manager = Manager::new(store, std::sync::Arc::new(|_| {}));
+        let pick = |id, provider| {
+            manager
+                .set_model_at(folder, Some(id), false, provider, "default", None)
+                .unwrap()
+        };
+        pick("one", Provider::ChatGPT);
+        pick("two", Provider::Claude);
+        let first = manager.models_at(folder, Some("one"), false);
+        assert_eq!(first.provider, Some(Provider::ChatGPT));
+        assert_eq!(first.on.unwrap().model, "ChatGPT-model");
+        assert_eq!(first.catalogs.len(), 2);
+        pick("two", Provider::ChatGPT);
+        manager.disconnect(Provider::ChatGPT);
+        assert!(
+            manager
+                .set_model_at(
+                    folder,
+                    Some("one"),
+                    false,
+                    Provider::ChatGPT,
+                    "default",
+                    None
+                )
+                .is_err()
+        );
+        assert!(
+            manager
+                .open_session(folder, true, Some("one"), None)
+                .is_err()
+        );
+        assert_eq!(
+            manager
+                .models_at(folder, None, false)
+                .catalogs
+                .keys()
+                .copied()
+                .collect::<Vec<_>>(),
+            [Provider::Claude]
+        );
+        assert_eq!(
+            manager.store().lesson(folder, "two").over.as_deref(),
+            Some("two")
+        );
+    }
 
     #[test]
     fn the_list_keeps_what_can_be_chosen_and_nothing_that_reads_as_a_flag() {

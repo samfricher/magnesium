@@ -60,7 +60,7 @@ export type ModelOption = { value: string; resolved?: string; name: string; desc
 
 type Pick = { model: string; name?: string; effort?: string };
 
-export type ModelChoice = { models: ModelOption[]; failed: boolean; pick: Pick | null; not_offered: boolean; waiting?: string[]; on?: On | null };
+export type ModelChoice = { provider: Provider | null; catalogs: Partial<Record<Provider, {models: ModelOption[]; failed: boolean}>>; pick: Pick | null; not_offered: boolean; waiting?: string[]; on?: On | null };
 
 type On = { model: string; effort?: string | null; live: boolean };
 
@@ -138,6 +138,8 @@ export type Source = {
   image: string | null;
 };
 
+export const PROVIDERS = ["chatgpt", "claude"] as const;
+export type Provider = (typeof PROVIDERS)[number];
 export type Payment = "plan" | "api_key";
 
 export type Account = {
@@ -150,7 +152,7 @@ type RuntimeSetup = { state: "ready"; version: string } | { state: "missing" } |
 
 export type Permissions = "auto" | "ask";
 
-export type Setup = { runtime: RuntimeSetup; account: Account; payment: Payment; permissions: Permissions };
+export type Setup = { runtime: RuntimeSetup; accounts: Partial<Record<Provider, Account>>; payment: Payment; permissions: Permissions };
 
 export type About = { version: string; commit: string | null };
 

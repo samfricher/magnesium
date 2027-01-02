@@ -16,6 +16,7 @@ use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
 use mg_core::agent::{AgentEvent, NoticeKind, Payment};
+use mg_core::provider::Provider;
 use mg_core::store::Turn;
 use mg_core::workspace::workspaces;
 use mg_core::{Manager, Store, commands, runtime};
@@ -192,9 +193,14 @@ impl Bench {
 
     fn pick(&self, model: &str, effort: &str) {
         let (lesson, effort) = (self.lesson(), Some(effort.to_owned()));
-        let picked = self
-            .manager
-            .set_model_at(&self.folder, Some(&lesson), true, model, effort);
+        let picked = self.manager.set_model_at(
+            &self.folder,
+            Some(&lesson),
+            true,
+            Provider::Claude,
+            model,
+            effort,
+        );
         assert!(picked.is_ok_and(|choice| choice.on.is_some_and(|on| on.live)));
     }
 
@@ -318,7 +324,7 @@ fn a_tutor_without_its_plugin_or_its_record_is_said() {
     assert!(bench.seen.iter().any(missing), "{:#?}", bench.seen);
     bench.say("UNOPENED");
     bench.until("the notice", |e| {
-        matches!(e, AgentEvent::Notice { kind: NoticeKind::RecordUnopened, text } if text.ends_with("It ran on Opus 5.5 at Claude Code’s usual effort."))
+        matches!(e, AgentEvent::Notice { kind: NoticeKind::RecordUnopened, text } if text.ends_with("It ran on Opus 5.5 at its usual effort."))
     });
 }
 
@@ -347,7 +353,7 @@ fn the_plan_pays_even_with_an_api_key_on_the_mac_and_another_payer_is_named() {
     }
 
     let mut bench = Bench::with("STAND_IN_KEY_SOURCE=apiKeyHelper", HOUR);
-    let problem = bench.manager.account().problem.unwrap();
+    let problem = bench.manager.account(Provider::Claude).problem.unwrap();
     assert!(problem.contains("not your Claude plan"), "{problem}");
     bench.open(None);
     bench.say("hello");
@@ -363,13 +369,13 @@ fn a_sign_in_that_ran_out_is_said_and_the_lesson_goes_on_after_signing_in() {
     bench.open(None);
     bench.say("first");
     assert_eq!(bench.say("EXPIRED answer"), "", "never the tutor's words");
-    let words = "Claude Code is signed out. Sign in, then send your message again.";
+    let words = "Your provider is signed out. Sign in, then send your message again.";
     assert!(bench.notices().contains(&(NoticeKind::SignIn, words)));
-    assert!(!bench.manager.account().signed_in);
+    assert!(!bench.manager.account(Provider::Claude).signed_in);
 
-    bench.manager.sign_in().unwrap();
+    bench.manager.sign_in(Provider::Claude).unwrap();
     let started = Instant::now();
-    while !bench.manager.account().signed_in {
+    while !bench.manager.account(Provider::Claude).signed_in {
         assert!(started.elapsed() < Duration::from_secs(10));
         std::thread::sleep(Duration::from_millis(100));
     }
@@ -694,9 +700,14 @@ fn a_turn_that_could_not_be_saved_is_said() {
 fn a_model_can_be_picked_for_a_lesson_before_the_list_of_models_arrives() {
     let bench = Bench::new();
     let pick = |model: &str| {
-        let picked = bench
-            .manager
-            .set_model_at(&bench.folder, Some("lesson"), false, model, None);
+        let picked = bench.manager.set_model_at(
+            &bench.folder,
+            Some("lesson"),
+            false,
+            Provider::Claude,
+            model,
+            None,
+        );
         picked.map(|choice| choice.on.map(|on| on.model))
     };
     assert_eq!(pick("claude-opus-5-5"), Ok(Some("claude-opus-5-5".into())));

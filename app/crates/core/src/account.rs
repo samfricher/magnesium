@@ -1,4 +1,4 @@
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Command, Stdio};
 use std::thread;
 use std::time::Duration;
@@ -10,7 +10,7 @@ use crate::paths;
 
 const SIGN_IN_LIMIT: Duration = Duration::from_secs(15 * 60);
 
-#[derive(Default, Serialize)]
+#[derive(Default, Serialize, Deserialize)]
 pub struct Account {
     pub installed: bool,
     pub signed_in: bool,
@@ -71,14 +71,8 @@ impl Status {
     }
 }
 
-pub(crate) fn account(claude: Result<PathBuf, String>, payment: Payment) -> Account {
-    let Ok(claude) = claude else {
-        return Account {
-            problem: Some("Claude Code is not on this Mac, or the window cannot find it. Install it, then check again.".into()),
-            ..Account::default()
-        };
-    };
-    let mut command = paid_by(payment, paths::command(&claude));
+pub(crate) fn account(claude: &Path, payment: Payment) -> Account {
+    let mut command = paid_by(payment, paths::command(claude));
     command.args(["auth", "status", "--json"]);
     let status = paths::run(command, "", Duration::from_secs(20)).and_then(|told| {
         let why = paths::last_words(&told.err).unwrap_or("it gave no answer");
@@ -96,18 +90,13 @@ pub(crate) fn account(claude: Result<PathBuf, String>, payment: Payment) -> Acco
     }
 }
 
-pub(crate) fn sign_in(claude: &Path, payment: Payment) -> Result<(), String> {
-    let kind = match payment {
-        Payment::Plan => "--claudeai",
-        Payment::ApiKey => "--console",
-    };
-    let mut child = paid_by(payment, paths::command(claude))
-        .args(["auth", "login", kind])
+pub(crate) fn sign_in(mut command: Command) -> Result<(), String> {
+    let mut child = command
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
-        .map_err(|e| format!("The window could not start Claude Code's sign-in: {e}."))?;
+        .map_err(|e| format!("The window could not start sign-in: {e}."))?;
     thread::spawn(move || paths::wait_or_kill(&mut child, SIGN_IN_LIMIT));
     Ok(())
 }

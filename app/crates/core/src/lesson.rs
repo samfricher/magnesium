@@ -20,6 +20,7 @@ use crate::manager::Desk;
 use crate::models::{self, Pick, Running};
 use crate::planner::{self, Planning, Run};
 use crate::process::Process;
+use crate::provider::Provider;
 use crate::runtime::{self, Mark};
 use crate::say::Say;
 use crate::store::{AfterTurn, SessionNote, Turn};
@@ -39,6 +40,7 @@ const NO_LONGER: &str = "That request is no longer waiting.";
 pub(crate) struct Lesson {
     desk: Arc<Desk>,
     pub(crate) folder: PathBuf,
+    pub(crate) provider: Provider,
     root: PathBuf,
     id: OnceLock<String>,
     title: Option<String>,
@@ -148,14 +150,18 @@ impl Lesson {
         folder: PathBuf,
         id: Option<&str>,
         title: Option<String>,
-    ) -> Arc<Self> {
+    ) -> Result<Arc<Self>, String> {
+        let provider = desk
+            .provider_at(&folder, id)
+            .ok_or("Choose an AI account first.")?;
         let root = study::enclosing_root(&folder);
         let state = State {
             on: desk.starts_on(&folder, id),
             unopened: id.is_none(),
             ..State::default()
         };
-        Arc::new(Self {
+        Ok(Arc::new(Self {
+            provider,
             id: id.map_or_else(OnceLock::new, |id| OnceLock::from(id.to_owned())),
             planning: desk.planning(&root),
             desk: Arc::clone(desk),
@@ -166,7 +172,7 @@ impl Lesson {
             folder,
             root,
             title,
-        })
+        }))
     }
 
     pub(crate) fn id(&self) -> Option<&str> {
@@ -175,6 +181,10 @@ impl Lesson {
 
     pub(crate) fn on(&self) -> Running {
         self.state().on.clone()
+    }
+
+    pub(crate) fn busy(&self) -> bool {
+        self.state().turn != Phase::Idle
     }
 
     pub(crate) fn runs(&self) -> bool {
@@ -222,25 +232,29 @@ impl Lesson {
     }
 
     fn start_it(self: &Arc<Self>, _starting: &MutexGuard<()>) -> Result<(), String> {
+        let agent = self.desk.agent(self.provider)?;
         let resumed = self.id().and_then(|id| {
             let note = self.desk.store.lesson(&self.folder, id);
-            let goes_on = !Self::was_left(id, &note) && !self.is_quiet(id, &note);
+            let goes_on = agent.provider == Provider::Claude
+                && !Self::was_left(id, &note)
+                && !self.is_quiet(id, &note);
             goes_on.then(|| note.conversation(id).to_owned())
         });
         let settings = self.desk.store.settings();
-        let claude = self.desk.claude()?;
-        self.desk.prepare(&self.root);
+        self.desk.prepare(&self.root, self.provider);
         let start = claude::Start {
             folder: &self.folder,
             lesson: self.id.get(),
             resume: resumed.as_ref(),
-            guidance: runtime::teaching(&self.folder),
+            guidance: (agent.provider == Provider::Claude)
+                .then(|| runtime::teaching(&self.folder))
+                .flatten(),
             payment: settings.payment.unwrap_or_default(),
             permissions: settings.permissions,
             on: &self.on(),
         };
-        let (process, out) = Process::start(claude::lesson(&claude, &start))
-            .map_err(|e| format!("The window could not start Claude Code: {e}."))?;
+        let (process, out) = Process::start(agent.lesson(&start)?)
+            .map_err(|e| format!("The window could not start the tutor: {e}."))?;
         let mut state = self.state();
         state.process = Some(Arc::clone(&process));
         state.resumed = resumed;
@@ -394,24 +408,36 @@ impl Lesson {
             return self.leave_if_cleared(&init.session_id);
         }
         if let Some(model) = &init.model {
-            state.on.model = Some(models::id_in(&self.desk.store.models().models, model));
+            state.on.model = Some(models::id_in(
+                &self.desk.store.models(self.provider).models,
+                model,
+            ));
         }
         let Running { model, effort } = state.on.clone();
         drop(state);
         let id = self.id.get_or_init(|| init.session_id.clone());
+        let provider = Some(self.provider);
         self.note(|note| {
+            note.provider = provider;
             note.began(id, init.session_id.clone());
             note.opened_ms = Some(now_ms());
             note.title = note.title.take().or_else(|| self.title.clone());
             (note.model, note.effort) = (model, effort);
         });
-        for notice in trouble::at_start(init, &self.desk.store.settings()) {
-            self.notice(notice);
+        let claude = provider == Some(Provider::Claude);
+        if claude {
+            for notice in trouble::at_start(init, &self.desk.store.settings()) {
+                self.notice(notice);
+            }
         }
         self.emit(AgentEvent::Ready {
             session_id: id.clone(),
-            problems: trouble::problems(init),
-            plugin_missing: trouble::plugin_missing(init),
+            problems: if claude {
+                trouble::problems(init)
+            } else {
+                Vec::new()
+            },
+            plugin_missing: claude && trouble::plugin_missing(init),
             model: init.model.clone(),
         });
     }
@@ -444,7 +470,7 @@ impl Lesson {
                 .on()
                 .model
                 .filter(|on| models.as_ref().is_some_and(|list| !known(list, on)));
-            self.desk.store.received_models(models);
+            self.desk.store.received_models(self.provider, models);
             if let Some(model) = missing {
                 self.notice(self.desk.not_offered(model));
             }
@@ -579,11 +605,12 @@ impl Lesson {
     }
 
     fn plan(self: &Arc<Self>, target: &str, brief: &str, asked: bool) {
-        let (Ok(claude), Some(runtime)) = (self.desk.claude(), runtime::program()) else {
+        let (Ok(agent), Some(runtime)) = (self.desk.agent(self.provider), runtime::program())
+        else {
             return;
         };
         let run = Run {
-            claude,
+            agent,
             runtime,
             folder: self.folder.clone(),
             root: self.root.clone(),
@@ -668,7 +695,7 @@ impl Lesson {
     }
 
     fn on_result(&self, ended: &Ended) {
-        let models = self.desk.store.models().models;
+        let models = self.desk.store.models(self.provider).models;
         let mut state = self.state();
         let stopped = state.stopping.is_some();
         let ok = stopped || !ended.failed();
@@ -997,9 +1024,9 @@ impl Lesson {
         let effort =
             json!({"subtype": "apply_flag_settings", "settings": {"effortLevel": pick.effort}});
         self.ask("model", &model)
-            .map_err(|why| format!("Claude Code did not change the model: {why}."))?;
+            .map_err(|why| format!("The tutor did not change the model: {why}."))?;
         self.ask("effort", &effort)
-            .map_err(|why| format!("Claude Code did not change the effort: {why}."))
+            .map_err(|why| format!("The tutor did not change the effort: {why}."))
     }
 
     pub(crate) fn set_permissions(&self, permissions: Permissions) -> Result<(), String> {
@@ -1011,7 +1038,7 @@ impl Lesson {
             "permissions",
             &json!({"subtype": "set_permission_mode", "mode": mode}),
         )
-        .map_err(|why| format!("Claude Code did not change who decides: {why}."))
+        .map_err(|why| format!("The tutor did not change who decides: {why}."))
     }
 
     pub(crate) fn interrupt(self: &Arc<Self>) -> Result<(), String> {

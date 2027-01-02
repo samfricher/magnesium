@@ -85,8 +85,12 @@ fn initialize(folder: &Path) -> Result<Value, String> {
         .map_err(|error| error.to_string())?;
 
     exclude_from_git(&root, &format!("{CONTROL_DIR}/"))?;
-    let claude = set_up_plugin(&root, &shared.join("claude-plugin"), &mut warnings)
-        .unwrap_or_else(|reason| json!({"status": "rejected", "reason": reason}));
+    let claude = if std::env::var_os("MAGNESIUM_NO_CLAUDE_PLUGIN").is_some() {
+        json!({"status":"skipped"})
+    } else {
+        set_up_plugin(&root, &shared.join("claude-plugin"), &mut warnings)
+            .unwrap_or_else(|reason| json!({"status": "rejected", "reason": reason}))
+    };
     if claude["status"] == "enabled"
         && let Err(error) = exclude_from_git(&root, &format!("**/{LOCAL_SETTINGS}"))
     {

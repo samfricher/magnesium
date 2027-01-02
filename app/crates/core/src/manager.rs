@@ -1,20 +1,21 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::{env, fs};
 
 use serde::Serialize;
 
-use crate::account::{self, Account};
+use crate::account::Account;
 use crate::agent::{AgentEvent, EventSink, NoticeKind, Payment, Permissions, lock};
 use crate::claude::PROGRAM_ENV;
 use crate::clock::now_ms;
 use crate::lesson::{Lesson, NOT_RUNNING};
 use crate::planner::Planning;
+use crate::provider::{Agent, Provider};
 use crate::store::Store;
 use crate::study::{self, Home};
 use crate::trouble::Notice;
-use crate::{files, paths, plan, runtime};
+use crate::{files, plan, runtime};
 
 const AN_HOUR_MS: i64 = 60 * 60 * 1000;
 
@@ -24,46 +25,78 @@ pub(crate) struct Desk {
     pub quiet_ms: i64,
     claude: Option<PathBuf>,
     planning: Mutex<HashMap<PathBuf, Arc<Planning>>>,
-    prepared: Mutex<HashSet<PathBuf>>,
+    prepared: Mutex<HashSet<(PathBuf, Provider)>>,
 }
 
 pub struct Manager {
     pub(crate) desk: Arc<Desk>,
     current: Mutex<Option<Arc<Lesson>>>,
-    opening: Mutex<()>,
+    pub(crate) opening: Mutex<()>,
     pub(crate) asking_models: Mutex<()>,
 }
 
 #[derive(Serialize)]
 pub struct Setup {
     pub runtime: runtime::Installed,
-    pub account: Account,
+    pub accounts: BTreeMap<Provider, Account>,
     pub payment: Payment,
     pub permissions: Permissions,
 }
 
 impl Desk {
-    pub(crate) fn claude(&self) -> Result<PathBuf, String> {
-        let named = self.claude.clone();
-        let named = named.or_else(|| env::var_os(PROGRAM_ENV).map(PathBuf::from));
-        let found = match named {
-            Some(program) => Some(program).filter(|program| program.is_file()),
-            None => paths::find_program("claude"),
-        };
-        found.ok_or_else(|| "Claude Code is not installed, or the window cannot find it. Install it, then check again from the start screen.".into())
+    pub(crate) fn provider(&self) -> Option<Provider> {
+        self.store.settings().provider
+    }
+
+    pub(crate) fn provider_at(&self, folder: &Path, session: Option<&str>) -> Option<Provider> {
+        match session {
+            Some(id) => Some(
+                self.store
+                    .lesson(folder, id)
+                    .provider
+                    .unwrap_or(Provider::Claude),
+            ),
+            None => self.provider(),
+        }
+    }
+
+    pub(crate) fn agent(&self, provider: Provider) -> Result<Agent, String> {
+        if !self.store.settings().providers.contains(&provider) {
+            return Err(
+                "That account was removed. Choose a model or reconnect in Settings.".into(),
+            );
+        }
+        self.find(provider)
+    }
+
+    fn find(&self, provider: Provider) -> Result<Agent, String> {
+        let named = self
+            .claude
+            .clone()
+            .or_else(|| env::var_os(PROGRAM_ENV).map(PathBuf::from));
+        provider.find(named)
+    }
+
+    pub(crate) fn init(root: &Path, provider: Option<Provider>) -> Result<(), String> {
+        if provider == Some(Provider::Claude) {
+            runtime::init(root)
+        } else {
+            runtime::init_without_plugin(root)
+        }
     }
 
     pub(crate) fn planning(&self, root: &Path) -> Arc<Planning> {
         Arc::clone(lock(&self.planning).entry(root.into()).or_default())
     }
 
-    pub(crate) fn prepare(&self, root: &Path) {
+    pub(crate) fn prepare(&self, root: &Path, provider: Provider) {
+        let key = (root.to_owned(), provider);
         let mut prepared = lock(&self.prepared);
         if root.join(".magnesium").is_dir()
-            && !prepared.contains(root)
-            && runtime::init(root).is_ok()
+            && !prepared.contains(&key)
+            && Self::init(root, Some(provider)).is_ok()
         {
-            prepared.insert(root.into());
+            prepared.insert(key);
         }
     }
 
@@ -101,6 +134,18 @@ impl Manager {
     }
 
     pub fn with(store: Store, out: EventSink, claude: Option<PathBuf>, quiet_ms: i64) -> Self {
+        let settings = store.settings();
+        if settings.providers.is_empty()
+            && (claude.is_some()
+                || env::var_os(PROGRAM_ENV).is_some()
+                || settings.payment.is_some()
+                || settings.pick.is_some())
+        {
+            store.set(|s| {
+                s.providers.insert(Provider::Claude);
+                s.provider = Some(Provider::Claude);
+            });
+        }
         let desk = Desk {
             store,
             out,
@@ -156,31 +201,67 @@ impl Manager {
     }
 
     pub fn setup(&self) -> Setup {
+        let settings = self.store().settings();
+        let accounts = settings
+            .providers
+            .iter()
+            .map(|&p| (p, self.account(p)))
+            .collect();
         Setup {
             runtime: runtime::installed(),
-            account: self.account(),
+            accounts,
             payment: self.desk.payment(),
-            permissions: self.store().settings().permissions,
+            permissions: settings.permissions,
         }
     }
 
-    pub fn account(&self) -> Account {
-        account::account(self.desk.claude(), self.desk.payment())
+    pub fn account(&self, provider: Provider) -> Account {
+        self.desk.find(provider).map_or_else(
+            |why| Account {
+                problem: Some(why),
+                ..Account::default()
+            },
+            |agent| agent.account(self.desk.payment()),
+        )
+    }
+
+    pub fn connect(&self, provider: Provider) -> Account {
+        let account = self.account(provider);
+        if account.signed_in {
+            self.store().set(|s| {
+                s.providers.insert(provider);
+                s.provider.get_or_insert(provider);
+            });
+        }
+        account
+    }
+
+    pub fn disconnect(&self, provider: Provider) -> bool {
+        let _opening = lock(&self.opening);
+        self.store().disconnect(provider);
+        let lesson = lock(&self.current).take_if(|l| l.provider == provider);
+        if let Some(lesson) = &lesson {
+            lesson.close();
+        }
+        for planning in lock(&self.desk.planning).values() {
+            planning.stop_for(provider);
+        }
+        lesson.is_some()
     }
 
     pub fn set_payment(&self, payment: Payment) -> Account {
         self.store().set(|all| all.payment = Some(payment));
-        self.account()
+        self.account(Provider::Claude)
     }
 
-    pub fn sign_in(&self) -> Result<(), String> {
-        account::sign_in(&self.desk.claude()?, self.desk.payment())
+    pub fn sign_in(&self, provider: Provider) -> Result<(), String> {
+        self.desk.find(provider)?.sign_in(self.desk.payment())
     }
 
     pub fn set_permissions(&self, permissions: Permissions) -> Result<(), String> {
         self.store().set(|all| all.permissions = permissions);
         let lesson = lock(&self.current).clone();
-        let lesson = lesson.filter(|lesson| lesson.runs());
+        let lesson = lesson.filter(|lesson| lesson.runs() && lesson.provider == Provider::Claude);
         lesson.map_or(Ok(()), |lesson| lesson.set_permissions(permissions))
     }
 
@@ -211,7 +292,7 @@ impl Manager {
         if resume && goes_on {
             return Ok(());
         }
-        let lesson = Lesson::new(&self.desk, folder, session, title);
+        let lesson = Lesson::new(&self.desk, folder, session, title)?;
         let earlier = lock(&self.current).replace(Arc::clone(&lesson));
         if let Some(earlier) = earlier {
             earlier.close();
