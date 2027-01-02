@@ -1,0 +1,256 @@
+{
+  "name": "algorithms-exam-2",
+  "label": "Introduction to Algorithms 6.006, final, Fall 2011",
+  "holdout": true,
+  "basis": "read from 6-006-introduction-to-algorithms-fall-2011__MIT6_006F11_final.pdf",
+  "leaks": [
+    "MIT6_006F11_final"
+  ],
+  "parts": [
+    {
+      "id": "1a",
+      "marks": 2,
+      "asks": "True/false: judge the slogan that polynomial running time is good and exponential is bad."
+    },
+    {
+      "id": "1b",
+      "marks": 2,
+      "asks": "True/false: radix sort is correct whichever correct sorting algorithm is used on each digit. The deciding idea is whether the digit sort must be stable."
+    },
+    {
+      "id": "1c",
+      "marks": 2,
+      "asks": "True/false: counting sort on an array of n integers runs in time polynomial in n. The deciding idea is its dependence on the range of the values."
+    },
+    {
+      "id": "1d",
+      "marks": 2,
+      "asks": "True/false: heap sort on an array of n integers runs in time polynomial in the input size n."
+    },
+    {
+      "id": "1e",
+      "marks": 2,
+      "asks": "True/false: any unbalanced n-node tree can be balanced with O(log n) rotations."
+    },
+    {
+      "id": "1f",
+      "marks": 2,
+      "asks": "True/false: an AVL tree augmented with subtree sizes can count the keys in an interval [x, y] in O(log n) time."
+    },
+    {
+      "id": "1g",
+      "marks": 2,
+      "asks": "True/false: AVL trees can be used to build an optimal comparison-based sorting algorithm."
+    },
+    {
+      "id": "1h",
+      "marks": 2,
+      "asks": "True/false: if breadth-first search from s visits v at level k, then every path from s to v has length at most k. Tests that BFS levels give shortest, not longest, path lengths."
+    },
+    {
+      "id": "1i",
+      "marks": 2,
+      "asks": "True/false: depth-first search takes Θ(V²) time when the graph is stored as an adjacency matrix."
+    },
+    {
+      "id": "1j",
+      "marks": 2,
+      "asks": "True/false: the in-degrees of all vertices of a directed graph can be computed in O(V) time from adjacency lists. The deciding idea is whether all edges must be scanned."
+    },
+    {
+      "id": "1k",
+      "marks": 2,
+      "asks": "True/false: bottom-up dynamic programming is asymptotically faster than recursion with memoization."
+    },
+    {
+      "id": "1l",
+      "marks": 2,
+      "asks": "True/false: a dynamic program's running time is always Θ of the number of subproblems. The deciding idea is the time spent per subproblem."
+    },
+    {
+      "id": "1m",
+      "marks": 2,
+      "asks": "True/false: a recurrence relation with a cyclic dependency cannot be used unmodified in a correct dynamic program."
+    },
+    {
+      "id": "1n",
+      "marks": 2,
+      "asks": "True/false: every dynamic program is equivalent to finding a shortest path in its subproblem dependency DAG with suitable edge weights."
+    },
+    {
+      "id": "1o",
+      "marks": 2,
+      "asks": "True/false: every problem in NP can be solved in exponential time."
+    },
+    {
+      "id": "1p",
+      "marks": 2,
+      "asks": "True/false: if a problem X can be reduced to a known NP-hard problem, then X is NP-hard. Tests the direction of reductions."
+    },
+    {
+      "id": "1q",
+      "marks": 2,
+      "asks": "True/false: if P equals NP, then NP equals NP-complete."
+    },
+    {
+      "id": "1r",
+      "marks": 2,
+      "asks": "True/false: finding a prime factor of a product of two N-bit primes is a problem in NP. The deciding idea is whether NP contains only decision problems."
+    },
+    {
+      "id": "2a",
+      "marks": 3,
+      "asks": "Choose the most efficient sorting algorithm for a library catalog that is already sorted by title except for one misplaced book."
+    },
+    {
+      "id": "2b",
+      "marks": 3,
+      "asks": "Choose the best sorting algorithm for millions of ATM transactions on a device with very little free memory. The deciding idea is in-place sorting."
+    },
+    {
+      "id": "2c",
+      "marks": 3,
+      "asks": "Choose the best sorting algorithm for a very large number of Facebook friends keyed by 64-bit integer account ids."
+    },
+    {
+      "id": "3a",
+      "marks": 6,
+      "asks": "Describe a data structure and its invariants for tracking free hotel rooms, supporting range counts, check-in to the first free room in a range, and check-out in O(log N). The idea is an augmented balanced search tree; no operation algorithms are wanted here."
+    },
+    {
+      "id": "3b",
+      "marks": 3,
+      "asks": "Give a polynomial-time algorithm for INIT, which sets up the hotel room data structure with all N rooms empty."
+    },
+    {
+      "id": "3c",
+      "marks": 3,
+      "asks": "Give an O(log N) algorithm for COUNT(l, h), returning how many hotel rooms numbered in a range are available."
+    },
+    {
+      "id": "3d",
+      "marks": 5,
+      "asks": "Give an O(log N) algorithm for CHECKIN(l, h), which finds the first empty hotel room in a range and marks it occupied, or returns NIL if there is none."
+    },
+    {
+      "id": "3e",
+      "marks": 3,
+      "asks": "Give an O(log N) algorithm for CHECKOUT(x), which marks a hotel room as unoccupied again."
+    },
+    {
+      "id": "4a",
+      "marks": 5,
+      "asks": "For an open-addressing hash table whose slots hold two keys each, find the probability that the first probe for a new key succeeds, given that exactly k slots are full."
+    },
+    {
+      "id": "4b",
+      "marks": 5,
+      "asks": "For the hash table with two keys per slot, express the overall probability that the first probe succeeds in terms of p(k), the probability of exactly k full slots. Uses a sum conditioned on k."
+    },
+    {
+      "id": "4c",
+      "marks": 5,
+      "asks": "For the hash table with two keys per slot, give a formula in m and n for p(0), the probability that no slot is full after n insertions. Requires counting ways to place keys with at most one per slot."
+    },
+    {
+      "id": "5",
+      "marks": 10,
+      "asks": "Describe how to use Newton's method to find a root of a given quadratic equation to d digits of precision, by reducing to a known problem such as square roots or by giving the formula for one Newton step."
+    },
+    {
+      "id": "6a",
+      "marks": 10,
+      "asks": "Given wedding guests and lists of who knows whom, give an efficient algorithm for the minimum number of tables when tablemates must be linked directly or through others at the table, and analyze its running time. The idea is counting connected components."
+    },
+    {
+      "id": "6b",
+      "marks": 10,
+      "asks": "Given lists of wedding guests on bad terms, give an efficient algorithm that decides whether two tables suffice with no enemies sitting together, and analyze its running time. The idea is testing whether the graph is bipartite."
+    },
+    {
+      "id": "7a",
+      "marks": 3,
+      "asks": "Classify the running time (exponential, polynomial, pseudo-polynomial or infinite) of a memoized knapsack-style DP where DP(i, X) takes the max of DP(i+1, X) + x_i and DP(i+1, X − x_i) + x_i²."
+    },
+    {
+      "id": "7b",
+      "marks": 3,
+      "asks": "Classify the running time of a memoized DP where DP(i, X) takes the max of DP(i+1, S) + x_i and DP(0, X − x_i) + x_i². The first option resets the capacity to S and the second resets the index to 0, so check for cycles."
+    },
+    {
+      "id": "7c",
+      "marks": 3,
+      "asks": "Classify the running time of a memoized DP where DP(i, X) takes the max of DP(i+1, 0) + x_i and DP(0, X − x_i) + x_i². The first option drops the capacity to 0 and the second resets the index to 0."
+    },
+    {
+      "id": "7d",
+      "marks": 3,
+      "asks": "Classify the running time of a memoized DP where DP(i, X) takes the max of DP(i+1, X) + x_i and DP(i+1, 0) + x_i². The deciding idea is how few distinct X values are actually reached."
+    },
+    {
+      "id": "7e",
+      "marks": 3,
+      "asks": "Classify the running time of a memoized DP where DP(i, X) maximizes over every subset of the input integers, subtracting the subset sum from X and adding its square."
+    },
+    {
+      "id": "8a",
+      "marks": 4,
+      "asks": "Fill in the table of DP(i, b) values for a given six-number sequence, where DP(i, b) is the longest alternating subsequence ending at x_i with a final ascent or descent."
+    },
+    {
+      "id": "8b",
+      "marks": 4,
+      "asks": "Give a recurrence relation for DP(i, b), the length of the longest alternating subsequence ending at x_i with an ascending or descending last pair."
+    },
+    {
+      "id": "8c",
+      "marks": 4,
+      "asks": "Give the base cases of the recurrence for the longest alternating subsequence."
+    },
+    {
+      "id": "8d",
+      "marks": 3,
+      "asks": "Give a valid order in which to solve the longest alternating subsequence subproblems bottom-up."
+    },
+    {
+      "id": "8e",
+      "marks": 3,
+      "asks": "Explain how to get the overall length of the longest alternating subsequence from all the computed DP(i, b) values."
+    },
+    {
+      "id": "8f",
+      "marks": 2,
+      "asks": "Analyze the running time of the full bottom-up algorithm for the longest alternating subsequence, using the number of subproblems and the time for each."
+    },
+    {
+      "id": "9",
+      "marks": 15,
+      "asks": "Given real numbers joined by + and · operators, give a polynomial-time dynamic program for the parenthesization with the maximum outcome, and analyze its running time. The idea is subproblems on substrings, tracking minimum as well as maximum because values may be negative."
+    },
+    {
+      "id": "10a",
+      "marks": 2,
+      "asks": "Give a quick example showing that a scale reporting the median of three fluff balls cannot tell the lightest ball from the heaviest, but that the LIGHTEST scale can."
+    },
+    {
+      "id": "10b",
+      "marks": 4,
+      "asks": "Given the lightest fluff ball, use O(1) calls to MEDIAN to implement LIGHTER(a, b), which decides whether ball a is lighter than ball b."
+    },
+    {
+      "id": "10c",
+      "marks": 6,
+      "asks": "Give an algorithm using O(N) MEDIAN calls that finds the two extreme fluff balls, heaviest and lightest, without saying which is which. The idea is repeatedly eliminating the median of three."
+    },
+    {
+      "id": "10d",
+      "marks": 2,
+      "asks": "Explain how to combine the earlier fluff ball procedures into a full sort using O(N log N) MEDIAN calls and O(1) LIGHTEST calls."
+    },
+    {
+      "id": "10e",
+      "marks": 6,
+      "asks": "Prove that sorting N fluff balls needs at least Ω(N log N) calls to MEDIAN. Uses a decision tree lower bound with a constant number of outcomes per weighing."
+    }
+  ]
+}

@@ -1,201 +1,189 @@
 use std::fs;
-use std::path::Path;
-use std::thread;
-use std::time::{Duration, Instant};
 
-use rusqlite::{Connection, OpenFlags};
-use serde_json::json;
+use rusqlite::Connection;
+use serde_json::{Value, json};
 
 use crate::support::TestEnvironment;
 use crate::support::mcp::McpClient;
-use crate::support::v2::init;
+use crate::support::sources::{
+    Course, PdfLine, eventually, open_index, pdf_that_takes_minutes, pdf_with, source_test_guard,
+    write_source,
+};
 
-const LESSONS: i64 = 200;
+const LESSONS: usize = 200;
+const IN_BACKGROUND: &[(&str, &str)] = &[("MAGNESIUM_NO_BACKGROUND_INDEX", "0")];
+
+fn write_lessons(environment: &TestEnvironment) {
+    for lesson in 0..LESSONS {
+        write_source(
+            &environment.workspace,
+            &format!("notes/lesson-{lesson:03}.md"),
+            format!("# Lesson {lesson}\n\nSpaced retrieval note {lesson}.\n"),
+        );
+    }
+}
+
+fn indexed(environment: &TestEnvironment, pattern: &str) -> usize {
+    open_index(environment)
+        .query_row(
+            "SELECT count(*) FROM files WHERE path LIKE ?1 AND state LIKE '{\"read\"%'",
+            [pattern],
+            |row| row.get::<_, u32>(0),
+        )
+        .unwrap() as usize
+}
+
+fn wait_for_lessons(environment: &TestEnvironment) {
+    eventually("every lesson is indexed", || {
+        indexed(environment, "notes/lesson-%") == LESSONS
+    });
+}
 
 #[test]
-fn one_search_leads_to_a_fully_indexed_folder() {
-    let _one_source_test = crate::support::sources::source_test_guard();
-    let environment = TestEnvironment::from_fixture("basic").unwrap();
-    init(&environment);
-    let notes = environment.workspace.join("notes");
-    fs::create_dir_all(&notes).unwrap();
-    for index in 0..LESSONS {
-        fs::write(
-            notes.join(format!("lesson-{index:03}.md")),
-            format!("# Lesson {index}\n\nSpaced retrieval note {index}.\n"),
-        )
-        .unwrap();
-    }
-    let mut client = McpClient::spawn(&environment, true);
+fn a_search_during_the_first_read_waits_and_finds_the_file_that_answers_it() {
+    let _one = source_test_guard();
+    let environment = TestEnvironment::study();
+    let line = |at: i64| PdfLine {
+        size: 10,
+        y: 760 - at % 720,
+        text: "the walrus theorem",
+    };
+    let pages = (0..10).map(|_| (0..2_000).map(line).collect());
+    let book = pdf_with(&pages.collect::<Vec<_>>(), &[]);
+    write_source(&environment.workspace, "book.pdf", book);
+    let mut client = McpClient::spawn(&environment, IN_BACKGROUND);
     client.initialize();
-    let first = client.call_value(2, "search_sources", json!({"query": "spaced retrieval"}));
-    assert_ne!(
-        first["coverage"], "complete",
-        "one search indexed the whole folder, so this proves nothing: {first}"
-    );
-
-    let index = environment
-        .workspace
-        .join(crate::support::CONTROL_DIR)
-        .join("index/source-search.sqlite");
-    let deadline = Instant::now() + Duration::from_secs(30);
-    while lesson_progress(&index) != Some((LESSONS, false)) {
-        assert!(
-            Instant::now() < deadline,
-            "without more searches, (indexed lessons, scan in progress) stayed {:?}",
-            lesson_progress(&index)
-        );
-        thread::sleep(Duration::from_millis(50));
-    }
-    for id in 3.. {
-        let next = client.call_value(id, "search_sources", json!({"query": "spaced retrieval"}));
-        if next["coverage"] == "complete" {
-            break;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "the indexed folder never reported complete coverage: {next}"
-        );
-    }
+    let found = client.call_value(2, "search_sources", json!({"query": "walrus theorem"}));
+    assert_eq!(found["hits"][0]["path"], "book.pdf", "{found}");
+    assert!(found["still_reading"].is_null(), "{found}");
     client.close_cleanly();
 }
 
-fn lesson_progress(index: &Path) -> Option<(i64, bool)> {
-    let connection = Connection::open_with_flags(
-        index,
-        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
-    )
-    .ok()?;
-    connection
+#[test]
+fn init_indexes_the_folder_before_any_search() {
+    let _one = source_test_guard();
+    let environment = TestEnvironment::new();
+    write_lessons(&environment);
+    let output = environment
+        .command()
+        .env("MAGNESIUM_NO_BACKGROUND_INDEX", "0")
+        .args(["init"])
+        .output()
+        .unwrap();
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["indexing"], true, "{report}");
+    wait_for_lessons(&environment);
+}
+
+#[test]
+fn a_damaged_index_is_built_again() {
+    let _one = source_test_guard();
+    let environment = TestEnvironment::study();
+    write_lessons(&environment);
+    environment.json(&["_internal", "index"]);
+    let path = environment.control("index/source-search.sqlite");
+    let index = Connection::open(&path).unwrap();
+    let (page, size): (u32, u32) = index
         .query_row(
-            "SELECT
-                 (SELECT count(*) FROM source_manifest
-                  WHERE display_path LIKE 'notes/lesson-%' AND present = 1
-                    AND index_status = 'indexed'),
-                 EXISTS(SELECT 1 FROM source_reconciliation_state)",
+            "SELECT rootpage, page_size FROM sqlite_schema, pragma_page_size
+             WHERE name = 'passages'",
             [],
             |row| Ok((row.get(0)?, row.get(1)?)),
         )
-        .ok()
+        .unwrap();
+    drop(index);
+    let mut bytes = fs::read(&path).unwrap();
+    bytes[((page - 1) * size) as usize..(page * size) as usize].fill(0);
+    fs::write(&path, bytes).unwrap();
+    let mut client = McpClient::spawn(&environment, &[]);
+    client.initialize();
+    let mut search = || {
+        let request = json!({"query": "spaced retrieval note 7"});
+        client.call_value(2, "search_sources", request)
+    };
+    let first = search();
+    assert!(first["still_reading"].is_string(), "{first}");
+    eventually("the lessons are read again with nothing more asked", || {
+        indexed(&environment, "notes/lesson-%") == LESSONS
+    });
+    assert_eq!(search()["hits"][0]["path"], "notes/lesson-007.md");
+    client.close_cleanly();
+    let found: String = open_index(&environment)
+        .query_row("PRAGMA quick_check(1)", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(found, "ok");
+    assert_eq!(indexed(&environment, "notes/lesson-%"), LESSONS);
+}
+
+#[test]
+fn a_file_added_during_a_lesson_is_known_to_the_very_next_call() {
+    let mut course = Course::with_env(&[("notes/early.md", b"early\n")], IN_BACKGROUND);
+    course.read_everything();
+    write_lessons(&course.environment);
+    course.write("notes/early.md", "edited afterwards\n");
+    let map = json!({"action": "inventory"});
+    let found = course.call("course_map", map).unwrap();
+    assert_eq!(found["indexed"], "202 of 202 readable files", "{found}");
+    assert_eq!(course.found("afterwards"), ["notes/early.md"]);
+    course.close();
+}
+
+#[test]
+fn small_files_are_read_at_once_beside_pdfs_that_take_minutes() {
+    let book = pdf_that_takes_minutes();
+    let small = pdf_with(
+        &[vec![PdfLine {
+            size: 10,
+            y: 700,
+            text: "a walrus slide",
+        }]],
+        &[],
+    );
+    let mut course = Course::new(&[("slides.pdf", &small)]);
+    for name in ["one.pdf", "two.pdf", "three.pdf"] {
+        course.write(name, &book);
+    }
+    assert_eq!(course.inspect("slides.pdf")["text"], "a walrus slide\n");
+    course.write("late.md", "a late walrus\n");
+    assert_eq!(course.inspect("late.md")["text"], "a late walrus\n");
+    course.close();
 }
 
 #[cfg(unix)]
 #[test]
-fn closing_the_server_during_catch_up_stops_its_pdf_extractor() {
-    let _one_source_test = crate::support::sources::source_test_guard();
-    let environment = TestEnvironment::from_fixture("basic").unwrap();
-    init(&environment);
-    fs::create_dir_all(environment.workspace.join("slides")).unwrap();
-    fs::write(
-        environment.workspace.join("slides/textbook.pdf"),
-        long_pdf(),
-    )
-    .unwrap();
-    let mut client = McpClient::spawn(&environment, true);
-    client.initialize();
-    client.call_value(2, "search_sources", json!({"query": "textbook"}));
+fn closing_the_server_stops_the_pdf_it_is_reading() {
+    use std::process::{Command, Stdio};
+    use std::time::{Duration, Instant};
 
-    let server = client.child.id();
-    let deadline = Instant::now() + Duration::from_secs(30);
-    let extractor = loop {
-        if let Some(pid) = pdf_extractors(server).first() {
-            break *pid;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "catch-up never started a PDF extractor"
-        );
-        thread::sleep(Duration::from_millis(5));
-    };
+    let mut course = Course::new(&[("textbook.pdf", &pdf_that_takes_minutes())]);
+    course.write("notes.md", "walrus\n");
+    let found = course.search(json!({"query": "walrus"}));
+    assert_eq!(found["hits"][0]["path"], "notes.md", "{found}");
+    assert!(found["still_reading"].is_string(), "{found}");
     let McpClient {
         mut child,
         stdin,
         stdout,
-    } = client;
-    assert!(
-        alive(extractor),
-        "the extractor finished before the server was closed"
-    );
+    } = course.client;
+    let server = child.id().to_string();
+    let mut extractor = String::new();
+    eventually("the server reads the PDF", || {
+        let found = Command::new("pgrep")
+            .args(["-P", &server, "-f", "_internal extract-pdf"])
+            .output()
+            .unwrap();
+        extractor = String::from_utf8(found.stdout).unwrap().trim().to_owned();
+        !extractor.is_empty()
+    });
     drop(stdin);
     let closed = Instant::now();
-    let status = loop {
-        if let Some(status) = child.try_wait().unwrap() {
-            break status;
-        }
-        if closed.elapsed() >= Duration::from_secs(1) {
-            child.kill().unwrap();
-            panic!("the server did not exit within a second of its input closing");
-        }
-        thread::sleep(Duration::from_millis(5));
-    };
+    eventually("the server exits", || child.try_wait().unwrap().is_some());
+    assert!(closed.elapsed() < Duration::from_secs(1));
     drop(stdout);
-    assert!(status.success(), "{status}");
-    assert!(!alive(extractor), "the PDF extractor outlived the server");
-}
-
-#[cfg(unix)]
-fn pdf_extractors(server: u32) -> Vec<u32> {
-    let output = std::process::Command::new("pgrep")
-        .args(["-P", &server.to_string(), "-f", "_internal extract-pdf"])
-        .output()
-        .unwrap();
-    String::from_utf8_lossy(&output.stdout)
-        .split_whitespace()
-        .filter_map(|pid| pid.parse().ok())
-        .collect()
-}
-
-#[cfg(unix)]
-fn alive(pid: u32) -> bool {
-    std::process::Command::new("kill")
-        .args(["-0", &pid.to_string()])
-        .stderr(std::process::Stdio::null())
+    let alive = Command::new("kill")
+        .args(["-0", &extractor])
+        .stderr(Stdio::null())
         .status()
-        .unwrap()
-        .success()
-}
-
-#[cfg(unix)]
-fn long_pdf() -> Vec<u8> {
-    use pdf_extract::{Document, Object, Stream, content::Content, content::Operation, dictionary};
-
-    let mut document = Document::with_version("1.5");
-    let pages_id = document.new_object_id();
-    let font_id = document
-        .add_object(dictionary! {"Type"=>"Font", "Subtype"=>"Type1", "BaseFont"=>"Helvetica"});
-    let resources_id = document.add_object(dictionary! {"Font"=>dictionary! {"F1"=>font_id}});
-    let pages = (0..2_000)
-        .map(|page| {
-            let mut operations = vec![
-                Operation::new("BT", vec![]),
-                Operation::new("Tf", vec![Object::Name(b"F1".to_vec()), 10.into()]),
-                Operation::new("TL", vec![12.into()]),
-                Operation::new("Td", vec![40.into(), 760.into()]),
-            ];
-            operations.extend((0..45).map(|line| {
-                Operation::new(
-                    "'",
-                    vec![Object::string_literal(format!(
-                        "page {page} line {line} recursion base case induction proof lemma"
-                    ))],
-                )
-            }));
-            operations.push(Operation::new("ET", vec![]));
-            let content = Content { operations }.encode().unwrap();
-            let content_id = document.add_object(Stream::new(dictionary! {}, content));
-            Object::Reference(document.add_object(dictionary! {
-                "Type"=>"Page", "Parent"=>pages_id, "Contents"=>content_id,
-                "Resources"=>resources_id, "MediaBox"=>vec![0.into(),0.into(),612.into(),792.into()],
-            }))
-        })
-        .collect::<Vec<_>>();
-    document.objects.insert(
-        pages_id,
-        Object::Dictionary(dictionary! {"Type"=>"Pages", "Kids"=>pages, "Count"=>2_000}),
-    );
-    let catalog_id = document.add_object(dictionary! {"Type"=>"Catalog", "Pages"=>pages_id});
-    document.trailer.set("Root", catalog_id);
-    let mut bytes = Vec::new();
-    document.save_to(&mut bytes).unwrap();
-    bytes
+        .unwrap();
+    assert!(!alive.success(), "the PDF reader outlived the server");
 }

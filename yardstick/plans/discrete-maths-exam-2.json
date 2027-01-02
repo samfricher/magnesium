@@ -1,0 +1,151 @@
+{
+ "name": "discrete-maths-exam-2",
+ "label": "Mathematics for Computer Science 6.042J, final, Fall 2008",
+ "basis": "read from 6-042j-mathematics-for-computer-science-fall-2010__MIT6_042JF10_final_2008.pdf",
+ "leaks": [
+  "MIT6_042JF10_final_2008",
+  "MIT6_042JF10_fnl_2008"
+ ],
+ "parts": [
+  {
+   "id": "1a",
+   "marks": 7,
+   "asks": "Given an exam graded by random processes (coin flips for true/false, one of two graders chosen at random for the induction problem, a product of two seven-sided dice subtracted from the maximum for the giant problem), find the expected total score. Uses linearity of expectation, total expectation over the grader, and the product rule for independent dice."
+  },
+  {
+   "id": "1b",
+   "marks": 5,
+   "asks": "Find the variance of the total score on the true/false questions when each point is awarded by an independent fair coin flip. Uses the variance of a binomial, or the sum of independent indicator variances."
+  },
+  {
+   "id": "1c",
+   "marks": 5,
+   "asks": "Find the variance of the induction problem score given that Marten is the grader, who gives either zero or full points with stated probabilities. It is the variance of a two-valued random variable."
+  },
+  {
+   "id": "1d",
+   "marks": 3,
+   "asks": "Argue why the Markov bound can be applied to the probability that the randomly graded exam score is at least a given value, without computing the bound. The key is that the score is never negative and has a known expectation."
+  },
+  {
+   "id": "1e",
+   "marks": 5,
+   "asks": "Use the Chebyshev bound to give an upper bound on the probability that the coin-flip-graded true/false score reaches a given threshold above its mean. Uses the mean and variance of that score."
+  },
+  {
+   "id": "2a",
+   "marks": 10,
+   "asks": "Given the fraction of woodchucks that like chucking wood, the fraction that can do it well, and the fraction of those who like it that do it well, find the probability that a woodchuck likes chucking given that it can do it well. Uses conditional probability or Bayes' rule."
+  },
+  {
+   "id": "2b",
+   "marks": 15,
+   "asks": "Find the expected amount of wood chucked by a woodchuck given that it can chuck well, from the overall average and the average for those that like it but do it badly. Uses the law of total expectation, solving for the unknown conditional expectation."
+  },
+  {
+   "id": "3a",
+   "marks": 5,
+   "asks": "In a card game where each player uses four own cards plus one shared card from a standard deck, find the probability that one particular player has all four aces in the first round. Counts five-card hands containing the four aces."
+  },
+  {
+   "id": "3b",
+   "marks": 5,
+   "asks": "Find the probability that a particular player does not get four of a kind of any rank in their five usable cards in the first round and so must quit. Sums over the disjoint ranks and takes the complement."
+  },
+  {
+   "id": "3c",
+   "marks": 5,
+   "asks": "Find the expected number of rounds a player will play when they continue only after getting four of a kind and rounds are independent. Uses the mean time to failure, or geometric distribution, with the probability of quitting."
+  },
+  {
+   "id": "3d",
+   "marks": 10,
+   "asks": "Find the probability that all three players get four of a kind in the same round, with four own cards each and one card shared, so all can play a second round. Requires counting deals with care over how the shared card can or cannot be part of each player's four of a kind."
+  },
+  {
+   "id": "4a",
+   "marks": 10,
+   "asks": "In a complete ternary-tree network, each input sends a packet to an independent uniformly random output. Find the expectation and variance of the number of packets from the first three inputs that cross a marked edge, using a sum of independent indicators."
+  },
+  {
+   "id": "4b",
+   "marks": 5,
+   "asks": "In the ternary-tree network, packets are now routed by a uniformly random permutation of inputs to outputs. Find the expected number of packets crossing the marked edge and justify it briefly, noting that linearity of expectation holds even though the indicators are dependent."
+  },
+  {
+   "id": "5a",
+   "marks": 5,
+   "asks": "A graph consists of two disjoint cycles of equal size, and one random non-adjacent pair of vertices is joined by a new edge. Find the probability that the new graph is connected, by counting cross-cycle pairs over all non-adjacent pairs."
+  },
+  {
+   "id": "5b",
+   "marks": 10,
+   "asks": "Starting from two disjoint equal cycles, k random non-adjacent vertex pairs are chosen with repetition allowed and joined by edges. Find the probability that the graph is not connected, which needs every independent choice to fall within a single cycle."
+  },
+  {
+   "id": "6",
+   "marks": 15,
+   "asks": "Given many independent random times between 0 and 1 with a known common mean but unknown differing distributions, derive the best bound on the probability that their sum exceeds e times its expectation, showing it is exceedingly small. Uses the Chernoff bound rather than Markov."
+  },
+  {
+   "id": "7a",
+   "marks": 3,
+   "asks": "Given rules for how each of three forms of a species splits into two individuals every year, write recurrences for the number of each form in year n in terms of the previous year's numbers."
+  },
+  {
+   "id": "7b",
+   "marks": 5,
+   "asks": "Prove by induction that the total population of the splitting species in year n is 2 to the power n, starting from one individual. Uses the fact that each individual becomes two every year."
+  },
+  {
+   "id": "7c",
+   "marks": 2,
+   "asks": "Show that the number of Haskeleons in a year equals the previous year's total population minus the previous year's number of Haskeleons. Follows from the split recurrences and the definition of the total."
+  },
+  {
+   "id": "7d",
+   "marks": 15,
+   "asks": "Find a closed-form expression for the number of Haskeleons in year n by solving a first-order linear inhomogeneous recurrence with a power-of-two term. Uses homogeneous and particular solutions with the initial condition, or an equivalent method."
+  },
+  {
+   "id": "8a",
+   "marks": 2.5,
+   "asks": "Decide whether functions f and g exist where f is Theta, big-O and little-o of g but not Omega or little-omega of g. Turns on whether Theta is compatible with little-o and with failing Omega."
+  },
+  {
+   "id": "8b",
+   "marks": 2.5,
+   "asks": "Decide whether functions f and g exist where f is Omega and little-omega of g but not Theta, big-O or little-o of g. This is the case of f growing strictly faster than g."
+  },
+  {
+   "id": "8c",
+   "marks": 2.5,
+   "asks": "Decide whether functions f and g exist where f is little-o of g but not big-O, Theta, Omega or little-omega of g. Turns on whether little-o implies big-O."
+  },
+  {
+   "id": "8d",
+   "marks": 2.5,
+   "asks": "Decide whether functions f and g exist where f is Theta, big-O and Omega of g but not little-o or little-omega of g. This is the case of f and g growing at the same rate."
+  },
+  {
+   "id": "8e",
+   "marks": 2.5,
+   "asks": "Decide whether functions f and g exist where f is big-O of g but not Theta, little-o, Omega or little-omega of g. Turns on whether an upper bound can hold without a zero limit or a lower bound, as with oscillating ratios."
+  },
+  {
+   "id": "8f",
+   "marks": 2.5,
+   "asks": "Decide whether functions f and g exist where none of Theta, big-O, little-o, Omega or little-omega holds between them. Turns on whether two functions can be asymptotically incomparable."
+  },
+  {
+   "id": "9",
+   "marks": 20,
+   "asks": "Prove that a finite directed graph in which every node has at least one outgoing edge must contain a cycle. The idea is to take a longest path and show that the edge leaving its last node returns to the path."
+  },
+  {
+   "id": "10",
+   "marks": 20,
+   "asks": "For a sliding-disc puzzle with nine tiles in a track, where a move shifts the disc or reverses the five tiles in it, prove that a start with only the first two tiles swapped can never reach natural order. Uses an invariant, such as the parity of the number of inversions."
+  }
+ ]
+}

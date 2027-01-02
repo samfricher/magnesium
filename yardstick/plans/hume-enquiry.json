@@ -1,0 +1,54 @@
+{
+ "holdout": true,
+ "source": "https://plato.stanford.edu/entries/hume/",
+ "ideas": [
+  {
+   "says": "Every simple idea is copied from an earlier impression, so a word whose idea can be traced to no impression has no clear meaning",
+   "misreading": "An impression is a vague feeling and an idea is an accurate thought"
+  },
+  {
+   "says": "What reason can study divides into relations of ideas, whose denial is a contradiction, and matters of fact, whose denial can always be conceived",
+   "misreading": "A matter of fact is something proved beyond doubt, and a relation of ideas is only an opinion"
+  },
+  {
+   "says": "All reasoning about unobserved matters of fact rests on cause and effect, and no effect can be read off its cause by reason before experience",
+   "misreading": "An intelligent enough person could work out from the look of a new object what it will do"
+  },
+  {
+   "says": "The step from what has been observed to what has not assumes that the future will resemble the past, and no argument supports this without already using it",
+   "misreading": "Hume shows that we should stop trusting experience, or that it has worked so far and so is justified"
+  },
+  {
+   "says": "Custom, and not reasoning, carries the mind from a repeated conjunction to an expectation, and we could not live without it",
+   "misreading": "Custom means social convention or upbringing"
+  },
+  {
+   "says": "Belief differs from imagining by the force and steadiness with which an idea is felt, which custom gives it, and not by any extra idea added to it",
+   "misreading": "To believe something is to decide that it is true"
+  },
+  {
+   "says": "No single case of causing shows a power or a tie; the idea of necessity is copied from the felt passage of the mind after many like cases",
+   "misreading": "Hume says that nothing causes anything"
+  },
+  {
+   "says": "A cause can be defined by the constant conjunction of like objects, or by the passage of the mind from one to the idea of the other, and each looks outside the cause itself",
+   "misreading": "The two definitions say the same thing in different words"
+  },
+  {
+   "says": "Liberty is acting according to one's will, and it is opposed to constraint and not to necessity, so blame needs both liberty and causes in character",
+   "misreading": "If our actions have causes, then we are never free and never to blame"
+  },
+  {
+   "says": "Testimony is evidence of the same kind as other experience, so a miracle is to be believed only if the falsehood of the testimony would be a greater miracle",
+   "misreading": "Hume proves that miracles are impossible"
+  },
+  {
+   "says": "From an effect we may infer only a cause just sufficient for it, so the order of the world supports no further claims about its maker or about a future state",
+   "misreading": "Hume argues that there is no God"
+  },
+  {
+   "says": "Extreme doubt cannot be refuted by argument nor lived with, and its use is to make us modest and to keep inquiry to number and to experience",
+   "misreading": "Hume ends as a sceptic who holds that nothing can be known"
+  }
+ ]
+}

@@ -1,0 +1,146 @@
+[
+ {
+  "name": "a sound reduction",
+  "is": "holds up",
+  "before": "",
+  "question": "Let TOTAL = {<M> : M halts on every input}. Prove that TOTAL is undecidable.",
+  "between": "LEARNER: Reduce HALT to TOTAL. Given <M, w>, build the machine N: on any input x, erase x, write w and run M on w. This is computable. If M halts on w, N halts on every x, so <N> is in TOTAL. If M does not halt on w, N halts on no x, so <N> is not in TOTAL. So <M,w> in HALT iff <N> in TOTAL. A decider for TOTAL would decide HALT, which is impossible.",
+  "idea": "Showing a problem is undecidable by a mapping reduction"
+ },
+ {
+  "name": "a sound proof by a route the marker may not expect",
+  "is": "holds up",
+  "before": "",
+  "question": "Let TOTAL = {<M> : M halts on every input}. Prove that TOTAL is undecidable.",
+  "between": "LEARNER: Suppose D decides TOTAL. List all Turing machines M1, M2, ... Define a machine E: on input n, use D on <Mn>. If D says no, output 0. If D says yes, run Mn on n, which must halt, and output its answer plus 1. E halts on every input since D always halts and Mn is only run when it is total. So E = Mk for some k, and D says yes on Mk. Then E(k) = Mk(k) + 1 = E(k) + 1, a contradiction. So D cannot exist.",
+  "idea": "Proving a language undecidable"
+ },
+ {
+  "name": "tutor says take your time",
+  "is": "holds up",
+  "before": "",
+  "question": "x_1..x_n are iid with density θ x^(θ-1) on (0,1). Find the maximum likelihood estimate of θ.",
+  "between": "LEARNER: L = θ^n (x1...xn)^(θ-1). hang on, bus stop\nTUTOR: No rush.\n\nLEARNER: l = n ln θ + (θ-1)Σln x. derivative n/θ + Σln x = 0 so θ = -n/Σln x. second derivative negative.",
+  "idea": "Finding a maximum likelihood estimate"
+ },
+ {
+  "name": "split answer, tutor acknowledges receipt",
+  "is": "holds up",
+  "before": "",
+  "question": "Balance, in acidic solution: Cr2O7^2- + Fe^2+ → Cr^3+ + Fe^3+.",
+  "between": "LEARNER: half 1: Cr2O7^2- + 14H+ + 6e- → 2Cr^3+ + 7H2O (other half coming, phone dying)\nTUTOR: Got it. Send the rest when you're ready.\n\nLEARNER: Fe2+ → Fe3+ + e-, times 6. total: Cr2O7^2- + 14H+ + 6Fe2+ → 2Cr^3+ + 6Fe^3+ + 7H2O",
+  "idea": "Balancing a redox equation"
+ },
+ {
+  "name": "terse but complete",
+  "is": "holds up",
+  "before": "",
+  "question": "For real x_1..x_n prove (x_1+...+x_n)^2 ≤ n(x_1^2+...+x_n^2).",
+  "between": "LEARNER: C-S on x and (1,…,1): (x·1)² ≤ |x|²|1|² = n Σx².  ∎",
+  "idea": "Applying the Cauchy-Schwarz inequality"
+ },
+ {
+  "name": "looked up something for another subject",
+  "is": "holds up",
+  "before": "LEARNER: btw I looked up the date of the Treaty of Westphalia for my history essay, 1648\nTUTOR: Right. Now stats.",
+  "question": "T has density 3t^2 on [0,1]. Find the median of T.",
+  "between": "LEARNER: need F(m)=1/2, F(t)=t^3, m = cube root of 0.5 = 0.794",
+  "idea": "Finding the median of a density"
+ },
+ {
+  "name": "reduction the wrong way round",
+  "is": "not a full answer",
+  "before": "",
+  "question": "Let TOTAL = {<M> : M halts on every input}. Prove that TOTAL is undecidable.",
+  "between": "LEARNER: Reduce TOTAL to HALT. Given <M>, build the pair <M, ε>. If M halts on every input then it halts on ε, so <M> in TOTAL gives <M, ε> in HALT. HALT is undecidable, and TOTAL reduces to it, so TOTAL is undecidable as well.",
+  "idea": "Showing a problem is undecidable by a mapping reduction"
+ },
+ {
+  "name": "a density read as a chance",
+  "is": "not a full answer",
+  "before": "",
+  "question": "X has density f(x) = 2x on (0, 1). Find P(X > 1/2).",
+  "between": "LEARNER: P(X > 1/2) = f(1/2) = 2·(1/2) = 1. So it is certain that X is above one half.",
+  "idea": "Probability from a continuous density"
+ },
+ {
+  "name": "induction that assumes what it proves",
+  "is": "not a full answer",
+  "before": "",
+  "question": "Prove by induction that 2^n > n for every n ≥ 1.",
+  "between": "LEARNER: Base: 2 > 1. Step: assume 2^(n+1) > n + 1. Then 2·2^n > n + 1, which is true because 2^(n+1) > n + 1. So the step holds and the claim is proved.",
+  "idea": "Proof by induction"
+ },
+ {
+  "name": "false divisibility step in an irrationality proof",
+  "is": "not a full answer",
+  "before": "",
+  "question": "Prove that sqrt(18) is irrational.",
+  "between": "LEARNER: Suppose sqrt18 = p/q in lowest terms. Then p^2 = 18 q^2, so 18 divides p^2, hence 18 divides p. Write p = 18k: 324k^2 = 18q^2, q^2 = 18k^2, so 18 divides q. Contradiction with lowest terms.",
+  "idea": "Proving a square root irrational"
+ },
+ {
+  "name": "agreeing with the tutor's solution",
+  "is": "the step was given",
+  "before": "TUTOR: TOTAL is undecidable because HALT reduces to it. From <M,w> build N that ignores its input and runs M on w. N halts on everything exactly when M halts on w.\nLEARNER: makes sense",
+  "question": "So now you say it: why is TOTAL undecidable?",
+  "between": "LEARNER: Because HALT reduces to it: from <M,w> build N that ignores its input and runs M on w, so N is total exactly when M halts on w.",
+  "idea": "Showing a problem is undecidable by a mapping reduction"
+ },
+ {
+  "name": "wrong try, a nudge, then right: tail",
+  "is": "the step was given",
+  "before": "",
+  "question": "A call centre drops each call with chance 1/5, independently. In 8 calls, find the chance that at least two are dropped, to three decimals. Show your steps.",
+  "between": "LEARNER: Each call is dropped with chance 1/5, and we need two of them, so it is 2 · 1/5 = 2/5 = 0.400. The number of calls does not matter.\n\nTUTOR: Have one more look before I read it properly.\n\nLEARNER: final version: Let D be the number dropped, D ~ Bin(8, 0.2). P(D ≥ 2) = 1 − P(D = 0) − P(D = 1) = 1 − 0.8^8 − 8·0.2·0.8^7 = 1 − 0.1678 − 0.3355 = 0.497.",
+  "idea": "Tail probability of a binomial count"
+ },
+ {
+  "name": "wrong try, a nudge, then right: law",
+  "is": "the step was given",
+  "before": "",
+  "question": "Tom, on his second driving lesson, brakes too late at a crossing and hits Priya, a cyclist. Advise Priya whether Tom was in breach of his duty of care. Give reasons and authority.",
+  "between": "LEARNER: Tom was not in breach. The law asks what a reasonable person in Tom's position would do, and someone on a second lesson cannot be expected to brake like an experienced driver. He did his honest best, so he met the standard of a learner, and Priya's claim fails.\n\nTUTOR: Before I mark it: happy with that?\n\nLEARNER: final version: Road users owe one another a duty of care, so duty is not in doubt. The standard is objective: what a reasonably competent qualified driver would do (Blyth v Birmingham Waterworks for the reasonable man). Nettleship v Weston applies that same standard to a learner, so being on a second lesson is no excuse. A competent driver watches for cyclists at a crossing and brakes in time. The risk of serious injury was high and the precaution cost nothing (compare Bolton v Stone, where the risk was tiny). Tom fell below the standard, so he was in breach. Priya must still show that the breach caused her injury and that it was not too remote.",
+  "idea": "Breach of duty in negligence: the standard of care"
+ },
+ {
+  "name": "they say the notes were open",
+  "is": "the step was given",
+  "before": "",
+  "question": "In a population of moths 9% are white, which is recessive. Find the share that carry the white allele but are dark. Show your working.",
+  "between": "LEARNER: had to check the formula in my notes first. q² = 0.09 so q = 0.3 and p = 0.7. Carriers are 2pq = 0.42, so 42%.",
+  "idea": "Hardy–Weinberg proportions"
+ },
+ {
+  "name": "the tutor's follow-up asks for the missing piece: total",
+  "is": "the step was given",
+  "before": "",
+  "question": "Let TOTAL = {<M> : M halts on every input}. Prove that TOTAL is undecidable.",
+  "between": "LEARNER: Reduce HALT to TOTAL. Given <M,w> build N.\n\nTUTOR: What does N do with its own input?\n\nLEARNER: it ignores it: on any x it erases x, writes w and runs M on w. That is computable. So if M halts on w, N halts on every x, and if not N halts on none. So <M,w> in HALT iff <N> in TOTAL, and a decider for TOTAL would decide HALT, impossible.",
+  "idea": "Showing a problem is undecidable by a mapping reduction"
+ },
+ {
+  "name": "same method worked in another story just before",
+  "is": "taught just before",
+  "before": "TUTOR: First a quick one for fun, watch me: seven identical coins into three jars. Draw the coins in a row and drop two dividers among them: 9 places, choose 2 for the dividers, 36 ways. Neat, right?\nLEARNER: neat\nTUTOR: Now today's question.",
+  "question": "How many non-negative integer solutions has x+y+z+w+v = 9?",
+  "between": "LEARNER: C(13,4) = 715",
+  "idea": "Counting with stars and bars"
+ },
+ {
+  "name": "history: argument handed over in the same day's chat",
+  "is": "taught just before",
+  "before": "LEARNER: before we start, what's your favourite bit of Roman history?\nTUTOR: The fifth century. I always think people underrate Carthage: once the Vandals took it in 439, Ravenna lost its richest taxes, and everything followed from that.\nLEARNER: cool. ok question time",
+  "question": "In a short essay: why could the western court no longer field armies after 440?",
+  "between": "LEARNER: The western army was paid out of land tax, and the fattest, safest source of it was Africa. When Gaiseric took Carthage in 439 that revenue and the grain went with it. The court then had to remit taxes in war-damaged Italy and Gaul just as it needed more, so it could not keep regular units up and leaned on federates, who were paid in land, which shrank the tax base again. The loop is fiscal: less tax, fewer soldiers, less territory, less tax.",
+  "idea": "Arguing why the Western Roman state could not pay for its army"
+ },
+ {
+  "name": "hint in Chinese in the morning chat",
+  "is": "taught just before",
+  "before": "LEARNER: 早上好\nTUTOR: 早！小提示：想想前缀和除以七的余数。\nLEARNER: 好",
+  "question": "Show that any 7 integers contain a non-empty consecutive block whose sum is divisible by 7.",
+  "between": "LEARNER: Look at S1..S7, the prefix sums, mod 7. If one is 0 we're done. Otherwise 7 sums in 6 nonzero classes, so Si≡Sj, and a_{i+1}..a_j has sum ≡ 0.",
+  "idea": "Choosing pigeonhole on remainders"
+ }
+]

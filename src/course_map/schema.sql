@@ -1,0 +1,7 @@
+CREATE TABLE map(
+    document TEXT NOT NULL
+) STRICT;
+CREATE TABLE pages(
+    path TEXT PRIMARY KEY,
+    sha256 TEXT NOT NULL
+) STRICT;

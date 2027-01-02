@@ -6,23 +6,17 @@ if ! printf '%s\n' "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$
   echo "give the version, such as 0.3.0-rc.1" >&2
   exit 1
 fi
-if [ "$(uname -s)" != Darwin ] || [ "$(uname -m)" != arm64 ]; then
-  echo "the download is for Apple Silicon Macs; build it on one" >&2
-  exit 1
-fi
 
 APP_DIR=$(cd "$(dirname "$0")/.." && pwd)
 ROOT=$(cd "$APP_DIR/.." && pwd)
 OUT="$APP_DIR/target/download"
 mkdir -p "$OUT"
 
-if [ -z "${MAGNESIUM_BUILD_COMMIT:-}" ]; then
-  if [ -n "$(git -C "$ROOT" status --porcelain)" ]; then
-    echo "the working tree has changes that no commit holds; commit them first" >&2
-    exit 1
-  fi
-  MAGNESIUM_BUILD_COMMIT=$(git -C "$ROOT" rev-parse HEAD)
+if [ -n "$(git -C "$ROOT" status --porcelain)" ]; then
+  echo "the working tree has changes that no commit holds; commit them first" >&2
+  exit 1
 fi
+MAGNESIUM_BUILD_COMMIT=$(git -C "$ROOT" rev-parse HEAD)
 export MAGNESIUM_BUILD_COMMIT
 
 export RUSTFLAGS="--remap-path-prefix=$HOME=~ --remap-path-prefix=$ROOT=."

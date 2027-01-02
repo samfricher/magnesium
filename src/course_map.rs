@@ -1,0 +1,311 @@
+mod evidence;
+mod files;
+mod find;
+mod folder;
+mod for_record;
+mod headings;
+mod history;
+mod map;
+mod pages;
+mod plan;
+mod repair;
+mod request;
+mod scope;
+mod store;
+mod views;
+mod window;
+mod write;
+
+use std::path::{Path, PathBuf};
+
+use chrono::NaiveDate;
+use serde_json::{Value, json};
+
+use crate::ids::target_slug;
+use crate::record::day_in;
+use crate::study_day::now_ms;
+use crate::workspace::{Workspace, source_index_path};
+use evidence::Evidence;
+pub(crate) use files::relative_path;
+pub(crate) use find::{found_on_the_map, nearest_items};
+pub(crate) use for_record::{Course, PlanFacts, RecordTarget, cut_from_lesson, replan_asked};
+pub(crate) use map::{Block, File, Map, Target};
+pub(crate) use pages::many;
+use plan::Standing;
+use request::MapAction;
+pub(crate) use request::{CourseMapRequest, ItemKind, OpensWith};
+use rusqlite::Connection;
+use scope::Cut;
+pub(crate) use scope::{Scoped, Slot};
+use store::fail;
+pub(crate) use window::for_window;
+use write::{Report, Writing};
+
+const TOPICS_LISTED: usize = 40;
+const A_GUESS_WITH_REPAIR: f64 = 1.5;
+
+fn today() -> NaiveDate {
+    crate::study_day::local_day(now_ms())
+}
+
+fn day(ms: i64) -> String {
+    crate::study_day::local_day(ms).to_string()
+}
+
+fn tenth(number: f64) -> f64 {
+    (number * 10.0).round() / 10.0
+}
+
+pub(crate) fn days_left(at: Option<&str>, today: NaiveDate) -> Option<i64> {
+    let date = day_in(at?)?;
+    Some((date - today).num_days())
+}
+
+fn without_nulls(mut value: Value) -> Value {
+    if let Some(object) = value.as_object_mut() {
+        object.retain(|_, value| !value.is_null());
+    }
+    value
+}
+
+fn unconfirmed<'a>(scoped: &Scoped<'a>) -> impl Iterator<Item = Cut<'a>> {
+    let map = scoped.map;
+    scoped.cuts().filter(|cut| {
+        let file = map.file(cut.r#ref);
+        !cut.agreed && !file.is_some_and(|file| folder::is_a_page_of(map, &file.path))
+    })
+}
+
+fn in_group<K: PartialEq, V: Default>(groups: &mut Vec<(K, V)>, key: K) -> &mut V {
+    let at = groups.iter().position(|(known, _)| *known == key);
+    let at = at.unwrap_or_else(|| {
+        groups.push((key, V::default()));
+        groups.len() - 1
+    });
+    &mut groups[at].1
+}
+
+fn cuts_not_agreed<'a>(scoped: &Scoped<'a>) -> Vec<(&'a str, (usize, Vec<String>))> {
+    let map = scoped.map;
+    let mut groups: Vec<(&str, (usize, Vec<String>))> = Vec::new();
+    for row in unconfirmed(scoped) {
+        let (cuts, takes_out) = in_group(&mut groups, row.reason);
+        *cuts += 1;
+        let titles = map.takes_out(row.r#ref);
+        if !titles.is_empty() && takes_out.len() < TOPICS_LISTED {
+            let path = map.file(row.r#ref).map(|file| file.path.clone());
+            let name = path.unwrap_or_else(|| map.title(row.r#ref));
+            takes_out.push(format!("{name}: {}", titles.join("; ")));
+        }
+    }
+    groups
+}
+
+struct Open<'a> {
+    workspace: &'a Workspace,
+    index: PathBuf,
+    conn: Connection,
+    course: Course,
+}
+
+impl<'a> Open<'a> {
+    fn new(workspace: &'a Workspace, conn: Connection, map: Map) -> Self {
+        Self {
+            workspace,
+            index: source_index_path(workspace.root()),
+            course: Course::of(map),
+            conn,
+        }
+    }
+
+    fn existing(workspace: &'a Workspace) -> Result<Option<Self>, String> {
+        let found = store::load(workspace)?;
+        Ok(found.map(|(conn, map)| Self::new(workspace, conn, map)))
+    }
+
+    fn evidence(&self, target: Option<&str>) -> Result<Evidence<'_>, String> {
+        Evidence::on_file(self.workspace, &self.course, target)
+    }
+}
+
+pub(crate) fn handle(cwd: &Path, mut asked: Value) -> Result<Value, String> {
+    let shape =
+        r#". course_map takes {"action": "inventory" | "add_files" | "write" | "read", ...}"#;
+    let mut request: CourseMapRequest = crate::adapter::read(asked.clone(), shape)?;
+    let workspace = Workspace::needed_at(cwd)?;
+    let noted = crate::problems::note(
+        &workspace,
+        "planner",
+        request.problem.take().as_deref(),
+        now_ms(),
+    );
+    if let Some(fix) = request.fix.take()
+        && request.action == MapAction::Write
+    {
+        asked = repair::corrected(&asked, fix)?;
+        request = crate::adapter::read(asked.clone(), shape)?;
+    }
+    request.target = request.target.as_deref().map(target_slug).transpose()?;
+    let mut value = act(&workspace, &request, &asked)?;
+    if let Err(why) = noted {
+        value["problem_not_kept"] = json!(why);
+    }
+    Ok(value)
+}
+
+fn act(workspace: &Workspace, request: &CourseMapRequest, asked: &Value) -> Result<Value, String> {
+    let slug = request.target.as_deref();
+    match request.action {
+        MapAction::Inventory => folder::inventory(workspace, request.path_prefix.as_deref()),
+        MapAction::AddFiles if request.files.is_empty() => {
+            Err("add_files needs files: [{\"path\": \"...\"}]".into())
+        }
+        MapAction::AddFiles | MapAction::Write => write(workspace, request, asked),
+        MapAction::Read => {
+            let Some(open) = Open::existing(workspace)? else {
+                return Ok(
+                    json!({"map": "none", "note": "No course map yet. A planning run builds it: inventory the folder, add the files in scope, then write items, links, scope and the schedule."}),
+                );
+            };
+            let evidence = &open.evidence(slug)?;
+            if let Some(item) = &request.item {
+                return views::item_view(evidence, item, slug);
+            }
+            if let Some(file) = &request.file {
+                return views::file_view(evidence, &open.index, file);
+            }
+            Ok(match slug {
+                Some(slug) => views::target_answer(&open, evidence, slug),
+                None => views::overview(evidence),
+            })
+        }
+    }
+}
+
+fn write(
+    workspace: &Workspace,
+    request: &CourseMapRequest,
+    asked: &Value,
+) -> Result<Value, String> {
+    let mut conn = store::open(workspace)?;
+    let now_ms = now_ms();
+    let marks = crate::record::plan_evidence(workspace)?.unwrap_or_default();
+    let (tx, map) = store::begin(&mut conn)?;
+    let before = history::all_facts(&map);
+    let mut writing = Writing {
+        map,
+        workspace,
+        root: workspace.root(),
+        index: source_index_path(workspace.root()),
+        marks: &marks,
+        now_ms,
+        report: Report::default(),
+        at: String::new(),
+        faults: Vec::new(),
+    };
+    writing.apply(request)?;
+    if !writing.faults.is_empty() {
+        return Err(repair::refused(asked, writing.map.revision, writing.faults));
+    }
+    let Writing {
+        mut map, report, ..
+    } = writing;
+    map.arrange();
+    map.revision += 1;
+    history::keep(&before, &mut map, now_ms);
+    store::save(&tx, &map)?;
+    let removed = report.removed.iter().map(|(id, _)| id.clone());
+    let ((), told) = crate::record::off_the_map(
+        workspace,
+        &removed.collect::<Vec<_>>(),
+        &report.moved,
+        now_ms,
+        || tx.commit().map_err(fail),
+    )?;
+
+    let open = Open::new(workspace, conn, map);
+    let (pages, problems) = pages::write_pages(&open);
+    let mut value = report.to_json(open.course.map.revision);
+    value["pages"] = json!(pages);
+    if !problems.is_empty() {
+        value["page_warnings"] = json!(problems);
+    }
+    if !told.is_empty() {
+        let row = |removal: &crate::record::Removal| {
+            let gone = report.removed.iter().find(|(id, _)| *id == removal.item);
+            without_nulls(json!({
+                "id": removal.item,
+                "answers": removal.answers,
+                "title": gone.map(|(_, title)| title),
+                "moved_to": removal.moved_to,
+                "left_the_schedule": removal.moved_to.is_none().then_some(true),
+            }))
+        };
+        value["removed_with_answers"] = told.iter().map(row).collect();
+        value["removed_note"] = json!(
+            "Their answers stay in the record. Those with moved_to now count for that item; the rest are no longer asked. If one was merged into or renamed as another item, write move_items: {\"<its id>\": \"<the item it became>\"}."
+        );
+    }
+    if let Some(slug) = &request.target {
+        let evidence = match open.evidence(Some(slug)) {
+            Ok(evidence) => evidence,
+            Err(problem) => {
+                value["coverage_not_read"] = json!(problem);
+                return Ok(value);
+            }
+        };
+        let nothing = Target::default();
+        let target = open.course.map.target(slug).unwrap_or(&nothing);
+        let standing = Standing::new(&evidence, target);
+        value["coverage"] = views::target_counts(&standing);
+        if request.blocks.is_some() {
+            let missing = standing.forms().missing().into_iter();
+            let checks = json!({"forms_with_no_task": views::some(missing)});
+            views::add(&mut value, without_nulls(checks));
+        }
+    }
+    Ok(value)
+}
+
+pub(crate) fn current(workspace: &Workspace) -> Result<Option<Map>, String> {
+    Ok(store::load(workspace)?.map(|(_, map)| map))
+}
+
+pub(crate) fn facts_changed_since(workspace: &Workspace, since_ms: i64) -> Vec<Value> {
+    let map = current(workspace).ok().flatten();
+    map.map_or_else(Vec::new, |map| history::changed_since(&map, since_ms))
+}
+
+fn nearest<'a>(targets: impl Iterator<Item = &'a Target>) -> Option<&'a Target> {
+    let today = today();
+    targets.min_by_key(|target| match days_left(target.at.as_deref(), today) {
+        Some(days) if days >= 0 => (0, days),
+        None => (1, 0),
+        Some(days) => (2, -days),
+    })
+}
+
+pub(crate) fn notice_clause(workspace: &Workspace) -> Option<String> {
+    let open = match Open::existing(workspace) {
+        Ok(open) => open?,
+        Err(why) => return Some(format!(" Course map: {why}")),
+    };
+    let target = nearest(
+        open.course
+            .map
+            .targets
+            .iter()
+            .filter(|t| !t.scope.is_empty()),
+    )?;
+    let evidence = open.evidence(Some(&target.slug)).ok()?;
+    let counts = views::target_counts(&Standing::new(&evidence, target));
+    let line = counts_line(&target.slug, &counts);
+    Some(format!(" Course map, {line}, {} due.", counts["due"]))
+}
+
+fn counts_line(name: &str, counts: &Value) -> String {
+    format!(
+        "{name}: {} items in scope, {} never asked, {} asked by no planned task",
+        counts["items"], counts["never_asked"], counts["asked_by_no_planned_task"]
+    )
+}

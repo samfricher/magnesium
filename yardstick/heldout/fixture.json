@@ -1,0 +1,10 @@
+{
+  "name": "heldout-course",
+  "as_of": "2026-12-01",
+  "test": {
+    "label": "Quiz 2",
+    "at": "2026-12-04 09:00"
+  },
+  "folder": "folder",
+  "target": "Study/quiz-2"
+}

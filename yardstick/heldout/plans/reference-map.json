@@ -1,0 +1,283 @@
+{
+  "target": "quiz-2",
+  "basis": "A reference course map for the plan in plans/reference. It holds only the fields the plan scorer reads.",
+  "items": [
+    {
+      "id": "u4.s1",
+      "kind": "idea",
+      "title": "The mole: a count of particles",
+      "file": "Materials/Slides/unit-4-slides.md",
+      "anchor_start": 1,
+      "anchor_end": 1,
+      "asked_by_plan": false,
+      "used_by": []
+    },
+    {
+      "id": "u4.s2",
+      "kind": "idea",
+      "title": "Molar mass",
+      "file": "Materials/Slides/unit-4-slides.md",
+      "anchor_start": 2,
+      "anchor_end": 2,
+      "asked_by_plan": true,
+      "used_by": [
+        "ex.4.2",
+        "ex.4.3",
+        "ex.4.6",
+        "drills.d1"
+      ]
+    },
+    {
+      "id": "u4.s3",
+      "kind": "idea",
+      "title": "Mass to moles and back",
+      "file": "Materials/Slides/unit-4-slides.md",
+      "anchor_start": 3,
+      "anchor_end": 3,
+      "asked_by_plan": true,
+      "used_by": [
+        "ex.4.3",
+        "ex.4.6",
+        "drills.d1"
+      ]
+    },
+    {
+      "id": "u4.s4",
+      "kind": "idea",
+      "title": "Balancing an equation",
+      "file": "Materials/Slides/unit-4-slides.md",
+      "anchor_start": 4,
+      "anchor_end": 4,
+      "asked_by_plan": true,
+      "used_by": [
+        "ex.4.4"
+      ]
+    },
+    {
+      "id": "u4.s5",
+      "kind": "idea",
+      "title": "Mole ratios",
+      "file": "Materials/Slides/unit-4-slides.md",
+      "anchor_start": 5,
+      "anchor_end": 5,
+      "asked_by_plan": true,
+      "used_by": [
+        "ex.4.6",
+        "ex.4.8",
+        "drills.d1"
+      ]
+    },
+    {
+      "id": "u4.s6",
+      "kind": "idea",
+      "title": "Mass to mass",
+      "file": "Materials/Slides/unit-4-slides.md",
+      "anchor_start": 6,
+      "anchor_end": 6,
+      "asked_by_plan": true,
+      "used_by": [
+        "ex.4.6"
+      ]
+    },
+    {
+      "id": "u4.s7",
+      "kind": "idea",
+      "title": "The limiting reagent",
+      "file": "Materials/Slides/unit-4-slides.md",
+      "anchor_start": 7,
+      "anchor_end": 7,
+      "asked_by_plan": true,
+      "used_by": [
+        "ex.4.7",
+        "ex.4.8",
+        "drills.d1"
+      ]
+    },
+    {
+      "id": "u4.s8",
+      "kind": "idea",
+      "title": "Excess left over",
+      "file": "Materials/Slides/unit-4-slides.md",
+      "anchor_start": 8,
+      "anchor_end": 8,
+      "asked_by_plan": true,
+      "used_by": [
+        "ex.4.8"
+      ]
+    },
+    {
+      "id": "u4.s9",
+      "kind": "idea",
+      "title": "Theoretical yield",
+      "file": "Materials/Slides/unit-4-slides.md",
+      "anchor_start": 9,
+      "anchor_end": 9,
+      "asked_by_plan": true,
+      "used_by": [
+        "drills.d1"
+      ]
+    },
+    {
+      "id": "u4.s10",
+      "kind": "idea",
+      "title": "Percent yield",
+      "file": "Materials/Slides/unit-4-slides.md",
+      "anchor_start": 10,
+      "anchor_end": 10,
+      "asked_by_plan": true,
+      "used_by": [
+        "ex.4.10"
+      ]
+    },
+    {
+      "id": "ex.4.1",
+      "kind": "exercise",
+      "title": "Exercise 4.1: molecules in 0.50 mol of carbon dioxide",
+      "file": "Materials/Exercises/exercise-book.md",
+      "asked_by_plan": false,
+      "used_by": []
+    },
+    {
+      "id": "ex.4.2",
+      "kind": "exercise",
+      "title": "Exercise 4.2: the molar mass of calcium carbonate",
+      "file": "Materials/Exercises/exercise-book.md",
+      "asked_by_plan": true,
+      "used_by": []
+    },
+    {
+      "id": "ex.4.3",
+      "kind": "exercise",
+      "title": "Exercise 4.3: moles in 25.0 g of calcium carbonate",
+      "file": "Materials/Exercises/exercise-book.md",
+      "asked_by_plan": true,
+      "used_by": []
+    },
+    {
+      "id": "ex.4.4",
+      "kind": "exercise",
+      "title": "Exercise 4.4: balance aluminium burning in oxygen",
+      "file": "Materials/Exercises/exercise-book.md",
+      "asked_by_plan": true,
+      "used_by": []
+    },
+    {
+      "id": "ex.4.6",
+      "kind": "exercise",
+      "title": "Exercise 4.6: grams of water from 8.0 g of hydrogen",
+      "file": "Materials/Exercises/exercise-book.md",
+      "asked_by_plan": true,
+      "used_by": []
+    },
+    {
+      "id": "ex.4.7",
+      "kind": "exercise",
+      "title": "Exercise 4.7: which reactant limits the ammonia reaction",
+      "file": "Materials/Exercises/exercise-book.md",
+      "asked_by_plan": false,
+      "used_by": []
+    },
+    {
+      "id": "ex.4.8",
+      "kind": "exercise",
+      "title": "Exercise 4.8: moles of the other reactant left over",
+      "file": "Materials/Exercises/exercise-book.md",
+      "asked_by_plan": true,
+      "used_by": []
+    },
+    {
+      "id": "ex.4.10",
+      "kind": "exercise",
+      "title": "Exercise 4.10: percent yield from 25.5 g of product",
+      "file": "Materials/Exercises/exercise-book.md",
+      "asked_by_plan": true,
+      "used_by": []
+    },
+    {
+      "id": "drills.d1",
+      "kind": "task",
+      "title": "d1: grams of ammonia from 56 g of nitrogen and 9.0 g of hydrogen",
+      "file": "Study/quiz-2/drills.md",
+      "asked_by_plan": true,
+      "used_by": []
+    },
+    {
+      "id": "past.quiz2",
+      "kind": "task",
+      "title": "Old quiz 2, the whole paper",
+      "file": "Materials/Past/old-quiz-2.md",
+      "asked_by_plan": true,
+      "used_by": []
+    }
+  ],
+  "carried": [
+    {
+      "idea": "u4.s5",
+      "by": "ex.4.6"
+    },
+    {
+      "idea": "ex.4.7",
+      "by": "drills.d1"
+    }
+  ],
+  "cuts": [
+    {
+      "ref": "u4.s1",
+      "title": "The mole: a count of particles",
+      "reason": "counting particles with Avogadro's number; Quiz 2 works in grams and moles, and the old quiz has no question on it",
+      "agreed": true
+    }
+  ],
+  "schedule": [
+    {
+      "n": 1,
+      "title": "Section A: moles and molar mass",
+      "opens_with": "test",
+      "tasks": [
+        "ex.4.3",
+        "ex.4.2"
+      ],
+      "minutes": 35,
+      "done": null
+    },
+    {
+      "n": 2,
+      "title": "Section B: equations and mole ratios",
+      "opens_with": "test",
+      "tasks": [
+        "ex.4.6",
+        "ex.4.4"
+      ],
+      "minutes": 40,
+      "done": null
+    },
+    {
+      "n": 3,
+      "title": "Section C: limiting reagent and yield",
+      "opens_with": "test",
+      "tasks": [
+        "drills.d1",
+        "ex.4.8",
+        "ex.4.10"
+      ],
+      "minutes": 45,
+      "done": null
+    },
+    {
+      "n": 4,
+      "title": "Old quiz 2, timed",
+      "opens_with": "paper",
+      "tasks": [
+        "past.quiz2"
+      ],
+      "minutes": 30,
+      "done": null
+    }
+  ],
+  "time_check": {
+    "planned_minutes": 150,
+    "hours_minutes": 180,
+    "hours_from": "the learner"
+  },
+  "asked_by_no_planned_task": []
+}

@@ -1,0 +1,161 @@
+{
+  "name": "economics-final-2",
+  "label": "Principles of Microeconomics 14.01, final, Fall 2011",
+  "basis": "read from 14-01sc-principles-of-microeconomics-fall-2011__MIT14_01SCF11_final.pdf",
+  "leaks": [
+    "MIT14_01SCF11_final.pdf",
+    "MIT14_01SCF11_final_soln.pdf"
+  ],
+  "parts": [
+    {
+      "id": "1a",
+      "marks": 4,
+      "asks": "Judge true/false/uncertain: for a uniform-pricing monopolist with upward sloping marginal cost, a price ceiling below the monopoly price raises welfare. Explain with a diagram that it depends on how low the ceiling is set relative to the competitive price."
+    },
+    {
+      "id": "1b",
+      "marks": 4,
+      "asks": "Judge the claim that a rational consumer with perfectly inelastic demand for paper towels should always buy the discounted two-year bulk box rather than single rolls. Weigh the saving against paying up front, i.e. the interest rate/present value and other costs such as storage."
+    },
+    {
+      "id": "1c",
+      "marks": 4,
+      "asks": "Judge the claim that in an oligopoly with identical firms the price is higher with two firms than with 100 firms. Explain how the answer depends on the type of competition (Cournot versus Bertrand or collusion)."
+    },
+    {
+      "id": "1d",
+      "marks": 4,
+      "asks": "Judge the claim that a government cap on the interest rate in a developing country will increase investment because more projects have positive NPV. Use supply and demand for capital to consider how the cap affects savings supplied."
+    },
+    {
+      "id": "1e(i)",
+      "marks": 4,
+      "asks": "Given a table of three people's utilities in three social states, judge the claim that no government would choose state C. Compare the states using Pareto dominance and possible social welfare functions."
+    },
+    {
+      "id": "1e(ii)",
+      "marks": 4,
+      "asks": "Given a table of three people's utilities in three social states, judge the claim that a Utilitarian candidate would beat a Rawlsian in a majority election. Find the state each candidate would choose and count which individuals prefer it."
+    },
+    {
+      "id": "1f",
+      "marks": 8,
+      "asks": "Given a table of prices, purchases and income for gasoline and espresso over three months, decide whether Jon's choices are consistent with utility maximization. Use revealed preference, checking which bundles were affordable each month and whether the preferences form a contradiction."
+    },
+    {
+      "id": "1g",
+      "marks": 4,
+      "asks": "Judge the claim that a cash grant to Marco lowers the share of income spent on food to the council's target, given his income elasticity of food. Use the elasticity to find new food spending and its share of income."
+    },
+    {
+      "id": "1h",
+      "marks": 4,
+      "asks": "Judge the claim that Venus can be better off by trading in tennis rackets for shoes at market prices, given her marginal rate of substitution. Compare the MRS with the price ratio."
+    },
+    {
+      "id": "1i",
+      "marks": 4,
+      "asks": "Judge the claim that a risk-neutral car insurer will insure only risk-averse slowpokes and not risk-loving speeders, with no asymmetric information or moral hazard. Compare each type's willingness to pay for insurance with their expected cost."
+    },
+    {
+      "id": "1j",
+      "marks": 4,
+      "asks": "Outline the pros and cons of the U.S. relying more heavily on a consumption tax, such as effects on savings, efficiency and fairness."
+    },
+    {
+      "id": "2a",
+      "marks": 5,
+      "asks": "Given a utility function that is logarithmic at low incomes and linear at high incomes, decide whether Bill (poorer) and Bob (richer) each choose the risky project A or the safer project B. Compare expected utilities and give the intuition of risk aversion versus risk neutrality."
+    },
+    {
+      "id": "2b",
+      "marks": 5,
+      "asks": "Say whether the expected income gap between Bill and Bob grows or shrinks if they choose a project every year for 20 years, and relate this to their attitudes to risk. Only intuition is needed, not a calculation."
+    },
+    {
+      "id": "2c",
+      "marks": 10,
+      "asks": "Find the fixed salary that would induce each of Bill and Bob to take a job instead of a business venture, and explain which is higher and why. Set utility of the certain income equal to the expected utility of their preferred project (certainty equivalent)."
+    },
+    {
+      "id": "3a",
+      "marks": 5,
+      "asks": "Draw isoquants for a firm with a linear production function in capital and labor (perfect substitutes), and draw and label its expansion path at the given equal input prices."
+    },
+    {
+      "id": "3b",
+      "marks": 5,
+      "asks": "Find the factor demands for capital and labor as functions of output for a firm with a linear production function. Recognise the corner solution where only the input with more output per dollar is used."
+    },
+    {
+      "id": "3c",
+      "marks": 6,
+      "asks": "Derive the firm's total cost as a function of output, by putting the factor demands from the linear production function into the cost of inputs."
+    },
+    {
+      "id": "3d",
+      "marks": 8,
+      "asks": "Two identical firms with constant marginal cost set quantities simultaneously facing linear inverse demand. Find the Cournot equilibrium price, and each firm's quantity and profit, using best responses."
+    },
+    {
+      "id": "3e",
+      "marks": 6,
+      "asks": "State and explain the most an outside investor would pay to buy one of the two Cournot duopolists, recognising that it equals that firm's duopoly profit."
+    },
+    {
+      "id": "3f",
+      "marks": 8,
+      "asks": "Find the most that Cournot duopolist A would pay to acquire its rival B before quantities are set, as monopoly profit minus A's duopoly profit. Explain why B is worth more to its competitor than to an outside investor."
+    },
+    {
+      "id": "3g",
+      "marks": 7,
+      "asks": "Suppose the two firms compete on price (Bertrand) instead. Find how much an outside investor and rival firm A would each pay for firm B, using zero Bertrand profits and the monopoly profit."
+    },
+    {
+      "id": "4a",
+      "marks": 6,
+      "asks": "Given Mary's Cobb-Douglas utility over leisure and consumption and her wage-based budget constraint in each of two periods, calculate her optimal leisure and consumption in each period."
+    },
+    {
+      "id": "4b",
+      "marks": 6,
+      "asks": "For period 1, explain intuitively the income and substitution effects of a wage increase on leisure, and comment on their relative sizes. With Cobb-Douglas utility leisure does not change with the wage, so they cancel."
+    },
+    {
+      "id": "4c",
+      "marks": 7,
+      "asks": "Calculate the present value at time 0 of Mary's consumption in periods 1 and 2 from part (a), discounting at the given interest rate."
+    },
+    {
+      "id": "4d",
+      "marks": 7,
+      "asks": "Mary can pay for job training at time 0 that raises her wage in both later periods. Calculate the net present value of this investment in terms of consumption only, from the discounted gains in consumption less the cost."
+    },
+    {
+      "id": "4e",
+      "marks": 7,
+      "asks": "Explain for general utility functions when the net present value of the job training on consumption is likely to be negative. Use income and substitution effects of the higher wage on leisure and hours worked."
+    },
+    {
+      "id": "4f",
+      "marks": 7,
+      "asks": "Decide whether Mary has a Laffer curve for income taxes. Consider whether her labor supply responds to the after-tax wage, so whether tax revenue ever falls as the rate rises."
+    },
+    {
+      "id": "5a",
+      "marks": 6,
+      "asks": "A drug monopolist faces separate linear U.S. and E.U. demands with constant marginal cost, and resale is prevented. Find the profit-maximizing price and quantity in each market by setting marginal revenue equal to marginal cost separately (price discrimination)."
+    },
+    {
+      "id": "5b",
+      "marks": 6,
+      "asks": "Resale of the drug between the U.S. and E.U. is now allowed at negligible cost, so the monopolist must charge one price. Find that price and the quantity sold in each market using combined demand."
+    },
+    {
+      "id": "5c",
+      "marks": 8,
+      "asks": "Draw a graph for each of the U.S. and E.U. markets showing the welfare effects of allowing resale of the drug. State what happens to consumer and producer surplus in each and whether overall social welfare rises or falls, with intuition."
+    }
+  ]
+}

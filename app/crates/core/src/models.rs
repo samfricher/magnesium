@@ -1,30 +1,24 @@
-use std::collections::HashMap;
-use std::io::{BufRead, BufReader, Write};
-use std::process::{Command, Stdio};
-use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
-use std::sync::Mutex;
-use std::thread;
-use std::time::Duration;
+use std::fs;
+use std::path::Path;
 
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::Value;
 
-use crate::agent::{AgentError, AgentResult, Applied};
-
-pub const EARLIER: &str = "claude-fable-5-2";
-pub const EARLIER_NAME: &str = "Fable 5.2";
+use crate::agent::{clip, lock};
+use crate::claude;
+use crate::clock::now_ms;
+use crate::manager::{Desk, Manager};
+use crate::paths::home;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ModelOption {
     pub value: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub resolved: Option<String>,
     pub name: String,
-    #[serde(default)]
     pub description: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub efforts: Vec<String>,
-    #[serde(default)]
     pub current: bool,
 }
 
@@ -32,396 +26,300 @@ impl ModelOption {
     pub fn id(&self) -> &str {
         self.resolved.as_deref().unwrap_or(&self.value)
     }
-
-    fn is_alias(&self) -> bool {
-        self.resolved.as_deref().is_some_and(|id| id != self.value)
-    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Pick {
     pub model: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub effort: Option<String>,
 }
 
-impl Pick {
-    pub fn earlier() -> Self {
-        Self {
-            model: EARLIER.into(),
-            name: Some(EARLIER_NAME.into()),
-            effort: None,
-        }
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct Running {
+    pub model: Option<String>,
+    pub effort: Option<String>,
+}
+
+impl Running {
+    pub(crate) fn args(&self) -> impl Iterator<Item = &str> {
+        let model = self.model.iter().flat_map(|model| ["--model", model]);
+        let effort = self.effort.iter().flat_map(|effort| ["--effort", effort]);
+        model.chain(effort)
     }
 }
 
-pub fn parse(reply: &Value) -> Option<Vec<ModelOption>> {
-    let rows = reply["models"].as_array()?;
-    let mut models: Vec<ModelOption> = rows
-        .iter()
-        .filter(|row| row["disabled"].as_bool() != Some(true))
-        .filter_map(|row| {
-            let value = row["value"].as_str().filter(|v| usable_model(v))?;
-            let resolved = row["resolvedModel"]
-                .as_str()
-                .filter(|id| usable_model(id))
-                .map(str::to_owned);
-            let name = row["displayName"]
-                .as_str()
-                .map(str::trim)
-                .filter(|name| !name.is_empty())
-                .unwrap_or(value);
-            let efforts = if row["supportsEffort"].as_bool() == Some(true) {
-                row["supportedEffortLevels"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .filter_map(Value::as_str)
-                    .filter(|level| usable_effort(level))
-                    .map(str::to_owned)
-                    .collect()
-            } else {
-                Vec::new()
-            };
-            Some(ModelOption {
-                value: value.to_owned(),
-                resolved,
-                name: clip(name, 80),
-                description: clip(row["description"].as_str().unwrap_or_default().trim(), 300),
-                efforts,
-                current: false,
-            })
-        })
-        .collect();
-    let split = models.iter().any(ModelOption::is_alias);
-    let last_alias = models.iter().rposition(ModelOption::is_alias);
-    let covered: Vec<String> = models
-        .iter()
-        .filter(|m| m.is_alias())
-        .map(|m| m.id().to_owned())
-        .collect();
-    for (at, model) in models.iter_mut().enumerate() {
-        model.current = !split
-            || model.is_alias()
-            || model.resolved.is_none()
-            || last_alias.is_some_and(|last| at < last)
-            || covered.iter().any(|id| id == model.id());
-    }
-    Some(models)
+#[derive(Serialize)]
+pub struct ModelChoice {
+    pub models: Vec<ModelOption>,
+    pub failed: bool,
+    pub pick: Option<Pick>,
+    pub not_offered: bool,
+    pub waiting: Vec<String>,
+    pub on: Option<On>,
 }
 
-pub fn find<'a>(models: &'a [ModelOption], model: &str) -> Option<&'a ModelOption> {
-    let matches = |m: &&ModelOption| m.id() == model || m.value == model;
-    models
-        .iter()
-        .filter(matches)
-        .find(|m| m.current && m.value != "default")
-        .or_else(|| models.iter().filter(matches).find(|m| m.value == "default"))
-        .or_else(|| models.iter().find(matches))
+#[derive(Serialize)]
+pub struct On {
+    pub model: String,
+    pub effort: Option<String>,
+    pub live: bool,
 }
 
-pub fn default_of(models: &[ModelOption]) -> Option<&ModelOption> {
-    models.iter().find(|m| m.value == "default")
-}
-
-pub fn usable_model(value: &str) -> bool {
-    !value.is_empty()
-        && value.len() <= 200
+fn usable_model(value: &str) -> bool {
+    (1..=200).contains(&value.len())
         && !value.starts_with('-')
         && value
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || "._:-[]/@".contains(c))
 }
 
-pub fn usable_effort(level: &str) -> bool {
+fn usable_effort(level: &str) -> bool {
     (1..=16).contains(&level.len()) && level.chars().all(|c| c.is_ascii_lowercase())
 }
 
-const LIST_LIMIT: Duration = Duration::from_secs(20);
-const LIST_ID: &str = "models_1";
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Row {
+    value: String,
+    resolved_model: Option<String>,
+    display_name: Option<String>,
+    description: Option<String>,
+    supports_effort: Option<bool>,
+    supported_effort_levels: Option<Vec<String>>,
+    disabled: Option<bool>,
+}
 
-pub(crate) fn list(mut command: Command) -> AgentResult<Option<Vec<ModelOption>>> {
-    let mut child = command
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|e| AgentError(format!("The window could not start Claude Code: {e}.")))?;
-    let (tell, answer) = channel();
-    if let (Some(mut stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) {
-        let request = json!({
-            "type": "control_request",
-            "request_id": LIST_ID,
-            "request": {"subtype": "initialize", "hooks": null},
-        });
-        thread::spawn(move || {
-            if writeln!(stdin, "{request}")
-                .and_then(|()| stdin.flush())
-                .is_err()
+impl Row {
+    fn option(self) -> Option<ModelOption> {
+        if self.disabled == Some(true) || !usable_model(&self.value) {
+            return None;
+        }
+        let name = self.display_name.filter(|name| !name.trim().is_empty());
+        let levels = self.supported_effort_levels.unwrap_or_default();
+        let takes_effort =
+            |level: &String| self.supports_effort == Some(true) && usable_effort(level);
+        Some(ModelOption {
+            name: clip(name.as_ref().unwrap_or(&self.value), 80),
+            description: clip(&self.description.unwrap_or_default(), 300),
+            efforts: levels.into_iter().filter(takes_effort).collect(),
+            resolved: self.resolved_model.filter(|id| usable_model(id)),
+            value: self.value,
+            current: false,
+        })
+    }
+}
+
+pub fn parse(reply: &Value) -> Option<Vec<ModelOption>> {
+    let rows = reply["models"].as_array()?.iter();
+    let rows = rows.filter_map(|row| Row::deserialize(row).ok()?.option());
+    let mut models: Vec<ModelOption> = rows.collect();
+    let is_alias = |model: &ModelOption| model.id() != model.value;
+    let last_alias = models.iter().rposition(is_alias);
+    let aliases = models.iter().filter(|model| is_alias(model));
+    let covered: Vec<String> = aliases.map(|model| model.id().to_owned()).collect();
+    for (at, model) in models.iter_mut().enumerate() {
+        model.current = last_alias.is_none_or(|last| at <= last)
+            || model.resolved.is_none()
+            || covered.iter().any(|id| id == model.id());
+    }
+    Some(models)
+}
+
+pub fn find<'a>(models: &'a [ModelOption], model: &str) -> Option<&'a ModelOption> {
+    models
+        .iter()
+        .filter(|row| row.id() == model || row.value == model)
+        .min_by_key(|row| match row.value.as_str() {
+            "default" => 1,
+            _ if row.current => 0,
+            _ => 2,
+        })
+}
+
+pub(crate) fn id_in(models: &[ModelOption], model: &str) -> String {
+    find(models, model)
+        .map_or(model, ModelOption::id)
+        .to_owned()
+}
+
+fn pick_of(models: &[ModelOption], row: &ModelOption, effort: Option<String>) -> Pick {
+    Pick {
+        model: row.id().to_owned(),
+        name: Some(find(models, row.id()).unwrap_or(row).name.clone()),
+        effort,
+    }
+}
+
+pub(crate) fn usual(models: &[ModelOption]) -> Option<Pick> {
+    let row = models.iter().find(|model| model.value == "default")?;
+    Some(pick_of(models, row, None))
+}
+
+fn waiting(models: &[ModelOption]) -> Option<Vec<String>> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Settings {
+        additional_model_options_cache: Vec<Waiting>,
+    }
+    #[derive(Deserialize)]
+    struct Waiting {
+        label: String,
+        description: Option<String>,
+        #[serde(default)]
+        disabled: bool,
+    }
+    let settings = fs::read(home().join(".claude.json")).ok()?;
+    let settings: Settings = serde_json::from_slice(&settings).ok()?;
+    let rows = settings.additional_model_options_cache.into_iter();
+    let rows = rows.filter(|row| {
+        let why = row.description.as_deref().unwrap_or_default();
+        row.disabled && why.trim_start().starts_with("Update to ")
+    });
+    let names = rows.map(|row| clip(row.label.trim().trim_end_matches("(disabled)"), 80));
+    let new = names.filter(|name| models.iter().all(|model| model.name != *name));
+    Some(new.take(6).collect())
+}
+
+impl Desk {
+    pub(crate) fn starts_on(&self, folder: &Path, session: Option<&str>) -> Running {
+        if let Some(id) = session {
+            return self.store.lesson(folder, id).running();
+        }
+        let list = self.store.models().models;
+        let Some(pick) = self.store.settings().pick else {
+            return Running::default();
+        };
+        match find(&list, &pick.model) {
+            None if !list.is_empty() => Running::default(),
+            row => Running {
+                model: Some(pick.model),
+                effort: pick
+                    .effort
+                    .filter(|effort| row.is_none_or(|row| row.efforts.contains(effort))),
+            },
+        }
+    }
+}
+
+impl Manager {
+    fn model_choice(&self, on: Option<On>) -> ModelChoice {
+        let list = self.store().models();
+        let pick = self.store().settings().pick;
+        let offered = |pick: &Pick| find(&list.models, &pick.model).is_some();
+        let known = !list.models.is_empty();
+        ModelChoice {
+            not_offered: known && !pick.as_ref().is_none_or(offered),
+            waiting: known
+                .then(|| waiting(&list.models))
+                .flatten()
+                .unwrap_or_default(),
+            models: list.models,
+            failed: list.failed,
+            pick,
+            on,
+        }
+    }
+
+    pub fn ask_models(&self) -> ModelChoice {
+        let _one_at_a_time = lock(&self.asking_models);
+        let kept = self.store().models();
+        let fresh = !kept.failed && kept.at_ms.is_some_and(|at| now_ms() - at < 30_000);
+        if !fresh {
+            let claude = self.desk.claude().ok();
+            let listed = claude.and_then(|it| claude::models(&it, self.desk.payment()));
+            self.store().received_models(listed);
+        }
+        self.model_choice(None)
+    }
+
+    pub fn models_at(&self, folder: &Path, session: Option<&str>, live: bool) -> ModelChoice {
+        let on = match self.lesson_at(folder, session, live) {
+            Some(lesson) => Some((lesson.on(), lesson.runs())),
+            None => session.map(|id| (self.store().lesson(folder, id).running(), false)),
+        };
+        self.model_choice(on.and_then(|(Running { model, effort }, live)| {
+            model.map(|model| On {
+                model,
+                effort,
+                live,
+            })
+        }))
+    }
+
+    fn checked(&self, model: &str, effort: Option<String>) -> Result<Pick, String> {
+        let list = self.store().models().models;
+        match find(&list, model) {
+            Some(row) if effort.as_ref().is_none_or(|it| row.efforts.contains(it)) => {
+                Ok(pick_of(&list, row, effort))
+            }
+            Some(row) => Err(format!("{} does not take that effort.", row.name)),
+            None if list.is_empty()
+                && usable_model(model)
+                && effort.as_deref().is_none_or(usable_effort) =>
             {
-                return;
+                let model = model.to_owned();
+                Ok(Pick {
+                    model,
+                    name: None,
+                    effort,
+                })
             }
-            for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-                let Ok(value) = serde_json::from_str::<Value>(&line) else {
-                    continue;
-                };
-                let response = &value["response"];
-                if value["type"] == "control_response" && response["request_id"] == LIST_ID {
-                    let _ = tell.send(response.clone());
-                    break;
-                }
-            }
-            drop(stdin);
-        });
-    }
-    let response = answer.recv_timeout(LIST_LIMIT);
-    let _ = child.kill();
-    let _ = child.wait();
-    match response {
-        Ok(response) if response["subtype"] == "success" => Ok(parse(&response["response"])),
-        Ok(response) => Err(AgentError(format!(
-            "Claude Code did not list its models: {}.",
-            response["error"]
-                .as_str()
-                .map_or_else(|| "it refused".to_owned(), |why| clip(why.trim(), 300))
-        ))),
-        Err(RecvTimeoutError::Timeout) => Err(AgentError(
-            "Claude Code did not list its models in time.".into(),
-        )),
-        Err(RecvTimeoutError::Disconnected) => Err(AgentError(
-            "Claude Code stopped before it listed its models.".into(),
-        )),
-    }
-}
-
-const ASK_LIMIT: Duration = Duration::from_secs(8);
-
-#[derive(Default)]
-pub(crate) struct Asked(Mutex<HashMap<String, Sender<Result<Value, String>>>>);
-
-impl Asked {
-    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<String, Sender<Result<Value, String>>>> {
-        self.0
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            None => Err("That model is not on the agent's list now.".to_owned()),
+        }
     }
 
-    pub(crate) fn deliver(&self, value: &Value) -> bool {
-        let response = &value["response"];
-        let Some(id) = response["request_id"].as_str() else {
-            return false;
-        };
-        let Some(waiting) = self.lock().remove(id) else {
-            return false;
-        };
-        let answer = if response["subtype"] == "success" {
-            Ok(response["response"].clone())
-        } else {
-            Err(response["error"]
-                .as_str()
-                .map_or_else(|| "it refused".to_owned(), |why| clip(why.trim(), 300)))
-        };
-        let _ = waiting.send(answer);
-        true
-    }
-
-    pub(crate) fn drop_all(&self) {
-        self.lock().clear();
-    }
-
-    pub(crate) fn ask(
+    pub fn set_model_at(
         &self,
-        id: String,
-        request: Value,
-        write: impl FnOnce(&Value) -> AgentResult<()>,
-    ) -> Result<Value, String> {
-        let (tell, answer): (_, Receiver<_>) = channel();
-        self.lock().insert(id.clone(), tell);
-        let line = json!({"type": "control_request", "request_id": id, "request": request});
-        if let Err(why) = write(&line) {
-            self.lock().remove(&id);
-            return Err(why.0);
+        folder: &Path,
+        session: Option<&str>,
+        live: bool,
+        model: &str,
+        effort: Option<String>,
+    ) -> Result<ModelChoice, String> {
+        let pick = self.checked(model, effort)?;
+        let lesson = self.lesson_at(folder, session, live);
+        if let Some(lesson) = &lesson {
+            lesson.change_model(&pick)?;
         }
-        match answer.recv_timeout(ASK_LIMIT) {
-            Ok(answer) => answer,
-            Err(RecvTimeoutError::Timeout) => {
-                self.lock().remove(&id);
-                Err("it did not answer in time".into())
-            }
-            Err(RecvTimeoutError::Disconnected) => Err("it stopped before it answered".into()),
+        if let Some(id) = session.or(lesson.as_ref().and_then(|lesson| lesson.id())) {
+            self.store().note(folder, id, |note| {
+                note.model = Some(pick.model.clone());
+                note.effort.clone_from(&pick.effort);
+            });
         }
+        self.store().set(|all| all.pick = Some(pick));
+        Ok(self.models_at(folder, session, live))
     }
-}
-
-pub(crate) fn read_applied(settings: &Value) -> Option<Applied> {
-    let applied = &settings["applied"];
-    let model = applied["model"].as_str().filter(|m| usable_model(m))?;
-    Some(Applied {
-        model: model.to_owned(),
-        effort: applied["effort"]
-            .as_str()
-            .filter(|e| usable_effort(e))
-            .map(str::to_owned),
-    })
-}
-
-pub(crate) fn applied(ask: impl Fn(Value) -> Result<Value, String>) -> AgentResult<Applied> {
-    let settings = ask(json!({"subtype": "get_settings"})).map_err(|why| {
-        AgentError(format!(
-            "Claude Code did not say which model it runs on: {why}."
-        ))
-    })?;
-    read_applied(&settings)
-        .ok_or_else(|| AgentError("Claude Code did not say which model it runs on.".into()))
-}
-
-pub(crate) fn change(
-    ask: impl Fn(Value) -> Result<Value, String>,
-    model: &str,
-    effort: Option<&str>,
-) -> AgentResult<Applied> {
-    if !usable_model(model) || effort.is_some_and(|e| !usable_effort(e)) {
-        return Err(AgentError("That model cannot be picked.".into()));
-    }
-    ask(json!({"subtype": "set_model", "model": model}))
-        .map_err(|why| AgentError(format!("Claude Code did not change the model: {why}.")))?;
-    ask(json!({"subtype": "apply_flag_settings", "settings": {"effortLevel": effort}}))
-        .map_err(|why| AgentError(format!("Claude Code did not change the effort: {why}.")))?;
-    let now = applied(&ask)?;
-    if let Some(wanted) = effort {
-        if now.effort.as_deref() != Some(wanted) {
-            return Err(AgentError(format!(
-                "Claude Code runs this session at {}, not {wanted}.",
-                now.effort.as_deref().unwrap_or("no effort level")
-            )));
-        }
-    }
-    Ok(now)
-}
-
-fn clip(text: &str, limit: usize) -> String {
-    text.chars().take(limit).collect()
 }
 
 #[cfg(test)]
-pub(crate) mod tests {
+mod tests {
     use super::*;
     use serde_json::json;
 
-    pub(crate) fn fourteen() -> Value {
-        let row = |value: &str, resolved: &str, name: &str, efforts: Option<&[&str]>| {
-            let mut row = json!({"value": value, "resolvedModel": resolved, "displayName": name, "description": format!("{name}, as the agent says it")});
-            if let Some(levels) = efforts {
-                row["supportsEffort"] = json!(true);
-                row["supportedEffortLevels"] = json!(levels);
-            }
-            row
-        };
-        let all: &[&str] = &["low", "medium", "high", "xhigh", "max"];
-        let no_xhigh: &[&str] = &["low", "medium", "high", "max"];
-        json!({"commands": [], "models": [
-            row("default", "claude-opus-5-5", "Default (recommended)", Some(all)),
-            row("opus", "claude-opus-5-5", "Opus", Some(all)),
-            row("fable", "claude-fable-5-2", "Fable", Some(all)),
-            row("sonnet", "claude-sonnet-5-5", "Sonnet", Some(all)),
-            row("haiku", "claude-haiku-5-5", "Haiku", Some(&["low", "medium", "high"][..])),
-            row("claude-fable-5-1", "claude-fable-5-1", "Fable 5.1", Some(all)),
-            row("claude-opus-5", "claude-opus-5", "Opus 5", Some(all)),
-            row("claude-sonnet-5", "claude-sonnet-5", "Sonnet 5", Some(all)),
-            row("claude-opus-4-8", "claude-opus-4-8", "Opus 4.8", Some(all)),
-            row("claude-opus-4-7", "claude-opus-4-7", "Opus 4.7", Some(all)),
-            row("claude-opus-4-6", "claude-opus-4-6", "Opus 4.6", Some(no_xhigh)),
-            row("claude-sonnet-4-6", "claude-sonnet-4-6", "Sonnet 4.6", Some(no_xhigh)),
-            row("claude-sonnet-4-5", "claude-sonnet-4-5", "Sonnet 4.5", Some(no_xhigh)),
-            row("claude-haiku-4-5", "claude-haiku-4-5", "Haiku 4.5", None),
-        ]})
-    }
-
     #[test]
-    fn the_aliases_are_current_and_the_full_ids_are_older_in_the_agents_order() {
-        let models = parse(&fourteen()).unwrap();
-        assert_eq!(models.len(), 14);
-        let current: Vec<&str> = models
-            .iter()
-            .filter(|m| m.current)
-            .map(|m| m.value.as_str())
-            .collect();
-        assert_eq!(current, ["default", "opus", "fable", "sonnet", "haiku"]);
-        assert_eq!(models.iter().filter(|m| !m.current).count(), 9);
-        assert_eq!(default_of(&models).unwrap().id(), "claude-opus-5-5");
-    }
-
-    #[test]
-    fn each_model_keeps_the_effort_levels_it_reports_and_no_others() {
-        let models = parse(&fourteen()).unwrap();
-        let levels = |value: &str| {
-            models
-                .iter()
-                .find(|m| m.value == value)
-                .unwrap()
-                .efforts
-                .clone()
-        };
-        assert_eq!(levels("claude-opus-4-6"), ["low", "medium", "high", "max"]);
-        assert_eq!(levels("haiku"), ["low", "medium", "high"]);
-        assert!(levels("claude-haiku-4-5").is_empty());
-    }
-
-    #[test]
-    fn a_pick_shows_as_the_current_row_that_stands_for_it() {
-        let models = parse(&fourteen()).unwrap();
-        assert_eq!(find(&models, "claude-opus-5-5").unwrap().value, "opus");
-        assert_eq!(find(&models, EARLIER).unwrap().value, "fable");
-        assert_eq!(
-            find(&models, "claude-opus-4-6").unwrap().value,
-            "claude-opus-4-6"
-        );
-        assert!(find(&models, "claude-fable-4").is_none());
-    }
-
-    #[test]
-    fn a_full_id_in_place_of_an_alias_stays_current() {
-        let mut reply = fourteen();
-        reply["models"][2]["value"] = json!("claude-fable-5-2");
-        reply["models"][2]["displayName"] = json!("Fable 5.2");
-        let models = parse(&reply).unwrap();
-        let current: Vec<&str> = models
-            .iter()
-            .filter(|m| m.current)
-            .map(|m| m.value.as_str())
-            .collect();
-        assert_eq!(
-            current,
-            ["default", "opus", "claude-fable-5-2", "sonnet", "haiku"]
-        );
-        assert_eq!(models.iter().filter(|m| !m.current).count(), 9);
-        assert_eq!(find(&models, EARLIER).unwrap().value, "claude-fable-5-2");
-    }
-
-    #[test]
-    fn a_list_with_no_alias_is_not_split() {
-        let models = parse(&json!({"models": [
-            {"value": "qwen3:32b", "displayName": "Qwen3 32B", "description": ""},
-            {"value": "llama4:scout", "resolvedModel": "llama4:scout", "displayName": "Llama 4 Scout"},
-        ]}))
-        .unwrap();
-        assert!(models.iter().all(|m| m.current));
-    }
-
-    #[test]
-    fn rows_that_could_be_read_as_flags_or_cannot_be_chosen_are_left_out() {
+    fn the_list_keeps_what_can_be_chosen_and_nothing_that_reads_as_a_flag() {
         let models = parse(&json!({"models": [
             {"value": "--dangerously-skip-permissions", "displayName": "x"},
-            {"value": "two words", "displayName": "x"},
-            {"value": "claude-opus-5-5", "displayName": "Opus", "disabled": true},
-            {"value": "sonnet", "resolvedModel": "claude-sonnet-5-5", "displayName": "", "supportsEffort": true, "supportedEffortLevels": ["low", "-x", "HIGH"]},
+            {"value": "claude-opus-5", "displayName": "Opus 5", "disabled": true},
+            {"value": "default", "resolvedModel": "claude-opus-5-5", "displayName": "Default"},
+            {"value": "opus", "resolvedModel": "claude-opus-5-5", "displayName": "Opus 5.5",
+             "supportsEffort": true, "supportedEffortLevels": ["low", "-x", "max"]},
+            {"value": "claude-opus-4-6", "resolvedModel": "claude-opus-4-6", "displayName": "Opus 4.6"},
         ]}))
         .unwrap();
-        assert_eq!(models.len(), 1);
-        assert_eq!(models[0].name, "sonnet");
-        assert_eq!(models[0].efforts, ["low"]);
-        assert!(parse(&json!({"commands": []})).is_none());
+        let rows: Vec<_> = models.iter().map(|m| (&*m.value, m.current)).collect();
+        let kept = [
+            ("default", true),
+            ("opus", true),
+            ("claude-opus-4-6", false),
+        ];
+        assert_eq!(rows, kept);
+        assert_eq!(models[1].efforts, ["low", "max"]);
+        assert_eq!(find(&models, "claude-opus-5-5").unwrap().value, "opus");
+        assert_eq!(usual(&models).unwrap().model, "claude-opus-5-5");
     }
 }

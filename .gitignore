@@ -1,13 +1,6 @@
 /target/
 
-/VISION.md
-/CONTEXT.md
-
 __pycache__/
 *.py[cod]
-
-/workers/docling/sample/*
-!/workers/docling/sample/generate.py
-docling-gate-results.json
 
 .DS_Store
