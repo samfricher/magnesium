@@ -96,11 +96,7 @@ fn handle(input: &Input, workspace: &Workspace) -> Result<Option<Value>, String>
             notices::session_start(workspace, &host)?
         }
         Event::UserPromptSubmit { prompt, prompt_id } => {
-            let told = prompted(workspace, &host, transcript, prompt, prompt_id.as_deref());
-            told.unwrap_or_else(|_| {
-                record_hook_error(workspace, input.event.name(), "PromptNotKept");
-                NOT_KEPT.to_owned()
-            })
+            prompted(workspace, &host, transcript, prompt, prompt_id.as_deref())
         }
         Event::Stop {
             prompt_id,
@@ -127,6 +123,19 @@ fn handle(input: &Input, workspace: &Workspace) -> Result<Option<Value>, String>
 }
 
 pub(crate) fn prompted(
+    workspace: &Workspace,
+    host: &HostIdentity,
+    transcript: Option<&Path>,
+    prompt: &str,
+    prompt_id: Option<&str>,
+) -> String {
+    keep_prompt(workspace, host, transcript, prompt, prompt_id).unwrap_or_else(|_| {
+        record_hook_error(workspace, "UserPromptSubmit", "PromptNotKept");
+        NOT_KEPT.to_owned()
+    })
+}
+
+fn keep_prompt(
     workspace: &Workspace,
     host: &HostIdentity,
     transcript: Option<&Path>,

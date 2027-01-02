@@ -90,34 +90,42 @@ impl Server {
         }
     }
 
-    fn models(&mut self) -> Result<Value> {
+    fn models(&mut self) -> Result<Vec<Value>> {
         let mut models = Vec::new();
         let mut params = json!({});
         loop {
             let page = self.ask("model/list", &params)?;
-            for model in page["data"].as_array().ok_or("No Codex model list")? {
-                if model["hidden"] == true {
-                    continue;
-                }
-                let efforts: Vec<_> = model["supportedReasoningEfforts"]
+            models.extend(
+                page["data"]
                     .as_array()
-                    .into_iter()
-                    .flatten()
-                    .map(|e| &e["reasoningEffort"])
-                    .collect();
-                let mut row = json!({"value":model["model"],"displayName":model["displayName"], "description":model["description"],"supportsEffort":true,"supportedEffortLevels":efforts});
-                if model["isDefault"] == true {
-                    row["resolvedModel"] = row["value"].take();
-                    row["value"] = "default".into();
-                }
-                models.push(row);
-            }
+                    .ok_or("No Codex model list")?
+                    .iter()
+                    .cloned(),
+            );
             if page["nextCursor"].is_null() {
-                return Ok(json!({"models":models}));
+                return Ok(models);
             }
             params["cursor"] = page["nextCursor"].clone();
         }
     }
+}
+
+fn option(model: &Value) -> Value {
+    let efforts: Vec<_> = model["supportedReasoningEfforts"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|e| &e["reasoningEffort"])
+        .collect();
+    let mut row = json!({
+        "value":model["model"], "displayName":model["displayName"],
+        "description":model["description"], "supportsEffort":true, "supportedEffortLevels":efforts
+    });
+    if model["isDefault"] == true {
+        row["resolvedModel"] = row["value"].take();
+        row["value"] = "default".into();
+    }
+    row
 }
 
 fn tools(planner: bool) -> Vec<Value> {
@@ -130,17 +138,20 @@ pub(crate) fn run(program: &str, options: &str) -> Result<()> {
     let mut server = Server::start(program)?;
     let signed_in = server.ask("account/read", &json!({}))?["account"]["type"] == "chatgpt";
     if settings == "status" {
-        println!(
-            "{}",
-            json!({"installed":true,"signed_in":signed_in,"problem":(!signed_in).then_some("Sign in with ChatGPT to use your subscription.")})
-        );
+        println!("{}", json!({"installed":true,"signed_in":signed_in}));
         return Ok(());
     }
     if !signed_in {
         return Err("Sign in with ChatGPT to use your subscription.".into());
     }
+    let models = server.models()?;
     if settings == "models" {
-        println!("{}", server.models()?);
+        let options: Vec<_> = models
+            .iter()
+            .filter(|model| model["hidden"] != true)
+            .map(option)
+            .collect();
+        println!("{}", json!({"models":options}));
         return Ok(());
     }
     let workspace = Workspace::needed_here()?;
@@ -151,7 +162,7 @@ pub(crate) fn run(program: &str, options: &str) -> Result<()> {
         "Use only available tools. Report any work you cannot do.".to_owned()
     } else {
         format!(
-            "{}\nThe window captures learner_text. Omit it. Use reply.task with reply.explained for a new question. Only include opening for due checks, as an array. If turn rejects a call, fix the arguments and retry before say.",
+            "{}\nOmit learner_text unless Magnesium says it could not keep the message. Use reply.task with reply.explained for a new question. Only include opening for due checks, as an array. If turn rejects a call, fix the arguments and retry before say.",
             hooks::notices::session_start(&workspace, &host)?
         )
     };
@@ -178,6 +189,7 @@ pub(crate) fn run(program: &str, options: &str) -> Result<()> {
         host,
         planner: planner.is_some(),
         thread: started["thread"]["id"].clone(),
+        models,
         model: started["model"].clone(),
         effort: settings["effort"].clone(),
         turn: Value::Null,
@@ -193,6 +205,7 @@ struct Lesson {
     host: HostIdentity,
     planner: bool,
     thread: Value,
+    models: Vec<Value>,
     model: Value,
     effort: Value,
     turn: Value,
@@ -248,7 +261,7 @@ impl Lesson {
                 let error = event["error"]["message"]
                     .as_str()
                     .or_else(|| params["turn"]["error"]["message"].as_str());
-                self.finish(error, params["turn"]["status"] == "interrupted")?;
+                self.finish(error, params["turn"]["status"] == "interrupted");
                 if self.planner {
                     return Ok(());
                 }
@@ -265,11 +278,19 @@ impl Lesson {
         self.prompt = ids::new_id("prompt")?;
         self.reply.clear();
         self.last.clear();
+        let effort = if self.effort.is_null() {
+            self.models
+                .iter()
+                .find(|m| m["model"] == self.model)
+                .map_or(&Value::Null, |m| &m["defaultReasoningEffort"])
+        } else {
+            &self.effort
+        };
         let mut params =
-            json!({"threadId":self.thread,"model":self.model,"effort":self.effort,"input":input});
+            json!({"threadId":self.thread,"model":self.model,"effort":effort,"input":input});
         if !self.planner {
             let context =
-                hooks::prompted(&self.workspace, &self.host, None, text, Some(&self.prompt))?;
+                hooks::prompted(&self.workspace, &self.host, None, text, Some(&self.prompt));
             params["additionalContext"] =
                 json!({"magnesium":{"kind":"application","value":context}});
         }
@@ -327,7 +348,7 @@ impl Lesson {
         server.send(&json!({"id":id,"result":{"success":ok,"contentItems":[{"type":"inputText","text":answer}]}}))
     }
 
-    fn finish(&mut self, error: Option<&str>, interrupted: bool) -> Result<()> {
+    fn finish(&mut self, error: Option<&str>, interrupted: bool) {
         self.turn = Value::Null;
         let text = if self.reply.is_empty() {
             &self.last
@@ -335,15 +356,21 @@ impl Lesson {
             &self.reply
         };
         if !self.planner && !text.is_empty() {
-            hooks::stopped(
+            println!("{}", json!({"type":"assistant","message":{"content":text}}));
+            if let Err(why) = hooks::stopped(
                 &self.workspace,
                 &self.host,
                 None,
                 &self.prompt,
                 Some(text),
                 &[],
-            )?;
-            println!("{}", json!({"type":"assistant","message":{"content":text}}));
+            ) {
+                crate::diagnostics::record_hook_error(
+                    &self.workspace,
+                    "Stop",
+                    &format!("HookProcessing: {why}"),
+                );
+            }
         }
         let empty = (text.is_empty() && !interrupted).then_some("Codex returned no reply.");
         let error = error.or(empty);
@@ -352,6 +379,5 @@ impl Lesson {
             "{}",
             json!({"type":"result","subtype":status,"result":error.unwrap_or(text)})
         );
-        Ok(())
     }
 }
