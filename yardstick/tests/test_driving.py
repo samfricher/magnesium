@@ -20,6 +20,7 @@ import frozen_web
 import learner
 import planning
 import play
+import served
 import simulate
 from common import REPO, course_map, fit_map, in_tables, load, map_file, save
 from course_world import Folder, World
@@ -203,6 +204,33 @@ class TheSimulatedLearner(unittest.TestCase):
         one.ask(*chosen, AT + timedelta(days=1))
         self.assertEqual(sent[0]["reply"]["explained"], [])
         self.assertEqual([answer["ref"] for answer in sent[1]["answers"]], ["q1", "idea.div"])
+
+    def test_a_question_whose_solution_was_given_is_named_and_is_never_a_check(self):
+        def entry(item, why):
+            return {"item": item, "title": item, "why": why, "form": None, "asked_in": None, "carries": [], "paper": [], "last_day": None}
+
+        def picks(one, *entries):
+            plan, here = {"sitting": {"queue": list(entries), "waiting": 0}}, set()
+            one.done_here = here
+            while chosen := one.pick(plan):
+                here.add(chosen[0])
+                yield chosen
+
+        fresh, given, missed, due = entry("d1", "new"), entry("d2", "given"), entry("a", "again"), entry("b", "due")
+        items = {name: {"id": name, "kind": "task", "title": name, "uses": ["a"]} for name in ("d1", "d2")} | {name: {"id": name, "kind": "idea", "title": name, "uses": []} for name in "ab"}
+        one = Study.__new__(Study)
+        one.met, one.planned, one.stopped, one.items = set(), [], False, items
+        one.scenario = SimpleNamespace(only_checks=True)
+        self.assertEqual(list(picks(one, fresh, given)), [])
+        self.assertEqual([chosen[0] for chosen in picks(one, missed, due, given)], ["a", "b"])
+        one.scenario = SimpleNamespace(only_checks=False)
+        self.assertEqual(list(picks(one, fresh, given, missed)), [("d1", ["a"], "as_source", "new"), ("d2", ["a"], "as_source", "given"), ("a", ["a"], "new_setting", "check")])
+        self.assertEqual(served.picked({"sitting": {"queue": [given]}}, set(), set(), items), ([("d2", ["a"])], "new"))
+
+        player = play.Play.__new__(play.Play)
+        plan = {"today": "2026-03-08", "test_day": None, "untried": {"count": 1}, "sitting": {"queue": [fresh, given, missed, due], "waiting": 0}}
+        player.world = SimpleNamespace(schedule=lambda: plan)
+        self.assertIn("- d2: its solution was given and never answered", player.next_up())
 
     def test_the_night_before_has_its_evening_and_its_morning_however_late_the_test(self):
         world = SimpleNamespace(store=Path(), refused=[], set=lambda moment: setattr(world, "at", moment))

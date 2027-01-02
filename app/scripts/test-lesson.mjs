@@ -162,7 +162,7 @@ const ended = { type: "turn_ended", ok: true, interrupted: false, error: null };
   ];
   for (const [given, day, spoken, words] of said) assert.deepEqual([passDay(given), passDaySpoken(given), passWords(given, today)], [day, spoken, words], JSON.stringify(given));
 
-  const item = (id, more = {}) => ({ item: id, title: `Problem ${id}`, idea: null, section: { id: "s1", title: "Intervals" }, file: "Study/week-3.pdf", page: 4, coming_up: null, ...more });
+  const item = (id, more = {}) => ({ item: id, title: `Problem ${id}`, idea: null, section: { id: "s1", title: "Intervals" }, file: "Study/week-3.pdf", page: 4, coming_up: null, solution_given: false, ...more });
   const groups = untriedGroups([item("a", { coming_up: { n: 2, title: "Again" } }), item("b", { file: "Study/extra.pdf", page: 9 }), item("c", { section: null, file: null, page: null })]);
   assert.deepEqual(groups.map(({ title, rows }) => [title, rows.map((row) => [row.name, row.where, row.coming_up?.title ?? null])]), [
     ["Intervals", [["Problem a", "Week 3, p. 4", "Again"], ["Problem b", "Extra, p. 9", null]]],

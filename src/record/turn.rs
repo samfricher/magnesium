@@ -338,9 +338,11 @@ pub(crate) struct ReplyRecord {
     pub(crate) explained: Option<Vec<Explained>>,
     #[schemars(description = "Items hinted.")]
     pub(crate) hinted: Vec<String>,
-    #[schemars(description = "Items worked in full.")]
+    #[schemars(
+        description = "Items worked in full. When the reply gives the whole solution of a question, its own id goes here: it is kept as solution given and never answered, which is neither done nor owed."
+    )]
     pub(crate) worked: Vec<String>,
-    #[schemars(description = "Items given as worked solutions to read.")]
+    #[schemars(description = "Items given as worked solutions to read, a question by its own id.")]
     pub(crate) read: Vec<String>,
     #[schemars(description = "Task posed by reply, if any.")]
     pub(crate) task: Option<TaskRecord>,

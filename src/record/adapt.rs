@@ -24,6 +24,7 @@ pub(crate) struct PlanEvidence {
     pub(crate) latest: BTreeMap<String, (bool, i64)>,
     pub(crate) marked: BTreeMap<String, i64>,
     pub(crate) answered: BTreeMap<String, i64>,
+    pub(crate) solved: BTreeMap<String, i64>,
 }
 
 pub(crate) fn read(rows: &Rows, without_turn: Option<i64>) -> PlanEvidence {
@@ -49,6 +50,11 @@ pub(crate) fn read(rows: &Rows, without_turn: Option<i64>) -> PlanEvidence {
             *last = answer.at.max(*last);
         }
     }
+    for (touch, at) in rows.solutions() {
+        if Some(touch.turn) != without_turn {
+            evidence.solved.insert(touch.home.clone(), at);
+        }
+    }
     evidence
 }
 
@@ -59,7 +65,13 @@ fn tasks(book: &Book, ids: &[String]) -> String {
 fn lines_for(book: &Book, facts: &PlanFacts) -> Vec<String> {
     let mut lines = Vec::new();
     if facts.next.is_none() {
-        lines.push("Every task the plan set has been answered or skipped on evidence.".to_owned());
+        let solved = match facts.solved.is_empty() {
+            true => "",
+            false => ", or had its solution given",
+        };
+        lines.push(format!(
+            "Every task the plan set has been answered or skipped on evidence{solved}."
+        ));
     }
     if !facts.skipped.is_empty() {
         let mut line = format!(
@@ -209,6 +221,10 @@ fn overrun(book: &Book, slug: &str, facts: &PlanFacts) -> Option<(String, String
         (
             "Skipped on evidence, so not to be set again",
             &facts.skipped,
+        ),
+        (
+            "Solution given and never answered, so to be set again only if time is left over",
+            &facts.solved,
         ),
         ("Forms and bridges not tried yet", &facts.untried),
     ] {

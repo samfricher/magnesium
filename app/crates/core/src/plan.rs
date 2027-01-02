@@ -10,6 +10,7 @@ pub struct PlanItem {
     pub id: String,
     pub title: String,
     pub status: Status,
+    pub solutions_given: usize,
 }
 
 #[derive(Debug, PartialEq, Serialize)]
@@ -42,6 +43,7 @@ pub struct Exam {
 struct Block {
     title: String,
     done: bool,
+    solutions_given: usize,
 }
 
 pub fn read(folder: &Path) -> Result<Plan, String> {
@@ -69,14 +71,24 @@ pub fn nearest(exams: Vec<Exam>) -> Option<Exam> {
 
 fn items(blocks: Vec<Block>) -> Vec<PlanItem> {
     let mut items: Vec<PlanItem> = Vec::new();
-    for Block { title, done } in blocks {
+    for Block {
+        title,
+        done,
+        solutions_given,
+    } in blocks
+    {
         let same = items.iter().filter(|item| item.title == title).count();
         let id = match same {
             0 => title.clone(),
             earlier => format!("{title}-{}", earlier + 1),
         };
         let status = if done { Status::Done } else { Status::Todo };
-        items.push(PlanItem { id, title, status });
+        items.push(PlanItem {
+            id,
+            title,
+            status,
+            solutions_given,
+        });
     }
     items
 }
@@ -90,6 +102,7 @@ mod tests {
         let block = |title: &str, done| Block {
             title: title.into(),
             done,
+            solutions_given: 0,
         };
         let items = items(vec![
             block("Redo", true),

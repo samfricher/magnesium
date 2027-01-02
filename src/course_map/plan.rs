@@ -20,6 +20,7 @@ pub(crate) enum TaskState {
     Left,
     Done,
     Skipped,
+    Solved,
 }
 
 #[derive(Default)]
@@ -45,7 +46,8 @@ impl<'a> Standing<'a> {
                 standing.in_block.entry(id).or_insert(block.n);
             }
             for task in block.tasks.iter() {
-                if block.done.is_some() && standing.task_state(task) == TaskState::Left {
+                let unanswered = [TaskState::Left, TaskState::Solved];
+                if block.done.is_some() && unanswered.contains(&standing.task_state(task)) {
                     continue;
                 }
                 for id in map.reaches(task) {
@@ -108,9 +110,19 @@ impl<'a> Standing<'a> {
             TaskState::Done
         } else if self.map.asks(task).into_iter().all(passed) {
             TaskState::Skipped
+        } else if self.evidence.solved_at(task) > Some(*planned) {
+            TaskState::Solved
         } else {
             TaskState::Left
         }
+    }
+
+    pub(crate) fn solved(&self) -> Vec<(i64, &'a str)> {
+        let blocks = self.target.blocks.iter();
+        let tasks = blocks.flat_map(|block| words(&block.tasks).map(|task| (block.n, task)));
+        tasks
+            .filter(|(_, task)| self.task_state(task) == TaskState::Solved)
+            .collect()
     }
 
     pub(crate) fn ahead(&self) -> Ahead<'a> {
@@ -121,7 +133,7 @@ impl<'a> Standing<'a> {
                 match self.task_state(task) {
                     TaskState::Left => left = true,
                     TaskState::Skipped => out.skipped.push((block.n, task)),
-                    TaskState::Done => {}
+                    TaskState::Solved | TaskState::Done => {}
                 }
                 let planned = self.target.planned.get(task);
                 for id in self.map.asks(task) {

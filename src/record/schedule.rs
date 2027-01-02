@@ -5,7 +5,7 @@ use chrono::{Duration, Local, NaiveDate, NaiveTime, TimeZone};
 use super::book::{Book, Chosen, Task, Turn, Unsure};
 use super::queue::{self, Entry};
 use super::state::{History, ItemState, Kind};
-use super::turn::{Choice, How, day_in};
+use super::turn::{Choice, day_in};
 use super::untried::{self, Untried};
 use crate::course_map::RecordTarget;
 use crate::study_day::SITTING_GAP_MS;
@@ -91,6 +91,7 @@ pub(crate) struct Schedule<'a> {
     pub(crate) items: BTreeMap<&'a str, ItemPlan<'a>>,
     askable: Vec<&'a str>,
     pub(crate) untried: Vec<Untried>,
+    pub(crate) solved: Vec<Untried>,
     pub(crate) queue: Vec<Entry>,
     other_tests: Vec<(&'a RecordTarget, NaiveDate)>,
     no_checks: bool,
@@ -259,6 +260,7 @@ impl<'a> Schedule<'a> {
             items: BTreeMap::new(),
             askable: Vec::new(),
             untried: Vec::new(),
+            solved: Vec::new(),
             queue: Vec::new(),
             other_tests: others
                 .filter_map(|other| Some((other, test_day(Some(other), now)?)))
@@ -277,20 +279,14 @@ impl<'a> Schedule<'a> {
                 .filter(|chosen| chosen.choice == Choice::Cut);
             let cut: BTreeSet<&str> = cut.map(|chosen| &*chosen.home).collect();
             schedule.askable = untried::askable(&course.map, target, &cut);
-            schedule.untried = untried::list(
-                &course.map,
-                target,
-                &schedule.askable,
-                &untried::tried(book),
-            );
+            (schedule.untried, schedule.solved) =
+                untried::with_solved(book, target, &schedule.askable);
         }
-        let given_away = book.touches.iter().filter(|touch| {
-            matches!(touch.how, How::Worked | How::Read) && book.turn(touch.turn).at >= book.since
-        });
+        let given_away = book.solutions().filter(|(_, at)| *at >= book.since);
         let aside = chosen
             .values()
             .filter(|chosen| chosen.choice == Choice::SetAside && chosen.at >= book.since);
-        let put_off = given_away.map(|touch| touch.home.clone());
+        let put_off = given_away.map(|(touch, _)| touch.home.clone());
         let put_off = put_off
             .chain(aside.map(|chosen| chosen.home.clone()))
             .collect();
@@ -482,6 +478,7 @@ impl<'a> Schedule<'a> {
             target: self.target,
             checks,
             untried: &self.untried,
+            solved: &self.solved,
             put_off,
             met: self.on_list().map(|plan| plan.item).collect(),
             done: self

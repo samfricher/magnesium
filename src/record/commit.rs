@@ -363,7 +363,7 @@ fn write_answers(
     Ok(answers)
 }
 
-fn write_reply(tx: &Connection, sent: &Sent, turn_no: i64) -> Done<Option<i64>> {
+fn write_reply(tx: &Connection, book: &Book, sent: &Sent, turn_no: i64) -> Done<Option<i64>> {
     let Some(reply) = &sent.request.reply else {
         return Ok(None);
     };
@@ -389,6 +389,14 @@ fn write_reply(tx: &Connection, sent: &Sent, turn_no: i64) -> Done<Option<i64>> 
         }
     }
     let Some(task) = &reply.task else {
+        let mut given = reply.worked.iter().chain(&reply.read);
+        let open = book.left_open(sent.thread);
+        if let Some(open) = open.filter(|open| given.any(|item| book.solves(item, open))) {
+            tx.execute(
+                "UPDATE tasks SET closed_turn = ?1 WHERE closed_turn IS NULL AND task_no = ?2",
+                params![turn_no, open.no],
+            )?;
+        }
         return Ok(None);
     };
     let again = tx.row(
@@ -562,7 +570,7 @@ pub(crate) fn write(
     let turn = write_call(&tx, &book, sent)?;
     let sent_ms = said.sent_ms.map_or(turn.at, |sent| sent.min(turn.at));
     let answers = write_answers(&tx, &book, &mut after, &turn, sent, sent_ms)?;
-    let task = write_reply(&tx, sent, turn.no)?;
+    let task = write_reply(&tx, &book, sent, turn.no)?;
     let mut saw: Vec<&Noticed> = request.noticed.iter().collect();
     saw.retain(|noticed| noticed.saw == Saw::Gap || !said.assent);
     let warned = saw

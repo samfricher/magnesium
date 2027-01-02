@@ -32,6 +32,7 @@ pub(crate) struct RecordTarget {
     pub(crate) slots: Vec<Slot>,
     pub(crate) in_order: Vec<String>,
     pub(crate) ahead: Vec<Block>,
+    pub(crate) solved: Vec<Block>,
 }
 
 #[derive(Clone)]
@@ -71,6 +72,7 @@ impl RecordTarget {
             slots: scoped.slots(),
             in_order: course_order(&scoped),
             ahead,
+            solved: Vec::new(),
         }
     }
 }
@@ -114,6 +116,12 @@ impl Course {
                 block.tasks.retain(left);
                 only_sections || !block.tasks.is_empty()
             });
+            seen.solved = target.blocks.clone();
+            seen.solved.retain_mut(|block| {
+                let solved = |task: &String| standing.task_state(task) == TaskState::Solved;
+                block.tasks.retain(solved);
+                !block.tasks.is_empty()
+            });
         }
         self
     }
@@ -148,11 +156,13 @@ impl Course {
         };
         let not_agreed = cuts_not_agreed(&standing.scoped).into_iter();
         let skipped = ahead.skipped.iter().map(|(_, task)| *task);
+        let solved = standing.solved().into_iter();
         let calendar_day = crate::study_day::now().date_naive();
         Some(PlanFacts {
             blocks: open.map(block).collect(),
             next: ahead.next.map(|block| block.n),
             skipped: skipped.map(str::to_owned).collect(),
+            solved: solved.map(|(_, task)| task.to_owned()).collect(),
             broke: owned(&ahead.broke),
             answered: done.cloned().collect(),
             untried: untried.map(|(id, _)| id.to_owned()).collect(),
@@ -188,6 +198,7 @@ pub(crate) struct PlanFacts {
     pub(crate) blocks: Vec<PlanBlock>,
     pub(crate) next: Option<i64>,
     pub(crate) skipped: Vec<String>,
+    pub(crate) solved: Vec<String>,
     pub(crate) broke: Vec<String>,
     pub(crate) answered: Vec<String>,
     pub(crate) untried: Vec<String>,
