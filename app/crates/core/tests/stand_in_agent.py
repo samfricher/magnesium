@@ -178,7 +178,7 @@ def wait_for(path):
 
 def save_plan(tool, *blocks):
     with open(".magnesium/home.json", "w", encoding="utf-8") as handle:
-        json.dump({"active": True, "plans": [{"target": "midterm-2", "days_left": 5, "blocks": [{"title": title, "done": False} for title in blocks]}]}, handle)
+        json.dump({"active": True, "plans": [{"target": "midterm-2", "days_left": 5, "blocks": [{"title": title, "done": False, "solutions_given": 0} for title in blocks]}]}, handle)
     use_tool(tool, {"action": "write"}, "{}")
 
 

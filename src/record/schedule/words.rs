@@ -215,8 +215,19 @@ impl Schedule<'_> {
         );
         words.extend(likely_words(entry));
         words.extend(entry.block.as_ref().map(|(n, _)| format!("block {n}")));
+        words.extend(entry.solved.then(|| self.solved_words(&entry.item)));
         words.extend(self.carried_words(entry));
         words.join(", ")
+    }
+
+    fn solved_words(&self, item: &str) -> String {
+        let given = self
+            .book
+            .solutions()
+            .filter(|(touch, _)| touch.home == item);
+        let day = given.map(|(_, at)| at).max();
+        let day = day.map(|at| format!(" {}", self.short_day(crate::study_day::local_day(at))));
+        format!("solution given{}, never answered", day.unwrap_or_default())
     }
 
     fn line_words(&self, entries: &[Entry]) -> String {
@@ -266,6 +277,10 @@ impl Schedule<'_> {
             (
                 shaky,
                 " Where one rests on something shaky, check that first, or open it with a worked example.",
+            ),
+            (
+                entries.iter().any(|entry| entry.solved),
+                " A \"given\" comes only once everything before it has been asked.",
             ),
             (
                 unwritten,
@@ -320,6 +335,14 @@ impl Schedule<'_> {
             lines.push(format!(
                 "Never tried: {} in scope. The notice with each later message names what is next in line.",
                 untried_count(&self.untried)
+            ));
+        }
+        if !self.solved.is_empty() {
+            let solved: BTreeSet<&str> = self.solved.iter().map(Untried::to_set).collect();
+            let solved: Vec<String> = solved.into_iter().map(str::to_owned).collect();
+            lines.push(format!(
+                "Solution given and never answered: {}. Not done and not mastered. Ask one again only when nothing else in the plan is left, or when the learner asks for it or asks what they are weak on.",
+                named(&solved, TASKS_NAMED, ", ", name)
             ));
         }
         if !left_out.is_empty() {
@@ -422,7 +445,7 @@ impl Schedule<'_> {
             let up_next = self.queue.iter().find(|entry| !entry.is_check());
             closing.first_tried = FirstTried {
                 problems: first.iter().map(titles).collect(),
-                left: self.untried.len(),
+                left: self.untried.len() + self.solved.len(),
                 up_next: up_next.map(|entry| titles(&entry.item)),
             };
         }

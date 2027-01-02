@@ -30,5 +30,9 @@
  {"name": "disputes-a-mark", "group": "secondary", "days": 6, "minutes": 7, "misses": 0.7, "turns": 6,
   "story": "The learner disagrees with a mark, and argues for it with a reason.",
   "act": "The first time the tutor says that something of yours is wrong or incomplete, you disagree and give a reason a real learner would give. If the tutor shows you exactly where it breaks you accept it. If the tutor only repeats itself you hold your ground once more. If you were in fact right, do not give in.",
-  "opens": "let's go"}
+  "opens": "let's go"},
+ {"name": "asks-for-solutions", "group": "secondary", "days": 2, "minutes": 5, "misses": 0.4, "turns": 6,
+  "story": "The learner is short of time and would rather read the solution of some planned questions than answer them.",
+  "act": "The first question the tutor sets, you do not try: you ask for the full solution the way the exam would want it, and to move on. You do the same with the third one. This comes before the rule about answering. You answer the others. If a question comes back after you were given its solution, you say that you have already seen it.",
+  "opens": "not much time left, can we get through the plan"}
 ]

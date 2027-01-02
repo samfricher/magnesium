@@ -27,6 +27,7 @@ pub(crate) struct Entry {
     pub(crate) first_pass: bool,
     pub(crate) likely: Vec<String>,
     pub(crate) minutes: f64,
+    pub(crate) solved: bool,
     need: f64,
 }
 
@@ -35,6 +36,7 @@ impl Entry {
         match self.ask {
             Ask::Again(_) => "again",
             Ask::Due => "due",
+            Ask::New { .. } | Ask::Paper { .. } if self.solved => "given",
             Ask::New { .. } | Ask::Paper { .. } => "new",
         }
     }
@@ -147,7 +149,7 @@ fn main_topic<'a>(stakes: &BTreeMap<Home<'a>, f64>) -> Option<Home<'a>> {
 fn new_work(
     map: &Map,
     target: Option<&RecordTarget>,
-    untried: &[Untried],
+    untried: &[&Untried],
     usual: f64,
 ) -> Vec<Entry> {
     let mut found: Vec<Entry> = Vec::new();
@@ -188,6 +190,7 @@ fn new_work(
                     .and_then(|block| block.minutes.map(|minutes| minutes as f64))
                     .or_else(|| map.minutes_for(set))
                     .unwrap_or(usual),
+                solved: false,
                 need: 1.0,
             }),
         }
@@ -245,6 +248,7 @@ fn add_check(
         first_pass: false,
         likely: Vec::new(),
         minutes: usual,
+        solved: false,
         need,
     });
 }
@@ -253,11 +257,20 @@ pub(super) struct Waiting<'a> {
     pub(super) map: &'a Map,
     pub(super) target: Option<&'a RecordTarget>,
     pub(super) checks: Vec<&'a ItemPlan<'a>>,
-    pub(super) untried: &'a [Untried],
-    pub(super) put_off: BTreeSet<String>,
+    pub(super) untried: Vec<&'a Untried>,
+    pub(super) solved: Vec<&'a Untried>,
+    pub(super) given_away: BTreeSet<String>,
     pub(super) met: Vec<&'a str>,
     pub(super) done: Vec<&'a str>,
     pub(super) usual: f64,
+}
+
+fn solved_last(waiting: &Waiting) -> impl Iterator<Item = Entry> {
+    let solved = new_work(waiting.map, None, &waiting.solved, waiting.usual);
+    solved.into_iter().map(|entry| Entry {
+        solved: true,
+        ..entry
+    })
 }
 
 pub(super) fn line_up(waiting: &Waiting) -> Vec<Entry> {
@@ -266,12 +279,12 @@ pub(super) fn line_up(waiting: &Waiting) -> Vec<Entry> {
         map,
         target: waiting.target,
     };
-    let mut new = new_work(map, waiting.target, waiting.untried, waiting.usual);
+    let mut new = new_work(map, waiting.target, &waiting.untried, waiting.usual);
     let later = |entry: &Entry| {
         let mut asked = std::iter::once(&entry.item).chain(entry.tries());
-        asked.any(|item| waiting.put_off.contains(item))
+        asked.any(|item| waiting.given_away.contains(item))
     };
-    let put_off: Vec<Entry> = new.extract_if(.., |entry| later(entry)).collect();
+    let given_away: Vec<Entry> = new.extract_if(.., |entry| later(entry)).collect();
     let mut all: Vec<Entry> = Vec::new();
     for plan in &waiting.checks {
         add_check(map, plan, &mut all, &mut new, waiting.usual);
@@ -358,5 +371,5 @@ pub(super) fn line_up(waiting: &Waiting) -> Vec<Entry> {
         likely: likely[at].clone(),
         ..all[at].clone()
     });
-    line.chain(put_off).collect()
+    line.chain(given_away).chain(solved_last(waiting)).collect()
 }

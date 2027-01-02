@@ -4,7 +4,7 @@ use chrono::NaiveDate;
 use serde_json::{Value, json};
 
 use super::book::Book;
-use crate::course_map::{File, ItemKind, Map, RecordTarget};
+use crate::course_map::{Block, File, ItemKind, Map, RecordTarget};
 
 type First = (i64, NaiveDate);
 pub(super) type Tried = BTreeMap<String, First>;
@@ -210,12 +210,13 @@ fn asked_by<'a>(map: &'a Map, task: &'a str) -> BTreeSet<&'a str> {
 pub(super) fn list(
     map: &Map,
     target: &RecordTarget,
+    blocks: &[Block],
     askable: &[&str],
     tried: &Tried,
 ) -> Vec<Untried> {
     let mut planned: BTreeMap<&str, (usize, usize, Option<&str>)> = BTreeMap::new();
     let mut tasks: Vec<&str> = Vec::new();
-    for (rank, block) in target.ahead.iter().enumerate() {
+    for (rank, block) in blocks.iter().enumerate() {
         for (at, task) in block.tasks.iter().enumerate() {
             planned.entry(task).or_insert((rank, at, None));
             for used in asked_by(map, task) {
@@ -241,7 +242,7 @@ pub(super) fn list(
     let mut found: Vec<(Option<(usize, usize)>, Untried)> = Vec::with_capacity(items.len());
     for (place, item) in items.into_iter().enumerate() {
         let set = planned.get(item);
-        let block = set.map(|(rank, ..)| &target.ahead[*rank]);
+        let block = set.map(|(rank, ..)| &blocks[*rank]);
         let one = Untried {
             item: item.to_owned(),
             kind: map.kind(item),
@@ -262,6 +263,37 @@ pub(super) fn list(
     }
     found.sort_by_key(|(set, _)| set.unwrap_or((usize::MAX, usize::MAX)));
     found.into_iter().map(|(_, one)| one).collect()
+}
+
+pub(super) fn with_solved(
+    book: &Book,
+    target: &RecordTarget,
+    askable: &[&str],
+) -> (Vec<Untried>, Vec<Untried>) {
+    let map = &*book.course.map;
+    let tried = tried(book);
+    let all = list(map, target, &target.ahead, askable, &tried);
+    let mut solved = list(map, target, &target.solved, askable, &tried);
+    let to_come = |item: &str| {
+        let mut all = all.iter();
+        all.any(|one| one.item == item && one.block.is_some())
+    };
+    solved.retain(|one| one.block.is_some() && !to_come(&one.item));
+    let asked = |item: &str| map.is_problem(item) || map.is(item, ItemKind::Task);
+    let given: BTreeSet<&str> = book
+        .solutions()
+        .map(|(touch, _)| &*touch.home)
+        .filter(|item| asked(item))
+        .collect();
+    let mut untried = Vec::with_capacity(all.len());
+    for one in all {
+        if solved.iter().any(|solved| solved.item == one.item) {
+            continue;
+        }
+        let own = one.block.is_none() && given.contains(&*one.item);
+        if own { &mut solved } else { &mut untried }.push(one);
+    }
+    (untried, solved)
 }
 
 pub(super) fn first_tried_on(askable: &[&str], tried: &Tried, day: NaiveDate) -> Vec<String> {
@@ -297,10 +329,19 @@ fn section_of<'a>(map: &'a Map, item: &'a str) -> Option<&'a str> {
     around.min().map(|(_, id)| id)
 }
 
-pub(crate) fn to_json(map: &Map, target: &RecordTarget, found: &[Untried]) -> Value {
-    let mut in_course_order: Vec<&Untried> = found.iter().collect();
-    in_course_order.sort_by_key(|untried| untried.place);
-    let row = |untried: &Untried| {
+pub(crate) fn to_json(
+    map: &Map,
+    target: &RecordTarget,
+    untried: &[Untried],
+    solved: &[Untried],
+) -> Value {
+    let mut in_course_order: Vec<(&Untried, bool)> = untried
+        .iter()
+        .map(|one| (one, false))
+        .chain(solved.iter().map(|one| (one, true)))
+        .collect();
+    in_course_order.sort_by_key(|(one, _)| one.place);
+    let row = |(untried, solved): (&Untried, bool)| {
         let first_used = || {
             let mut uses = map.uses(&untried.item);
             uses.find_map(|used| section_of(map, used))
@@ -328,11 +369,12 @@ pub(crate) fn to_json(map: &Map, target: &RecordTarget, found: &[Untried]) -> Va
             "section": section.map(|id| json!({"id": id, "title": map.title(id)})),
             "file": file.map(|file| &file.path),
             "page": start.filter(|_| file.is_some_and(File::pdf)),
-            "coming_up": untried.block.as_ref().map(|(n, title)| json!({"n": n, "title": title})),
+            "solution_given": solved,
+            "coming_up": untried.block.as_ref().filter(|_| !solved).map(|(n, title)| json!({"n": n, "title": title})),
         })
     };
     json!({
-        "count": found.len(),
+        "count": in_course_order.len(),
         "planned": !target.ahead.is_empty(),
         "items": in_course_order.into_iter().map(row).collect::<Vec<_>>(),
     })

@@ -29,7 +29,7 @@ use evidence::Evidence;
 pub(crate) use files::relative_path;
 pub(crate) use find::{found_on_the_map, nearest_items};
 pub(crate) use for_record::{Course, PlanFacts, RecordTarget, cut_from_lesson, replan_asked};
-pub(crate) use map::{File, Map, Target};
+pub(crate) use map::{Block, File, Map, Target};
 pub(crate) use pages::many;
 use plan::Standing;
 use request::MapAction;

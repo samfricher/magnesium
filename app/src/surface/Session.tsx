@@ -481,7 +481,7 @@ export function Session({ tab }: { tab: SessionTab }) {
                 </p>
                 {notices}
                 <Cards cards={session.cards} onDecide={onDecide} onAnswer={onAnswer} />
-                <div className={`foot${reading.away ? " away" : ""}${asking ? " asking" : ""}${cardUp ? " has-card" : ""}`} data-side={front} onFocusCapture={(event) => !event.target.closest(".model-list") && setSide(event.target.closest(".for-chat") ? "chat" : "answer")}>
+                <div className={`foot${reading.away ? " away" : ""}${asking ? " asking" : ""}`} data-side={front} onFocusCapture={(event) => !event.target.closest(".model-list") && setSide(event.target.closest(".for-chat") ? "chat" : "answer")}>
                   {live && !asking && <Working live={live} />}
                   <section className="answer-card" aria-label="The open task" data-role="answer-card" hidden={!cardUp}>
                     {task && (askedAt < 0 || askedAt !== turns.length - 1) && (

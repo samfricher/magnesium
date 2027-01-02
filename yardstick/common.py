@@ -23,6 +23,7 @@ def main_checkout() -> Path:
 
 PRIVATE = main_checkout() / ".context" / "yardstick"
 EXACT, DRAWS = 14, 20_000
+CHECKS = ("again", "due")
 RESULTS = Path(tempfile.gettempdir()) / "magnesium-yardstick"
 
 

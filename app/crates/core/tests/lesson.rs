@@ -296,6 +296,7 @@ fn a_lesson_starts_with_the_tutors_instructions_and_cannot_touch_the_record() {
         "sandbox": {"enabled": true, "allowUnsandboxedCommands": false, "autoAllowBashIfSandboxed": false},
         "permissions": {"deny": [format!("Edit{record}"), format!("Write{record}")]},
         "enableAllProjectMcpServers": false,
+        "autoCompactWindow": 600_000,
     });
     assert_eq!(settings, closed);
 }

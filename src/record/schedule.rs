@@ -5,7 +5,7 @@ use chrono::{Duration, Local, NaiveDate, NaiveTime, TimeZone};
 use super::book::{Book, Chosen, Task, Turn, Unsure};
 use super::queue::{self, Entry};
 use super::state::{History, ItemState, Kind};
-use super::turn::{Choice, How, day_in};
+use super::turn::{Choice, day_in};
 use super::untried::{self, Untried};
 use crate::course_map::RecordTarget;
 use crate::study_day::SITTING_GAP_MS;
@@ -91,6 +91,8 @@ pub(crate) struct Schedule<'a> {
     pub(crate) items: BTreeMap<&'a str, ItemPlan<'a>>,
     askable: Vec<&'a str>,
     pub(crate) untried: Vec<Untried>,
+    pub(crate) solved: Vec<Untried>,
+    aside: BTreeSet<&'a str>,
     pub(crate) queue: Vec<Entry>,
     other_tests: Vec<(&'a RecordTarget, NaiveDate)>,
     no_checks: bool,
@@ -259,6 +261,8 @@ impl<'a> Schedule<'a> {
             items: BTreeMap::new(),
             askable: Vec::new(),
             untried: Vec::new(),
+            solved: Vec::new(),
+            aside: BTreeSet::new(),
             queue: Vec::new(),
             other_tests: others
                 .filter_map(|other| Some((other, test_day(Some(other), now)?)))
@@ -277,24 +281,16 @@ impl<'a> Schedule<'a> {
                 .filter(|chosen| chosen.choice == Choice::Cut);
             let cut: BTreeSet<&str> = cut.map(|chosen| &*chosen.home).collect();
             schedule.askable = untried::askable(&course.map, target, &cut);
-            schedule.untried = untried::list(
-                &course.map,
-                target,
-                &schedule.askable,
-                &untried::tried(book),
-            );
+            (schedule.untried, schedule.solved) =
+                untried::with_solved(book, target, &schedule.askable);
         }
-        let given_away = book.touches.iter().filter(|touch| {
-            matches!(touch.how, How::Worked | How::Read) && book.turn(touch.turn).at >= book.since
-        });
+        let given_away = book.solutions().filter(|(_, at)| *at >= book.since);
         let aside = chosen
             .values()
             .filter(|chosen| chosen.choice == Choice::SetAside && chosen.at >= book.since);
-        let put_off = given_away.map(|touch| touch.home.clone());
-        let put_off = put_off
-            .chain(aside.map(|chosen| chosen.home.clone()))
-            .collect();
-        schedule.queue = schedule.line_up(put_off);
+        schedule.aside = aside.map(|chosen| &*chosen.home).collect();
+        let given_away = given_away.map(|(touch, _)| touch.home.clone()).collect();
+        schedule.queue = schedule.line_up(given_away);
         schedule
     }
 
@@ -447,12 +443,24 @@ impl<'a> Schedule<'a> {
     }
 
     pub(super) fn waits_for_the_untried(&self, plan: &ItemPlan) -> bool {
-        let unlike_it = |one: &Untried| one.idea.as_deref() != Some(plan.item);
-        let shaky = plan.state.sure_wrong || plan.aside || plan.has_gap();
+        let mut to_come = self.to_come(&self.untried).peekable();
+        let missed = plan.state.reset && plan.never_passed();
+        let shaky = plan.state.sure_wrong || plan.aside || plan.has_gap() || missed;
         plan.state.rights >= RIGHT_ENOUGH
             && !shaky
-            && !self.untried.is_empty()
-            && self.untried.iter().all(unlike_it)
+            && to_come.peek().is_some()
+            && to_come.all(|one| one.idea.as_deref() != Some(plan.item))
+    }
+
+    fn to_come<'b>(&'b self, list: &'b [Untried]) -> impl Iterator<Item = &'b Untried> {
+        let named =
+            |one: &Untried| [&*one.item, one.to_set()].map(|item| self.aside.contains(item));
+        let aside: BTreeSet<&str> = list
+            .iter()
+            .filter(|one| named(one).contains(&true))
+            .map(Untried::to_set)
+            .collect();
+        list.iter().filter(move |one| !aside.contains(one.to_set()))
     }
 
     pub(crate) fn on_list(&self) -> impl Iterator<Item = &ItemPlan<'a>> {
@@ -463,7 +471,7 @@ impl<'a> Schedule<'a> {
         self.no_checks && plan.held()
     }
 
-    fn line_up(&self, put_off: BTreeSet<String>) -> Vec<Entry> {
+    fn line_up(&self, given_away: BTreeSet<String>) -> Vec<Entry> {
         let today = self.book.today;
         let answered_today = |plan: &&ItemPlan| {
             let last = plan.state.last.as_ref();
@@ -481,8 +489,9 @@ impl<'a> Schedule<'a> {
             map: &self.book.course.map,
             target: self.target,
             checks,
-            untried: &self.untried,
-            put_off,
+            untried: self.to_come(&self.untried).collect(),
+            solved: self.to_come(&self.solved).collect(),
+            given_away,
             met: self.on_list().map(|plan| plan.item).collect(),
             done: self
                 .on_list()

@@ -7,7 +7,7 @@ use super::adapt::PlanEvidence;
 use super::book::{Answer, Book, Part};
 use super::schedule::{Schedule, current_target};
 use super::state::Kind;
-use super::turn::{Choice, ErrorKind, Help, Mark, Outcome, Sureness, wire};
+use super::turn::{Choice, ErrorKind, Help, Mark, Outcome, SourceState, Sureness, wire};
 use super::{adapt, facts, noticed};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -175,10 +175,16 @@ pub(crate) fn sureness(book: &Book) -> Value {
             parts += 1;
             right += i32::from(part.mark == Mark::Right);
             let mut later = marked[at + 1..].iter();
-            let again = later.find(|(a, other)| other.item == part.item && a.day > answer.day);
-            if let Some((answer, part)) = again {
+            let again = later.find(|(later, other)| {
+                other.item == part.item
+                    && later.day > answer.day
+                    && later.unaided()
+                    && later.source == Some(SourceState::Closed)
+                    && (other.passed() || other.mark != Mark::Right)
+            });
+            if let Some((_, part)) = again {
                 asked_later += 1;
-                held += i32::from(answer.recalled(part));
+                held += i32::from(part.passed());
             }
         }
         if parts > 0 {

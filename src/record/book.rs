@@ -9,9 +9,9 @@ use super::noticed::{self, Form, Row};
 use super::rules;
 use super::state::{self, History, ItemState, Moves};
 use super::turn::{
-    AnswerKind, Choice, ErrorKind, Help, How, Mark, Outcome, Posed, SourceState, Sureness,
+    AnswerKind, Choice, ErrorKind, Help, How, Mark, Outcome, Posed, SourceState, Sureness, part_of,
 };
-use crate::course_map::Course;
+use crate::course_map::{Course, ItemKind};
 use crate::sql::{Sql, rows_of};
 use crate::study_day::SITTING_GAP_MS;
 
@@ -138,6 +138,11 @@ impl Answer {
         self.kind == AnswerKind::Test
     }
 
+    pub(crate) fn unaided(&self) -> bool {
+        let looked = matches!(self.source, Some(SourceState::Open | SourceState::Peeked));
+        self.help == Help::None && self.posed != Posed::StepSupplied && !looked
+    }
+
     pub(crate) fn recalled(&self, part: &Part) -> bool {
         self.help == Help::None && part.mark == Mark::Right
     }
@@ -262,6 +267,13 @@ impl Rows {
         Some(&self.answers[self.answer_at(no)?])
     }
 
+    pub(crate) fn solutions(&self) -> impl Iterator<Item = (&Touch, i64)> {
+        let given = self.touches.iter();
+        given
+            .filter(|touch| matches!(touch.how, How::Worked | How::Read))
+            .map(|touch| (touch, self.turn(touch.turn).at))
+    }
+
     pub(crate) fn marks(&self) -> impl DoubleEndedIterator<Item = (&Answer, &Part)> {
         self.answers
             .iter()
@@ -317,6 +329,25 @@ fn version(conn: &Connection) -> Result<i64> {
 }
 
 impl<'a> Book<'a> {
+    pub(super) fn solves(&self, item: &str, task: &Task) -> bool {
+        let map = &self.course.map;
+        let posed = self.moves.home(task.reference.trim()).to_lowercase();
+        if posed == item {
+            return true;
+        }
+        let Some(item) = map.item(item) else {
+            return false;
+        };
+        let own = item
+            .r#ref
+            .as_deref()
+            .filter(|_| item.kind == ItemKind::Task);
+        let own = own.map(str::to_lowercase);
+        (item.kind.is_problem() || item.kind == ItemKind::Task)
+            && map.item(&posed).is_none()
+            && (part_of(&item.id, &posed) || own.is_some_and(|own| part_of(&own, &posed)))
+    }
+
     pub(super) fn of(conn: &'a Connection, rows: &'a Rows, course: &'a Course, now: i64) -> Self {
         Self {
             conn,

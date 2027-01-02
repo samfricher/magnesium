@@ -6,7 +6,7 @@ from datetime import timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
-from common import course_map
+from common import CHECKS, course_map
 from course_world import START, World, asks_of, items_in
 
 LONGEST, READING_DAYS, CHECK = 120, 14, 6.0
@@ -38,7 +38,7 @@ def picked(plan: dict, here: set[str], done: set[str], items: dict[str, dict]) -
             if left:
                 return [(ref, asks_of(items, ref)) for ref in left], "paper"
             continue
-        if entry["why"] == "new":
+        if entry["why"] not in CHECKS:
             return [(entry["item"], asks_of(items, entry["item"], entry["carries"]))], "new"
         form = entry["form"] or entry["item"]
         return [(entry["asked_in"] or form, list(dict.fromkeys([entry["item"], form])))], "check"
