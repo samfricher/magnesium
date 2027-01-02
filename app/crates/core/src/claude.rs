@@ -48,6 +48,7 @@ fn lesson_settings(folder: &Path) -> Value {
         },
         "permissions": {"deny": closed.collect::<Vec<_>>()},
         "enableAllProjectMcpServers": false,
+        "autoCompactWindow": 600_000,
     })
 }
 
