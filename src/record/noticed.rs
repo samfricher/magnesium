@@ -78,10 +78,10 @@ impl Row {
 
 fn barred(answer: &Answer) -> Option<Barred> {
     match answer.source {
-        _ if answer.is_test() => None,
         _ if answer.guess => Some(Barred::Guess),
         _ if answer.help != Help::None => Some(Barred::Helped),
         _ if answer.posed == Posed::StepSupplied => Some(Barred::Supplied),
+        None if answer.is_test() => None,
         None => Some(Barred::Unsaid),
         Some(SourceState::Closed) => None,
         Some(_) => Some(Barred::Open),

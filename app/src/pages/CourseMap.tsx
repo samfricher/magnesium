@@ -308,7 +308,7 @@ export function CourseMapParts({ folder, map }: { folder: string; map: CourseMap
       {sureness.length > 0 && (
         <Part head="How sure you were" className="map-sureness">
           <p className="mg-cue" data-role="sure-later">
-            Your own sureness on each marked part, set against the same idea asked again on a later day with no help.
+            Your own sureness on each marked part, set against the next time the same idea was asked on a later day, from memory and with no help.
           </p>
           <div role="list">
             {sureness.map((row) => (

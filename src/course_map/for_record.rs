@@ -64,7 +64,12 @@ impl RecordTarget {
             at: target.at.clone(),
             next_minutes: ahead.first().and_then(|block| block.minutes),
             hours: target.hours,
-            cut: owned(&scoped.cut),
+            cut: map
+                .items
+                .iter()
+                .filter(|item| scoped.is_cut(&item.id))
+                .map(|item| item.id.clone())
+                .collect(),
             scope: owned(&scoped.items),
             topics: topics
                 .map(|(id, weight)| (id.to_owned(), topic(weight)))

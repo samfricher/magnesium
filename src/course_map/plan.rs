@@ -21,6 +21,7 @@ pub(crate) enum TaskState {
     Done,
     Skipped,
     Solved,
+    Cut,
 }
 
 #[derive(Default)]
@@ -46,8 +47,11 @@ impl<'a> Standing<'a> {
                 standing.in_block.entry(id).or_insert(block.n);
             }
             for task in block.tasks.iter() {
-                let unanswered = [TaskState::Left, TaskState::Solved];
-                if block.done.is_some() && unanswered.contains(&standing.task_state(task)) {
+                let never_asked = match standing.task_state(task) {
+                    TaskState::Left | TaskState::Solved => block.done.is_some(),
+                    state => state == TaskState::Cut,
+                };
+                if never_asked {
                     continue;
                 }
                 for id in map.reaches(task) {
@@ -98,8 +102,9 @@ impl<'a> Standing<'a> {
     }
 
     pub(crate) fn task_state(&self, task: &str) -> TaskState {
+        let cut = self.scoped.is_cut(task);
         let Some(planned) = self.target.planned.get(task) else {
-            return TaskState::Left;
+            return if cut { TaskState::Cut } else { TaskState::Left };
         };
         let answered = self.evidence.answered_at(task);
         let passed = |id: &str| {
@@ -108,6 +113,8 @@ impl<'a> Standing<'a> {
         };
         if answered.is_some_and(|at| at > *planned) {
             TaskState::Done
+        } else if cut {
+            TaskState::Cut
         } else if self.map.asks(task).into_iter().all(passed) {
             TaskState::Skipped
         } else if self.evidence.solved_at(task) > Some(*planned) {
@@ -133,7 +140,7 @@ impl<'a> Standing<'a> {
                 match self.task_state(task) {
                     TaskState::Left => left = true,
                     TaskState::Skipped => out.skipped.push((block.n, task)),
-                    TaskState::Solved | TaskState::Done => {}
+                    TaskState::Solved | TaskState::Done | TaskState::Cut => {}
                 }
                 let planned = self.target.planned.get(task);
                 for id in self.map.asks(task) {
@@ -155,7 +162,7 @@ impl<'a> Standing<'a> {
     pub(crate) fn still_owed(&self, block: &'a Block) -> Vec<&'a str> {
         let tasks = block.tasks.iter().map(String::as_str);
         tasks
-            .filter(|task| self.task_state(task) == TaskState::Left && !self.scoped.is_cut(task))
+            .filter(|task| self.task_state(task) == TaskState::Left)
             .collect()
     }
 

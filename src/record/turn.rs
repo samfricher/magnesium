@@ -292,7 +292,7 @@ pub(crate) struct AnswerRecord {
     #[schemars(description = "Pre-mark learner confidence, if stated.")]
     pub(crate) confidence: Option<Sureness>,
     #[schemars(
-        description = "Whether the learner had their notes or solutions open while answering: closed (from memory), open, or peeked (looked partway). Send it only when the learner's own words or what you can see settles it; leave it out otherwise. Left out, a right answer is practice until the learner says."
+        description = "Whether the learner had their notes or solutions open while answering: closed (from memory), open, or peeked (looked partway). Send it only when the learner's own words or what you can see settles it; leave it out otherwise. Left out, a right answer is practice until the learner says; a real test mark counts as closed, so send open for an open-book one."
     )]
     pub(crate) source: Option<SourceState>,
     #[serde(default)]
@@ -305,7 +305,7 @@ pub(crate) struct AnswerRecord {
     )]
     pub(crate) sat_on: Option<String>,
     #[schemars(
-        description = "Task framing if no task is open, the answer is not to the open task, or framing changed: step_supplied, as_source or new_setting, as in reply.task.posed."
+        description = "Task framing if no task is open, the answer is not to the open task, or framing changed: step_supplied, as_source or new_setting, as in reply.task.posed. Left out on a real test mark, it is as_source: send new_setting when the test changed the structure."
     )]
     pub(crate) posed: Option<Posed>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]

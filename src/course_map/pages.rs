@@ -315,6 +315,7 @@ fn task_line(standing: &Standing<'_>, task: &str) -> Option<String> {
             ". Skipped on evidence: every item it asks has a pass since it was planned"
         }
         TaskState::Solved => ". Solution given, never answered: not done, and not owed",
+        TaskState::Cut => ". Cut: not set",
         TaskState::Left | TaskState::Done => "",
     };
     Some(line)

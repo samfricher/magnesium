@@ -138,6 +138,11 @@ impl Answer {
         self.kind == AnswerKind::Test
     }
 
+    pub(crate) fn unaided(&self) -> bool {
+        let looked = matches!(self.source, Some(SourceState::Open | SourceState::Peeked));
+        self.help == Help::None && self.posed != Posed::StepSupplied && !looked
+    }
+
     pub(crate) fn recalled(&self, part: &Part) -> bool {
         self.help == Help::None && part.mark == Mark::Right
     }
