@@ -74,11 +74,14 @@
 .formula .spaced-rel { margin-inline: 0.2778em; }
 .formula .spaced-bin { margin-inline: 0.2222em; }
 .formula :is(msub, msup, msubsup, munder, mover, munderover, mfrac, mroot) > :is(.spaced-rel, .spaced-bin),
-.formula :is(.spaced-rel, .spaced-bin):only-child { margin-inline: 0; }
+.formula .spaced-rel:only-child,
+.formula .spaced-bin:only-child { margin-inline: 0; }
 .formula math > :is(.spaced-rel, .spaced-bin):first-child,
 .formula math > mrow:first-child > :is(.spaced-rel, .spaced-bin):first-child { margin-inline-start: 0; }
-.formula math > :is(.spaced-rel, .spaced-bin):last-child,
-.formula math > mrow:last-child > :is(.spaced-rel, .spaced-bin):last-child { margin-inline-end: 0; }
+.formula math > .spaced-rel:last-child,
+.formula math > .spaced-bin:last-child,
+.formula math > mrow:last-child > .spaced-rel:last-child,
+.formula math > mrow:last-child > .spaced-bin:last-child { margin-inline-end: 0; }
 math .wbk-acc { transform: none; margin-bottom: -0.431em; }
 math .wbk-sml-acc { transform: translate(0.07em, 0); margin-bottom: -0.431em; }
 math .wbk-med-acc { transform: translate(0.14em, 0); margin-bottom: -0.431em; }
@@ -93,7 +96,12 @@ math .tml-tag { padding-left: 2em; }
   padding: 0.05rem 0 0.05rem calc(var(--hang) - 2px);
   border-left: 2px solid transparent;
 }
-.prose :is(div.task, .fmt, .fmt-step, .fmt-case) > :last-child { margin-bottom: 0; }
+.answer-card .prose,
+.prose :is(div.task, .fmt, .fmt-step, .fmt-case) {
+  > p:last-child, > ul:last-child, > ol:last-child, > blockquote:last-child, > hr:last-child, > pre:last-child,
+  > h1:last-child, > h2:last-child, > h3:last-child, > h4:last-child, > h5:last-child, > h6:last-child,
+  > .table:last-child, > .diagram:last-child, > .formula-display:last-child, > .fmt:last-child { margin-bottom: 0; }
+}
 .turn.open .prose div.task { padding-bottom: 0.2rem; border-left-color: color-mix(in srgb, var(--ink) 45%, var(--faint)); }
 
 .turn.open .tutor { margin-bottom: 0; }
