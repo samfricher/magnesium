@@ -96,7 +96,7 @@ impl Rows {
             why,
             error,
         };
-        if given.kind == AnswerKind::Test {
+        if given.kind == AnswerKind::Test && (mark != Mark::Right || given.unaided()) {
             let test = given.test.as_deref().unwrap_or("a real test");
             return verdict(Outcome::Test, format!("marked on {test}"));
         }

@@ -79,9 +79,9 @@ impl<'a> Scoped<'a> {
     }
 
     pub(crate) fn is_cut(&self, id: &str) -> bool {
-        self.state_is_cut(id)
-            || (self.map.uses.contains_key(id)
-                && self.map.uses(id).all(|used| self.state_is_cut(used)))
+        let asked = self.map.asks(id);
+        let only_asks = self.map.asks_what_it_uses(id) && !self.states.contains_key(id);
+        self.state_is_cut(id) || only_asks && asked.iter().all(|used| self.state_is_cut(used))
     }
 
     pub(crate) fn cuts(&self) -> impl Iterator<Item = Cut<'a>> + use<'a> {

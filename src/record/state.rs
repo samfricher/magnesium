@@ -15,7 +15,6 @@ pub(crate) enum Practice {
     Recalled,
     Supplied,
     Looked,
-    Helped,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -23,22 +22,20 @@ pub(crate) enum Kind {
     Gap,
     Slip,
     Practised(Practice),
-    Pass { new_setting: bool, how: Practice },
+    Pass { new_setting: bool },
     StepPass,
 }
 
 impl Kind {
     fn of(answer: &Answer, part: &Part) -> Self {
         let how = match answer.source {
-            _ if answer.help != Help::None => Practice::Helped,
             Some(SourceState::Open | SourceState::Peeked) => Practice::Looked,
             _ if answer.posed == Posed::StepSupplied => Practice::Supplied,
             _ => Practice::Recalled,
         };
         if part.passed() {
             return Self::Pass {
-                new_setting: answer.is_test() || answer.posed == Posed::NewSetting,
-                how,
+                new_setting: answer.posed == Posed::NewSetting,
             };
         }
         match part.outcome {
@@ -55,10 +52,8 @@ impl Kind {
     pub(crate) fn recalled(self) -> bool {
         match self {
             Self::Gap | Self::Slip => false,
-            Self::Practised(how) | Self::Pass { how, .. } => {
-                matches!(how, Practice::Recalled | Practice::Supplied)
-            }
-            Self::StepPass => true,
+            Self::Practised(how) => how != Practice::Looked,
+            Self::Pass { .. } | Self::StepPass => true,
         }
     }
 
@@ -113,15 +108,7 @@ impl Event {
     fn rating(&self) -> Option<Rating> {
         match (self.kind, self.sure) {
             (Kind::Slip | Kind::Practised(_), _) => None,
-            (Kind::Gap, _)
-            | (
-                Kind::Pass {
-                    how: Practice::Helped,
-                    ..
-                },
-                _,
-            ) => Some(Rating::Again),
-            (Kind::Pass { how, .. }, _) if how != Practice::Recalled => None,
+            (Kind::Gap, _) => Some(Rating::Again),
             (Kind::StepPass, _) | (Kind::Pass { .. }, Some(Sureness::Unsure | Sureness::Guess)) => {
                 Some(Rating::Hard)
             }
@@ -252,8 +239,8 @@ fn fold(list: &[Event], seen: &[Row]) -> ItemState {
         }
         state.sure_wrong |= event.sure == Some(Sureness::Sure) && event.kind == Kind::Gap && !right;
         match event.kind {
-            Kind::Pass { new_setting, how } => {
-                state.rights += u32::from(how == Practice::Recalled);
+            Kind::Pass { new_setting } => {
+                state.rights += 1;
                 state.answer_passed = state.answer_passed.max(Some(event.day));
                 state.pass(event, new_setting);
             }

@@ -656,3 +656,115 @@ fn a_sitting_holds_no_more_than_the_time_their_questions_really_take() {
     l.asks(&["outline.d"]);
     assert_eq!(l.line().len(), 4, "half an hour each, not five minutes");
 }
+
+fn a_drill_on_one_idea() -> Lesson {
+    let drill = json!({"kind": "task", "title": "Drill", "ref": "d1"});
+    let l = course(20, &[("idea", "a"), ("idea", "b")], json!({}));
+    l.tool(
+        "course_map",
+        json!({"action": "write", "target": "m", "items": [drill],
+            "links": [{"item": "task.d1", "uses": ["outline.a"]}],
+            "blocks": [{"title": "First", "tasks": ["task.d1"], "minutes": 20}]}),
+    );
+    l.wait(1);
+    l
+}
+
+#[test]
+fn a_test_question_done_with_help_or_open_notes_cancels_no_work_and_only_a_changed_one_settles() {
+    let sat = |l: &Lesson, how: Value| {
+        let test = json!({"kind": "test", "test": "Quiz", "sat_on": l.today()});
+        l.answers(with(with(marked("outline.a", "right"), test), how));
+    };
+    let drill = "new task.d1".to_owned();
+    for (how, skipped) in [
+        (json!({}), true),
+        (json!({"source": null}), true),
+        (json!({"source": "open"}), false),
+        (json!({"source": "peeked"}), false),
+        (json!({"help": "hint"}), false),
+        (json!({"posed": "step_supplied"}), false),
+    ] {
+        let l = a_drill_on_one_idea();
+        sat(&l, how.clone());
+        assert_eq!(!l.line().contains(&drill), skipped, "{how}");
+        assert_eq!(l.passes("outline.a"), usize::from(skipped), "{how}");
+    }
+
+    let settled = |how: Value| {
+        let l = a_drill_on_one_idea();
+        for _ in 0..2 {
+            sat(&l, how.clone());
+            l.days(1);
+        }
+        l.plan("outline.a")["settled"] == true
+    };
+    assert!(!settled(
+        json!({"posed": "new_setting", "source": "open", "help": "hint"})
+    ));
+    assert!(!settled(json!({"posed": "as_source"})));
+    assert!(settled(json!({"posed": "new_setting"})));
+}
+
+#[test]
+fn a_planned_drill_is_not_set_once_it_or_all_it_asks_is_cut_nor_in_the_sitting_it_was_set_aside() {
+    let drill = "new task.d1".to_owned();
+    let leave = |item: &str, choice: &str| {
+        let l = a_drill_on_one_idea();
+        assert!(l.line().contains(&drill), "{:?}", l.line());
+        l.turn(json!({"message": "talk", "leave": [{"item": item, "choice": choice}]}));
+        l.wait(2);
+        l
+    };
+    for cut in ["task.d1", "outline.a"] {
+        let l = leave(cut, "cut");
+        l.days(1);
+        assert!(!l.line().contains(&drill), "{cut}: {:?}", l.line());
+    }
+    let l = leave("outline.a", "cut");
+    let named = json!([{"ref": "task.d1", "state": "in"}]);
+    l.tool(
+        "course_map",
+        json!({"action": "write", "target": "m", "scope": named}),
+    );
+    assert!(l.line().contains(&drill), "{:?}", l.line());
+    let l = leave("task.d1", "set_aside");
+    assert_eq!(l.line(), ["new outline.b"]);
+    l.days(1);
+    assert!(l.line().contains(&drill), "{:?}", l.line());
+}
+
+#[test]
+fn a_miss_put_right_only_while_it_was_fresh_comes_back_while_other_work_is_untried() {
+    for (days, rest) in [(1, 121), (20, 24 * 60)] {
+        let l = course(days, &[("idea", "a"), ("idea", "b")], json!({}));
+        l.answers_alone("outline.a", "wrong");
+        l.answers_alone("outline.a", "right");
+        l.answers_alone("outline.a", "right");
+        l.wait(rest);
+        assert_eq!(l.line(), ["new outline.b", "again outline.a"]);
+    }
+}
+
+#[test]
+fn how_sure_they_were_is_held_against_the_first_later_answer_from_memory() {
+    let later = |answers: &[Value]| {
+        let l = course(20, &[("idea", "a")], json!({}));
+        let sure = json!({"confidence": "sure"});
+        for how in std::iter::once(&sure).chain(answers) {
+            l.asks(&["outline.a"]);
+            l.wait(5);
+            l.answers(with(marked("outline.a", "right"), how.clone()));
+            l.days(1);
+        }
+        let sure = l.read(&["map", "--target", "m"])["sureness"][0].clone();
+        (sure["asked_later"].clone(), sure["held"].clone())
+    };
+    let peeked = json!({"source": "peeked"});
+    let unsaid = json!({"source": null});
+    let helped = json!({"help": "step"});
+    let wrong = json!({"items": [{"item": "outline.a", "mark": "wrong"}]});
+    assert_eq!(later(std::slice::from_ref(&peeked)), (json!(0), json!(0)));
+    assert_eq!(later(&[unsaid, helped, json!({})]), (json!(1), json!(1)));
+    assert_eq!(later(&[peeked, wrong, json!({})]), (json!(1), json!(0)));
+}
