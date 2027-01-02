@@ -1,20 +1,28 @@
-use std::ffi::OsStr;
-use std::fs;
-use std::io;
 use std::path::{Component, Path, PathBuf};
+use std::sync::LazyLock;
 
-use super::SourceError;
-use super::text::starts_as_text;
+use ignore::gitignore::{Gitignore, GitignoreBuilder};
+use regex::Regex;
+use serde::{Deserialize, Serialize};
+
 use crate::workspace::CONTROL_DIR;
 
-pub(crate) const MAX_SOURCE_BYTES: usize = 16 * 1024 * 1024;
-pub(crate) const MAX_PDF_SOURCE_BYTES: usize = 64 * 1024 * 1024;
+const MAX_TEXT_BYTES: u64 = 16 * 1024 * 1024;
+const MAX_PDF_BYTES: u64 = 64 * 1024 * 1024;
 
-const EXCLUDED_DIRECTORIES: &[&str] = &[
+const LEFT_OUT_FOLDERS: &[&str] = &[
     ".git",
+    ".hg",
+    ".svn",
     ".claude",
     CONTROL_DIR,
     ".learn",
+    ".ssh",
+    ".gnupg",
+    ".aws",
+    ".azure",
+    ".docker",
+    ".kube",
     "node_modules",
     "vendor",
     "target",
@@ -25,6 +33,7 @@ const EXCLUDED_DIRECTORIES: &[&str] = &[
     "__pycache__",
     ".venv",
     "venv",
+    "site-packages",
     ".tox",
     ".mypy_cache",
     ".pytest_cache",
@@ -40,29 +49,17 @@ const EXCLUDED_DIRECTORIES: &[&str] = &[
     "elm-stuff",
     ".lake",
     ".build",
-    "DerivedData",
-    "CMakeFiles",
+    "deriveddata",
+    "cmakefiles",
     ".dart_tool",
     ".terraform",
     ".eggs",
     ".ruff_cache",
     ".ipynb_checkpoints",
-    ".Rproj.user",
-    ".hg",
-    ".svn",
-    "__MACOSX",
-];
-
-const GENERATED_FILES: &[&str] = &[
-    ".DS_Store",
-    "Thumbs.db",
-    "ehthumbs.db",
-    "desktop.ini",
-    "Icon\r",
-    "package-lock.json",
-    "npm-shrinkwrap.json",
-    "pnpm-lock.yaml",
-    "go.sum",
+    ".rproj.user",
+    "__macosx",
+    "_assets",
+    "site_libs",
 ];
 
 pub(crate) const SUPPORTED_EXTENSIONS: &[&str] = &[
@@ -71,437 +68,217 @@ pub(crate) const SUPPORTED_EXTENSIONS: &[&str] = &[
     "ps1", "py", "qmd", "rb", "rmd", "rs", "rst", "scss", "sh", "sql", "swift", "tex", "toml",
     "ts", "tsx", "txt", "xml", "yaml", "yml", "zsh", "cjs", "cts",
 ];
-
 const NOTE_EXTENSIONS: &[&str] = &[
     "md", "mdx", "markdown", "tex", "txt", "rst", "adoc", "qmd", "rmd", "htm", "html",
 ];
-
 pub(crate) const IMAGE_EXTENSIONS: &[&str] = &[
     "png", "jpg", "jpeg", "gif", "webp", "heic", "heif", "tif", "tiff", "bmp", "svg", "eps",
 ];
-
 pub(crate) const DOCUMENT_EXTENSIONS: &[&str] = &[
     "doc", "docx", "ppt", "pptx", "pages", "xls", "xlsx", "numbers", "odt", "odp", "ods", "rtf",
     "epub", "mobi", "djvu",
 ];
+pub(crate) const PAGE_CODE_EXTENSIONS: &[&str] =
+    &["css", "scss", "less", "js", "mjs", "cjs", "map"];
+const PAGE_CODE_FOLDERS: &[&str] = &["_assets", "site_libs", "libs", "assets", "static", "vendor"];
 
-const PRIVATE_DIRECTORIES: &[&str] = &[".ssh", ".gnupg", ".aws", ".azure", ".docker", ".kube"];
-
-const PRIVATE_FILES: &[&str] = &[
-    ".env",
-    ".envrc",
-    ".netrc",
-    ".npmrc",
-    ".pypirc",
-    ".htpasswd",
-    ".pgpass",
-    ".boto",
-    ".dockercfg",
-    "kubeconfig",
-    "service-account.json",
-    "id_rsa",
-    "id_dsa",
-    "id_ecdsa",
-    "id_ed25519",
-];
-
-const PRIVATE_EXTENSIONS: &[&str] = &[
-    "env", "key", "pem", "p12", "pfx", "ppk", "asc", "gpg", "pgp",
-];
-
-const CREDENTIAL_NAME_WORDS: &[&str] = &[
+static PRIVATE_NAME: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(concat!(
+        r"(?i)^(\.env(\..*)?|\.(envrc|netrc|npmrc|pypirc|htpasswd|pgpass|boto|dockercfg)",
+        r"|kubeconfig|service-account\.json|id_(rsa|dsa|ecdsa|ed25519)",
+        r"|.*\.(env|key|pem|p12|pfx|ppk|asc|gpg|pgp))$",
+    ))
+    .expect("the pattern is valid")
+});
+static MADE_BY_A_PROGRAM: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(concat!(
+        r"(?i)^(\._.*|~\$.*|\.~lock\..*|.*\.lock|\.DS_Store|(eh)?thumbs\.db|desktop\.ini|Icon\r",
+        r"|package-lock\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml|go\.sum)$",
+    ))
+    .expect("the pattern is valid")
+});
+static PAGE_CODE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)\.(css|scss|less|js|mjs|cjs|map|html?|json|xml|ya?ml)\b")
+        .expect("the pattern is valid")
+});
+static GLOB_LETTER: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"[\[\]{}\\]").expect("the pattern is valid"));
+const CREDENTIAL_WORDS: &[&str] = &[
     "credential",
     "credentials",
-    "key",
-    "keys",
     "secret",
     "secrets",
     "token",
     "tokens",
+    "key",
+    "keys",
 ];
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum SourceKind {
-    Text,
-    Pdf,
-}
-
-impl SourceKind {
-    pub(crate) const fn as_str(self) -> &'static str {
-        match self {
-            Self::Text => "text",
-            Self::Pdf => "pdf",
-        }
-    }
-
-    pub(super) fn parse(name: &str) -> Self {
-        if name == Self::Pdf.as_str() {
-            Self::Pdf
-        } else {
-            Self::Text
-        }
-    }
-
-    pub(crate) const fn size_limit(self) -> usize {
-        match self {
-            Self::Text => MAX_SOURCE_BYTES,
-            Self::Pdf => MAX_PDF_SOURCE_BYTES,
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum ExclusionReason {
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum LeftOut {
     BuiltIn,
-    Magnesiumignore,
-    NestedRepository,
-    Sensitive(Option<&'static str>),
-    Symlink,
+    #[serde(rename = "magnesiumignore")]
+    Ignored,
+    Link,
+    OtherFolder,
+    Outside,
+    #[serde(rename = "sensitive")]
+    PrivateName,
+    #[serde(rename = "sensitive_content")]
+    SecretText,
     TooLarge,
-    Unsupported,
     Unreadable,
-    EscapesWorkspace,
+    Unsupported,
 }
 
-impl ExclusionReason {
-    pub(crate) const fn as_str(self) -> &'static str {
+impl LeftOut {
+    pub(super) fn is_by_name(self) -> bool {
+        matches!(self, Self::BuiltIn | Self::Ignored | Self::PrivateName)
+    }
+
+    pub(crate) fn why(self) -> &'static str {
         match self {
-            Self::BuiltIn => "built_in",
-            Self::Magnesiumignore => "magnesiumignore",
-            Self::NestedRepository => "nested_repository",
-            Self::Sensitive(_) => "sensitive",
-            Self::Symlink => "symlink",
-            Self::TooLarge => "too_large",
-            Self::Unsupported => "unsupported",
-            Self::Unreadable => "unreadable",
-            Self::EscapesWorkspace => "escapes_workspace",
+            Self::BuiltIn => {
+                "a program made it, or the folder it sits in, so search never reads it"
+            }
+            Self::Ignored => "the folder's ignore list, .magnesium/magnesiumignore, leaves it out",
+            Self::Link => "it is a link, and search does not follow links",
+            Self::OtherFolder => "it sits in a folder that is a project or study folder of its own",
+            Self::Outside => "it is outside the study folder",
+            Self::PrivateName => "its name looks like a password or key file",
+            Self::SecretText => "its text looks like it holds a password or key",
+            Self::TooLarge => "it is too large for search",
+            Self::Unreadable => "it could not be opened",
+            Self::Unsupported => {
+                "search does not read this kind of file: it reads PDFs and every kind of text file"
+            }
         }
     }
 }
 
 pub(crate) struct Policy {
     pub(super) root: PathBuf,
-    rules: Vec<IgnoreRule>,
+    ignored: Gitignore,
 }
 
 impl Policy {
-    pub(crate) fn read(root: &Path) -> Result<Self, SourceError> {
-        let root = fs::canonicalize(root)
-            .map_err(|error| SourceError::io("resolve the study folder", root, error))?;
-        let rules = read_ignore_rules(&root.join(CONTROL_DIR).join("magnesiumignore"))?;
-        Ok(Self { root, rules })
-    }
-
-    pub(super) fn folder_exclusion(&self, relative: &Path) -> Option<ExclusionReason> {
-        let name = relative.file_name()?;
-        if is_private_directory(name) {
-            return Some(ExclusionReason::Sensitive(None));
-        }
-        if is_excluded_directory(name) {
-            return Some(ExclusionReason::BuiltIn);
-        }
-        if rules_exclude(&self.rules, relative, true) {
-            return Some(ExclusionReason::Magnesiumignore);
-        }
-        let folder = self.root.join(relative);
-        for marker in [".git", CONTROL_DIR] {
-            match fs::symlink_metadata(folder.join(marker)) {
-                Ok(_) => return Some(ExclusionReason::NestedRepository),
-                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-                Err(_) => return Some(ExclusionReason::Unreadable),
+    pub(crate) fn read(root: &Path) -> Result<Self, String> {
+        let root = std::fs::canonicalize(root)
+            .map_err(|error| format!("cannot resolve the study folder: {error}"))?;
+        let list = root.join(CONTROL_DIR).join("magnesiumignore");
+        let mut ignored = GitignoreBuilder::new(&root);
+        if list.exists() || list.is_symlink() {
+            let list = std::fs::read_to_string(&list)
+                .map_err(|error| format!("cannot read magnesiumignore: {error}"))?;
+            for name in list.lines().map(str::trim) {
+                let name = name.strip_prefix("./").unwrap_or(name);
+                let name = GLOB_LETTER.replace_all(name, r"\$0");
+                ignored
+                    .add_line(None, &name)
+                    .map_err(|error| format!("cannot read magnesiumignore: {error}"))?;
             }
         }
-        None
+        let ignored = ignored.build().map_err(|error| error.to_string())?;
+        Ok(Self { root, ignored })
     }
 
-    pub(super) fn file_exclusion(&self, relative: &Path) -> Option<ExclusionReason> {
-        if has_private_name(relative) {
-            return Some(ExclusionReason::Sensitive(None));
-        }
-        if let Some(word) = credential_word_in_name(relative) {
-            return Some(ExclusionReason::Sensitive(Some(word)));
-        }
-        rules_exclude(&self.rules, relative, false).then_some(ExclusionReason::Magnesiumignore)
-    }
-
-    pub(crate) fn exclusion(
-        &self,
-        relative: &Path,
-    ) -> Result<Option<ExclusionReason>, SourceError> {
-        let mut prefix = PathBuf::new();
-        let mut components = relative.components().peekable();
-        while let Some(component) = components.next() {
-            let Component::Normal(name) = component else {
-                return Ok(Some(ExclusionReason::EscapesWorkspace));
-            };
-            prefix.push(name);
-            let is_file = components.peek().is_none();
-            let path = self.root.join(&prefix);
-            match fs::symlink_metadata(&path) {
-                Ok(metadata) if metadata.file_type().is_symlink() => {
-                    return Ok(Some(ExclusionReason::Symlink));
-                }
-                Ok(metadata) if !is_file && !metadata.is_dir() => {
-                    return Ok(Some(ExclusionReason::Unsupported));
-                }
-                Err(error) if error.kind() != io::ErrorKind::NotFound => {
-                    return Err(SourceError::io("inspect", &path, error));
-                }
-                _ => {}
+    pub(super) fn by_name(&self, relative: &Path, is_folder: bool) -> Option<LeftOut> {
+        let name = relative.file_name()?.to_string_lossy();
+        let path = self.root.join(relative);
+        if is_folder {
+            if LEFT_OUT_FOLDERS.contains(&&*name.to_lowercase()) {
+                return Some(LeftOut::BuiltIn);
             }
-            let excluded = if is_file {
-                self.file_exclusion(&prefix)
-            } else {
-                self.folder_exclusion(&prefix)
-            };
-            if excluded.is_some() {
-                return Ok(excluded);
+            if path.join(".git").exists() || path.join(CONTROL_DIR).exists() {
+                return Some(LeftOut::OtherFolder);
             }
+        } else if PRIVATE_NAME.is_match(&name) || credential_word(relative).is_some() {
+            return Some(LeftOut::PrivateName);
+        } else if MADE_BY_A_PROGRAM.is_match(&name)
+            || PAGE_CODE.is_match(&name) && page_code_folder(&relative.to_string_lossy()).is_some()
+        {
+            return Some(LeftOut::BuiltIn);
         }
-        Ok(None)
+        let ignored = self.ignored.matched(&path, is_folder).is_ignore();
+        ignored.then_some(LeftOut::Ignored)
+    }
+
+    pub(super) fn exclusion(&self, relative: &Path) -> Option<LeftOut> {
+        let inside = |part| matches!(part, Component::Normal(_));
+        if !relative.components().all(inside) {
+            return Some(LeftOut::Outside);
+        }
+        relative
+            .ancestors()
+            .filter(|part| !part.as_os_str().is_empty())
+            .find_map(|part| {
+                let link = self.root.join(part).is_symlink();
+                let is_folder = part != relative;
+                link.then_some(LeftOut::Link)
+                    .or_else(|| self.by_name(part, is_folder))
+            })
     }
 }
 
-pub(crate) fn source_exclusion(
-    root: &Path,
-    relative: &Path,
-) -> Result<Option<ExclusionReason>, SourceError> {
-    Policy::read(root)?.exclusion(relative)
-}
-
-pub(super) fn is_excluded_directory(name: &OsStr) -> bool {
-    is_one_of(name, EXCLUDED_DIRECTORIES)
-}
-
-pub(super) fn is_private_directory(name: &OsStr) -> bool {
-    is_one_of(name, PRIVATE_DIRECTORIES)
-}
-
-fn is_one_of(name: &OsStr, names: &[&str]) -> bool {
-    name.to_str()
-        .is_some_and(|name| names.iter().any(|known| name.eq_ignore_ascii_case(known)))
-}
-
-fn has_private_name(path: &Path) -> bool {
-    let Some(name) = path.file_name() else {
-        return false;
-    };
-    is_one_of(name, PRIVATE_FILES)
-        || has_extension(path, PRIVATE_EXTENSIONS)
-        || name
-            .to_str()
-            .is_some_and(|name| name.to_ascii_lowercase().starts_with(".env."))
+pub(crate) fn source_exclusion(root: &Path, relative: &Path) -> Result<Option<LeftOut>, String> {
+    Ok(Policy::read(root)?.exclusion(relative))
 }
 
 pub(crate) fn has_extension(path: &Path, extensions: &[&str]) -> bool {
-    path.extension()
-        .is_some_and(|extension| is_one_of(extension, extensions))
+    let extension = path.extension().unwrap_or_default().to_string_lossy();
+    extensions.contains(&&*extension.to_lowercase())
 }
 
-fn word_in_name(path: &Path, applies: impl Fn(&str) -> bool) -> Option<&'static str> {
-    let stem = path.file_stem()?.to_str()?.to_ascii_lowercase();
-    stem.split(|character: char| !character.is_ascii_alphanumeric())
-        .find_map(|part| {
-            CREDENTIAL_NAME_WORDS
-                .iter()
-                .copied()
-                .find(|word| *word == part && applies(word))
-        })
+pub(crate) fn is_pdf(path: &Path) -> bool {
+    has_extension(path, &["pdf"])
 }
 
-fn is_key(word: &str) -> bool {
-    matches!(word, "key" | "keys")
+pub(super) fn by_kind(path: &Path, size: u64) -> Option<LeftOut> {
+    let most = if is_pdf(path) {
+        MAX_PDF_BYTES
+    } else {
+        MAX_TEXT_BYTES
+    };
+    if has_extension(path, IMAGE_EXTENSIONS) || has_extension(path, DOCUMENT_EXTENSIONS) {
+        Some(LeftOut::Unsupported)
+    } else {
+        (size > most).then_some(LeftOut::TooLarge)
+    }
 }
 
-pub(super) fn is_a_note(path: &Path) -> bool {
+fn credential_words(path: &Path) -> Vec<String> {
+    let stem = path.file_stem().unwrap_or_default().to_string_lossy();
+    let stem = stem.to_lowercase();
+    let words = stem.split(|c: char| !c.is_ascii_alphanumeric());
+    words
+        .filter(|word| CREDENTIAL_WORDS.contains(word))
+        .map(str::to_owned)
+        .collect()
+}
+
+pub(super) fn is_a_note_on_keys(path: &Path) -> bool {
     has_extension(path, NOTE_EXTENSIONS)
+        && credential_words(path)
+            .iter()
+            .any(|word| word.starts_with("key"))
 }
 
-fn is_a_document_or_image(path: &Path) -> bool {
-    [&["pdf"], DOCUMENT_EXTENSIONS, IMAGE_EXTENSIONS]
-        .iter()
-        .any(|extensions| has_extension(path, extensions))
-}
-
-fn credential_word_in_name(path: &Path) -> Option<&'static str> {
-    if is_a_document_or_image(path) {
+pub(super) fn credential_word(path: &Path) -> Option<String> {
+    let never = [&["pdf"], DOCUMENT_EXTENSIONS, IMAGE_EXTENSIONS];
+    if never.iter().any(|kinds| has_extension(path, kinds)) {
         return None;
     }
-    let note = is_a_note(path);
-    word_in_name(path, |word| !(note && is_key(word)))
+    let note = has_extension(path, NOTE_EXTENSIONS);
+    let mut words = credential_words(path).into_iter();
+    words.find(|word| !(note && word.starts_with("key")))
 }
 
-pub(super) fn key_word_in_note_name(path: &Path) -> Option<&'static str> {
-    is_a_note(path)
-        .then(|| word_in_name(path, is_key))
-        .flatten()
-}
-
-fn is_left_by_a_program(path: &Path) -> bool {
-    let Some(name) = path.file_name() else {
-        return false;
-    };
-    has_extension(path, &["lock"])
-        || is_one_of(name, GENERATED_FILES)
-        || name.to_str().is_some_and(|name| {
-            ["._", "~$", ".~lock."]
-                .iter()
-                .any(|start| name.starts_with(start))
-        })
-}
-
-pub(super) fn kind_to_read(path: &Path, size: u64) -> Result<SourceKind, ExclusionReason> {
-    if is_left_by_a_program(path) {
-        return Err(ExclusionReason::BuiltIn);
-    }
-    let kind = if has_extension(path, &["pdf"]) {
-        SourceKind::Pdf
-    } else {
-        SourceKind::Text
-    };
-    if size > kind.size_limit() as u64 {
-        return Err(ExclusionReason::TooLarge);
-    }
-    if kind == SourceKind::Pdf || has_extension(path, SUPPORTED_EXTENSIONS) {
-        return Ok(kind);
-    }
-    if is_a_document_or_image(path) {
-        return Err(ExclusionReason::Unsupported);
-    }
-    match starts_as_text(path) {
-        Ok(true) => Ok(kind),
-        Ok(false) => Err(ExclusionReason::Unsupported),
-        Err(_) => Err(ExclusionReason::Unreadable),
-    }
-}
-
-struct IgnoreRule {
-    negated: bool,
-    directory_only: bool,
-    anchored: bool,
-    segments: Vec<String>,
-}
-
-fn read_ignore_rules(path: &Path) -> Result<Vec<IgnoreRule>, SourceError> {
-    let contents = match fs::read_to_string(path) {
-        Ok(contents) => contents,
-        Err(error) if error.kind() == io::ErrorKind::NotFound && !path.is_symlink() => {
-            return Ok(Vec::new());
-        }
-        Err(error) => return Err(SourceError::io("read magnesiumignore", path, error)),
-    };
-    let mut rules = Vec::new();
-    for (index, line) in contents.lines().enumerate() {
-        rules.extend(parse_ignore_rule(line).map_err(|message| {
-            SourceError::Invalid(format!(
-                "invalid magnesiumignore {} at line {}: {message}",
-                path.display(),
-                index + 1
-            ))
-        })?);
-    }
-    Ok(rules)
-}
-
-fn parse_ignore_rule(line: &str) -> Result<Option<IgnoreRule>, &'static str> {
-    let line = line.trim();
-    if line.is_empty() || line.starts_with('#') {
-        return Ok(None);
-    }
-    let (negated, pattern) = line
-        .strip_prefix('!')
-        .map_or((false, line), |pattern| (true, pattern));
-    let anchored = pattern.starts_with('/');
-    let pattern = pattern.trim_start_matches('/');
-    let directory_only = pattern.ends_with('/');
-    let pattern = pattern.trim_end_matches('/');
-    if pattern.is_empty() {
-        return Err("pattern must name a workspace-relative path");
-    }
-    let segments: Vec<String> = pattern.split('/').map(ToOwned::to_owned).collect();
-    if segments
+pub(crate) fn page_code_folder(path: &str) -> Option<String> {
+    let parts = path.split('/').collect::<Vec<_>>();
+    let folders = &parts[..parts.len() - 1];
+    let at = folders
         .iter()
-        .any(|segment| matches!(segment.as_str(), "" | "." | ".."))
-    {
-        return Err("pattern cannot contain empty, `.` or `..` path segments");
-    }
-    Ok(Some(IgnoreRule {
-        negated,
-        directory_only,
-        anchored,
-        segments,
-    }))
-}
-
-fn rules_exclude(rules: &[IgnoreRule], relative: &Path, is_directory: bool) -> bool {
-    let Some(path) = relative
-        .iter()
-        .map(OsStr::to_str)
-        .collect::<Option<Vec<_>>>()
-    else {
-        return false;
-    };
-    rules
-        .iter()
-        .rev()
-        .find(|rule| rule.matches(&path, is_directory))
-        .is_some_and(|rule| !rule.negated)
-}
-
-impl IgnoreRule {
-    fn matches(&self, path: &[&str], is_directory: bool) -> bool {
-        if self.directory_only && !is_directory {
-            return false;
-        }
-        if self.anchored || self.segments.len() > 1 {
-            segments_match(&self.segments, path)
-        } else {
-            path.iter()
-                .any(|segment| wildcard_match(&self.segments[0], segment))
-        }
-    }
-}
-
-fn segments_match(pattern: &[String], path: &[&str]) -> bool {
-    glob(
-        pattern,
-        path,
-        |segment| segment == "**",
-        |segment, name| wildcard_match(segment, name),
-    )
-}
-
-fn wildcard_match(pattern: &str, value: &str) -> bool {
-    glob(
-        &pattern.chars().collect::<Vec<_>>(),
-        &value.chars().collect::<Vec<_>>(),
-        |character| *character == '*',
-        |character, found| *character == '?' || character == found,
-    )
-}
-
-fn glob<P, V>(
-    pattern: &[P],
-    value: &[V],
-    is_star: impl Fn(&P) -> bool,
-    matches: impl Fn(&P, &V) -> bool,
-) -> bool {
-    let (mut next, mut at) = (0, 0);
-    let mut star = None;
-    while at < value.len() {
-        if next < pattern.len() && is_star(&pattern[next]) {
-            star = Some((next, at));
-            next += 1;
-        } else if next < pattern.len() && matches(&pattern[next], &value[at]) {
-            next += 1;
-            at += 1;
-        } else if let Some((place, retry)) = star {
-            star = Some((place, retry + 1));
-            next = place + 1;
-            at = retry + 1;
-        } else {
-            return false;
-        }
-    }
-    pattern[next..].iter().all(is_star)
+        .position(|part| PAGE_CODE_FOLDERS.contains(part) || part.ends_with("_files"))?;
+    Some(parts[..=at].join("/"))
 }

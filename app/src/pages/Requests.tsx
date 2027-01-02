@@ -19,14 +19,11 @@ export function Requests({ folder, front }: { folder: string; front: boolean }) 
     const mine = ++asks.current;
     try {
       const found = await api.standing(folder, change);
-      if (change) asks.current += 1;
-      if (change || mine === asks.current) setKept(found);
+      if (mine === asks.current) setKept(found);
       return true;
     } catch (problem) {
-      if (!change && mine !== asks.current) return false;
       note(problem);
-      if (change) void ask();
-      else setKept((was) => was ?? []);
+      setKept((was) => was ?? []);
       return false;
     }
   };

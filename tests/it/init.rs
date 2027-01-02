@@ -12,7 +12,7 @@ fn new_folder() -> TestEnvironment {
 }
 
 fn init(e: &TestEnvironment) -> Value {
-    e.json(&["init", "--json"])
+    e.json(&["init"])
 }
 
 fn read_json(path: &Path) -> Value {
@@ -40,18 +40,12 @@ fn plugin_dir(report: &Value) -> PathBuf {
 }
 
 fn rules(report: &Value) -> Value {
-    let folder = plugin_dir(report).to_str().unwrap().replace('\\', "/");
-    let folder = match folder.split_once(':') {
-        Some((drive, rest)) if cfg!(windows) => format!("/{}{rest}", drive.to_ascii_lowercase()),
-        _ => folder,
-    };
+    let folder = plugin_dir(report).display().to_string();
     json!([
         "mcp__plugin_magnesium_magnesium__*",
         format!("Read(/{folder}/**)"),
         "Skill(magnesium:learn)",
         "Skill(magnesium:papers)",
-        "Skill(magnesium:help)",
-        "Bash(magnesium digest)",
     ])
 }
 
@@ -78,7 +72,7 @@ fn init_makes_an_empty_study_folder_once_and_leaves_the_learners_files_alone() {
         let times = excluded.lines().filter(|kept| *kept == line).count();
         assert_eq!(times, 1, "{line}: {excluded}");
     }
-    let info = e.json(&["info", "--json"]);
+    let info = e.json(&["info"]);
     assert_eq!(info["record"]["messages"], 0, "{info}");
 
     let kept = [e.control("config.toml"), exclude, folder_settings(&e)];
@@ -93,13 +87,10 @@ fn init_makes_an_empty_study_folder_once_and_leaves_the_learners_files_alone() {
 
     let nested = e.workspace.join("statistics");
     fs::create_dir(&nested).unwrap();
-    let mut command = e.command_in(&e.root);
-    if cfg!(windows) {
-        command.env_remove("HOME");
-    }
-    let output = command
+    let output = e
+        .command_in(&e.root)
         .env("PATH", &e.root)
-        .args(["init", "--json"])
+        .args(["init"])
         .arg(&nested)
         .output()
         .unwrap();
@@ -116,7 +107,6 @@ fn init_makes_an_empty_study_folder_once_and_leaves_the_learners_files_alone() {
     assert_eq!(shared, ["claude-plugin"], "no learner state is shared");
 }
 
-#[cfg(unix)]
 #[test]
 fn init_does_not_write_through_a_link_in_place_of_the_git_exclude_file() {
     let e = new_folder();
@@ -161,15 +151,13 @@ fn the_plugin_is_this_binarys_own_and_is_enabled_for_this_folder_only() {
     write(&theirs.join("skills/learn/plan.md"), "no longer shipped");
     assert_eq!(init(&e)["claude"]["status"], "enabled");
     assert!(!theirs.join("skills/checks").exists());
-    let mut wanted: Vec<_> = files_under(&ours)
+    let wanted: Vec<_> = files_under(&ours)
         .into_iter()
         .map(|path| {
             let bytes = fs::read(&path).unwrap();
             (path.strip_prefix(&ours).unwrap().to_owned(), bytes)
         })
         .collect();
-    let guide = fs::read(repo_root().join("docs/user-guide.md")).unwrap();
-    wanted.push((PathBuf::from("skills/help/user-guide.md"), guide));
     assert_eq!(files_under(&theirs).len(), wanted.len());
     for (relative, bytes) in wanted {
         let copied = fs::read(theirs.join(&relative)).unwrap();
@@ -243,7 +231,7 @@ fn a_store_init_cannot_use_is_refused_and_left_as_it_is() {
     refused_whole(
         "config.toml",
         b"workspace_id = [not valid TOML\n",
-        "rerun `magnesium init` to resume",
+        "invalid TOML",
     );
     refused_whole("record.sqlite", b"some other database", "record");
 
@@ -256,18 +244,17 @@ fn a_store_init_cannot_use_is_refused_and_left_as_it_is() {
         .unwrap()
         .pragma_query_value(None, "user_version", |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 14);
+    assert_eq!(version, 101);
 
     let other = TestEnvironment::study();
     let copied = other.control("record.sqlite");
     fs::copy(e.control("record.sqlite"), &copied).unwrap();
     let before = fs::read(&copied).unwrap();
-    let said = other.refused(&["info", "--json"]);
+    let said = other.refused(&["info"]);
     assert!(said.contains("workspace_mismatch"), "{said}");
     assert_eq!(fs::read(&copied).unwrap(), before);
 }
 
-#[cfg(unix)]
 #[test]
 fn what_init_makes_is_private_and_never_written_through_a_link() {
     use std::os::unix::fs::{PermissionsExt, symlink};

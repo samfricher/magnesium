@@ -1,3 +1,6 @@
+import assert from "node:assert/strict";
+import { setTimeout as sleep } from "node:timers/promises";
+
 const FOLDER = "/Users/you/Study/Biochemistry";
 const DAY = 86_400_000;
 const ago = (days, minutes = 0) => Date.now() - days * DAY + minutes * 60_000;
@@ -46,9 +49,15 @@ const plot = [
   turn("demo", ago(2), "I'm back. Let's continue.", `Last time ended at the rate equation. Take reciprocals of both sides and see what kind of line it gives.\n\n${FORM}`, FORM),
   turn("demo", ago(2, 1), "1/v = (K_m/V_max)(1/[S]) + 1/V_max", "Right, and that is the whole of the Lineweaver–Burk form: a straight line, slope $\\frac{K_m}{V_{max}}$, intercept $\\frac{1}{V_{max}}$.", null, true),
 ];
-const page = (turns) => {
+const page = (turns, from = 0) => {
   const { task } = turns.at(-1) ?? { task: null };
-  return { from: 0, turns, last_noted: { task } };
+  return { from, turns, last_noted: { task } };
+};
+const LONG = Array.from({ length: 60 }, (_, n) => turn("demo", ago(2, n), `Question ${n}`, Array(4 + (n % 5) * 3).fill(OPENING).join("\n\n"), null));
+const longPage = ({ before, limit }) => {
+  const end = before ? LONG.findIndex(({ ms }) => ms === before) : LONG.length;
+  const from = Math.max(0, end - limit);
+  return { ...page(LONG.slice(from, end), from), before_ms: LONG[from - 1]?.ms };
 };
 const markOf = ({ ms, session }, more = {}) => ({
   id: `${session}-${ms}`,
@@ -88,11 +97,20 @@ const REPAIR = "Repair: reading $V_{max}$ and $K_m$";
 const PLANNED = plan("2026-11-17", ["Diagnostic paper", REPAIR, "Paper B", "Cold redos of the gap log", "Paper C"]);
 const MOVED = plan("2026-11-24", ["Diagnostic paper", REPAIR, "Cold redos of the gap log", "Paper B", "Paper C"]);
 
-export const pdf = (lines) => {
+export const pdf = (lines, squares) => {
+  const own = 4 + lines.length * 2;
   const pages = lines.map((line, n) => {
-    const words = `BT /F1 30 Tf 60 700 Td (Week 4 slides) Tj ET BT /F1 22 Tf 60 640 Td (${line}) Tj ET`;
-    return `${4 + n * 2} 0 obj <</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]/Contents ${5 + n * 2} 0 R/Resources<</Font<</F1 3 0 R>>>>>> endobj\n${5 + n * 2} 0 obj <</Length ${words.length}>> stream\n${words}\nendstream endobj\n`;
+    const words = `BT /F1 30 Tf 60 700 Td (Week 4 slides) Tj ET BT /F1 22 Tf 60 640 Td (${line}) Tj ET${squares ? " BT /F2 100 Tf 60 500 Td (n) Tj ET" : ""}`;
+    return `${4 + n * 2} 0 obj <</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]/Contents ${5 + n * 2} 0 R/Resources<</Font<</F1 3 0 R/F2 ${own} 0 R>>>>>> endobj\n${5 + n * 2} 0 obj <</Length ${words.length}>> stream\n${words}\nendstream endobj\n`;
   });
+  if (squares) {
+    const font = squares.toString("hex");
+    pages.push(
+      `${own} 0 obj <</Type/Font/Subtype/Type1/BaseFont/AAAAAA+Squares/FirstChar 110/LastChar 110/Widths[761]/Encoding<</Differences[110/a73]>>/FontDescriptor ${own + 1} 0 R>> endobj\n`,
+      `${own + 1} 0 obj <</Type/FontDescriptor/FontName/AAAAAA+Squares/Flags 4/FontFile3 ${own + 2} 0 R>> endobj\n`,
+      `${own + 2} 0 obj <</Subtype/Type1C/Filter/ASCIIHexDecode/Length ${font.length}>> stream\n${font}\nendstream endobj\n`,
+    );
+  }
   const kids = lines.map((_, n) => `${4 + n * 2} 0 R`).join(" ");
   return `%PDF-1.4\n1 0 obj <</Type/Catalog/Pages 2 0 R>> endobj\n2 0 obj <</Type/Pages/Kids[${kids}]/Count ${lines.length}>> endobj\n3 0 obj <</Type/Font/Subtype/Type1/BaseFont/Helvetica>> endobj\n${pages.join("")}trailer <</Root 1 0 R>>\n%%EOF`;
 };
@@ -166,6 +184,7 @@ const sessionTab = (session, title) => ({ key: session, kind: "session", folder:
 const atHome = windowOf(homeTab());
 const inCourse = windowOf(homeTab(FOLDER));
 const inLesson = windowOf(homeTab(), sessionTab("demo", "Reading $V_{max}$ and $K_m$ from a Lineweaver–Burk plot"));
+const ofThree = windowOf(homeTab(), sessionTab("demo-0", "Taking reciprocals of the rate equation"), sessionTab("demo", "Reading $V_{max}$ and $K_m$ from a Lineweaver–Burk plot"));
 const inEarlier = windowOf(homeTab(), sessionTab("demo-0", "Taking reciprocals of the rate equation"));
 
 const COURSE = {
@@ -229,11 +248,238 @@ const refuses = () => {
   throw "Claude Code did not change the model: Model 'claude-opus-4-6' not found.";
 };
 
+const readsBack = (steps) => async ({ page }) => {
+  await page.mouse.move(520, 360);
+  const { finger, text, worst } = await page.evaluate(async (steps) => {
+    const view = document.querySelector(".in-front .surface");
+    const drawn = () => new Promise((done) => requestAnimationFrame(() => setTimeout(done)));
+    const seen = () => [200, 300, 400, 500].map((y) => document.elementFromPoint(520, y)?.closest(".prose > *, .you")).find(Boolean);
+    let [finger, text, worst] = [0, 0, 0];
+    for (let n = 0; n < steps + 5; n++) {
+      const from = view.scrollTop;
+      const held = seen();
+      const was = held?.getBoundingClientRect().top;
+      if (n < steps) view.scrollBy(0, -120);
+      const by = from - view.scrollTop;
+      await drawn();
+      if (!held) continue;
+      finger += by;
+      const moved = held.getBoundingClientRect().top - was;
+      text += moved;
+      worst = Math.max(worst, Math.abs(moved - by));
+    }
+    return { finger, text, worst };
+  }, steps);
+  if (Math.abs(text - finger) > 120) throw new Error(`the words moved ${Math.round(text)}px while the reader scrolled ${finger}px`);
+  if (worst > 2) throw new Error(`the words were ${Math.round(worst)}px out of place for a moment`);
+};
+const keepsThePlace = async (on) => {
+  await on.page.evaluate(() => {
+    const view = document.querySelector(".in-front .surface");
+    view.scrollTop = view.scrollHeight - view.clientHeight - 6000;
+  });
+  await on.page.waitForTimeout(500);
+  const top = await on.page.evaluateHandle(() => {
+    const line = document.querySelector(".in-front .surface").getBoundingClientRect().top;
+    const drawn = [...document.querySelectorAll(".in-front .prose > *")].filter((piece) => piece.checkVisibility({ contentVisibilityAuto: true }));
+    const held = drawn.find((piece) => piece.getBoundingClientRect().bottom > line);
+    const lesson = document.querySelector(".in-front .now");
+    const lengths = new Set();
+    new ResizeObserver(() => lengths.add(lesson.offsetHeight)).observe(lesson);
+    return { held, was: held.getBoundingClientRect().top, lengths };
+  });
+  const stayed = async (when) => {
+    await on.page.waitForTimeout(1000);
+    const moved = await top.evaluate(({ held, was }) => held.getBoundingClientRect().top - was);
+    if (Math.abs(moved) > 2) throw new Error(`the words moved ${Math.round(moved)}px ${when}`);
+  };
+  await menu("plan")(on);
+  await stayed("as the plan opened");
+  const steps = await top.evaluate(({ lengths }) => lengths.size);
+  if (steps > 8) throw new Error(`the page changed length ${steps} times as the plan opened`);
+  const tab = (n) => on.page.locator(`[data-drive="tab-${n}"]`).click();
+  await tab(2);
+  await on.page.evaluate(() => document.documentElement.style.setProperty("--size", "20px"));
+  await on.page.waitForTimeout(300);
+  await tab(3);
+  await stayed("as the text got larger under another tab");
+  await readsBack(60)(on);
+};
+
+const front = (on, what) => on.page.locator(`.in-front ${what}`);
+const line = (on) => front(on, '[data-drive="composer"]');
+const inWindow = async (on, what) => {
+  const { width, height } = on.page.viewportSize();
+  const box = await front(on, what).boundingBox();
+  assert.ok(box && box.x >= 0 && box.y >= 0 && box.x + box.width <= width && box.y + box.height <= height, `${what} is out of sight: ${JSON.stringify(box)}`);
+};
+
+const failsToStart = async (on) => {
+  on.answers.send_new_lesson = async () => {
+    await on.say({ type: "ready", session_id: "begun", problems: [], plugin_missing: false });
+    await sleep(100);
+    throw "The tutor could not be reached.";
+  };
+  await on.send("the slope of the line");
+  await on.page.getByText("could not be reached").waitFor();
+  assert.equal(await line(on).innerText(), "the slope of the line", "the words come back to the line");
+  let kept = [];
+  on.answers.set_window_state = ({ value }) => void (kept = value.tabs);
+  await menu("plan")(on);
+  await on.page.waitForTimeout(1500);
+  assert.equal(kept.at(-1)?.session, null, "the lesson that never began is not kept");
+  const again = on.page.waitForRequest((request) => /"cmd":"send/.test(request.postData()));
+  await line(on).press("Enter");
+  await again;
+};
+const startsAgainInVain = async (on) => {
+  await on.say({ type: "notice", kind: "record_unopened", text: "The record could not be opened." });
+  on.answers.open_session = () => {
+    throw "Claude Code is not on this Mac.";
+  };
+  await front(on, '[data-drive="start-again"]').click();
+  await on.page.getByText("is not on this Mac").waitFor();
+  assert.equal(await front(on, ".turn").count(), 3, "the lesson stays on the page");
+};
+const refusesWhileBusy = async (on) => {
+  const [turns, refused] = [front(on, ".turn"), "The tutor is still answering. Send your message again when it finishes."];
+  const before = await turns.count();
+  on.answers.send = async () => {
+    await on.say({ type: "turn_started" });
+    await on.say({ type: "text_delta", text: "The plan is " });
+    await sleep(200);
+    throw refused;
+  };
+  await on.send("and the units?");
+  await on.page.getByText(refused).waitFor();
+  assert.equal(await line(on).innerText(), "and the units?", "the words are back in the box");
+  await turns.last().getByText("The plan is").waitFor({ timeout: 1000 });
+  await on.say({ type: "text_done", text: "The plan is ready." });
+  await on.say({ type: "turn_ended", ok: true, interrupted: false, error: null });
+  await on.say({ type: "settled" });
+  await turns.last().getByText("The plan is ready.").waitFor();
+  assert.deepEqual([await turns.count(), await turns.last().locator(".you").count()], [before + 1, 0], "the reply stands as a turn of its own");
+  on.answers.send = () => null;
+  const again = on.page.waitForRequest((request) => /"cmd":"send/.test(request.postData()));
+  await line(on).press("Enter");
+  await again;
+};
+const startsDuringAReply = async (on) => {
+  let opened = 0;
+  on.answers.open_session = () => void (opened += 1);
+  await on.send("why divide?");
+  await on.say({ type: "turn_started" });
+  await on.say({ type: "text_delta", text: "Because the line " });
+  await menu("new-session")(on);
+  await front(on, '[data-drive="start-session"]').click();
+  await on.page.getByText("still answering").waitFor();
+  assert.equal(opened, 0, "the reply under way keeps the tutor");
+};
+const drawsDiagrams = async (on) => {
+  await on.send("Draw the cycle");
+  await on.say({ type: "turn_started" });
+  const writes = async (text) => {
+    await on.say({ type: "text_delta", text });
+    await on.page.waitForTimeout(300);
+  };
+  for (const text of ["One turn:\n\n```mermaid\ngraph LR\n  E[Enzyme] --> ES[Com", "plex]\n", "  ES --> P[Prod", "uct]\n"]) await writes(text);
+  await on.page.waitForTimeout(1500);
+  assert.equal(await front(on, ":is(.diagram, .undrawn)").count(), 0, "half a diagram is not drawn");
+  await writes("```\n\nThe enzyme ");
+  const drawn = await front(on, ".diagram svg").elementHandle();
+  await writes("comes back.");
+  assert.ok(await drawn.evaluate((svg) => svg.isConnected), "a drawn diagram stays while the reply goes on");
+};
+const readsUp = async (on) => {
+  await on.page.setViewportSize({ width: 1040, height: 520 });
+  await front(on, '[data-drive="answer"]').click();
+  await on.page.keyboard.type("4 x 0.5");
+  await front(on, ".surface").evaluate((view) => view.scrollTo(0, 0));
+  await front(on, ".foot.away").waitFor();
+};
+const seesMore = async (on) => {
+  await front(on, ".answer-card .plus").click();
+  await on.page.waitForTimeout(300);
+  await inWindow(on, ".answer-card .plus-menu");
+  await on.page.keyboard.press("Escape");
+};
+const seesModels = async (on) => {
+  await on.page.keyboard.press("Meta+Shift+J");
+  await on.page.waitForTimeout(300);
+  await inWindow(on, ".model-list");
+  await on.page.keyboard.press("Escape");
+  await on.page.keyboard.type(" =");
+  assert.equal(await front(on, '[data-drive="answer"]').innerText(), "4 x 0.5 =", "the keys go back to the answer");
+  await on.page.keyboard.press("Meta+Shift+J");
+};
+const findsSymbols = async (on) => {
+  await inWindow(on, '[data-drive="maths-find"]');
+  await on.page.keyboard.type("alpha");
+  await on.page.keyboard.press("Enter");
+  assert.match(await line(on).innerText(), /α|alpha/);
+  await on.page.keyboard.type("\\");
+  await inWindow(on, '[data-drive="maths-find"]');
+};
+const closesLinks = async (on) => {
+  const cited = front(on, ".tutor a").filter({ hasText: "Week 4" }).first();
+  assert.equal(await cited.getAttribute("tabindex"), "0");
+  await front(on, '[data-drive="from-memory"]').click();
+  assert.equal(await cited.evaluate((link) => (link.focus(), document.activeElement === link)), false, "a closed link takes no focus");
+  assert.equal(await cited.evaluate((link) => getComputedStyle(link).textDecorationLine), "none", "a closed link does not look like one");
+};
+const secondTakesTheTutor = async (on) => {
+  const sent = [];
+  let open = "";
+  on.answers.open_session = async ({ session }) => {
+    await sleep(800);
+    open = session;
+  };
+  on.answers.send = ({ text }) => void sent.push([open, text]);
+  await on.type("words for the first");
+  await on.page.keyboard.press("Enter");
+  await on.page.locator('[data-drive="tab-2"]').click();
+  await on.type("words for the second");
+  await on.page.keyboard.press("Enter");
+  await on.page.waitForTimeout(2500);
+  await on.page.locator('[data-drive="tab-3"]').click();
+  assert.deepEqual([sent, await line(on).innerText()], [[["demo-0", "words for the second"]], "words for the first"]);
+};
+const erasesNothing = async (on) => {
+  await on.type("half a thought");
+  await on.page.evaluate(() => document.activeElement.blur());
+  await on.page.keyboard.press("Meta+Backspace");
+  assert.equal(await line(on).innerText(), "half a thought");
+};
+const picksADocument = async (on) => {
+  let stopped = 0;
+  on.answers.interrupt = () => void (stopped += 1);
+  await on.send("Why is the intercept the reciprocal?");
+  await on.say({ type: "turn_started" });
+  await on.page.keyboard.press("Meta+Shift+O");
+  const picker = on.page.locator(".layer");
+  await picker.waitFor();
+  await on.page.keyboard.press("Meta+P");
+  await on.page.keyboard.press("Meta+W");
+  await on.page.waitForTimeout(200);
+  assert.ok(await picker.isVisible(), "keys do nothing behind it");
+  await on.page.evaluate(() => document.activeElement.blur());
+  await on.page.keyboard.press("Escape");
+  await picker.waitFor({ state: "detached" });
+  assert.equal(stopped, 0, "Escape closes the menu and leaves the reply");
+  await on.page.keyboard.press("Meta+Shift+O");
+  await picker.waitFor();
+  await menu("plan")(on);
+  await picker.waitFor({ state: "detached" });
+  await on.page.keyboard.press("Meta+P");
+  await front(on, ".side").waitFor();
+};
+
 const SCENES = {
   "s1-cold": atHome,
   "s1-cold-first": { ...atHome, workspaces: () => [] },
   "s2-start": lesson(),
   "s2-answer": answered(),
+  "long-lesson": { ...lesson(readsBack(200), keepsThePlace), ...ofThree, lesson_page: longPage },
   "s3-before": answered(writes("I skipped three days and the midterm moved, change the plan", CHANGED, { cut: 120 })),
   "s3-after": answered(changes),
   "s4-return": answered(changes, asksAside, writes("OK, back to the task", BACK, { task: BACK.slice(BACK.indexOf("The line")) })),
@@ -245,13 +491,13 @@ const SCENES = {
   "session-earlier": inEarlier,
   settings: { ...atHome, steps: [menu("settings")] },
   "settings-keys": { ...atHome, steps: [menu("keys-help")] },
-  material: { ...inCourse, steps: [click("material-part"), click("material"), (on) => on.click(".file-row")] },
+  material: { ...inCourse, course_map: () => MAP, steps: [click("material-part"), click("material"), (on) => on.click(".file-row")] },
   panel: answered(menu("plan")),
   "panel-changed": answered(changes, menu("plan")),
   "first-more": fresh(click("more")),
   "line-more": answered(click("more")),
   "line-more-typing": answered(typed, click("more")),
-  symbols: lesson(menu("symbols")),
+  symbols: lesson(menu("symbols"), findsSymbols),
   attach: lesson(menu("attach")),
   "model-list": fresh(...listsModels),
   "model-list-waiting": { ...fresh(...listsModels), ...runningOn(fable, { waiting: ["Opus 5.6", "Sonnet 5.6"] }) },
@@ -286,6 +532,16 @@ const SCENES = {
     await on.say({ type: "notice", kind: "model_unavailable", text: "Opus 4.6 isn’t available to you. Pick another model, then send your message again." });
     await on.say({ type: "turn_ended", ok: false, interrupted: false, error: null });
   }),
+  "two-lessons": { ...lesson(secondTakesTheTutor), ...ofThree },
+  "page-keys": lesson(erasesNothing),
+  "start-fails": fresh(failsToStart),
+  "refused-while-busy": answered(refusesWhileBusy),
+  "start-while-busy": answered(startsDuringAReply),
+  "start-again-fails": answered(startsAgainInVain),
+  diagram: lesson(drawsDiagrams),
+  "model-list-reading-up": answered(readsUp, seesMore, seesModels),
+  "links-closed": fresh(goesOn, closesLinks),
+  "document-picker": lesson(picksADocument),
   "not-set-up": {
     ...inCourse,
     home: () => ({ ...HOME, state: "not_set_up", message: "This space isn’t set up for Magnesium yet. Setting it up adds a hidden folder for the record of your answers and leaves your own files as they are." }),
@@ -309,5 +565,6 @@ export const VIEWS = [
     { name: `${scene}-large`, scene, size: WIDE, prefs: { size: 25 } },
   ]),
   ...["s2-answer", "panel", "model-lesson"].map((scene) => ({ name: `${scene}-narrow`, scene, size: NARROW })),
+  { name: "symbols-no-hints", scene: "symbols", size: WIDE, prefs: { hints: false } },
 ];
-export const SMOKE = ["s1-cold", "s2-answer", "s2-answer-large", "s2-answer-narrow", "workspace", "new-session", "panel-large", "panel-narrow", "settings", "symbols"];
+export const SMOKE = ["s1-cold", "s2-answer", "s2-answer-large", "s2-answer-narrow", "workspace", "new-session", "panel-large", "panel-narrow", "long-lesson", "settings", "symbols", "symbols-no-hints", "start-fails", "start-again-fails", "start-while-busy", "refused-while-busy", "two-lessons", "page-keys", "diagram", "model-list-reading-up", "links-closed", "document-picker"];

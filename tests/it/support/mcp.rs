@@ -7,14 +7,14 @@ use serde_json::{Value, json};
 
 use super::TestEnvironment;
 
-pub struct McpClient {
-    pub child: Child,
-    pub stdin: ChildStdin,
-    pub stdout: BufReader<ChildStdout>,
+pub(crate) struct McpClient {
+    pub(crate) child: Child,
+    pub(crate) stdin: ChildStdin,
+    pub(crate) stdout: BufReader<ChildStdout>,
 }
 
 impl McpClient {
-    pub fn spawn(environment: &TestEnvironment, variables: &[(&str, &str)]) -> Self {
+    pub(crate) fn spawn(environment: &TestEnvironment, variables: &[(&str, &str)]) -> Self {
         let mut command = environment.command();
         command
             .envs(variables.iter().copied())
@@ -29,7 +29,7 @@ impl McpClient {
         }
     }
 
-    pub fn initialize(&mut self) -> Value {
+    pub(crate) fn initialize(&mut self) -> Value {
         let response = self.request(
             1,
             "initialize",
@@ -46,12 +46,17 @@ impl McpClient {
         response
     }
 
-    pub fn call_value(&mut self, id: u64, name: &str, arguments: Value) -> Value {
+    pub(crate) fn call_value(&mut self, id: u64, name: &str, arguments: Value) -> Value {
         self.try_call(id, name, arguments)
             .unwrap_or_else(|error| panic!("tool error: {error}"))
     }
 
-    pub fn try_call(&mut self, id: u64, name: &str, arguments: Value) -> Result<Value, String> {
+    pub(crate) fn try_call(
+        &mut self,
+        id: u64,
+        name: &str,
+        arguments: Value,
+    ) -> Result<Value, String> {
         let params = json!({"name": name, "arguments": arguments});
         let result = self.request(id, "tools/call", params)["result"].take();
         let text = result["content"][0]["text"].as_str().unwrap();
@@ -61,7 +66,7 @@ impl McpClient {
         Ok(serde_json::from_str(text).unwrap())
     }
 
-    pub fn request(&mut self, id: u64, method: &str, params: Value) -> Value {
+    pub(crate) fn request(&mut self, id: u64, method: &str, params: Value) -> Value {
         write_message(
             &mut self.stdin,
             &json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params }),
@@ -72,7 +77,7 @@ impl McpClient {
         response
     }
 
-    pub fn close_cleanly(mut self) {
+    pub(crate) fn close_cleanly(mut self) {
         drop(self.stdin);
         drop(self.stdout);
         let deadline = Instant::now() + Duration::from_secs(3);
@@ -90,13 +95,13 @@ impl McpClient {
     }
 }
 
-pub fn write_message(writer: &mut impl Write, message: &Value) {
+pub(crate) fn write_message(writer: &mut impl Write, message: &Value) {
     serde_json::to_writer(&mut *writer, message).expect("serialize MCP message");
     writer.write_all(b"\n").expect("terminate MCP message");
     writer.flush().expect("flush MCP message");
 }
 
-pub fn read_message(reader: &mut impl BufRead) -> Value {
+pub(crate) fn read_message(reader: &mut impl BufRead) -> Value {
     let mut line = String::new();
     reader.read_line(&mut line).expect("read MCP response");
     assert!(!line.is_empty(), "MCP process closed before responding");

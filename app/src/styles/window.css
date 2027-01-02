@@ -117,7 +117,6 @@
   inset: 0;
 }
 .session:not(.in-front) { content-visibility: hidden; z-index: -1; }
-.session:not(.in-front):has(> .surface > .column > .now:not([data-measured])) { content-visibility: visible; visibility: hidden; }
 .session.with-panel .surface { right: var(--side-w); }
 .session.with-panel .column {
   --left: max(calc(var(--hang) + 30px), min(calc((100% + var(--side-w) - var(--measure)) / 2), calc(100% - var(--hang) - 28px - 24em)));

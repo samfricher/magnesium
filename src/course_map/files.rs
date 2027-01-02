@@ -3,24 +3,22 @@ use std::path::{Component, Path, PathBuf};
 
 use serde_json::json;
 
-use super::find::{inside, kept_private};
+use super::find::inside;
 use super::folder::{is_a_page_of, page_code};
-use super::map::{File, Item};
+use super::map::{File, Item, Origin};
 use super::store::fail;
 use super::write::{MAX_TITLE, Writing, clean_text};
-use crate::retrieval::{ManifestRow, SectionFact};
+use crate::retrieval::{ListedFile, SectionFact, State};
 use crate::workspace::shown_path;
 
 type ByPath = BTreeMap<Vec<String>, Vec<String>>;
 
 impl Writing<'_> {
-    fn indexed(&self, path: &Path) -> Result<Option<(ManifestRow, Vec<SectionFact>)>, String> {
+    fn indexed(&self, path: &Path) -> Result<Option<(ListedFile, Vec<SectionFact>)>, String> {
         if !self.index.is_file() {
             return Ok(None);
         }
-        let found = crate::retrieval::sections_at(&self.index, path).map_err(fail)?;
-        let here = found.filter(|(row, _)| row.index_status != "deleted");
-        Ok(here.map(|(row, found)| (row, found.sections)))
+        crate::retrieval::sections_at(&self.index, path).map_err(fail)
     }
 
     pub(crate) fn add_file(&mut self, path: &str, code: Option<&str>) -> Result<String, String> {
@@ -32,7 +30,7 @@ impl Writing<'_> {
                 content_sha256: mapped,
                 ..
             } = file.clone();
-            self.refresh_file(&code, &path, mapped)?;
+            self.refresh_file(&code, &path, mapped.as_deref())?;
             return Ok(code);
         }
         let relative = relative_path(path)
@@ -44,7 +42,7 @@ impl Writing<'_> {
             return Err(format!("no file {path:?} in this study folder"));
         }
         let private = match &found {
-            Some((row, _)) => kept_private(row.exclusion_reason.as_deref()),
+            Some((row, _)) => row.is_private(),
             None => crate::retrieval::source_exclusion(self.root, &relative)
                 .map_err(fail)?
                 .is_some(),
@@ -66,13 +64,11 @@ impl Writing<'_> {
             .unwrap_or_default();
         let (row, sections) = found.unzip();
         let sections = sections.unwrap_or_default();
-        let readable = row.as_ref().is_some_and(|r| r.index_status == "indexed");
-        let anchor_kind = row.as_ref().and_then(anchor_kind);
+        let readable = row.as_ref().is_some_and(ListedFile::readable);
         self.map.files.push(File {
             code: code.clone(),
             path: path.to_owned(),
-            content_sha256: row.and_then(|row| row.content_sha256),
-            anchor_kind: anchor_kind.map(str::to_owned),
+            content_sha256: row.and_then(|row| row.sha256().map(str::to_owned)),
             readable,
         });
         let (made, _) = self.sync_sections(&code, &sections, ByPath::new());
@@ -95,25 +91,16 @@ impl Writing<'_> {
         Ok(code)
     }
 
-    fn refresh_file(
-        &mut self,
-        code: &str,
-        path: &str,
-        mapped: Option<String>,
-    ) -> Result<(), String> {
+    fn refresh_file(&mut self, code: &str, path: &str, mapped: Option<&str>) -> Result<(), String> {
         let Some((row, sections)) = self.indexed(Path::new(path))? else {
             return Ok(());
         };
-        if row.index_status != "indexed"
-            || row.content_sha256.is_none()
-            || row.content_sha256 == mapped
-        {
+        let Some(sha256) = row.sha256().filter(|sha256| Some(*sha256) != mapped) else {
             return Ok(());
-        }
+        };
         if let Some(file) = self.map.files.iter_mut().find(|file| file.code == code) {
-            file.readable = true;
-            file.anchor_kind = anchor_kind(&row).map(str::to_owned);
-            file.content_sha256 = row.content_sha256;
+            file.readable = row.readable();
+            file.content_sha256 = Some(sha256.to_owned());
         }
         let earlier = self.extracted_paths(code);
         let mut gone: BTreeSet<String> = earlier.values().flatten().cloned().collect();
@@ -144,7 +131,6 @@ impl Writing<'_> {
         sections: &[SectionFact],
         mut earlier: ByPath,
     ) -> (usize, BTreeSet<String>) {
-        let sha = self.map.file(code).and_then(|f| f.content_sha256.clone());
         let mut open: Vec<(String, String)> = Vec::new();
         let mut position = 0;
         let mut next = 0;
@@ -182,8 +168,7 @@ impl Writing<'_> {
                             id: id.clone(),
                             file: Some(code.to_owned()),
                             parent: parent.clone(),
-                            kind: "section".to_owned(),
-                            origin: "extracted".to_owned(),
+                            origin: Origin::Extracted,
                             title: part.clone(),
                             ..Item::default()
                         });
@@ -194,7 +179,6 @@ impl Writing<'_> {
                 if let Some(item) = self.map.item_mut(&id) {
                     item.parent = parent;
                     item.position = position;
-                    item.content_sha256 = sha.clone();
                     item.anchor_start = Some(section.start);
                     item.anchor_end = Some(section.end);
                 }
@@ -209,7 +193,7 @@ impl Writing<'_> {
         }
         for (id, kind) in super::headings::become_items(&self.map, code, &made) {
             if let Some(item) = self.map.item_mut(&id) {
-                item.kind = kind.to_owned();
+                item.kind = kind;
             }
         }
         (made.len(), kept)
@@ -217,7 +201,7 @@ impl Writing<'_> {
 
     fn extracted_paths(&self, code: &str) -> ByPath {
         let mut paths = ByPath::new();
-        let extracted = |item: &&Item| item.origin == "extracted";
+        let extracted = |item: &&Item| item.origin == Origin::Extracted;
         for item in self.map.in_file(code).filter(extracted) {
             let above = self.map.above(&item.id).into_iter();
             let mut path = above
@@ -234,7 +218,7 @@ impl Writing<'_> {
 
     fn renumber_file(&mut self, code: &str) {
         let mut items = self.map.in_file(code).collect::<Vec<_>>();
-        items.sort_by_key(|item| (item.origin != "extracted", item.position, &item.id));
+        items.sort_by_key(|item| (item.origin != Origin::Extracted, item.position, &item.id));
         items.reverse();
         let ids: BTreeSet<&str> = items.iter().map(|item| &*item.id).collect();
         let under = |parent: Option<&str>| {
@@ -257,14 +241,12 @@ impl Writing<'_> {
 
     pub(crate) fn add_folder(&mut self, folder: &str) -> Result<Vec<String>, String> {
         let files = if self.index.is_file() {
-            crate::retrieval::indexed_files(&self.index).map_err(fail)?
+            crate::retrieval::list_files(&self.index).map_err(fail)?
         } else {
             Vec::new()
         };
         let open = files.iter().filter(|file| {
-            inside(&file.path, folder)
-                && !is_a_page_of(&self.map, &file.path)
-                && !kept_private(file.exclusion_reason.as_deref())
+            inside(&file.path, folder) && !is_a_page_of(&self.map, &file.path) && !file.is_private()
         });
         let (page_files, open): (Vec<_>, Vec<_>) = open.partition(|file| page_code(&file.path));
         let codes = open
@@ -290,7 +272,7 @@ impl Writing<'_> {
         let mut items = self.map.in_file(code);
         let here = Path::new(&file.path);
         let (false, Some(folder), Some(stem)) = (
-            items.any(|item| item.origin == "extracted"),
+            items.any(|item| item.origin == Origin::Extracted),
             here.parent(),
             here.file_stem(),
         ) else {
@@ -308,21 +290,14 @@ impl Writing<'_> {
         copies.sort();
         for copy in copies {
             let found = self.indexed(&copy)?;
-            if found.is_some_and(|(row, found)| row.exclusion_reason.is_none() && !found.is_empty())
-            {
+            if found.is_some_and(|(row, found)| {
+                !matches!(row.state, State::LeftOut(_)) && !found.is_empty()
+            }) {
                 let copy = copy.to_string_lossy().into_owned();
                 return Ok(Some((copy, file.path.clone())));
             }
         }
         Ok(None)
-    }
-}
-
-fn anchor_kind(row: &ManifestRow) -> Option<&'static str> {
-    match row.source_kind.as_str() {
-        "pdf" => Some("page"),
-        "text" => Some("line"),
-        _ => None,
     }
 }
 

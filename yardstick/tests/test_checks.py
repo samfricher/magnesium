@@ -13,7 +13,7 @@ import lesson_check
 import lesson_faults
 import mark_check
 import model
-from common import load
+from common import load, map_file
 from earlier import DAY_TURNS_AT, study_day
 
 HOUR = 3_600_000
@@ -86,9 +86,7 @@ class Marks(unittest.TestCase):
                 db.execute("INSERT INTO tasks VALUES (1, 1)")
                 db.executemany("INSERT INTO answers(answer_no, task_no, turn_no, day, at_ms, help) VALUES (?, 1, 2, 'd', ?, ?)", [(n, 102 * HOUR, "hint" if n == 2 else "none") for n in (1, 2, 3)])
                 db.executemany("INSERT INTO marks(answer_no, item, outcome) VALUES (?, ?, ?)", [(1, "rate", "pass"), (2, "helped", "pass"), (3, "missed", "miss")])
-            with closing(sqlite3.connect(store / "map.sqlite")) as db, db:
-                db.executescript("CREATE TABLE items(id TEXT, title TEXT, parent TEXT); CREATE TABLE targets(slug TEXT);")
-                db.executemany("INSERT INTO items VALUES (?, ?, ?)", [("top", "Rates", None), ("rate", "Find one", "top")])
+            map_file(store / "map.sqlite", {"items": [{"id": "top", "title": "Rates", "parent": None}, {"id": "rate", "title": "Find one", "parent": "top"}]})
             return mark_check.passes(Path(root))
 
     def test_it_takes_unhelped_passes_that_stand_and_what_was_said_around_them(self):

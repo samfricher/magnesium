@@ -1,24 +1,19 @@
-use std::env;
 use std::ffi::OsStr;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::time::Duration;
+use std::{env, fs, io};
 
+use serde::de::{DeserializeOwned, IgnoredAny};
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::Value;
 
+use crate::claude::{LESSON_ENV, SURFACE, SURFACE_ENV};
 use crate::paths;
+use crate::study::Course;
 
 pub const PROGRAM_ENV: &str = "MAGNESIUM_APP_RUNTIME";
 pub const TOOL_SERVER: [&str; 2] = ["_internal", "mcp-server"];
-pub const SESSION_ON_ENV: &str = "MAGNESIUM_SESSION";
-pub const SESSION_ON: &str = "on";
-
-pub fn command(program: &Path) -> Command {
-    let mut command = paths::light_command(program);
-    command.env(SESSION_ON_ENV, SESSION_ON);
-    command
-}
 
 pub fn embedded() -> Option<PathBuf> {
     let path = env::current_exe().ok()?.with_file_name("magnesium");
@@ -26,43 +21,31 @@ pub fn embedded() -> Option<PathBuf> {
 }
 
 pub fn program() -> Option<PathBuf> {
-    if let Some(named) = env::var_os(PROGRAM_ENV).filter(|v| !v.is_empty()) {
-        let named = PathBuf::from(named);
-        return named.is_file().then_some(named);
+    match env::var_os(PROGRAM_ENV) {
+        Some(named) => Some(PathBuf::from(named)).filter(|named| named.is_file()),
+        None => embedded().or_else(|| paths::find_program("magnesium")),
     }
-    embedded().or_else(|| paths::find_program("magnesium"))
 }
 
-fn run<A: AsRef<OsStr>>(folder: &Path, args: &[A], seconds: u64) -> Result<String, String> {
-    let program = program().ok_or("the magnesium program is not installed")?;
-    let mut command = command(&program);
-    command.current_dir(folder).args(args);
-    paths::run(command, Duration::from_secs(seconds))
-        .map_err(|e| e.trim_start_matches("magnesium: ").to_owned())
-}
-
-fn asked<A: AsRef<OsStr>>(folder: &Path, args: &[A]) -> Result<Value, String> {
-    let out = run(folder, args, 10)?;
-    serde_json::from_str(&out).map_err(|e| format!("its answer was not readable ({e})"))
-}
-
-fn by_hand(
+fn asked_within<T: DeserializeOwned>(
     folder: &Path,
-    what: &str,
-    named: impl IntoIterator<Item = String>,
-) -> Result<Value, String> {
-    let mut args = vec!["_internal".to_owned(), what.to_owned()];
-    args.extend(named);
-    asked(folder, &args)
+    args: &[impl AsRef<OsStr>],
+    seconds: u64,
+) -> Result<T, String> {
+    let program = program().ok_or("the magnesium program is not installed")?;
+    let mut command = paths::command(&program);
+    command.current_dir(folder).args(args);
+    let out = paths::answer(command, "", Duration::from_secs(seconds))
+        .map_err(|error| error.trim_start_matches("magnesium: ").to_owned())?;
+    serde_json::from_str(&out).map_err(|error| format!("its answer was not readable ({error})"))
 }
 
-pub fn text(value: &Value) -> Option<String> {
-    let text = value.as_str()?.trim();
-    (!text.is_empty()).then(|| text.to_owned())
+pub fn asked<T: DeserializeOwned>(folder: &Path, args: &[impl AsRef<OsStr>]) -> Result<T, String> {
+    asked_within(folder, args, 10)
 }
 
-pub fn home(folder: &Path) -> Result<Value, String> {
-    by_hand(folder, "home", None)
+pub fn home(folder: &Path) -> Result<Course, String> {
+    asked(folder, &["_internal", "home"])
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -91,58 +74,28 @@ pub struct Mark {
 
 impl Mark {
     pub fn same_answer(&self, other: &Mark) -> bool {
-        self.mark == other.mark
-            && self.help == other.help
-            && self.cold == other.cold
-            && self.error == other.error
-            && self.source == other.source
-            && self.corrected == other.corrected
+        (&self.mark, &self.help, self.cold, self.corrected)
+            == (&other.mark, &other.help, other.cold, other.corrected)
+            && (&self.error, &self.source) == (&other.error, &other.source)
     }
 }
 
 pub fn marks(folder: &Path) -> Option<Vec<Mark>> {
-    let mut printed = asked(folder, &["attempts", "--json"]).ok()?;
-    serde_json::from_value(printed["attempts"].take()).ok()
-}
-
-#[derive(Debug, Default, PartialEq, Serialize)]
-pub struct Checks {
-    pub checks_due: usize,
-    pub next_up: Option<NextUp>,
-}
-
-#[derive(Debug, PartialEq, Serialize)]
-pub struct NextUp {
-    pub name: String,
-    pub day: Option<String>,
-    pub block: Option<String>,
-}
-
-fn next_up(first: &Value) -> Option<NextUp> {
-    let block = text(&first["block"]["title"]);
-    let paper = first["paper"].as_array().is_some_and(|all| !all.is_empty());
-    let name = text(&first["title"]).or_else(|| text(&first["item"]))?;
-    Some(NextUp {
-        name: block.clone().filter(|_| paper).unwrap_or(name),
-        day: text(&first["last_day"]).filter(|_| !paper),
-        block,
-    })
-}
-
-pub fn checks(schedule: &Value) -> Checks {
-    let items = schedule["items"].as_array().into_iter().flatten();
-    Checks {
-        checks_due: items.filter(|item| item["due_now"] == true).count(),
-        next_up: next_up(&schedule["sitting"]["queue"][0]),
+    #[derive(Deserialize)]
+    struct Told {
+        attempts: Vec<Mark>,
     }
+    let told: Told = asked(folder, &["attempts", "--json"]).ok()?;
+    Some(told.attempts)
 }
 
-pub fn course_map(folder: &Path, target: Option<&str>) -> Result<Value, String> {
+pub fn course_map(folder: &Path, target: Option<String>) -> Result<Value, String> {
     let named = target.map(|target| format!("--target={target}"));
-    by_hand(folder, "map", named)
+    let args = ["map".to_owned()];
+    asked(folder, &args.into_iter().chain(named).collect::<Vec<_>>())
 }
 
-#[derive(Debug, Default, Deserialize)]
+#[derive(Default, Deserialize)]
 pub struct StandingChange {
     add: Option<String>,
     end: Option<String>,
@@ -154,108 +107,144 @@ pub struct StandingChange {
     no_checks: bool,
 }
 
-pub fn standing(folder: &Path, change: &StandingChange) -> Result<Value, String> {
-    let named = [
-        ("add", &change.add),
-        ("end", &change.end),
-        ("move", &change.moved),
+pub fn standing(folder: &Path, change: StandingChange) -> Result<Value, String> {
+    let named = |name: &str, value: Option<String>| value.map(|value| format!("--{name}={value}"));
+    let flag = |name: &str, on: bool| on.then(|| format!("--{name}"));
+    let args = [
+        Some("_internal".to_owned()),
+        Some("standing".to_owned()),
+        named("add", change.add),
+        named("end", change.end),
+        named("move", change.moved),
+        flag("every-course", change.every_course),
+        flag("no-checks", change.no_checks),
     ];
-    let named = named
-        .into_iter()
-        .filter_map(|(name, value)| Some(format!("--{name}={}", value.as_ref()?)));
-    let everywhere = change.every_course.then(|| "--every-course".to_owned());
-    let no_checks = change.no_checks.then(|| "--no-checks".to_owned());
-    let mut kept = by_hand(folder, "standing", named.chain(everywhere).chain(no_checks))?;
+    let mut kept: Value = asked(folder, &args.into_iter().flatten().collect::<Vec<_>>())?;
     Ok(kept["standing"].take())
 }
 
 pub fn message(folder: &Path, event: &str) -> Result<Value, String> {
-    by_hand(folder, "message", [format!("--event={event}")])
+    let event = format!("--event={event}");
+    asked(folder, &["_internal", "message", &event])
 }
 
-pub fn closing(folder: &Path, since_ms: i64) -> Option<Vec<String>> {
-    let mut said = asked(folder, &["closing", "--json"]).ok()?;
-    if said["sitting"]["ended_ms"].as_i64()? < since_ms {
-        return None;
+pub fn closing(folder: &Path) -> Option<Vec<String>> {
+    #[derive(Deserialize)]
+    struct Told {
+        closing: Option<Closing>,
     }
-    let lines: Vec<String> = serde_json::from_value(said["closing"]["lines"].take()).ok()?;
+    #[derive(Deserialize)]
+    struct Closing {
+        lines: Vec<String>,
+    }
+    let told: Told = asked(folder, &["closing", "--json"]).ok()?;
+    let lines = told.closing?.lines;
     (!lines.is_empty()).then_some(lines)
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Deserialize)]
 pub struct OpenTask {
     pub text: String,
     pub posed_at_ms: i64,
     pub check: bool,
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Deserialize)]
 pub struct Lesson {
     pub open_task: Option<OpenTask>,
 }
 
-pub fn lesson(folder: &Path, conversation: &str) -> Option<Lesson> {
-    let args = ["lesson", "--json", "--conversation", conversation];
-    let mut printed = asked(folder, &args).ok()?;
-    serde_json::from_value(printed["lesson"].take()).ok()
+#[derive(Deserialize)]
+pub struct AfterReply {
+    #[serde(rename = "attempts")]
+    pub marks: Vec<Mark>,
+    pub lesson: Option<Lesson>,
+}
+
+pub fn after_reply(folder: &Path, lesson: &str) -> Option<AfterReply> {
+    let lesson = format!("--lesson={lesson}");
+    asked(folder, &["_internal", "reply", &lesson]).ok()
+}
+
+pub fn keep_reply(folder: &Path, lesson: &str, ending: &Value) {
+    if let Some(program) = program() {
+        let mut command = paths::command(&program);
+        command.current_dir(folder).args(["_internal", "hook"]);
+        command.env(SURFACE_ENV, SURFACE).env(LESSON_ENV, lesson);
+        let _ = paths::run(command, &ending.to_string(), Duration::from_secs(10));
+    }
 }
 
 pub fn init(folder: &Path) -> Result<(), String> {
-    run(folder, &["init", "--json"], 30).map(drop)
+    asked_within::<IgnoredAny>(folder, &["init", "--json"], 30).map(drop)
 }
 
-pub fn version_of(program: &Path) -> Option<String> {
-    let mut command = paths::light_command(program);
-    command.arg("--version");
-    let out = paths::run(command, Duration::from_secs(10)).ok()?;
-    let version = out.trim().strip_prefix("magnesium ")?;
-    Some(version.to_owned())
+pub fn teaching(folder: &Path) -> Option<String> {
+    #[derive(Deserialize)]
+    struct Told {
+        text: String,
+    }
+    let mut command = paths::command(&program()?);
+    command.current_dir(folder).env(SURFACE_ENV, SURFACE);
+    command.args(["adapter", "call", "context"]);
+    let out = paths::answer(command, r#"{"stage":"window"}"#, Duration::from_secs(8)).ok()?;
+    let told: Told = serde_json::from_str(&out).ok()?;
+    Some(told.text)
 }
 
-pub fn teaching(program: &Path, folder: &Path) -> Option<String> {
-    let asked = json!({"stage": "window"});
-    let mut command = command(program);
-    command
-        .current_dir(folder)
-        .env(crate::claude::SURFACE_ENV, crate::claude::SURFACE)
-        .args(["adapter", "call", "context"]);
-    let out = paths::run_with(command, &asked.to_string(), Duration::from_secs(8)).ok()?;
-    text(&serde_json::from_str::<Value>(&out).ok()?["text"])
+#[derive(Deserialize)]
+pub struct Verdict {
+    pub reason: Option<String>,
+    pub word: Option<String>,
+    pub detail: Option<String>,
 }
 
-pub fn searchable(folder: &Path, paths: &[String]) -> Option<Vec<Value>> {
+pub fn searchable(folder: &Path, paths: &[String]) -> Option<Vec<Verdict>> {
+    #[derive(Deserialize)]
+    struct Told {
+        files: Vec<Verdict>,
+    }
     let mut args = vec!["searchable", "--json", "--"];
     args.extend(paths.iter().map(String::as_str));
-    let out = run(folder, &args, 90).ok()?;
-    let mut value: Value = serde_json::from_str(&out).ok()?;
-    serde_json::from_value(value["files"].take()).ok()
+    let told: Told = asked_within(folder, &args, 90).ok()?;
+    Some(told.files)
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
+#[derive(Serialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum Installed {
+    Ready { version: String },
+    Missing,
+    Failed,
+}
 
-    #[test]
-    fn the_schedule_says_what_is_due_and_what_comes_first() {
-        let mut schedule = json!({
-            "sitting": {"queue": [
-                {"item": "b", "title": "drill two", "last_day": "2026-12-03", "paper": [],
-                    "block": {"n": 2, "title": "Certificates"}}]},
-            "items": [
-                {"item": "a", "due": "2026-12-05", "due_now": true},
-                {"item": "b", "due": "2026-12-06", "due_now": true},
-                {"item": "c", "due": "2026-12-06", "due_now": false}]});
-        let said = |schedule: &Value| {
-            let checks = checks(schedule);
-            let next = checks.next_up.map(|next| (next.name, next.day));
-            (checks.checks_due, next)
-        };
-        let day = Some("2026-12-03".to_owned());
-        let first = Some(("drill two".to_owned(), day));
-        assert_eq!(said(&schedule), (2, first));
-        schedule["sitting"]["queue"][0]["paper"] = json!(["f25.q1", "f25.q2"]);
-        let first = Some(("Certificates".to_owned(), None));
-        assert_eq!(said(&schedule), (2, first));
-        assert_eq!(said(&json!({"record": "none"})), (0, None));
+pub fn installed() -> Installed {
+    let Some(program) = program() else {
+        return Installed::Missing;
+    };
+    let mut command = paths::command(&program);
+    command.arg("--version");
+    let said = paths::answer(command, "", Duration::from_secs(10)).unwrap_or_default();
+    let Some(version) = said.trim().strip_prefix("magnesium ") else {
+        return Installed::Failed;
+    };
+    if embedded().as_ref() == Some(&program)
+        && let Err(why) = install(&program, &paths::home().join(".local/bin/magnesium"))
+    {
+        eprintln!("the magnesium program was not installed: {why}");
     }
+    let version = version.to_owned();
+    Installed::Ready { version }
+}
+
+fn install(source: &Path, target: &Path) -> io::Result<()> {
+    let program = fs::read(source)?;
+    if fs::read(target).is_ok_and(|there| there == program) {
+        return Ok(());
+    }
+    let part = target.with_extension("part");
+    fs::create_dir_all(target.parent().unwrap_or(target))?;
+    fs::write(&part, program)?;
+    fs::set_permissions(&part, fs::Permissions::from_mode(0o755))?;
+    fs::rename(part, target)
 }

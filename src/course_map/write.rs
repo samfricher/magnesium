@@ -4,17 +4,15 @@ use std::path::{Path, PathBuf};
 use serde_json::{Value, json};
 
 use super::evidence::Evidence;
-use super::map::{
-    Block, Carry, Item, LeftOut, Map, Rolled, Schedule, ScopeRow, StudyRule, Trace, relink,
-};
+use super::map::{Block, Carry, Done, Item, Map, Origin, Placed, ScopeRow, relink};
 use super::plan::{Standing, words};
 use super::request::{
-    BlockWrite, CarryWrite, CourseMapRequest, ForecastWrite, ItemKind, ItemWrite, LinkWrite, Quote,
-    ScopeState, ScopeWrite, SlotWrite, TargetFacts, TraceWrite, word,
+    BlockDone, BlockWrite, CarryWrite, CourseMapRequest, ForecastWrite, ItemKind, ItemWrite,
+    LinkWrite, Quote, ScopeState, ScopeWrite, SlotWrite, TargetFacts,
 };
-use super::store::Json;
+use super::scope::Scoped;
 use crate::record::store::open_read;
-use crate::record::{PlanEvidence, day_in, is_problem};
+use crate::record::{PlanEvidence, day_in};
 use crate::sql::Sql;
 use crate::workspace::Workspace;
 
@@ -29,6 +27,16 @@ pub(crate) struct Writing<'a> {
     pub(crate) marks: &'a PlanEvidence,
     pub(crate) now_ms: i64,
     pub(crate) report: Report,
+    pub(crate) at: String,
+    pub(crate) faults: Vec<Fault>,
+}
+
+#[derive(PartialEq)]
+pub(crate) struct Fault {
+    pub(crate) at: String,
+    pub(crate) why: String,
+    pub(crate) wrong: Option<String>,
+    pub(crate) meant: Option<String>,
 }
 
 #[derive(Default)]
@@ -36,7 +44,6 @@ pub(crate) struct Report {
     told: serde_json::Map<String, Value>,
     pub(crate) removed: Vec<(String, String)>,
     pub(crate) moved: Vec<(String, String)>,
-    pub(crate) owed_and_removed: Vec<(String, LeftOut)>,
 }
 
 impl Report {
@@ -97,9 +104,9 @@ fn valid_day(text: &str) -> Result<String, String> {
     day.ok_or_else(|| format!("done {text:?} must be a date as YYYY-MM-DD"))
 }
 
-fn paper_marks(marks: Option<f64>, kind: &str) -> Result<Option<f64>, String> {
+fn paper_marks(marks: Option<f64>, kind: ItemKind) -> Result<Option<f64>, String> {
     match marks {
-        Some(_) if kind != "question" => {
+        Some(_) if kind != ItemKind::Question => {
             Err("marks are for a question of an earlier test: kind question".into())
         }
         Some(marks) if !marks.is_finite() || marks < 0.0 => {
@@ -139,71 +146,62 @@ impl Writing<'_> {
             return Err("facts, scope, forecast, blocks and carried need target".into());
         }
         let slug = slug.unwrap_or_default();
-        let owed = match self.map.target(&slug) {
-            Some(target) if request.blocks.is_some() => {
-                let evidence = Evidence::of_marks(&self.map, self.marks);
-                Standing::new(&evidence, target).owed(self.now_ms)
-            }
-            _ => Vec::new(),
-        };
+        let owed = self.questions_owed(&slug);
         if let Some(facts) = &request.facts {
-            self.set_facts(&slug, facts)?;
+            self.at = "facts".to_owned();
+            let set = self.set_facts(&slug, facts);
+            self.or_fault(set);
         }
-        for file in &request.files {
-            self.add_file(&file.path, file.code.as_deref())?;
-        }
+        self.each("files", &request.files, |on, file| {
+            on.add_file(&file.path, file.code.as_deref()).map(drop)
+        });
         self.each("items", &request.items, |on, item| match &item.id {
             Some(id) => on.change_item(id, item),
             None => on.add_item(item),
-        })?;
+        });
         self.map.arrange();
-        for id in &request.remove_items {
-            self.remove_item(id)?;
-        }
+        self.each("remove_items", &request.remove_items, |on, id| {
+            on.remove_item(id)
+        });
         for (from, to) in &request.move_items {
-            let moved = self.move_item(from, to);
-            let moved = moved.map_err(|e| format!("move_items {from}: {e}"))?;
-            self.report.moved.push(moved);
+            self.at = format!("move_items[{from}]");
+            let moved = self.move_item(from, to).map(Some);
+            let moved = self.or_fault(moved);
+            self.report.moved.extend(moved);
         }
         self.move_in_forecasts();
-        self.each("links", &request.links, |on, link| on.link(link, true))?;
-        self.each("unlink", &request.unlink, |on, link| on.link(link, false))?;
-        self.apply_scope(&slug, &request.scope)?;
+        self.each("links", &request.links, |on, link| {
+            on.link(link, true);
+            Ok(())
+        });
+        self.each("unlink", &request.unlink, |on, link| {
+            on.link(link, false);
+            Ok(())
+        });
+        self.each("scope", &request.scope, |on, row| on.set_scope(&slug, row));
         self.map.arrange();
         if let Some(blocks) = &request.blocks {
-            let set = self.set_blocks(&slug, blocks);
-            set.map_err(|e| format!("blocks: {e}"))?;
+            self.set_blocks(&slug, blocks);
             self.report.count("blocks", blocks.len());
-            for n in 1..=blocks.len() as i64 {
-                self.roll_forward(&slug, n, true);
+        }
+        if self.faults.is_empty() {
+            for n in 1..=request.blocks.as_ref().map_or(0, Vec::len) as i64 {
+                self.roll_forward(&slug, n);
             }
-        }
-        for done in &request.blocks_done {
-            let day = valid_day(&done.done)?;
-            let mut blocks = self.map.target_mut(&slug).blocks.iter_mut();
-            let block = blocks.find(|block| block.n == i64::from(done.n));
-            let block =
-                block.ok_or_else(|| format!("blocks_done: {slug} has no block {}", done.n))?;
-            block.done = Some(day);
-            block.spent = done.spent.map(i64::from);
-        }
-        for done in &request.blocks_done {
-            self.roll_forward(&slug, i64::from(done.n), false);
-        }
-        if request.blocks.is_some() {
-            self.keep_left_out(&slug, owed);
+            self.each("blocks_done", &request.blocks_done, |on, done| {
+                on.close_block(&slug, done)
+            });
+            self.warn_of_dropped(&slug, &owed);
         }
         if let Some(forecast) = &request.forecast {
-            let set = self.set_forecast(&slug, forecast);
-            set.map_err(|e| format!("forecast: {e}"))?;
+            self.set_forecast(&slug, forecast);
             self.report.count("forecast_slots", forecast.slots.len());
         }
         if let Some(carried) = &request.carried {
-            let set = self.set_carried(&slug, carried);
-            set.map_err(|e| format!("carried: {e}"))?;
+            self.set_carried(&slug, carried);
             self.report.count("carried", carried.len());
         }
-        self.each("traces", &request.traces, Self::add_trace)
+        Ok(())
     }
 
     fn each<T>(
@@ -211,11 +209,59 @@ impl Writing<'_> {
         what: &str,
         list: &[T],
         write: impl Fn(&mut Self, &T) -> Result<(), String>,
-    ) -> Result<(), String> {
+    ) {
         for (n, one) in list.iter().enumerate() {
-            write(self, one).map_err(|e| format!("{what}[{n}]: {e}"))?;
+            self.at = format!("{what}[{n}]");
+            let written = write(self, one);
+            self.or_fault(written);
         }
-        Ok(())
+    }
+
+    fn or_fault<T: Default>(&mut self, found: Result<T, String>) -> T {
+        found.unwrap_or_else(|why| {
+            self.fault(why, None, None);
+            T::default()
+        })
+    }
+
+    fn fault(&mut self, why: String, wrong: Option<String>, meant: Option<String>) {
+        let at = self.at.clone();
+        let fault = Fault {
+            at,
+            why,
+            wrong,
+            meant,
+        };
+        if !self.faults.contains(&fault) {
+            self.faults.push(fault);
+        }
+    }
+
+    fn named(&mut self, id: &str) -> String {
+        self.need_item(id).unwrap_or_else(|why| {
+            let id = id.trim().to_lowercase();
+            let meant = self.meant(&id);
+            self.fault(why, Some(id.clone()), meant.clone());
+            meant.unwrap_or(id)
+        })
+    }
+
+    fn meant(&self, id: &str) -> Option<String> {
+        let (first, reference) = id.split_once('.')?;
+        let named = |item: &&Item| {
+            let place = item.file.as_deref().or(item.id.split('.').next());
+            item.r#ref.as_deref() == Some(reference) && place == Some(first)
+        };
+        let mut alike = self.map.items.iter().filter(named);
+        match (alike.next(), alike.next()) {
+            (Some(only), None) => Some(only.id.clone()),
+            (Some(_), Some(_)) => None,
+            _ => {
+                let (above, last) = id.rsplit_once('.')?;
+                let whole = format!("{}.{last}", self.meant(above)?);
+                self.map.item(&whole).map(|item| item.id.clone())
+            }
+        }
     }
 
     fn need_item(&self, id: &str) -> Result<String, String> {
@@ -226,15 +272,15 @@ impl Writing<'_> {
         }
     }
 
-    fn need_items(&self, list: &[String]) -> Result<Vec<String>, String> {
+    fn all_named(&mut self, list: &[String]) -> Vec<String> {
         let mut ids = Vec::new();
         for id in list {
-            let id = self.need_item(id)?;
+            let id = self.named(id);
             if !ids.contains(&id) {
                 ids.push(id);
             }
         }
-        Ok(ids)
+        ids
     }
 
     fn need_file(&mut self, reference: &str) -> Result<String, String> {
@@ -245,14 +291,13 @@ impl Writing<'_> {
     }
 
     fn add_item(&mut self, item: &ItemWrite) -> Result<(), String> {
-        let kind = item
-            .kind
-            .ok_or("a new item needs kind: section, idea, form, bridge, exercise, question, example, reading, foundation or task")?;
-        let title = cleaned(item.title.as_deref(), MAX_TITLE).ok_or("a new item needs a title")?;
-        let parent = item.parent.as_deref().map(|parent| self.need_item(parent));
-        let parent = parent.transpose()?;
+        let kind = item.kind.map(Some).ok_or("a new item needs kind: section, idea, form, bridge, exercise, question, example, reading, foundation or task".to_owned());
+        let kind = self.or_fault(kind).unwrap_or(ItemKind::Question);
+        let title = cleaned(item.title.as_deref(), MAX_TITLE);
+        let title = self.or_fault(title.ok_or("a new item needs a title".to_owned()));
+        let parent = item.parent.as_deref().map(|parent| self.named(parent));
         if kind == ItemKind::Form && parent.is_none() {
-            return Err(FORM_NEEDS_ITS_IDEA.into());
+            self.or_fault(Err::<(), _>(FORM_NEEDS_ITS_IDEA.into()));
         }
         let file = match item.file.as_deref() {
             Some(reference) => Some(self.need_file(reference)?),
@@ -278,20 +323,18 @@ impl Writing<'_> {
             ));
         }
         if self.map.id_taken(&id) {
-            return Err(format!(
+            self.or_fault(Err::<(), _>(format!(
                 "item {id:?} was on the map before and was removed; its answers stay with it, so give the new item another ref"
-            ));
+            )));
         }
-        let given = anchors(item.anchor_start, item.anchor_end)?;
+        let parent = parent.filter(|parent| self.map.item(parent).is_some());
+        let given = self.or_fault(anchors(item.anchor_start, item.anchor_end));
         let whole = parent.as_deref().and_then(|parent| self.map.item(parent));
         let whole = whole
-            .filter(|whole| item.file.is_none() && given.0.is_none() && is_problem(&whole.kind));
+            .filter(|whole| item.file.is_none() && given.0.is_none() && whole.kind.is_problem());
         let (anchor_start, anchor_end) =
             whole.map_or(given, |whole| (whole.anchor_start, whole.anchor_end));
-        let kind = word(kind);
-        let marks = paper_marks(item.marks, &kind)?;
-        let mapped = file.as_deref().and_then(|code| self.map.file(code));
-        let content_sha256 = mapped.and_then(|file| file.content_sha256.clone());
+        let marks = self.or_fault(paper_marks(item.marks, kind));
         let position = self.make_room(file.as_deref(), parent.as_deref());
         let added = json!({"id": id, "title": title});
         self.report.list("items_added", added);
@@ -300,15 +343,14 @@ impl Writing<'_> {
             file,
             parent,
             kind,
-            origin: "read".to_owned(),
+            origin: Origin::Read,
             title,
             r#ref: reference,
-            knowledge_type: item.knowledge_type.map(word),
+            knowledge_type: item.knowledge_type,
             note: cleaned(item.note.as_deref(), MAX_NOTE),
             anchor_start,
             anchor_end,
             position,
-            content_sha256,
             marks,
         });
         Ok(())
@@ -351,13 +393,16 @@ impl Writing<'_> {
     }
 
     fn change_item(&mut self, id: &str, write: &ItemWrite) -> Result<(), String> {
-        let id = self.need_item(id)?;
+        let id = self.named(id);
+        if self.map.item(&id).is_none() {
+            return Ok(());
+        }
         let title = cleaned(write.title.as_deref(), MAX_TITLE);
         let renamed = title.as_ref().and_then(|title| {
             let item = self.map.item(&id)?;
-            (*title != item.title).then_some(&*item.origin)
+            (*title != item.title).then_some(item.origin)
         });
-        if renamed == Some("extracted") {
+        if renamed == Some(Origin::Extracted) {
             return Err(format!(
                 "{id} takes its title from the file's own heading; add an item inside it instead"
             ));
@@ -375,23 +420,23 @@ impl Writing<'_> {
             self.stand_in_file(&id, reference)?;
         }
         let item = self.map.item_mut(&id).expect("needed above");
-        item.kind = write.kind.map_or_else(|| item.kind.clone(), word);
-        item.knowledge_type = write
-            .knowledge_type
-            .map(word)
-            .or(item.knowledge_type.take());
+        item.kind = write.kind.unwrap_or(item.kind);
+        item.knowledge_type = write.knowledge_type.or(item.knowledge_type);
         item.title = title.unwrap_or_else(|| item.title.clone());
         if write.note.is_some() {
             item.note = cleaned(write.note.as_deref(), MAX_NOTE);
         }
         if write.marks.is_some() {
-            item.marks = paper_marks(write.marks, &item.kind)?;
+            item.marks = paper_marks(write.marks, item.kind)?;
         }
         if write.anchor_start.is_some() || write.anchor_end.is_some() {
             (item.anchor_start, item.anchor_end) = anchors(write.anchor_start, write.anchor_end)?;
         }
         if let Some(parent) = &write.parent {
-            let parent = self.need_item(parent)?;
+            let parent = self.named(parent);
+            if self.map.item(&parent).is_none() {
+                return Ok(());
+            }
             if parent == id || self.map.above(&parent).contains(&&*id) {
                 return Err(format!("{parent} is inside {id}, so it cannot hold it"));
             }
@@ -400,7 +445,7 @@ impl Writing<'_> {
             }
             self.map.arrange();
         }
-        let alone = |item: &Item| item.kind == "form" && item.parent.is_none();
+        let alone = |item: &Item| item.kind == ItemKind::Form && item.parent.is_none();
         if self.map.item(&id).is_some_and(alone) {
             return Err(FORM_NEEDS_ITS_IDEA.into());
         }
@@ -421,19 +466,16 @@ impl Writing<'_> {
 
     fn stand_in_file(&mut self, id: &str, reference: &str) -> Result<(), String> {
         let code = self.need_file(reference)?;
-        let file = self.map.file(&code);
-        let content_sha256 = file.and_then(|file| file.content_sha256.clone());
         let item = self.map.item(id);
         let moves = item.is_some_and(|item| item.file.as_ref() != Some(&code));
-        if moves && item.is_some_and(|item| item.origin == "extracted") {
+        if moves && item.is_some_and(|item| item.origin == Origin::Extracted) {
             return Err(format!(
                 "{id} is a heading of its own file, so it cannot stand in another"
             ));
         }
-        let position = moves.then(|| self.make_room(Some(&code), None));
-        if let Some(item) = self.map.item_mut(id) {
-            item.content_sha256 = content_sha256;
-            if let Some(position) = position {
+        if moves {
+            let position = self.make_room(Some(&code), None);
+            if let Some(item) = self.map.item_mut(id) {
                 item.file = Some(code);
                 item.position = position;
                 (item.anchor_start, item.anchor_end) = (None, None);
@@ -500,17 +542,17 @@ impl Writing<'_> {
         }
     }
 
-    fn link(&mut self, write: &LinkWrite, add: bool) -> Result<(), String> {
-        let item = self.need_item(&write.item)?;
+    fn link(&mut self, write: &LinkWrite, add: bool) {
+        let item = self.named(&write.item);
         for used in &write.uses {
-            let (item, used) = (item.clone(), self.need_item(used)?);
+            let (item, used) = (item.clone(), self.named(used));
             if used != item && relink(&mut self.map.uses, item, used, add) {
                 let what = ["links_removed", "links_added"][usize::from(add)];
                 self.report.count(what, 1);
             }
         }
         for other in &write.confusable_with {
-            let (item, other) = (item.clone(), self.need_item(other)?);
+            let (item, other) = (item.clone(), self.named(other));
             let alike = &mut self.map.confusable;
             if other != item && relink(alike, item.clone(), other.clone(), add) {
                 relink(alike, other, item, add);
@@ -518,7 +560,6 @@ impl Writing<'_> {
                 self.report.count(what, 1);
             }
         }
-        Ok(())
     }
 
     fn set_facts(&mut self, slug: &str, facts: &TargetFacts) -> Result<(), String> {
@@ -543,8 +584,7 @@ impl Writing<'_> {
             target.at = Some(at).filter(|at| !at.is_empty());
         }
         target.hours = facts.hours.or(target.hours);
-        let minutes = facts.length_minutes.map(i64::from);
-        target.length_minutes = minutes.or(target.length_minutes);
+        target.length_minutes = facts.length_minutes.or(target.length_minutes);
         target.aids = text(&facts.aids).or(target.aids.take());
         target.goal = text(&facts.goal).or(target.goal.take());
         if let Some(words) = &facts.words {
@@ -553,23 +593,11 @@ impl Writing<'_> {
                 source: said.source.as_deref().map(|s| clean_text(s, MAX_TITLE)),
                 date: said.date.as_deref().map(|d| clean_text(d, 40)),
             };
-            target.words = Json(words.iter().map(quote).collect());
+            target.words = words.iter().map(quote).collect();
         }
         if let Some(sessions) = &facts.sessions {
             let lines = sessions.iter().map(|line| cleaned(Some(line), MAX_NOTE));
-            target.sessions = Json(lines.flatten().collect());
-        }
-        let rules = &mut self.map.rules;
-        if let Some(rule) = cleaned(facts.study_rule.as_deref(), MAX_NOTE)
-            && !rules.iter().any(|r| r.target == slug && r.rule == rule)
-        {
-            let rule = StudyRule {
-                rule_no: rules.first().map_or(0, |last| last.rule_no) + 1,
-                target: slug.to_owned(),
-                rule,
-                at_ms: self.now_ms,
-            };
-            rules.insert(0, rule);
+            target.sessions = lines.flatten().collect();
         }
         Ok(())
     }
@@ -589,61 +617,59 @@ impl Writing<'_> {
         {
             return Ok(vec![self.add_file(reference, None)?]);
         }
+        if self.meant(&reference.to_lowercase()).is_some() {
+            return Ok(vec![self.named(reference)]);
+        }
         Err(format!(
             "{reference:?} is not an item id, a file on the map, a file path or a folder ending in /"
         ))
     }
 
-    fn apply_scope(&mut self, slug: &str, rows: &[ScopeWrite]) -> Result<(), String> {
-        for row in rows {
-            self.map.target_mut(slug);
-            for mut reference in self.scope_refs(&row.r#ref)? {
-                if row.state == ScopeState::In
-                    && let Some((copy, original)) = self.sectioned_copy(&reference)?
-                {
-                    reference = self.add_file(&copy, None)?;
-                    self.report.list("warnings", format!(
-                        "{original} has no section titles the runtime could read, and {copy} beside it does: {copy} is in scope in its place"
-                    ));
-                }
-                let scope = &mut self.map.target_mut(slug).scope;
-                let last = scope.iter().map(|row| row.position).max().unwrap_or(0);
-                let at = scope.iter().position(|kept| kept.r#ref == reference);
-                let earlier = at.map(|at| scope.remove(at));
-                let new = |state: &str| ScopeRow {
-                    target: slug.to_owned(),
-                    r#ref: reference.clone(),
-                    state: state.to_owned(),
-                    position: last + 1,
-                    ..ScopeRow::default()
-                };
-                scope.extend(match row.state {
-                    ScopeState::Clear => None,
-                    ScopeState::In => Some(new("in")),
-                    ScopeState::Cut => {
-                        let reason = cleaned(row.reason.as_deref(), MAX_NOTE)
-                            .ok_or("a cut needs reason: what is cut, by its content, and why")?;
-                        Some(ScopeRow {
-                            reason: Some(reason),
-                            confirmed: row.confirmed.unwrap_or(false),
-                            position: earlier.map_or(last + 1, |earlier| earlier.position),
-                            ..new("cut")
-                        })
-                    }
-                    ScopeState::Confirm => {
-                        let cut = earlier.filter(|earlier| earlier.state == "cut");
-                        let cut = cut.ok_or_else(|| {
-                            format!("{reference} has no cut to confirm for {slug}")
-                        })?;
-                        Some(ScopeRow {
-                            confirmed: true,
-                            ..cut
-                        })
-                    }
-                });
-                scope.sort_by(|a, b| (a.position, &a.r#ref).cmp(&(b.position, &b.r#ref)));
-                self.report.count("scope_rows", 1);
+    fn set_scope(&mut self, slug: &str, row: &ScopeWrite) -> Result<(), String> {
+        self.map.target_mut(slug);
+        for mut reference in self.scope_refs(&row.r#ref)? {
+            if row.state == ScopeState::In
+                && let Some((copy, original)) = self.sectioned_copy(&reference)?
+            {
+                reference = self.add_file(&copy, None)?;
+                self.report.list("warnings", format!(
+                    "{original} has no section titles the runtime could read, and {copy} beside it does: {copy} is in scope in its place"
+                ));
             }
+            let scope = &mut self.map.target_mut(slug).scope;
+            let at = scope.iter().position(|kept| kept.r#ref == reference);
+            let earlier = at.map(|at| &mut scope[at].placed);
+            let placed = match (row.state, earlier) {
+                (ScopeState::Confirm, Some(Placed::Cut { agreed, .. })) => {
+                    *agreed = true;
+                    None
+                }
+                (ScopeState::Confirm, _) => {
+                    return Err(format!("{reference} has no cut to confirm for {slug}"));
+                }
+                (ScopeState::Cut, earlier) => {
+                    let reason = cleaned(row.reason.as_deref(), MAX_NOTE)
+                        .ok_or("a cut needs reason: what is cut, by its content, and why")?;
+                    let agreed = row.confirmed.unwrap_or(false);
+                    let cut = Placed::Cut { reason, agreed };
+                    match earlier {
+                        Some(earlier) => {
+                            *earlier = cut;
+                            None
+                        }
+                        None => Some(cut),
+                    }
+                }
+                (ScopeState::In | ScopeState::Clear, _) => {
+                    scope.retain(|kept| kept.r#ref != reference);
+                    (row.state == ScopeState::In).then_some(Placed::In)
+                }
+            };
+            scope.extend(placed.map(|placed| ScopeRow {
+                r#ref: reference,
+                placed,
+            }));
+            self.report.count("scope_rows", 1);
         }
         Ok(())
     }
@@ -651,19 +677,7 @@ impl Writing<'_> {
     fn block(&mut self, n: i64, write: &BlockWrite) -> Result<Block, String> {
         let title = cleaned(Some(&write.title), MAX_TITLE)
             .ok_or_else(|| format!("block {n} needs a title"))?;
-        let opens_with = write
-            .opens_with
-            .as_deref()
-            .map(|opens| clean_text(opens, 40));
-        let ways = ["test", "worked", "paper"];
-        if let Some(opens) = &opens_with
-            && !ways.contains(&opens.as_str())
-        {
-            return Err(format!(
-                "opens_with {opens:?} is not one of test, worked, paper"
-            ));
-        }
-        let tasks = self.need_items(&write.tasks)?;
+        let tasks = self.all_named(&write.tasks);
         if !write.takes.is_empty() && write.takes.len() != write.tasks.len() {
             return Err(format!(
                 "block {n} has {} tasks and {} takes: give one number of minutes for each task, in the same order",
@@ -672,123 +686,128 @@ impl Writing<'_> {
             ));
         }
         for (task, minutes) in write.tasks.iter().zip(&write.takes) {
-            let minutes = i64::from(*minutes).max(1);
-            self.map.takes.insert(self.need_item(task)?, minutes);
+            let task = self.named(task);
+            self.map.takes.insert(task, (*minutes).max(1));
         }
+        let done = write.done.as_deref().map(valid_day).transpose()?;
         Ok(Block {
-            title,
             n,
-            tasks: Json(tasks),
-            done: write.done.as_deref().map(valid_day).transpose()?,
-            sections: Json(self.need_items(&write.sections)?),
+            title,
+            sections: self.all_named(&write.sections),
+            tasks,
             minutes: write.minutes.map(i64::from),
-            opens_with,
+            opens_with: write.opens_with,
             note: write.note.as_deref().map(|note| clean_text(note, MAX_NOTE)),
-            spent: write.spent.map(i64::from),
-            ..Block::default()
+            done: done.map(|day| Done {
+                day,
+                spent: write.spent,
+            }),
         })
     }
 
-    fn set_blocks(&mut self, slug: &str, writes: &[BlockWrite]) -> Result<(), String> {
+    fn set_blocks(&mut self, slug: &str, writes: &[BlockWrite]) {
         let earlier = std::mem::take(&mut self.map.target_mut(slug).blocks);
         let closed = earlier.into_iter().filter(|block| block.done.is_some());
         let mut closed = closed.collect::<Vec<_>>();
         let mut blocks = Vec::new();
         for (write, n) in writes.iter().zip(1..) {
-            let mut block = self.block(n, write)?;
-            block.target = slug.to_owned();
+            self.at = format!("blocks[{}]", n - 1);
+            let block = self.block(n, write);
+            let mut block = self.or_fault(block);
             let same = |old: &Block| {
                 old.title.eq_ignore_ascii_case(&block.title)
-                    || (!old.tasks.is_empty() && *old.tasks == *block.tasks)
+                    || (!old.tasks.is_empty() && old.tasks == block.tasks)
             };
             if block.done.is_none()
                 && let Some(at) = closed.iter().position(same)
             {
-                let old = closed.remove(at);
-                block.done = old.done;
-                block.spent = block.spent.or(old.spent);
+                block.done = closed.remove(at).done;
             }
             blocks.push(block);
         }
         for block in closed {
+            let day = block.done.map(|done| done.day).unwrap_or_default();
             self.report.list("warnings", format!(
-                "the block \"{}\", done {}, is not in the new schedule; its work stays in the record",
-                block.title,
-                block.done.unwrap_or_default()
+                "the block \"{}\", done {day}, is not in the new schedule; its work stays in the record",
+                block.title
             ));
         }
         let now_ms = self.now_ms;
         let target = self.map.target_mut(slug);
-        let open = blocks.iter().filter(|block| block.done.is_none());
-        let open = open.flat_map(|block| block.tasks.iter());
-        let open = open.collect::<BTreeSet<_>>();
-        target.rolled.retain(|row| open.contains(&row.task));
         let mut earlier = std::mem::take(&mut target.planned);
         for task in blocks.iter().flat_map(|block| block.tasks.iter()) {
             let planned = earlier.remove(task).unwrap_or(now_ms);
             target.planned.entry(task.clone()).or_insert(planned);
         }
         target.blocks = blocks;
-        target.schedule = Some(Schedule {
-            target: slug.to_owned(),
-            written_ms: now_ms,
-            replan_asked_ms: None,
+        target.written_ms = Some(now_ms);
+        target.replan_asked_ms = None;
+    }
+
+    fn close_block(&mut self, slug: &str, done: &BlockDone) -> Result<(), String> {
+        let n = i64::from(done.n);
+        let day = valid_day(&done.done)?;
+        let mut blocks = self.map.target_mut(slug).blocks.iter_mut();
+        let block = blocks.find(|block| block.n == n);
+        let block = block.ok_or_else(|| format!("{slug} has no block {n}"))?;
+        block.done = Some(Done {
+            day,
+            spent: done.spent,
         });
+        self.roll_forward(slug, n);
         Ok(())
     }
 
-    fn roll_forward(&mut self, slug: &str, n: i64, never_answered: bool) {
+    fn roll_forward(&mut self, slug: &str, n: i64) {
+        let blocks = self.map.target(slug).into_iter().flat_map(|on| &on.blocks);
+        let mut done = blocks.filter(|block| block.done.is_some());
+        let Some(closed) = done.find(|block| block.n == n).cloned() else {
+            return;
+        };
+        self.count_what_was_answered(slug, &closed);
         let evidence = Evidence::of_marks(&self.map, self.marks);
-        let target = self.map.target(slug).expect("written above");
-        let mut blocks = target.blocks.iter();
-        let closed = blocks.find(|block| block.n == n && block.done.is_some());
-        let Some(closed) = closed.cloned() else {
+        let Some(target) = self.map.target(slug) else {
             return;
         };
         let standing = Standing::new(&evidence, target);
-        let open = standing.open_blocks().flat_map(|block| words(&block.tasks));
-        let open = open.collect::<BTreeSet<_>>();
-        let mut owed = standing.still_owed(&closed);
-        owed.retain(|task| {
-            !never_answered
-                || (evidence.answered_at(task).is_none()
-                    && (open.contains(task) || !standing.asked_by_others(task)))
-        });
-        let moving = owed.iter().filter(|task| !open.contains(*task));
-        let moving = moving.map(|task| ((*task).to_owned(), self.map.title(task)));
-        let moving = moving.collect::<Vec<_>>();
-        let owed = owed.into_iter().map(str::to_owned).collect::<Vec<_>>();
-        let minutes = closed.minutes.unwrap_or(0) as f64;
-        let minutes = (minutes * moving.len() as f64 / closed.tasks.len() as f64).round() as i64;
+        let open = standing.open_blocks();
+        let elsewhere: BTreeSet<&str> = open.flat_map(|block| words(&block.tasks)).collect();
+        let owed = standing.still_owed(&closed);
+        let moving = owed.iter().filter(|task| !elsewhere.contains(*task));
+        let moving: Vec<(String, String)> = moving
+            .map(|task| ((*task).to_owned(), self.map.title(task)))
+            .collect();
+        let kept = closed.tasks.iter().filter(|task| !owed.contains(&&***task));
+        let kept: Vec<String> = kept.cloned().collect();
+        let share = moving.len() as f64 / closed.tasks.len().max(1) as f64;
+        let minutes = (closed.minutes.unwrap_or(0) as f64 * share).round() as i64;
 
-        let target = self.map.target_mut(slug);
-        for block in target.blocks.iter_mut().filter(|block| block.n == n) {
-            block.tasks.retain(|task| !owed.contains(task));
+        let blocks = &mut self.map.target_mut(slug).blocks;
+        for block in blocks.iter_mut().filter(|block| block.n == n) {
+            block.tasks = kept.clone();
             block.minutes = block.minutes.map(|planned| planned - minutes);
         }
         if moving.is_empty() {
             return;
         }
-        let blocks = &mut target.blocks;
         let is_open = |block: &Block| block.done.is_none();
-        let mut later = blocks.iter();
-        let later = later.position(|block| is_open(block) && block.n > n);
+        let later = blocks
+            .iter()
+            .position(|block| is_open(block) && block.n > n);
         let next = later.or_else(|| blocks.iter().position(is_open));
         let at = next.unwrap_or_else(|| {
-            let last = blocks.iter().map(|block| block.n).max().unwrap_or(0);
             blocks.push(Block {
-                target: slug.to_owned(),
-                n: last + 1,
+                n: blocks.len() as i64 + 1,
                 title: clean_text(&format!("Not done yet: {}", closed.title), MAX_TITLE),
                 minutes: closed.minutes.map(|_| 0),
-                opens_with: closed.opens_with.clone(),
+                opens_with: closed.opens_with,
                 ..Block::default()
             });
             blocks.len() - 1
         });
         let to = &mut blocks[at];
-        let tasks = moving.iter().map(|(task, _)| task).chain(to.tasks.iter());
-        to.tasks = Json(tasks.cloned().collect());
+        to.tasks
+            .splice(0..0, moving.iter().map(|(task, _)| task.clone()));
         to.minutes = to.minutes.map(|planned| planned + minutes);
         for (task, title) in moving {
             self.report.list(
@@ -801,112 +820,122 @@ impl Writing<'_> {
                     "to": to.title,
                 }),
             );
-            target.rolled.retain(|row| row.task != task);
-            target.rolled.push(Rolled {
-                target: slug.to_owned(),
-                task,
-                from_block: closed.title.clone(),
-                closed: closed.done.clone().unwrap_or_default(),
-                at_ms: self.now_ms,
-            });
         }
     }
 
-    fn keep_left_out(&mut self, slug: &str, owed: Vec<LeftOut>) {
+    fn count_what_was_answered(&mut self, slug: &str, closed: &Block) {
         let evidence = Evidence::of_marks(&self.map, self.marks);
-        let target = self.map.target(slug).expect("written above");
-        let left_out = Standing::new(&evidence, target).left_out(&owed);
-        self.map.target_mut(slug).left_out = left_out;
-        let report = &mut self.report;
-        for row in owed {
-            let moved = report.moved.iter().any(|(from, _)| *from == row.item);
-            let removed = report.removed.iter().find(|(id, _)| *id == row.item);
-            if let Some((_, title)) = removed.filter(|_| !moved) {
-                report.owed_and_removed.push((title.clone(), row));
+        let answered = closed.tasks.iter().filter_map(|task| {
+            let at = evidence.answered_at(task)?;
+            Some((task.clone(), at - 1))
+        });
+        let answered: Vec<_> = answered.collect();
+        let planned = &mut self.map.target_mut(slug).planned;
+        for (task, before) in answered {
+            if planned.get(&task) == Some(&self.now_ms) {
+                planned.insert(task, before);
             }
         }
     }
 
-    fn set_forecast(&mut self, slug: &str, forecast: &ForecastWrite) -> Result<(), String> {
+    fn questions_owed(&self, slug: &str) -> Vec<(String, String)> {
+        let map = &self.map;
+        let evidence = Evidence::of_marks(map, self.marks);
+        let Some(target) = map.target(slug) else {
+            return Vec::new();
+        };
+        let standing = Standing::new(&evidence, target);
+        let blocks = target.blocks.iter();
+        let owed = blocks.flat_map(|block| standing.still_owed(block));
+        owed.filter(|id| map.is(id, ItemKind::Exercise) || map.is(id, ItemKind::Question))
+            .filter(|id| evidence.answered_at(id).is_none())
+            .map(|id| (id.to_owned(), map.title(id)))
+            .collect()
+    }
+
+    fn warn_of_dropped(&mut self, slug: &str, owed: &[(String, String)]) {
+        let map = &self.map;
+        let Some(target) = map.target(slug) else {
+            return;
+        };
+        let scoped = Scoped::new(map, target);
+        let tasks = target.blocks.iter().flat_map(|block| words(&block.tasks));
+        let set: BTreeSet<&str> = tasks
+            .flat_map(|task| std::iter::once(task).chain(map.uses(task)))
+            .collect();
+        let dropped = owed.iter().filter(|(id, _)| {
+            let moved = self.report.moved.iter().find(|(from, _)| from == id);
+            let id = moved.map_or(id, |(_, to)| to);
+            let above = map.above(id).into_iter().filter(|id| map.is_problem(id));
+            let near = map.under(id).into_iter().chain(above);
+            !scoped.is_cut(id) && !near.into_iter().any(|id| set.contains(id))
+        });
+        let dropped = dropped.map(|(id, title)| format!("{title} ({id})"));
+        let dropped = dropped.collect::<Vec<_>>().join("; ");
+        if !dropped.is_empty() {
+            self.report.list("warnings", format!(
+                "these course questions were planned and never answered, and no block sets them now: {dropped}. Put each back in a block, or cut it by name with its reason."
+            ));
+        }
+    }
+
+    fn slot(&mut self, slot: &SlotWrite) -> Result<SlotWrite, String> {
+        let title = clean_text(&slot.title, MAX_TITLE);
+        let why = clean_text(&slot.why, MAX_NOTE);
+        if title.is_empty() || why.is_empty() {
+            return Err("say what it asks in title and the evidence for it in why".into());
+        }
+        if !slot.marks.is_finite() || slot.marks <= 0.0 {
+            return Err("marks must be above zero".into());
+        }
+        let items = self.all_named(&slot.items);
+        if items.is_empty() {
+            return Err("name in items what it may ask, so the lesson can set it".into());
+        }
+        Ok(SlotWrite {
+            title,
+            items,
+            why,
+            ..slot.clone()
+        })
+    }
+
+    fn set_forecast(&mut self, slug: &str, forecast: &ForecastWrite) {
         let mut slots = Vec::new();
         for (n, slot) in forecast.slots.iter().enumerate() {
-            let title = clean_text(&slot.title, MAX_TITLE);
-            let why = clean_text(&slot.why, MAX_NOTE);
-            if title.is_empty() || why.is_empty() {
-                return Err(format!(
-                    "slots[{n}]: say what it asks in title and the evidence for it in why"
-                ));
-            }
-            if !slot.marks.is_finite() || slot.marks <= 0.0 {
-                return Err(format!("slots[{n}]: marks must be above zero"));
-            }
-            let items = self.need_items(&slot.items);
-            let items = items.map_err(|e| format!("slots[{n}]: {e}"))?;
-            if items.is_empty() {
-                return Err(format!(
-                    "slots[{n}]: name in items what it may ask, so the lesson can set it"
-                ));
-            }
-            slots.push(SlotWrite {
-                title,
-                items,
-                why,
-                ..slot.clone()
-            });
+            self.at = format!("forecast.slots[{n}]");
+            let slot = self.slot(slot).map(Some);
+            slots.extend(self.or_fault(slot));
         }
         let habits = forecast.habits.iter();
         let habits = habits.filter_map(|habit| cleaned(Some(habit), MAX_NOTE));
         let habits = habits.collect::<Vec<_>>();
         let marks = forecast.marks;
         if marks.is_some_and(|marks| !marks.is_finite() || marks <= 0.0) {
-            return Err("marks, the whole paper's, must be above zero".into());
+            self.at = "forecast".to_owned();
+            self.or_fault(Err::<(), _>(
+                "marks, the whole paper's, must be above zero".into(),
+            ));
         }
-        self.map.target_mut(slug).forecast = Json(ForecastWrite {
+        self.map.target_mut(slug).forecast = ForecastWrite {
             habits,
             slots,
             marks,
-        });
-        Ok(())
+        };
     }
 
-    fn set_carried(&mut self, slug: &str, writes: &[CarryWrite]) -> Result<(), String> {
-        let mut carried: BTreeMap<String, Carry> = BTreeMap::new();
-        for carry in writes {
-            let idea = self.need_item(&carry.idea)?;
-            let by_item = self.need_item(&carry.by)?;
-            if idea == by_item {
-                return Err(format!("{idea} cannot carry itself"));
+    fn set_carried(&mut self, slug: &str, writes: &[CarryWrite]) {
+        let mut carried = BTreeMap::new();
+        for (n, carry) in writes.iter().enumerate() {
+            self.at = format!("carried[{n}]");
+            let idea = self.named(&carry.idea);
+            let by = self.named(&carry.by);
+            if idea == by {
+                self.or_fault(Err::<(), _>(format!("{idea} cannot carry itself")));
             }
-            let reserve = carry.reserve.as_deref().map(|id| self.need_item(id));
-            let carry = Carry {
-                target: slug.to_owned(),
-                idea: idea.clone(),
-                by_item,
-                reserve: reserve.transpose()?,
-            };
-            carried.insert(idea, carry);
+            let reserve = carry.reserve.as_deref().map(|id| self.named(id));
+            carried.insert(idea, Carry { by, reserve });
         }
-        self.map.target_mut(slug).carried = carried.into_values().collect();
-        Ok(())
-    }
-
-    fn add_trace(&mut self, trace: &TraceWrite) -> Result<(), String> {
-        let question = self.need_item(&trace.question)?;
-        let source = self.need_item(&trace.source)?;
-        if question == source {
-            return Err(format!("{question} cannot be its own source"));
-        }
-        let changed = cleaned(Some(&trace.changed), MAX_NOTE).ok_or(
-            "a trace needs changed: what the test changed from its source, or \"nothing\"",
-        )?;
-        let traces = &mut self.map.traces;
-        traces.retain(|kept| (&kept.question, &kept.source) != (&question, &source));
-        traces.push(Trace {
-            question,
-            source,
-            changed,
-        });
-        self.report.count("traces", 1);
-        Ok(())
+        self.map.target_mut(slug).carried = carried;
     }
 }

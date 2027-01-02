@@ -2,8 +2,9 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { citedIn } from "../cite";
 import type { OpenDoc } from "../docs";
-import { inkAcross, pageSizes, paintPages, wordsOn, type Across, type PageSize, type Pdf } from "../pdf";
-import { useWidth } from "../stable";
+import { keptUnder } from "../kept";
+import { inkAcross, pageSizes, pagesOf, paintPages, wordsOn, type Across, type PageSize, type Pdf } from "../pdf";
+import { onPage, useWidth } from "../stable";
 import { useTimer } from "../timer";
 import { CITED_FROM_TOP, citedRange, shownOnce } from "./cited";
 import type { Cited } from "./DocView";
@@ -18,11 +19,15 @@ const SAVE_MS = 300;
 const between = (least: number, value: number, most: number) => Math.min(most, Math.max(least, value));
 
 const NO_INK: Across = { left: Infinity, right: -Infinity };
-const joined = (one: Across, other: Across | null): Across => (other ? { left: Math.min(one.left, other.left), right: Math.max(one.right, other.right) } : one);
+const joined = (ink: Across, seen: Across | null): Across => (seen ? { left: Math.min(ink.left, seen.left), right: Math.max(ink.right, seen.right) } : ink);
+const widened = (ink: Across, seen: Across | null): Across => (seen && (seen.left < ink.left - INK_MARGIN || seen.right > ink.right + INK_MARGIN) ? joined(ink, seen) : ink);
+
+const widths = keptUnder<Across>("mg.pdf-widths", 200, NO_INK);
 
 function useMeasured(pdf: Pdf, opening: number) {
   const [sizes, setSizes] = useState<PageSize[] | null>(null);
-  const [ink, setInk] = useState(NO_INK);
+  const file = pdf.fingerprints.join();
+  const [ink, setInk] = useState<Across>(() => widths.get(file));
   const asked = useRef(new Set<number>());
   const inkOn = async (n: number) => {
     if (asked.current.has(n)) return null;
@@ -31,16 +36,18 @@ function useMeasured(pdf: Pdf, opening: number) {
   };
   useEffect(() => {
     void (async () => {
-      const sizes = await pageSizes(pdf);
-      let first = NO_INK;
-      for (const n of [1, 2, 3, opening]) if (n <= pdf.numPages) first = joined(first, await inkOn(n));
-      setInk(first);
+      const [first, grown] = ink === NO_INK ? [[1, 2, 3, opening], joined] : [[opening], widened];
+      const [sizes, ...seen] = await Promise.all([pageSizes(pdf), ...first.filter((n) => n <= pdf.numPages).map(inkOn)]);
+      setInk((ink) => seen.reduce(grown, ink));
       setSizes(sizes);
     })();
   }, [pdf]);
+  useEffect(() => {
+    if (ink !== NO_INK) widths.keep(file, ink);
+  }, [ink]);
   const measure = async (n: number) => {
     const seen = await inkOn(n);
-    if (seen) setInk((ink) => (seen.left < ink.left - INK_MARGIN || seen.right > ink.right + INK_MARGIN ? joined(ink, seen) : ink));
+    setInk((ink) => widened(ink, seen));
   };
   const widest = Math.max(0, ...(sizes ?? []).map((size) => size.width));
   const across = ink.right - ink.left > NARROWEST_INK ? { left: Math.max(0, ink.left - INK_MARGIN), right: Math.min(widest, ink.right + INK_MARGIN) } : null;
@@ -48,7 +55,7 @@ function useMeasured(pdf: Pdf, opening: number) {
 }
 
 async function pageCiting(pdf: Pdf, first: number, text: string): Promise<number | null> {
-  let best = { page: null as number | null, words: 0 };
+  let best: { page: number | null; words: number } = { page: null, words: 0 };
   for (const page of [first, first + 1, first - 1]) {
     if (page < 1 || page > pdf.numPages) continue;
     const found = citedIn(await wordsOn(pdf, page), text);
@@ -94,10 +101,10 @@ export function PdfDoc({ pdf, doc, goTo, find, onPlace, onNote, onZoom }: Props)
   const fitted = across ? across.right - across.left : widest;
   const zoom = doc.zoom !== "fit" ? doc.zoom : fitted > 0 && room > 0 ? between(0.2, (room - 2 * PAD) / (fitted * CSS_PER_POINT), 4) : 1;
   const scale = zoom * CSS_PER_POINT;
-  const pageAt = (n: number) => box.current!.children[n - 1] as HTMLElement | undefined;
+  const pageAt = (n: number) => pagesOf(onPage(box))[n - 1];
 
   const goToPlace = (page: number, within: number) => {
-    const root = box.current!;
+    const root = onPage(box);
     const holder = pageAt(page);
     if (!holder) return;
     root.scrollTop = holder.offsetTop + within * holder.offsetHeight - lead;
@@ -137,7 +144,7 @@ export function PdfDoc({ pdf, doc, goTo, find, onPlace, onNote, onZoom }: Props)
   const painter = useRef<ReturnType<typeof paintPages> | null>(null);
   useEffect(() => {
     if (!sizes) return;
-    const painting = (painter.current = paintPages(box.current!, pdf, scale, (n) => onPainted.current(n), onNote));
+    const painting = (painter.current = paintPages(onPage(box), pdf, scale, (n) => onPainted.current(n), onNote));
     return painting.stop;
   }, [sizes]);
   useEffect(() => settleSoon(() => painter.current?.at(scale), SETTLE_MS), [scale]);
@@ -161,17 +168,17 @@ export function PdfDoc({ pdf, doc, goTo, find, onPlace, onNote, onZoom }: Props)
   }, [find, pdf]);
 
   useEffect(() => {
-    box.current!.querySelectorAll(".doc-cited").forEach((mark) => mark.remove());
+    onPage(box).querySelectorAll(".doc-cited").forEach((mark) => mark.remove());
     if (!cited || !sizes) return;
     if (!shownOnce.has(cited.find) && place.current.page !== cited.page) goToPlace(cited.page, 0);
     shade(cited.page);
   }, [cited, sizes]);
 
   const onScroll = () => {
-    const root = box.current!;
+    const root = onPage(box);
     if (root.clientWidth === 0) return;
     const top = root.scrollTop + lead;
-    const above = (Array.from(root.children) as HTMLElement[]).filter((page) => page.offsetTop <= top + 1);
+    const above = pagesOf(root).filter((page) => page.offsetTop <= top + 1);
     const page = Math.max(1, above.length);
     const holder = pageAt(page);
     const within = holder ? between(0, (top - holder.offsetTop) / Math.max(1, holder.offsetHeight), 1) : 0;

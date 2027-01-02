@@ -1,7 +1,6 @@
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Deref;
-use std::sync::LazyLock;
 
 use chrono::NaiveDate;
 use rusqlite::{Connection, Result, Transaction};
@@ -9,8 +8,10 @@ use rusqlite::{Connection, Result, Transaction};
 use super::noticed::{self, Form, Row};
 use super::rules;
 use super::state::{self, History, ItemState, Moves};
-use super::turn::{AnswerKind, Choice, ErrorKind, Help, Mark, Posed, SourceState, Sureness};
-use crate::course_map::{RecordTarget, RecordView};
+use super::turn::{
+    AnswerKind, Choice, ErrorKind, Help, How, Mark, Outcome, Posed, SourceState, Sureness,
+};
+use crate::course_map::Course;
 use crate::sql::{Sql, rows_of};
 use crate::study_day::SITTING_GAP_MS;
 
@@ -31,7 +32,16 @@ rows_of! {
     struct Touch {
         turn: i64,
         item: String,
-        how: String,
+        how: How,
+    } and {
+        home: String,
+    }
+
+    struct Asked {
+        item: String,
+        task: i64,
+        turn: i64,
+        at: i64,
     } and {
         home: String,
     }
@@ -70,10 +80,10 @@ rows_of! {
         answer: i64,
         item: String,
         mark: Mark,
-        outcome: String,
+        outcome: Outcome,
+        why: String,
         error: Option<ErrorKind>,
         note: Option<String>,
-        sent: i64,
         fix_note: Option<String>,
         corrected: bool,
     } and {
@@ -91,25 +101,23 @@ rows_of! {
     }
 }
 
-pub(super) static NO_MAP: LazyLock<RecordView> = LazyLock::new(RecordView::default);
-
+#[derive(Clone)]
 pub(crate) struct Rows {
     version: i64,
     pub(crate) moves: Moves,
-    pub(crate) mapped_from: Option<i64>,
     pub(crate) turns: Vec<Turn>,
     pub(crate) touches: Vec<Touch>,
     pub(crate) tasks: Vec<Task>,
     pub(crate) answers: Vec<Answer>,
     pub(crate) choices: Vec<Chosen>,
-    pub(super) asked: Vec<(String, i64, i64, i64)>,
+    pub(super) asked: Vec<Asked>,
     pub(super) remarks: Vec<Row>,
     pub(super) told: Vec<Form>,
 }
 
 pub(crate) struct Book<'a> {
     pub(crate) conn: &'a Connection,
-    pub(crate) view: &'a RecordView,
+    pub(crate) course: &'a Course,
     pub(crate) now: i64,
     pub(crate) today: NaiveDate,
     pub(crate) since: i64,
@@ -144,15 +152,22 @@ impl Answer {
 }
 
 impl Part {
+    pub(crate) fn passed(&self) -> bool {
+        match self.outcome {
+            Outcome::Test => self.mark == Mark::Right,
+            outcome => outcome == Outcome::Pass,
+        }
+    }
+
     pub(crate) fn is_slip(&self) -> bool {
         self.mark != Mark::Right && self.error == Some(ErrorKind::Slip)
     }
 
     fn credit(&self) -> u8 {
-        match &*self.outcome {
-            "pass" => 2,
-            "practised" => 1,
-            _ => 0,
+        match self.outcome {
+            Outcome::Pass => 2,
+            Outcome::Practised => 1,
+            Outcome::Helped | Outcome::Missed | Outcome::Test => 0,
         }
     }
 }
@@ -176,9 +191,6 @@ impl Rows {
             version: version(conn)?,
             moves: Moves::load(conn)?,
             turns: turns(conn, now)?,
-            mapped_from: conn
-                .row("SELECT CAST(value AS INTEGER) FROM meta WHERE key = 'mapped_from_turn'", [])?
-                .map(|(turn,)| turn),
             touches: conn.rows(
                 "SELECT turn_no AS turn, item, how FROM touches ORDER BY turn_no, item, how",
                 [],
@@ -212,6 +224,9 @@ impl Rows {
         for touch in &mut rows.touches {
             touch.home = rows.moves.home(&touch.item);
         }
+        for asked in &mut rows.asked {
+            asked.home = rows.moves.home(&asked.item);
+        }
         for part in rows.answers.iter_mut().flat_map(|answer| &mut answer.parts) {
             part.home = rows.moves.home(&part.item);
         }
@@ -238,12 +253,13 @@ impl Rows {
         Some(&self.tasks[self.task_at(no?)?])
     }
 
+    pub(super) fn answer_at(&self, no: i64) -> Option<usize> {
+        let found = self.answers.binary_search_by_key(&no, |answer| answer.no);
+        found.ok()
+    }
+
     pub(crate) fn answer(&self, no: i64) -> Option<&Answer> {
-        let at = self
-            .answers
-            .binary_search_by_key(&no, |answer| answer.no)
-            .ok()?;
-        Some(&self.answers[at])
+        Some(&self.answers[self.answer_at(no)?])
     }
 
     pub(crate) fn marks(&self) -> impl DoubleEndedIterator<Item = (&Answer, &Part)> {
@@ -301,10 +317,10 @@ fn version(conn: &Connection) -> Result<i64> {
 }
 
 impl<'a> Book<'a> {
-    pub(super) fn of(conn: &'a Connection, rows: &'a Rows, view: &'a RecordView, now: i64) -> Self {
+    pub(super) fn of(conn: &'a Connection, rows: &'a Rows, course: &'a Course, now: i64) -> Self {
         Self {
             conn,
-            view,
+            course,
             now,
             today: crate::study_day::local_day(now),
             since: sitting_start(&rows.turns, now),
@@ -333,7 +349,7 @@ impl<'a> Book<'a> {
         let mut named = BTreeSet::new();
         items
             .into_iter()
-            .flat_map(|item| self.view.uses(item))
+            .flat_map(|item| self.course.map.uses(item))
             .filter_map(|used| {
                 let ItemState {
                     missed_since,
@@ -360,14 +376,14 @@ fn answers(conn: &Connection, now: i64) -> Result<Vec<Answer>> {
         [now],
     )?;
     let parts = conn.rows::<Part>(
-        "SELECT m.answer_no AS answer, m.item, m.mark, m.outcome, m.error, n.text AS note,
-                    (SELECT i.rowid FROM answer_items i WHERE i.answer_no = m.answer_no AND i.item = m.item) AS sent,
+        "SELECT m.answer_no AS answer, m.item, m.mark, m.outcome, m.why, m.error, n.text AS note,
                     (SELECT c.note FROM corrections c
                       WHERE c.answer_no = m.answer_no AND c.item = m.item AND c.note IS NOT NULL
                       ORDER BY c.correction_no DESC LIMIT 1) AS fix_note,
                     m.corrected_turn IS NOT NULL AS corrected
                FROM marks m LEFT JOIN notes n ON n.answer_no = m.answer_no AND n.item = m.item
-              WHERE m.why <> ?1 ORDER BY m.answer_no, m.item",
+              WHERE m.why <> ?1 ORDER BY m.answer_no,
+                    (SELECT i.rowid FROM answer_items i WHERE i.answer_no = m.answer_no AND i.item = m.item)",
         [rules::NO_ANSWER],
     )?;
     for part in parts {
@@ -399,27 +415,4 @@ pub(super) fn sitting_start(turns: &[Turn], now: i64) -> i64 {
         start = turn.at;
     }
     start
-}
-
-impl RecordView {
-    pub(crate) fn target(&self, slug: Option<&str>) -> Option<&RecordTarget> {
-        self.targets
-            .iter()
-            .find(|target| Some(&*target.slug) == slug)
-    }
-
-    pub(crate) fn named(&self, item: &str) -> String {
-        match self.items.get(item) {
-            Some(title) => format!("{item} ({title})"),
-            None => item.to_owned(),
-        }
-    }
-
-    pub(crate) fn has_no_map(&self) -> bool {
-        self.items.is_empty()
-    }
-
-    pub(crate) fn uses(&self, item: &str) -> &[String] {
-        self.uses.get(item).map_or(&[], Vec::as_slice)
-    }
 }

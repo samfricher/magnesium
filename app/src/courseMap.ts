@@ -1,14 +1,14 @@
-import type { Carrying, CourseMap, Errors, MapEvidence, MapItem, Sureness } from "./types";
+import type { Carrying, CourseMap, Errors, MapEvidence, MapItem, NoMap, Sureness } from "./types";
 import { dateOf, isoDay, MONTHS } from "./words";
 
 type ItemState = "cut" | "aside" | "passed" | "practised" | "missed" | "test" | "shown" | "noticed" | "new";
 
 export type Group = { id: string; head: string | null; title: string; items: MapItem[] };
 
-export function dayWords(day: string | null | undefined, today = isoDay(new Date())): string {
+function dayWords(day: string | null | undefined, today = isoDay(new Date())): string {
   const date = dateOf(day ?? "");
   if (!date) return day ?? "";
-  const back = Math.round((dateOf(today)!.getTime() - date.getTime()) / 86_400_000);
+  const back = Math.round(((dateOf(today) ?? new Date()).getTime() - date.getTime()) / 86_400_000);
   return back === 0 ? "today" : back === 1 ? "yesterday" : `${date.getDate()} ${MONTHS[date.getMonth()]}`;
 }
 
@@ -100,8 +100,9 @@ export function testsOf(map: CourseMap): TestRun[] {
   for (const item of map.items)
     for (const { test, day, mark } of item.evidence.tests ?? []) {
       const key = `${test}@${day ?? ""}`;
-      if (!runs.has(key)) runs.set(key, { test, day, marks: [] });
-      runs.get(key)!.marks.push({ item, mark });
+      const run = runs.get(key) ?? { test, day, marks: [] };
+      run.marks.push({ item, mark });
+      runs.set(key, run);
     }
   return [...runs.values()].sort((a, b) => (b.day ?? "").localeCompare(a.day ?? ""));
 }
@@ -113,8 +114,8 @@ export function markCount(marks: { mark: string }[]): string {
     .join(", ");
 }
 
-export function fileStatus(map: CourseMap | null, path: string): string | null {
-  if (!map || map.map === "none") return null;
+export function fileStatus(map: CourseMap | NoMap, path: string): string | null {
+  if (map.map === "none") return null;
   if (map.files.some((file) => file.file === path)) return "in";
   if (map.cuts.some((cut) => cut.title === path)) return "cut";
   return map.beside_scope?.files.includes(path) ? "not in the plan" : null;

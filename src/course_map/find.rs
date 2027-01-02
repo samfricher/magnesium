@@ -4,6 +4,7 @@ use std::path::{Component, Path, PathBuf};
 use rusqlite::{Connection, params};
 use serde_json::{Value, json};
 
+use super::map::Map;
 use crate::retrieval::query_words;
 use crate::sql::Sql;
 use crate::workspace::Workspace;
@@ -11,13 +12,6 @@ use crate::workspace::Workspace;
 const SHOWN: usize = 5;
 const WORDS: usize = 16;
 const CONSIDERED: usize = 40;
-
-pub(crate) fn kept_private(reason: Option<&str>) -> bool {
-    matches!(
-        reason,
-        Some("sensitive" | "sensitive_content" | "magnesiumignore" | "built_in")
-    )
-}
 
 pub(crate) fn inside(path: &str, folder: &str) -> bool {
     let parts = Path::new(folder.trim()).components();
@@ -82,13 +76,13 @@ pub(crate) fn found_on_the_map(
     let (false, Ok(Some((_, map))), Ok(files)) = (
         words.is_empty(),
         super::store::load(workspace),
-        crate::retrieval::indexed_files(&index),
+        crate::retrieval::list_files(&index),
     ) else {
         return Vec::new();
     };
     let open: BTreeSet<String> = files
         .into_iter()
-        .filter(|file| !kept_private(file.exclusion_reason.as_deref()))
+        .filter(|file| !file.is_private())
         .map(|file| file.path)
         .collect();
     let folder = path_prefix.unwrap_or("");
@@ -120,23 +114,18 @@ pub(crate) fn found_on_the_map(
     told.collect()
 }
 
-pub(crate) fn nearest_items(
-    items: &BTreeMap<String, String>,
-    name: &str,
-    at_most: usize,
-) -> Vec<String> {
+pub(crate) fn nearest_items(map: &Map, name: &str, at_most: usize) -> Vec<String> {
     let words = words_of(name);
     if words.is_empty() {
         return Vec::new();
     }
     let last = |id: &'_ str| id.rfind('.').map_or(0, |dot| dot + 1);
-    let named = items
-        .iter()
-        .map(|(id, title)| (title.as_str(), &id[last(id)..]));
+    let items = map.items.iter();
+    let named = items.map(|item| (&*item.title, &item.id[last(&item.id)..]));
     let sql = "SELECT rowid FROM said WHERE said MATCH ?1 ORDER BY bm25(said), rowid LIMIT ?2";
     let found: Vec<i64> = index_of(named)
         .and_then(|index| index.values(sql, params![any_of(&words), at_most as i64]))
         .unwrap_or_default();
-    let ids = items.keys().collect::<Vec<_>>();
-    found.iter().map(|at| ids[*at as usize].clone()).collect()
+    let found = found.iter().map(|at| &map.items[*at as usize]);
+    found.map(|item| item.id.clone()).collect()
 }

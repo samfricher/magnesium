@@ -47,13 +47,13 @@ function TabButton({ tab, at, onKeyDown }: { tab: Tab; at: number; onKeyDown: (e
   );
 }
 
-function flipsTo(docs: Docs | null, panel: boolean): string | null {
+function flipsTo(docs: Docs, panel: boolean): string | null {
   const inSession = frontTab().kind === "session";
-  if (!docs?.expanded || !(inSession ? panel : docs.open.length > 0)) return null;
+  if (!docs.expanded || !(inSession ? panel : docs.open.length > 0)) return null;
   return docs.lessonFront ? "Document" : inSession ? "Lesson" : "Page";
 }
 
-export function Tabs({ docs }: { docs: Docs | null }) {
+export function Tabs({ docs }: { docs: Docs }) {
   const { tabs, active, panel } = useShell();
   const list = useRef<HTMLDivElement>(null);
   const front = frontTab();
@@ -66,12 +66,12 @@ export function Tabs({ docs }: { docs: Docs | null }) {
     if (strip) list.current?.querySelector('[role="tab"][aria-selected="true"]')?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }, [active, tabs.length, strip]);
 
-  const onKeyDown = (at: number) => (event: React.KeyboardEvent) => {
+  const onKeyDown = (tab: Tab, at: number) => (event: React.KeyboardEvent) => {
     const to = { ArrowRight: at + 1, ArrowLeft: at - 1, Home: 0, End: shown.length - 1, Delete: at > 0 ? at - 1 : 1, Backspace: at > 0 ? at - 1 : 1 }[event.key];
     if (to === undefined || !byKeys(event)) return;
     event.preventDefault();
     list.current?.querySelectorAll<HTMLElement>('[role="tab"]')[(to + shown.length) % shown.length]?.focus();
-    if (event.key === "Delete" || event.key === "Backspace") void closeTab(shown[at].key);
+    if (event.key === "Delete" || event.key === "Backspace") void closeTab(tab.key);
   };
 
   const toSettings = (event: React.MouseEvent) => {
@@ -92,7 +92,7 @@ export function Tabs({ docs }: { docs: Docs | null }) {
       )}
       <div className="tabs" role="tablist" aria-label="Open tabs" ref={list} hidden={!strip} data-tauri-drag-region>
         {shown.map((tab, at) => (
-          <TabButton key={tab.key} tab={tab} at={at} onKeyDown={onKeyDown(at)} />
+          <TabButton key={tab.key} tab={tab} at={at} onKeyDown={onKeyDown(tab, at)} />
         ))}
       </div>
       <div className="bar-end">

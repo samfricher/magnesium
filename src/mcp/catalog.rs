@@ -3,12 +3,15 @@ use schemars::JsonSchema;
 use serde_json::Value;
 use std::sync::Arc;
 
-pub(crate) const TOOLS: [&str; 7] = [
+pub(crate) const OWN: &str = "mcp__plugin_magnesium_magnesium__";
+
+pub(crate) const TOOLS: [&str; 8] = [
     "context",
     "search_sources",
     "sources",
     "course_map",
     "turn",
+    "say",
     "record",
     "compute",
 ];
@@ -30,20 +33,24 @@ pub(crate) fn get_tool(name: &str) -> Option<Tool> {
             schema_of::<crate::adapter::InstructionRequest>(),
         ),
         "search_sources" => (
-            "Search this folder's PDFs and text files, code included, by a question, plain words or a name from code (its definition comes first). Returns paths and page/line anchors to inspect with sources, and on_the_map: map items whose title or note holds most of the words. Pictures, office files, scans and ignored files are skipped.".to_owned(),
+            "Search this folder's PDFs and text files, code included, by a question, plain words, a name or operator from code, or an exact \"phrase\" in double quotes. Returns paths and page/line anchors to inspect with sources, and on_the_map: map items whose title or note holds most of the words. Pictures, office files, scans and ignored files are skipped.".to_owned(),
             schema_of::<crate::adapter::SearchRequest>(),
         ),
         "sources" => (
-            "Read original source material: inspect (text at path + page/line anchor, 64 KB cap) or sections (outline with anchors). Both take path, one file. Pass content_sha256 to verify unchanged; Read PDF pages directly when visuals or notation matter.".to_owned(),
+            "Read original source material: inspect (text at path + page/line anchor, 64 KB cap) or sections (outline with anchors). Both take path, one file. Read PDF pages directly when visuals or notation matter.".to_owned(),
             schema_of::<crate::adapter::SourcesRequest>(),
         ),
         "course_map" => (
-            "Manage the course map and study plan: inventory (list files), add_files (register + auto-section), write (atomic items/links/facts/scope/blocks/carried/traces/forecast), or read (coverage/forms/item/file). Never edit Study/<target>/map.md or plan.md by hand.".to_owned(),
+            "Manage the course map and study plan: inventory (list files), add_files (register + auto-section), write (atomic items/links/facts/scope/blocks/carried/forecast), or read (coverage/forms/item/file). Never edit Study/<target>/map.md or plan.md by hand.".to_owned(),
             schema_of::<crate::course_map::CourseMapRequest>(),
         ),
         "turn" => (
             "Record each learner turn before replying: message, answers, reply, noticed, standing, leave, dispute, correct, opening, end_sitting, or plan. Call again before replying to amend the same message. Example: {\"message\":\"answer\",\"answers\":[{\"items\":[{\"item\":\"lec04.s2\",\"mark\":\"wrong\",\"error\":\"gap\",\"note\":\"used sample sd without sqrt(n)\"}],\"help\":\"none\",\"confidence\":\"sure\",\"source\":\"closed\"}],\"reply\":{\"explained\":[{\"item\":\"lec04.s2\",\"form\":\"four heights, spread of their means\"}],\"task\":{\"ref\":\"d2\",\"items\":[\"lec04.s2\"],\"posed\":\"new_setting\"}}}.".to_owned(),
             schema_of::<crate::record::TurnRequest>(),
+        ),
+        "say" if window_surface() => (
+            "Your reply to the learner, whole, in Markdown with TeX. They read it as you write it, and it ends your message: do everything else first.".to_owned(),
+            schema_of::<crate::adapter::Say>(),
         ),
         "record" => (
             "Look up prior turns and verbatim history: search, read, or query.".to_owned(),

@@ -3,6 +3,7 @@ import { marked } from "marked";
 import temml from "temml";
 
 import { casesOf, closeMath, FENCED, formatBlocks, stepsOf, type FormatBlock } from "./formats";
+import { docTitle } from "./docs";
 import { closeScripts } from "./spacing";
 import { sourceRef } from "./sources";
 
@@ -14,32 +15,49 @@ const ENVIRONMENT = "equation\\*?|align\\*?|aligned|gather\\*?|gathered|cases|ar
 const OPENS = either(
   /\$(?=\$)/,
   new RegExp(`\\\\(?=[[(]|begin\\{(?:${ENVIRONMENT})\\})`),
-  /\$(?=\S[^]{0,198}(?![^]))(?=(?:\\[^]?|(?!\n\n)[^\\$])*(?![^]))/,
+  /\$(?=\S[^]{0,198}(?![^]))(?![^]*?[^\\](?:\$|\n\n))/,
 );
-export const PIECES = new RegExp(
+const piecesWith = (...closed: RegExp[]) => new RegExp(
   either(
     FENCED,
     /(?<ticks>`+)(?:[^]*?\k<ticks>)?/,
     /\\\$/,
     /\$\$(?<dollars>[^]*?)\$\$/,
-    /\\\[(?<square>[^]*?)\\\]/,
     new RegExp(`(?<block>\\\\begin\\{(?<named>${ENVIRONMENT})\\}[^]*?\\\\end\\{\\k<named>\\})`),
-    /\\\((?<round>[^]*?)\\\)/,
-    /\$(?!\s)(?<dollar>(?:\\[^]|(?!\n\n)[^\\$])+)(?<!\s)\$(?!\d)/,
+    ...closed,
+    /\$(?!\s)(?<dollar>(?:\\[^]|(?!\n\n)[^\\$])*(?:\\\S|[^\\$\s]))\$(?!\d)/,
     new RegExp(`(?<open>${OPENS})`),
   ),
   "gm",
 );
+const SQUARE = /\\\[(?<square>[^]*?)\\\]/;
+const ROUND = /\\\((?<round>[^]*?)\\\)/;
+const [PLAIN, SQUARED, ROUNDED, BOTH] = [piecesWith(), piecesWith(SQUARE), piecesWith(ROUND), piecesWith(SQUARE, ROUND)] as const;
 const LINK = /!?\[([^\]]*\](?:\([^)]*\)|(?=[^(])))?/g;
+const TABLE_BEGUN = /(?<=^|\n)(?<!\|[^\n]*\n)\|[^\n]*(?:\n[|: -]*)?$/;
 const HOLD_LIMIT = 400;
 
 const token = (index: number) => `MGMATH${index}ENDMG`;
 const TOKEN = /MGMATH(\d+)ENDMG/g;
 
+function replacePieces(src: string, put: (whole: string, found: Record<string, string | undefined>, at: number) => string): string {
+  const square = src.lastIndexOf("\\]");
+  const round = src.lastIndexOf("\\)");
+  let text = "";
+  let at = 0;
+  for (;;) {
+    const pieces = at < square ? (at < round ? BOTH : SQUARED) : at < round ? ROUNDED : PLAIN;
+    pieces.lastIndex = at;
+    const found = pieces.exec(src);
+    if (!found) return text + src.slice(at);
+    text += src.slice(at, found.index) + put(found[0], found.groups ?? {}, found.index);
+    at = pieces.lastIndex;
+  }
+}
+
 export function liftMath(src: string): { text: string; math: Formula[] } {
   const math: Formula[] = [];
-  const text = src.replace(PIECES, (whole, ...found) => {
-    const { dollars, square, block, round, dollar } = found.at(-1);
+  const text = replacePieces(src, (whole, { dollars, square, block, round, dollar }) => {
     const display = dollars ?? square ?? block;
     const tex = display ?? round ?? dollar;
     if (tex === undefined) return whole;
@@ -51,15 +69,15 @@ export function liftMath(src: string): { text: string; math: Formula[] } {
 
 function unfinished(src: string): { open: number; hold: number } {
   let open = src.length;
-  const words = src.replace(PIECES, (whole, ...found) => {
-    if (found.at(-1).open) open = Math.min(open, found.at(-3));
+  const words = replacePieces(src, (whole, found, at) => {
+    if (found.open) open = Math.min(open, at);
     return "x".repeat(whole.length);
   });
   const from = words.lastIndexOf("\n\n") + 1;
   const last = words.slice(from);
   const bold = Array.from(last.matchAll(/\*\*/g), (mark) => mark.index);
   const link = Array.from(last.matchAll(LINK)).find((each) => each[1] === undefined);
-  const begun = [bold.length % 2 === 1 ? bold[bold.length - 1] : -1, link?.index ?? -1];
+  const begun = [bold.length % 2 === 1 ? (bold.at(-1) ?? -1) : -1, link?.index ?? -1, last.search(TABLE_BEGUN)];
   const holds = begun.filter((at) => at >= 0 && last.length - at <= HOLD_LIMIT).map((at) => from + at);
   return { open, hold: Math.min(open, ...holds) };
 }
@@ -80,7 +98,7 @@ function remembered<T>(most: number, make: (key: string) => T): (key: string, ke
     if (had !== undefined) return had;
     const made = make(key);
     if (!keep) return made;
-    if (kept.size >= most) kept.delete(kept.keys().next().value as string);
+    if (kept.size >= most) kept.clear();
     kept.set(key, made);
     return made;
   };
@@ -106,13 +124,14 @@ function inPieces(drawn: string): string {
 const TEX_AT_MOST = 20_000;
 const REACH_EM = 50;
 const EM_PER: Record<string, number> = { em: 1, rem: 1, ex: 0.5, ch: 0.5, mu: 1 / 18, px: 1 / 16, pt: 1 / 12, bp: 1 / 12, pc: 1, in: 6, cm: 6 / 2.54, mm: 0.6 / 2.54, q: 0.15 / 2.54 };
-const LENGTH = /(\d+\.?\d*(?:e[+-]?\d+)?|\.\d+(?:e[+-]?\d+)?)(em|rem|ex|ch|mu|px|pt|bp|pc|in|cm|mm|q)(?![a-z])(?=[^<>]*>)/gi;
+const LENGTH = /(\d+(?:\.\d*)?(?:e[+-]?\d+)?|\.\d+(?:e[+-]?\d+)?)(em|rem|ex|ch|mu|px|pt|bp|pc|in|cm|mm|q)(?![a-z])(?=[^<>]*>)|\d\d+/gi;
 
 function drawFormula(tex: string, display: boolean): string {
   if (tex.length > TEX_AT_MOST) throw new Error("too long");
   const drawn = closeScripts(temml.renderToString(tex, { displayMode: display, wrap: display ? "none" : "tex", throwOnError: true, trust: false }));
-  return drawn.replace(LENGTH, (length, size: string, unit: string) => {
-    const most = REACH_EM / EM_PER[unit.toLowerCase()];
+  return drawn.replace(LENGTH, (length, size?: string, unit?: string) => {
+    if (!unit) return length;
+    const most = REACH_EM / (EM_PER[unit.toLowerCase()] ?? 1);
     return Number(size) > most ? `${Number(most.toFixed(4))}${unit}` : length;
   });
 }
@@ -157,7 +176,7 @@ function clean(html: string, math: Formula[], allowed: Config): string {
     });
   }
   lifted = math;
-  return DOMPurify.sanitize(html, allowed) as string;
+  return DOMPurify.sanitize(html, allowed);
 }
 
 function renderPart(src: string): string {
@@ -181,7 +200,6 @@ export function renderPlain(src: string): string {
 }
 
 function formatHtml({ kind, body, closed }: FormatBlock): string {
-  if (kind === "visual") return `<div class="visual" data-${closed ? "source" : "partial"}="${escape(body)}"></div>`;
   const block = (inside: string) => `<div class="fmt fmt-${kind}" data-format="${kind}">${inside}</div>`;
   if (kind === "predict") return block(`<p class="fmt-head">Predict first</p>${renderPart(body)}`);
   if (kind === "steps") {
@@ -199,20 +217,6 @@ function formatHtml({ kind, body, closed }: FormatBlock): string {
   return block(`${renderPart(intro)}<div class="fmt-cases">${sides.join("")}</div>`);
 }
 
-const TASK = /<p>(<strong>(?:task|check|quick check|question|your turn|try it|try this|redo|paper redo|now you)\b[^<]{0,40}?)(?:\s*[.:]\s*)?<\/strong>/gi;
-
-function setTaskApart(html: string): string {
-  if (!html.includes('<p class="task">')) return html;
-  const holder = parsed(html);
-  const start = Array.from(holder.content.children, (block) => (block.matches("p.task") ? [block] : [])).flat().at(-1);
-  if (!start) return html;
-  const box = document.createElement("div");
-  box.className = "task";
-  start.before(box);
-  while (box.nextSibling) box.append(box.nextSibling);
-  return holder.innerHTML;
-}
-
 const wholeReply = remembered(200, (src) => {
   const formats: string[] = [];
   let text = "";
@@ -221,47 +225,31 @@ const wholeReply = remembered(200, (src) => {
     text += `${src.slice(from, block.start)}\n\nMGFORMAT${formats.push(formatHtml(block)) - 1}ENDMG\n\n`;
     from = block.end;
   }
-  const html = renderPart(text + src.slice(from))
-    .replace(/<p>MGFORMAT(\d+)ENDMG<\/p>/g, (whole, index) => formats[Number(index)] ?? whole)
-    .replace(TASK, '<p class="task">$1</strong>');
-  return setTaskApart(html);
+  return renderPart(text + src.slice(from)).replace(/<p>MGFORMAT(\d+)ENDMG<\/p>/g, (whole, index) => formats[Number(index)] ?? whole);
 });
 
 export const renderMarkdown = (src: string, keep = false): string => wholeReply(src, keep);
 
-export const hasTask = remembered(400, (src) => renderMarkdown(src).includes('class="task"'));
+const FILE = /^(?:\.{0,2}\/)?[\w .()+#,'-]+(?:\/[\w .()+#,'-]+)*\.(?:pdf|png|jpe?g|gif|webp|md|tex|txt|csv|html)$/i;
 
-export function setSourcesApart(html: string, open: boolean, opensNow?: (path: string) => boolean): string {
-  if (!html.includes("<a ")) return html;
-  const holder = parsed(html);
-  let found = false;
-  for (const link of holder.content.querySelectorAll("a[href]")) {
-    const href = link.getAttribute("href") ?? "";
+export function markSources(root: ParentNode, opens: (path: string) => boolean): void {
+  root.querySelectorAll<HTMLElement>("a").forEach((link) => {
+    const href = link.dataset.href ?? link.getAttribute("href") ?? "";
     const source = sourceRef(href);
-    if (!source) continue;
-    found = true;
-    if (open || opensNow?.(source.path)) {
-      link.classList.add("source");
-      continue;
-    }
-    const plain = document.createElement("span");
-    plain.className = "source-shut";
-    plain.dataset.href = href;
-    plain.append(...link.childNodes);
-    link.replaceWith(plain);
-  }
-  return found ? holder.innerHTML : html;
+    if (!source) return;
+    link.dataset.href = href;
+    const open = opens(source.path);
+    link.className = open ? "source" : "source-shut";
+    if (open) link.setAttribute("href", href);
+    else ["href", "tabindex"].forEach((name) => link.removeAttribute(name));
+    const words = link.textContent.trim();
+    if ([href, source.path, href.split("#")[0]].includes(words) || (FILE.test(words) && words.includes("/"))) link.textContent = docTitle(source.path);
+  });
+  root.querySelectorAll<HTMLElement>(":not(pre) > code").forEach((code) => {
+    const path = code.dataset.href ?? code.textContent.trim();
+    if (path.length >= 200 || !FILE.test(path)) return;
+    if (code.dataset.href === undefined) code.textContent = code.title = docTitle(path);
+    code.dataset.href = path;
+    code.className = opens(path) ? "titled path" : "titled";
+  });
 }
-
-const wordsOf = remembered(2000, (text) => {
-  const plain = text.replace(/\$\$[^]*?\$\$|\$[^$]*\$|\\\([^]*?\\\)|\\\[[^]*?\\\]/g, " ").toLowerCase();
-  return new Set(plain.match(/[a-z0-9]{3,}/g));
-});
-
-export function coverage(text: string, task: string): number {
-  const wanted = Array.from(wordsOf(task));
-  const have = wordsOf(text);
-  return wanted.length === 0 ? 0 : wanted.filter((word) => have.has(word)).length / wanted.length;
-}
-
-export const poses = (reply: string, task: string): boolean => coverage(reply, task) >= 0.8;

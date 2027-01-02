@@ -1,8 +1,8 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 
 import { api } from "../bridge";
 import { checkAgain, findFolders, goWorkspace, mostRecent, newFolder, pickFolder, signIn } from "../shell";
-import { readAheadSpace } from "../space";
+import { onPage } from "../stable";
 import { useShell } from "../state";
 import type { Setup } from "../types";
 import { displayName } from "../words";
@@ -11,39 +11,40 @@ import { Act, Part, stepRows, useMargin, usePlacesFocus } from "./Margin";
 const GUIDE = "https://github.com/samfricher/magnesium/blob/main/docs/install.md";
 const INSTALL_PAGE = "https://code.claude.com/docs/en/setup";
 
-type Step = { next: string; where: string; choices: [label: string, run: () => unknown][] };
+type Choice = { label: string; run: () => unknown };
+type Step = { next: string; where: string; choices: [Choice, ...Choice[]] };
 
 function setupStep(setup: Setup | null, signingIn: boolean): Step | null {
   if (!setup) return null;
   const { runtime, account } = setup;
-  const again: Step["choices"][number] = ["Check again", checkAgain];
+  const again: Choice = { label: "Check again", run: checkAgain };
   if (runtime.state !== "ready")
     return {
       next: "The magnesium program could not be set up",
       where: "Lessons need the magnesium program, which this window could not put in place.",
-      choices: runtime.state === "missing" ? [["Open the install guide", () => api.openUrl(GUIDE)], again] : [again],
+      choices: runtime.state === "missing" ? [{ label: "Open the install guide", run: () => api.openUrl(GUIDE) }, again] : [again],
     };
   if (!account.installed)
     return {
       next: "Install Claude Code",
       where: "Magnesium teaches through Claude Code, which this window cannot find on this Mac. It needs a paid Claude plan or an Anthropic Console account.",
-      choices: [["Open Anthropic’s install page", () => api.openUrl(INSTALL_PAGE)], again],
+      choices: [{ label: "Open Anthropic’s install page", run: () => api.openUrl(INSTALL_PAGE) }, again],
     };
   if (account.signed_in) return null;
-  return { next: "Sign in to Claude Code", where: signingIn ? "Waiting for the sign-in to finish in your browser." : account.problem!, choices: [["Sign in", signIn], again] };
+  return { next: "Sign in to Claude Code", where: signingIn ? "Waiting for the sign-in to finish in your browser." : (account.problem ?? "Lessons use your own Claude Code account."), choices: [{ label: "Sign in", run: signIn }, again] };
 }
 
 function SetupPart({ step, focus }: { step: Step; focus: boolean }) {
-  const [[label, run], ...others] = step.choices;
+  const [first, ...others] = step.choices;
   return (
     <Part head="Set up" className="home-setup" label="This Mac">
       <h1 className="setup-step">{step.next}</h1>
       <p className="mg-where">{step.where}</p>
       <p className="mg-controls" role="group">
-        <button key={label} className="mg-start" autoFocus={focus} onClick={() => void run()}>
-          {label} <span className="keys">↩</span>
+        <button key={first.label} className="mg-start" autoFocus={focus} onClick={() => void first.run()}>
+          {first.label} <span className="keys">↩</span>
         </button>
-        {others.map(([label, run]) => (
+        {others.map(({ label, run }) => (
           <Act key={label} onClick={run}>
             {label}
           </Act>
@@ -100,18 +101,12 @@ export function HomePage({ focus }: { focus: boolean }) {
   const lead = mostRecent(spaces)?.folder;
   const here = spaces.find((space) => space.folder === chosen)?.folder ?? lead;
   const hung = useMargin(column, ".home-scroll", [spaces.length, step !== null]);
-  const rows = () => Array.from(column.current!.querySelectorAll<HTMLElement>("[data-row]"));
+  const rows = () => Array.from(onPage(column).querySelectorAll<HTMLElement>("[data-row]"));
 
   useLayoutEffect(() => {
-    if (!focus || step || column.current!.contains(document.activeElement)) return;
+    if (!focus || step || onPage(column).contains(document.activeElement)) return;
     (rows().find((row) => row.dataset.folder === here) ?? rows()[0])?.focus({ preventScroll: true });
   }, [focus, step !== null, spaces.length, here]);
-
-  useEffect(() => {
-    if (!lead || step) return;
-    const idle = window.setTimeout(() => readAheadSpace(lead), 120);
-    return () => window.clearTimeout(idle);
-  }, [lead, step !== null]);
 
   return (
     <div className="page home-page home-scroll" data-page="home">
@@ -133,11 +128,7 @@ export function HomePage({ focus }: { focus: boolean }) {
                       data-row=""
                       data-folder={folder}
                       data-drive={`workspace-${displayName(name)}`}
-                      onFocus={() => {
-                        setChosen(folder);
-                        readAheadSpace(folder);
-                      }}
-                      onPointerEnter={() => readAheadSpace(folder)}
+                      onFocus={() => setChosen(folder)}
                       onClick={() => goWorkspace(folder)}
                     >
                       {open && <span className="open-dot" aria-hidden="true" />}

@@ -1,5 +1,3 @@
-#![forbid(unsafe_code)]
-
 mod adapter;
 mod asides;
 mod attempts;
@@ -8,7 +6,7 @@ mod closing;
 mod compute;
 mod course_map;
 mod diagnostics;
-mod digest;
+mod home;
 mod hooks;
 mod ids;
 mod lesson;
@@ -20,7 +18,6 @@ mod problems;
 mod record;
 mod request;
 mod retrieval;
-mod sittings;
 mod sql;
 mod study_day;
 mod workspace;

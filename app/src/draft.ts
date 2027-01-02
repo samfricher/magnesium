@@ -1,43 +1,32 @@
 import { bareLine, withQuote, type Role } from "./lesson";
 import { minuteOf } from "./marks";
-import { fieldMaths } from "./maths";
 
 export type Draft = {
   text: string;
-  field: string | null;
   asTyped: boolean;
   quote: string | null;
   files: string[];
 };
 
-export const NO_DRAFT: Draft = { text: "", field: null, asTyped: false, quote: null, files: [] };
+export type AnswerDraft = Draft & { task: string | null };
+
+export const NO_DRAFT: Draft = { text: "", asTyped: false, quote: null, files: [] };
+export const NO_ANSWER: AnswerDraft = { ...NO_DRAFT, task: null };
 
 export type Sent = { role: Role; learner: string; ms: number; draft: Draft; marks: string[] };
 
-export function holdsWords(draft: Draft): boolean {
-  return !bareLine(draft.text) || draft.field !== null || draft.files.length > 0 || draft.quote !== null;
-}
-
-export const sameDraft = (a: Draft, b: Draft): boolean => JSON.stringify(a) === JSON.stringify(b);
-
-export function onTheLine(draft: Draft): Draft {
-  if (draft.field === null) return draft;
-  const text = [draft.text.trimEnd(), `$${fieldMaths(draft.field)}$`].filter((each) => each !== "").join(" ");
-  return { ...draft, text, field: null };
-}
+export const holdsWords = (draft: Draft): boolean => !bareLine(draft.text) || draft.files.length > 0 || draft.quote !== null;
 
 export function together(older: Draft, newer: Draft): Draft {
   if (!holdsWords(older)) return newer;
   if (!holdsWords(newer)) return older;
-  const first = onTheLine(older);
-  const aboutTwo = first.quote !== null && newer.quote !== null && first.quote !== newer.quote;
-  const then = aboutTwo ? withQuote(newer.quote!, newer.text) : newer.text;
+  const aboutTwo = older.quote !== null && newer.quote !== null && older.quote !== newer.quote;
+  const then = aboutTwo ? withQuote(newer.quote ?? "", newer.text) : newer.text;
   return {
-    text: [first.text.trimEnd(), then].filter((each) => !bareLine(each)).join(aboutTwo ? "\n\n" : "\n"),
-    field: newer.field,
-    asTyped: first.asTyped || newer.asTyped,
-    quote: first.quote ?? newer.quote,
-    files: [...first.files, ...newer.files.filter((each) => !first.files.includes(each))],
+    text: [older.text.trimEnd(), then].filter((each) => !bareLine(each)).join(aboutTwo ? "\n\n" : "\n"),
+    asTyped: older.asTyped || newer.asTyped,
+    quote: older.quote ?? newer.quote,
+    files: [...older.files, ...newer.files.filter((each) => !older.files.includes(each))],
   };
 }
 
@@ -53,6 +42,4 @@ export function markedSince(sent: Sent, marks: Marked[]): boolean {
   return marks.some((mark) => mark.at >= since && !sent.marks.includes(mark.id));
 }
 
-export function keptAmong(sent: Sent, turns: { learner: string; ms: number }[]): boolean {
-  return turns.some((turn) => turn.ms >= sent.ms && turn.learner.trim() === sent.learner.trim());
-}
+export const keptAmong = (sent: Sent, turns: { learner: string; ms: number }[]): boolean => turns.some((turn) => turn.ms >= sent.ms && turn.learner.trim() === sent.learner.trim());

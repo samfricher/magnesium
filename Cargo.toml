@@ -21,9 +21,10 @@ test = false
 chrono = { version = "=0.4.45", default-features = false, features = ["clock", "std"] }
 clap = { version = "=4.6.6", default-features = false, features = ["help", "std", "usage"] }
 directories = "=6.0.0"
+encoding_rs = "=0.8.35"
 pdf-extract = "=0.12.0"
 rmcp = { version = "=3.1.4", default-features = false, features = ["server"] }
-rusqlite = { version = "=0.40.2", default-features = false, features = ["bundled", "cache", "chrono", "hooks"] }
+rusqlite = { version = "=0.40.2", default-features = false, features = ["bundled", "cache", "chrono", "hooks", "serde_json"] }
 schemars = { version = "=1.2.2", default-features = false, features = ["derive", "std"] }
 serde = { version = "=1.0.229", features = ["derive"] }
 serde_json = { version = "=1.0.151", features = ["raw_value"] }
@@ -32,17 +33,34 @@ tokio = { version = "=1.53.1", default-features = false, features = ["io-std", "
 toml_edit = "=0.25.13"
 unicode-segmentation = "=1.13.3"
 getrandom = { version = "=0.2.17", default-features = false }
-pulldown-cmark = { version = "=0.13.6", default-features = false }
-notify = { version = "=9.0.0", default-features = false, features = ["macos_fsevent"] }
-
-[target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
+html-escape = "=0.3.1"
+ignore = "=0.4.35"
+regex = { version = "=1.13.2", default-features = false, features = ["std", "perf", "unicode-case", "unicode-perl"] }
 rustix = { version = "=1.1.4", default-features = false, features = ["std", "fs", "process"] }
-
-[target.'cfg(windows)'.dependencies]
-windows-permissions = "=0.2.4"
 
 [profile.dev]
 debug = false
 
 [profile.dev.package."*"]
 opt-level = 3
+
+[lints.rust]
+unsafe_code = "forbid"
+unreachable_pub = "deny"
+
+[lints.clippy]
+allow_attributes = "deny"
+allow_attributes_without_reason = "deny"
+cognitive_complexity = "deny"
+dbg_macro = "deny"
+map_err_ignore = "deny"
+match_same_arms = "deny"
+needless_pass_by_value = "deny"
+option_option = "deny"
+redundant_closure_for_method_calls = "deny"
+todo = "deny"
+too_many_lines = "deny"
+unimplemented = "deny"
+unused_result_ok = "deny"
+unused_self = "deny"
+unwrap_used = "deny"

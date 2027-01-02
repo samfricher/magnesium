@@ -7,12 +7,11 @@ fn a_damaged_config_is_reported_without_its_text() {
     let e = TestEnvironment::study();
     let damaged = include_bytes!("../fixtures/security/malformed-config.toml");
     fs::write(e.control("config.toml"), damaged).unwrap();
-    let said = e.refused(&["info", "--json"]);
+    let said = e.refused(&["info"]);
     assert!(said.contains("invalid TOML"), "{said}");
     assert!(!said.contains("SECURITY_CONFIG_SENTINEL_7f3c"), "{said}");
 }
 
-#[cfg(unix)]
 #[test]
 fn a_store_that_is_a_link_is_refused_and_what_it_points_at_is_left_alone() {
     use crate::support::v2;
@@ -32,7 +31,7 @@ fn a_store_that_is_a_link_is_refused_and_what_it_points_at_is_left_alone() {
         let search = json!({"query": "lesson"});
         let refused = match name.starts_with("index") {
             true => v2::tool_output(&e, "s", "search_sources", search),
-            false => e.run(&["info", "--json"]),
+            false => e.run(&["info"]),
         };
         assert!(!refused.status.success(), "{name}: {refused:?}");
         let said = [refused.stdout, refused.stderr].concat();

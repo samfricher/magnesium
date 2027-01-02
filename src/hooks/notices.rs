@@ -11,15 +11,11 @@ const TURN_GUIDANCE: &str = "Magnesium. A lesson is active: call turn once for t
 const FACTS_ROOM: usize = 1024 - TURN_GUIDANCE.len();
 const TURN_GUIDANCE_AT_START: &str = "Magnesium. A lesson is active: call turn once for each learner message, before you reply, and read what it returns.";
 const LESSON_RELOAD: &str = " If the lesson's guidance, which the first turn result of this conversation returned, is no longer in the conversation, as after a compaction, load it with context(stage:\"lesson\") before you reply.";
-const NO_LESSON_AT_START: &str = "Magnesium. Magnesium is on in this session and no lesson is open here, so nothing typed is kept yet: when the learner wants to study, your first turn call opens the lesson. For practice papers for an exam, the learner types /magnesium:papers.";
-const STANDING: &str = "\n\nWhere this lesson stands, from the record:";
-const REST_OF_STANDING: &str = "\n(The rest comes with your first turn.)";
-const NO_TICKET: &str = "Magnesium. No lesson is open here, so this message was not kept. If it is about studying, call turn before you reply, with learner_text set to the learner's exact words: that opens the lesson.";
+const NOT_BEGUN_AT_START: &str = "Magnesium. This is a study folder, and no lesson has begun in this conversation. When the learner wants to study, call turn once for their message before you reply, and read what it returns: that begins the lesson. To plan for a test or build practice papers, use the magnesium:papers skill.";
+const NOT_BEGUN: &str = "Magnesium. This is a study folder. If this message is about studying, call turn once for it before you reply, and read what it returns: that begins the lesson.";
 
-fn ticket_notice(ticket: &str) -> String {
-    format!(
-        "Magnesium. No lesson is open here, so this message was not kept. If it is about studying, call turn before you reply, with ticket \"{ticket}\" and learner_text set to the learner's exact words: that opens the lesson and keeps the message as they sent it."
-    )
+fn lesson_on(workspace: &Workspace, host: &HostContext) -> Result<bool, String> {
+    Ok(crate::mcp::catalog::window_surface() || crate::record::lesson_begun(workspace, host)?)
 }
 
 pub(super) fn session_start(
@@ -27,57 +23,34 @@ pub(super) fn session_start(
     conversation: &HostIdentity,
 ) -> Result<String, String> {
     let host = conversation.context();
-    let now_ms = crate::study_day::now_ms();
-    let open = crate::record::lesson_open(workspace, &host)?;
-    if open && host::still_to_be(workspace, conversation, HANDED)? {
-        let standing = where_the_lesson_stands(workspace, conversation, &host, now_ms);
-        return Ok(format!("{TURN_GUIDANCE_AT_START}{standing}"));
+    if host::still_to_be(workspace, conversation, HANDED)? {
+        return Ok(TURN_GUIDANCE_AT_START.to_owned());
     }
-    let mut notice = match (open, crate::mcp::catalog::guided_by_the_window()) {
+    let on = lesson_on(workspace, &host)?;
+    let mut notice = match (on, crate::mcp::catalog::guided_by_the_window()) {
         (true, true) => TURN_GUIDANCE_AT_START.to_owned(),
         (true, false) => format!("{TURN_GUIDANCE_AT_START}{LESSON_RELOAD}"),
-        (false, _) => NO_LESSON_AT_START.to_owned(),
+        (false, _) => NOT_BEGUN_AT_START.to_owned(),
     };
+    let now_ms = crate::study_day::now_ms();
     if let Some(state) = crate::record::state_text(workspace, &host, now_ms) {
-        let limit = if open { STANDING_ROOM } else { START_ROOM };
-        let (kept, _) = lines_within(state.lines(), limit.saturating_sub(notice.len() + 2));
-        if !kept.is_empty() {
-            notice.push('\n');
-            notice.push_str(&kept);
-        }
+        let limit = if on { STANDING_ROOM } else { START_ROOM };
+        notice.push('\n');
+        notice.push_str(&lines_within(
+            &state,
+            limit.saturating_sub(notice.len() + 2),
+        ));
     }
     Ok(notice)
 }
 
-fn where_the_lesson_stands(
-    workspace: &Workspace,
-    conversation: &HostIdentity,
-    host: &HostContext,
-    now_ms: i64,
-) -> String {
-    let Some(standing) = crate::record::standing(workspace, host, now_ms) else {
-        return String::new();
-    };
-    let (kept, whole) = lines_within(standing.lines.iter().map(String::as_str), STANDING_ROOM);
-    if !whole {
-        return format!("{STANDING}{kept}{REST_OF_STANDING}");
-    }
-    let _ = host::mark_told(workspace, conversation, standing.target.as_deref(), now_ms);
-    format!("{STANDING}{kept}")
-}
-
-fn lines_within<'a>(lines: impl Iterator<Item = &'a str>, room: usize) -> (String, bool) {
-    let mut kept = String::new();
+fn lines_within(text: &str, room: usize) -> String {
     let mut used = 0;
-    for line in lines {
+    let kept = text.lines().take_while(|line| {
         used += line.encode_utf16().count() + 1;
-        if used > room {
-            return (kept, false);
-        }
-        kept.push('\n');
-        kept.push_str(line);
-    }
-    (kept, true)
+        used <= room
+    });
+    kept.collect::<Vec<_>>().join("\n")
 }
 
 pub(super) fn prompt(
@@ -112,20 +85,13 @@ fn prompt_notice(
     now_ms: i64,
 ) -> Result<String, String> {
     let message = learner_message(native_capture::event_key(turn), text);
-    let map = crate::sittings::learner_wrote(workspace, now_ms)
-        .unwrap_or(false)
+    let on = lesson_on(workspace, context)?;
+    let map = crate::record::keep_prompt(workspace, context, &message, now_ms)?
         .then(|| crate::course_map::notice_clause(workspace))
         .flatten();
-    if !crate::record::lesson_open(workspace, context)? {
-        let mut notice = match native_capture::issue(workspace, context, &message) {
-            Ok(ticket) => ticket_notice(&ticket),
-            Err(_) => NO_TICKET.to_owned(),
-        };
-        notice.extend(map);
-        return Ok(notice);
+    if !on {
+        return Ok(NOT_BEGUN.to_owned() + &map.unwrap_or_default());
     }
-    host::unmark(workspace, &context.host_thread_id, host::TICKET)?;
-    crate::record::keep_prompt(workspace, context, &message, now_ms)?;
     let room = FACTS_ROOM.saturating_sub(map.as_ref().map_or(0, String::len));
     let mut notice = TURN_GUIDANCE.to_owned();
     notice.extend(crate::record::turn_facts(workspace, context, now_ms, room));

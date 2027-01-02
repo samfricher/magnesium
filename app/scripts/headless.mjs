@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { createWriteStream, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { createWriteStream, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
 
 import { openPage, scratchCourse, until } from "./headless-host.mjs";
 import { pdf } from "./scenes.mjs";
@@ -36,12 +37,13 @@ const work = mkdtempSync(join(tmpdir(), "mg-headless-"));
 const { course, magnesium, env } = scratchCourse(work, program, LESSON);
 const photo = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
 const solutions = "%PDF-1.4\nthe slope is 2\n";
-writeFileSync(join(course, "slides.pdf"), pdf([..."abcdefghijk"].map((part) => (part === "j" ? "A line that runs much further across than any before it" : `Part ${part}`))));
+const squares = readFileSync(fileURLToPath(import.meta.resolve("pdfjs-dist/standard_fonts/FoxitDingbats.pfb")));
+writeFileSync(join(course, "slides.pdf"), pdf([..."abcdefghijk"].map((part) => ({ a: "A title that runs across", j: "A line that runs much further across than any before it" })[part] ?? `Part ${part}`), squares));
 env.MAGNESIUM_HEADLESS_PICK = join(work, "my work.pdf");
 writeFileSync(env.MAGNESIUM_HEADLESS_PICK, solutions);
 const log = createWriteStream(join(work, "host.log"));
 const asked = (...args) => JSON.parse(execFileSync(magnesium, args, { cwd: course, env, encoding: "utf8" }));
-const attempts = () => asked("attempts", "--json").attempts;
+const attempts = () => asked("attempts").attempts;
 const heard = () =>
   readFileSync(env.STAND_IN_LOG, "utf8")
     .split("\n")
@@ -128,7 +130,9 @@ await check("an answer reaches the tutor as typed, and the mark in the record is
 });
 
 await check("a wrong answer is marked wrong in the record", async () => {
-  await send("2/5", "answer");
+  await press(by("answer"));
+  await page.keyboard.type("2/5");
+  await page.keyboard.press("Enter");
   await said("Not quite");
   assert.deepEqual(attempts().map((each) => each.mark).sort(), ["right", "wrong"]);
 });
@@ -238,6 +242,14 @@ await check("a citation opens its file beside the lesson, at the page it names",
       return Math.abs(cited.getBoundingClientRect().top - top) < height / 2;
     }),
   );
+  const inSquare = await page.locator('.in-front [data-page="3"] canvas').evaluate((canvas) => [...canvas.getContext("2d").getImageData((98 / 612) * canvas.width, (257 / 792) * canvas.height, 1, 1).data]);
+  assert.deepEqual(inSquare, [0, 0, 0, 255], "a PDF is drawn in its own letters: the n of its font is a black square");
+  const across = () => page.locator('.in-front [data-page="3"]').evaluate((sheet) => sheet.getBoundingClientRect().width);
+  const opened = await across();
+  await page.locator('.in-front [data-page="1"]').evaluate((sheet) => sheet.scrollIntoView());
+  await page.locator('.in-front [data-page="1"] canvas').waitFor();
+  await page.waitForTimeout(300);
+  assert.equal(await across(), opened, "a PDF keeps its size when its first page comes into view");
   const wide = page.locator('.in-front [data-page="10"]');
   await wide.evaluate((sheet) => sheet.scrollIntoView());
   await until("a page wider than the ones before it is shown whole", () =>
@@ -246,6 +258,11 @@ await check("a citation opens its file beside the lesson, at the page it names",
       return ends.length > 0 && Math.max(...ends) <= sheet.parentElement.getBoundingClientRect().right;
     }),
   );
+  const left = await across();
+  await press(page.locator(".in-front .side-close"));
+  await press(page.locator(".in-front .tutor a.source").last());
+  await page.locator('.in-front [data-page="3"] canvas').waitFor();
+  assert.equal(await across(), left, "a PDF opened again is the size it was left at");
   await press(page.locator(".in-front .side-close"));
   await page.keyboard.press("Meta+P");
 });
@@ -277,7 +294,8 @@ await check("a picture pasted into the line reaches the tutor with the words", a
   await page.keyboard.press("Enter");
   await said("You said: my page");
   const [path] = /\S+\.(png|jpg)/.exec(heard().at(-1));
-  assert.ok(statSync(join(course, path)).size > 0);
+  const kept = readFileSync(join(course, path));
+  assert.ok(path.endsWith("jpg") ? kept.readUInt16BE() === 0xffd8 : kept.equals(photo));
 });
 
 await check("a picture still being saved goes with the message sent meanwhile", async () => {
@@ -302,6 +320,19 @@ await check("messages sent from both boxes while a reply is written go after it,
   await said("goes when the tutor finishes");
   await said("You said: and then this");
   assert.deepEqual(heard().slice(-3).map((each) => each.split("\n")[0]), ["Count slowly", "my answer", "and then this"]);
+});
+
+await check("a reply that ends leaves the keys in the open menu", async () => {
+  await send("Count slowly");
+  await page.locator(".live-dot").first().waitFor({ state: "attached" });
+  await page.keyboard.press("Meta+Shift+O");
+  await page.keyboard.type("sli");
+  await until("the reply is over", async () => (await page.locator(".live-dot").count()) === 0);
+  await page.keyboard.type("des");
+  assert.equal(await page.locator('[data-drive="layer"]').inputValue(), "slides");
+  await page.keyboard.press("Escape");
+  await page.locator(".layer").waitFor({ state: "detached" });
+  await page.keyboard.press("Meta+P");
 });
 
 await check("a message the tutor could not take comes back to the line, and can go again", async () => {
@@ -344,7 +375,7 @@ await check("a press let go beside the link leaves no old answer for the next on
   await page.mouse.move(2, 2);
   await page.mouse.up();
   const change = { action: "write", items: [{ id: "task.two-points", title: "Slope from a graph" }] };
-  execFileSync(magnesium, ["adapter", "call", "course_map"], { cwd: course, env: { ...env, MAGNESIUM_SESSION: "on", CLAUDE_CODE_SESSION_ID: "beside" }, input: JSON.stringify(change) });
+  execFileSync(magnesium, ["adapter", "call", "course_map"], { cwd: course, env: { ...env, CLAUDE_CODE_SESSION_ID: "beside" }, input: JSON.stringify(change) });
   await sleep(300);
   await press(by("your-work"));
   await said("Slope from a graph");
@@ -358,5 +389,5 @@ await check("a setting is kept after the app starts again", async () => {
 });
 
 console.log(`${passed.length} checks passed`);
-rmSync(work, { recursive: true, force: true });
+rmSync(work, { recursive: true, force: true, maxRetries: 10 });
 process.exit(0);

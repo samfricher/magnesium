@@ -16,10 +16,8 @@ fn last_said(l: &Lesson) -> Value {
 }
 
 #[test]
-fn a_message_is_kept_once_in_the_learners_words_and_only_while_a_lesson_is_open() {
+fn a_message_is_kept_once_in_the_learners_words() {
     let l = Lesson::new();
-    let told = l.says("private coding text");
-    assert!(told.contains("this message was not kept"), "{told}");
     let told = l.says("/magnesium:learn limits");
     assert!(told.contains("call turn once"), "{told}");
     let l2 = l.asks(&["a"]);

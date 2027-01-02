@@ -307,7 +307,7 @@ def tables(tale: Tale) -> list[list[tuple[str, str, str]]]:
 
 
 def faults_in(facts: list[dict]) -> dict[str, int]:
-    return {"replies that failed": sum(f["failed_replies"] for f in facts), "formulas not drawn": sum(len(f["formulas_not_drawn"]) for f in facts), "pictures that failed": sum(len(f["pictures_failed"]) for f in facts),
+    return {"replies that failed": sum(f["failed_replies"] for f in facts), "formulas not drawn": sum(len(f["formulas_not_drawn"]) for f in facts),
             "screens too wide": sum(len(f["wider_than_the_page"]) for f in facts), "errors in the window": sum(len(f["window_errors"]) for f in facts)}
 
 

@@ -272,11 +272,6 @@ fn sandboxed(python: &Python, scratch: &Path) -> Result<Command, String> {
     Ok(command)
 }
 
-#[cfg(not(any(target_os = "macos", target_os = "linux")))]
-fn sandboxed(_python: &Python, _scratch: &Path) -> Result<Command, String> {
-    Err("compute: OS sandbox isolation is supported only on macOS and Linux".into())
-}
-
 fn drain(pipe: impl Read + Send + 'static) -> thread::JoinHandle<Vec<u8>> {
     thread::spawn(move || {
         let mut bytes = Vec::new();
@@ -354,5 +349,5 @@ fn run(code: String, limit: Duration) -> Result<Value, String> {
     }))
 }
 
-#[cfg(all(test, not(windows)))]
+#[cfg(test)]
 mod tests;

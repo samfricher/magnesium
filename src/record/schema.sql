@@ -85,11 +85,6 @@ CREATE TABLE choices(
   at_ms INTEGER NOT NULL
 );
 
-CREATE TABLE threads(
-  thread TEXT PRIMARY KEY,
-  opened_ms INTEGER NOT NULL
-);
-
 CREATE TABLE corrections(
   correction_no INTEGER PRIMARY KEY,
   answer_no INTEGER NOT NULL REFERENCES answers(answer_no),

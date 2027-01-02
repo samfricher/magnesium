@@ -1,13 +1,10 @@
-import { useEffect, useState } from "react";
+import { lazy } from "react";
 
-export const loadSession = () => import("./surface/Session");
-export const loadSettings = () => import("./pages/Settings");
-export const loadSide = () => import("./surface/SidePanel");
+const session = () => import("./surface/Session");
+const settings = () => import("./pages/Settings");
 
-export function useKit<Kit>(load: () => Promise<Kit>, wanted: boolean): Kit | null {
-  const [kit, setKit] = useState<Kit | null>(null);
-  useEffect(() => {
-    if (wanted) void load().then((found) => setKit(() => found));
-  }, [wanted]);
-  return kit;
-}
+export const Session = lazy(async () => ({ default: (await session()).Session }));
+export const SettingsPage = lazy(async () => ({ default: (await settings()).SettingsPage }));
+export const SidePanel = lazy(async () => ({ default: (await import("./surface/SidePanel")).SidePanel }));
+
+export const loadTheRest = () => void session().then(settings);

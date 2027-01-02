@@ -16,7 +16,6 @@ export type Signals = {
   line?: boolean;
   source?: "closed" | "open" | "peeked" | null;
   dispute?: string | null;
-  picture?: string | null;
 };
 
 export type Turn = {
@@ -59,11 +58,11 @@ export type MenuChoice = { command: string; arg: string | null };
 
 export type ModelOption = { value: string; resolved?: string; name: string; description: string; efforts?: string[]; current: boolean };
 
-export type Pick = { model: string; name?: string; effort?: string };
+type Pick = { model: string; name?: string; effort?: string };
 
 export type ModelChoice = { models: ModelOption[]; failed: boolean; pick: Pick | null; not_offered: boolean; waiting?: string[]; on?: On | null };
 
-export type On = { model: string; effort?: string | null; live: boolean };
+type On = { model: string; effort?: string | null; live: boolean };
 
 export type ModelAt = { folder: string; session: string | null; live: boolean };
 
@@ -80,7 +79,7 @@ export type Plan = {
   text: string | null;
 };
 
-export type Choice = { label: string; description: string | null };
+type Choice = { label: string; description: string | null };
 
 export type Question = { question: string; header: string | null; options: Choice[]; several: boolean };
 
@@ -95,13 +94,14 @@ export type AgentEvent =
   | { type: "turn_started" }
   | { type: "text_delta"; text: string }
   | { type: "text_done"; text: string }
+  | { type: "text_dropped" }
   | { type: "working"; doing: string | null }
   | { type: "permission"; id: string; title: string; detail: string; exact?: string | null; always?: string | null }
   | { type: "question"; id: string; questions: Question[] }
   | { type: "withdrawn"; id: string }
   | { type: "turn_ended"; ok: boolean; interrupted: boolean; error: string | null }
   | { type: "notice"; kind: NoticeKind; text: string }
-  | { type: "exited"; expected: boolean; detail: string | null }
+  | { type: "exited"; detail: string }
   | { type: "plan_changed" }
   | { type: "marked"; mark: Mark; quiet?: boolean }
   | { type: "unmarked"; id: string }
@@ -115,7 +115,7 @@ export type Mark = {
   at: string;
   label: string;
   mark: "right" | "partly" | "wrong";
-  help: "none" | "hint" | "step" | "solution" | string;
+  help: "none" | "hint" | "step" | "solution";
   cold: boolean;
   paper: string | null;
   pass?: number | null;
@@ -123,11 +123,12 @@ export type Mark = {
   needed?: number | null;
   settled?: boolean;
   new_setting?: boolean;
-  error?: "slip" | "gap" | string | null;
+  error?: "slip" | "gap" | null;
   receipt?: string | null;
   corrected?: boolean;
 };
 
+export type Added = { said: string[]; problems: string[]; to_search: string[] };
 export type Materials = { names: string[]; files: number; keys: number };
 
 export type Source = {
@@ -145,10 +146,7 @@ export type Account = {
   problem: string | null;
 };
 
-export type RuntimeSetup = {
-  state: "ready" | "missing" | "failed";
-  version: string | null;
-};
+type RuntimeSetup = { state: "ready"; version: string } | { state: "missing" } | { state: "failed" };
 
 export type Permissions = "auto" | "ask";
 
@@ -221,8 +219,10 @@ export type NotTriedItem = {
 
 export type NotTried = { count: number; planned: boolean; items: NotTriedItem[] };
 
+export type NoMap = { map: "none"; noticed_beside?: NoticedBeside[] | null };
+
 export type CourseMap = {
-  map?: "none";
+  map?: undefined;
   target: string;
   label: string | null;
   items: MapItem[];

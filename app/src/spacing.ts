@@ -4,17 +4,18 @@ const SCRIPTED = /<(msub|msup|msubsup)((?: [^>]*)?)><mo((?: [^>]*)?)>([^<]+)<\/m
 const GIVEN: Record<string, string> = { "0.2778em": "rel", "0.2222em": "bin", "0.22em": "bin" };
 const kinds = new Map<string, string>(Array.from("∥∣⊲⊳⊴⊵⋪⋫", (sign) => [sign, "rel"]));
 
-function kindOf(sign: string): string {
-  let kind = kinds.get(sign);
-  if (kind === undefined) {
-    try {
-      const read = temml.__parse(`a ${sign.replace("&lt;", "<").replace("&gt;", ">")} b`, {})[1] as { type: string; family?: string } | undefined;
-      kind = read?.type === "atom" && (read.family === "rel" || read.family === "bin") ? read.family : "";
-    } catch {
-      kind = "";
-    }
-    kinds.set(sign, kind);
+function readKind(sign: string): string {
+  try {
+    const read = temml.__parse(`a ${sign.replace("&lt;", "<").replace("&gt;", ">")} b`, {}).at(1);
+    return read?.type === "atom" && (read.family === "rel" || read.family === "bin") ? read.family : "";
+  } catch {
+    return "";
   }
+}
+
+function kindOf(sign: string): string {
+  const kind = kinds.get(sign) ?? readKind(sign);
+  kinds.set(sign, kind);
   return kind;
 }
 

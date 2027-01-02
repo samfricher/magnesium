@@ -1,15 +1,14 @@
 use chrono::Datelike;
 
-use super::map::{Map, Target};
+use super::map::{Done, File, Map, Placed, Target};
 use super::plan::{Forms, Standing, TaskState};
-use super::request::word;
-use super::scope::{Scoped, share_basis};
+use super::request::ItemKind;
+use super::scope::Scoped;
 use super::store::fail;
-use super::views::{coverage_by_top, group_title};
 use super::{Open, days_left, today};
 use crate::adapter::sha256_hex;
 use crate::record::day_in;
-use crate::sql::Sql;
+use crate::sql::{Sql, wire};
 use crate::workspace::{CONTROL_DIR, reject_symlink_components};
 
 pub(crate) fn ticked<T: AsRef<str>>(ids: impl IntoIterator<Item = T>) -> String {
@@ -43,7 +42,7 @@ fn section(title: &str, body: String) -> String {
     format!("\n## {title}\n\n{body}")
 }
 
-pub(crate) fn when(target: &Target) -> String {
+fn when(target: &Target) -> String {
     let at = target.at.as_deref().unwrap_or("no date");
     let Some(date) = day_in(at) else {
         return at.to_owned();
@@ -56,7 +55,7 @@ fn forms_line(map: &Map, forms: &Forms<'_>) -> String {
     if forms.all.is_empty() {
         return String::new();
     }
-    let bridges = forms.all.keys().filter(|id| map.kind(id) == "bridge");
+    let bridges = forms.all.keys().filter(|id| map.is(id, ItemKind::Bridge));
     let bridges = bridges.count();
     format!(
         "Ways the ideas are asked: {} and {}. Tried: {}. Cut: {}. Never tried and in no open block: {}.\n\n",
@@ -71,22 +70,50 @@ fn forms_line(map: &Map, forms: &Forms<'_>) -> String {
 fn cuts(scoped: &Scoped<'_>) -> String {
     let map = scoped.map;
     let cuts = scoped.cuts().map(|row| {
-        let id = &row.r#ref;
+        let id = row.r#ref;
         let what = match (map.item(id), map.file(id)) {
             (Some(item), _) => format!("`{id}` {}", item.title),
             (None, Some(file)) => format!("`{}`", file.path),
-            (None, None) => id.clone(),
+            (None, None) => id.to_owned(),
         };
-        let reason = row.reason.as_deref().unwrap_or("");
         let titles = map.takes_out(id).join("; ");
-        let agreed = match (row.confirmed, titles.is_empty()) {
+        let agreed = match (row.agreed, titles.is_empty()) {
             (true, _) => "Agreed with you.".to_owned(),
             (false, true) => "Not yet agreed with you.".to_owned(),
             (false, false) => format!("It takes out: {titles}. Not yet agreed with you."),
         };
-        format!("{what}: {reason}. {agreed}")
+        format!("{what}: {}. {agreed}", row.reason)
     });
     section("Cut from this test", listed(cuts))
+}
+
+fn asked<'a>(standing: &Standing<'a>, forms: &Forms<'a>, id: &'a str) -> String {
+    let map = standing.map;
+    if map.has_forms(id) {
+        let ways = forms.ideas.iter().find(|(idea, _)| *idea == id);
+        let ways = ways.map_or(0, |(_, ways)| ways.len());
+        return format!("in {} below", many(ways, "way"));
+    }
+    if let Some(carry) = standing.carried(id) {
+        let reserve = carry.reserve.as_ref();
+        let reserve = reserve.map(|id| format!("; `{id}` if it breaks"));
+        let (by, reserve) = (&carry.by, reserve.unwrap_or_default());
+        return format!("carried by `{by}` {}{reserve}", map.title(by));
+    }
+    if let Some(tasks) = standing.asked_by.get(id) {
+        return tasks.join(", ");
+    }
+    if standing.scoped.is_spare(id) {
+        return "in reserve: a spare problem for what it uses".to_owned();
+    }
+    if map.is_form(id) && standing.evidence.tried(id) {
+        return "tried".to_owned();
+    }
+    let block = standing.in_block.get(id);
+    block.map_or_else(
+        || "no task yet".to_owned(),
+        |n| format!("in block {n}, by no task"),
+    )
 }
 
 fn item_line(standing: &Standing<'_>, forms: &Forms<'_>, id: &str) -> Option<String> {
@@ -97,14 +124,14 @@ fn item_line(standing: &Standing<'_>, forms: &Forms<'_>, id: &str) -> Option<Str
         "  ".repeat(map.above(id).len()),
         map.title(id)
     );
-    let kind = Some(item.kind.as_str()).filter(|kind| *kind != "section");
-    let about = kind.into_iter().chain(item.knowledge_type.as_deref());
+    let kind = (item.kind != ItemKind::Section).then(|| wire(item.kind));
+    let about = kind.into_iter().chain(item.knowledge_type.map(wire));
     let about = about.collect::<Vec<_>>().join(", ");
     if !about.is_empty() {
         line += &format!(" ({about})");
     }
     if let (Some(start), Some(end)) = (item.anchor_start, item.anchor_end) {
-        let pages = map.file_of(item).is_some_and(|file| file.pdf());
+        let pages = map.file_of(item).is_some_and(File::pdf);
         let unit = if pages { "page" } else { "line" };
         line += &match start == end {
             true => format!(", {unit} {start}"),
@@ -114,8 +141,8 @@ fn item_line(standing: &Standing<'_>, forms: &Forms<'_>, id: &str) -> Option<Str
     if map.counted(id) || evidence.on_record(id) {
         line += &format!(". {}", evidence.words(&item.id));
     }
-    if forms.all.get(id).is_some_and(|form| form.missing()) {
-        line += ", no task";
+    if map.counted(id) || map.has_forms(id) {
+        line += &format!(". Asked: {}", asked(standing, forms, id));
     }
     let links = [
         ("Uses", &map.uses),
@@ -172,7 +199,7 @@ fn map_page(standing: &Standing<'_>) -> String {
         }
         text.extend(item_line(standing, &forms, id));
     }
-    let rows = target.scope.iter().filter(|row| row.state == "in");
+    let rows = target.scope.iter().filter(|row| row.placed == Placed::In);
     shown.extend(rows.map(|row| row.r#ref.as_str()));
     let other = map
         .files
@@ -218,7 +245,7 @@ fn test_to_expect(target: &Target) -> String {
     let mut text = "A prediction from how this instructor has tested before, not a promise. It decides what comes first; everything else in scope is still asked.\n\n".to_owned();
     if !forecast.slots.is_empty() {
         let rows = forecast.slots.iter().map(|slot| {
-            let (title, sure, why) = (cell(&slot.title), word(slot.sure), cell(&slot.why));
+            let (title, sure, why) = (cell(&slot.title), wire(slot.sure), cell(&slot.why));
             format!("{title} | {} | {sure} | {why}", slot.marks)
         });
         text += &table("What it asks | Marks | How sure | Why", rows);
@@ -248,16 +275,19 @@ fn blocks(standing: &Standing<'_>) -> String {
         if block.done.is_none() {
             running += block.minutes.unwrap_or(0);
         }
-        let status = match (&block.done, block.spent) {
-            (Some(done), Some(spent)) => format!("done {done}, {spent} min"),
-            (Some(done), None) => format!("done {done}"),
-            (None, _) => "to do".to_owned(),
+        let status = match &block.done {
+            Some(Done { day, spent: None }) => format!("done {day}"),
+            Some(Done {
+                day,
+                spent: Some(spent),
+            }) => format!("done {day}, {spent} min"),
+            None => "to do".to_owned(),
         };
         format!(
             "{} | {} | {} | {} | {} | {} | {status} | {:.1} h",
             block.n,
             cell(block.label()),
-            block.opens_with.as_deref().unwrap_or_default(),
+            block.opens_with.map(wire).unwrap_or_default(),
             named(&block.sections),
             named(&block.tasks),
             block.minutes.map(|m| m.to_string()).unwrap_or_default(),
@@ -283,143 +313,7 @@ fn task_line(standing: &Standing<'_>, task: &str) -> Option<String> {
     if standing.task_state(task) == TaskState::Skipped {
         line += ". Skipped on evidence: every item it asks has a pass since it was planned";
     }
-    if let Some(rolled) = standing.target.rolled.iter().find(|row| row.task == task) {
-        let (from, closed) = (&rolled.from_block, &rolled.closed);
-        line += &format!(". Moved here from \"{from}\", which closed on {closed} without it");
-    }
     Some(line)
-}
-
-fn left_out(standing: &Standing<'_>) -> String {
-    let left_out = standing.left_out(&standing.owed(0));
-    if left_out.is_empty() {
-        return String::new();
-    }
-    let rows = left_out.iter().map(|row| {
-        let title = standing.map.title(&row.item);
-        format!(
-            "`{}` {title} ({}, from \"{}\")",
-            row.item, row.what, row.from_block
-        )
-    });
-    "An earlier version of the plan owed these. They were never answered, nobody cut them, and no open block holds them.\n\n".to_owned()
-        + &listed(rows)
-}
-
-fn asked<'a>(standing: &Standing<'a>, forms: &Forms<'a>, id: &'a str) -> String {
-    let map = standing.map;
-    if map.has_forms(id) {
-        let ways = forms.ideas.iter().find(|(idea, _)| *idea == id);
-        let ways = ways.map_or(0, |(_, ways)| ways.len());
-        return format!("in {} below", many(ways, "way"));
-    }
-    if let Some(carry) = standing.carried(id) {
-        let reserve = carry.reserve.as_ref();
-        let reserve = reserve.map(|id| format!("; `{id}` if it breaks"));
-        let (by, reserve) = (&carry.by_item, reserve.unwrap_or_default());
-        return format!("carried by `{by}` {}{reserve}", map.title(by));
-    }
-    if let Some(tasks) = standing.asked_by.get(id) {
-        return tasks.join(", ");
-    }
-    if standing.scoped.is_spare(id) {
-        return "in reserve: a spare problem for what it uses".to_owned();
-    }
-    if map.is_form(id) && standing.evidence.tried(id) {
-        return "tried".to_owned();
-    }
-    let block = standing.in_block.get(id);
-    block.map_or_else(
-        || "no task yet".to_owned(),
-        |n| format!("in block {n}, by no task"),
-    )
-}
-
-fn every_item(standing: &Standing<'_>, forms: &Forms<'_>) -> String {
-    let map = standing.map;
-    let items = standing.scoped.items.iter();
-    let items = items.filter(|id| map.counted(id) || map.has_forms(id));
-    let rows = items.filter_map(|id| {
-        let kind = match map.kind(id) {
-            "form" => "Form: ",
-            "bridge" => "Bridge: ",
-            _ => "",
-        };
-        let place = match map.above(id).last() {
-            Some(top) => format!("`{top}` {}", map.title(top)),
-            None => map.item(id)?.file.clone().unwrap_or_default(),
-        };
-        let title = cell(map.title(id));
-        let (place, asked) = (cell(place), cell(asked(standing, forms, id)));
-        let record = standing.evidence.words(id);
-        Some(format!(
-            "`{id}` | {kind}{title} | {place} | {asked} | {record}"
-        ))
-    });
-    let columns = "Item | What it is | Section | Asked by | Record";
-    forms_line(map, forms) + &table(columns, rows)
-}
-
-fn weight_of_each(standing: &Standing<'_>) -> String {
-    let weights = standing.scoped.weights();
-    if weights.is_empty() {
-        return String::new();
-    }
-    let rows = weights.iter().map(|weight| {
-        let title = cell(standing.map.title(weight.id));
-        format!(
-            "`{}` {title} | {} {} | {} | {} | {}%",
-            weight.id,
-            weight.material,
-            weight.unit,
-            weight.listed,
-            weight.paper_marks,
-            weight.share
-        )
-    });
-    let columns =
-        "Section | Slides or pages | Listed exercises | Past-paper marks | Share of the test";
-    format!(
-        "A third of the time is shared equally by every section, so none falls to zero. The rest follows the instructor's emphasis, here from {}.\n\n{}",
-        share_basis(&weights),
-        table(columns, rows)
-    )
-}
-
-fn coverage(standing: &Standing<'_>) -> String {
-    let map = standing.map;
-    let groups = coverage_by_top(standing).into_iter();
-    let rows = groups.filter(|(_, n)| n.items > 0).map(|(group, n)| {
-        let title = group_title(map, group);
-        let name = match map.file(group) {
-            Some(file) => format!("`{}` ({})", file.path, file.code),
-            None if map.item(group).is_none() => title,
-            None => format!("`{group}` {title}"),
-        };
-        let (name, no_pass) = (cell(name), n.no_pass);
-        format!(
-            "{name} | {} | {} | {no_pass} | {}",
-            n.items, n.never_asked, n.due
-        )
-    });
-    let columns = "Section | Items | Never asked | No blank-page pass | Due";
-    table(columns, rows)
-}
-
-fn earlier_tests(standing: &Standing<'_>) -> String {
-    let (map, scoped) = (standing.map, &standing.scoped);
-    let titled = |id: &str| format!("`{id}` {}", cell(map.title(id)));
-    let traces = map.traces.iter();
-    let traces = traces.filter(|t| scoped.holds(&t.source) || scoped.holds(&t.question));
-    let rows = traces.map(|trace| {
-        let (question, source) = (titled(&trace.question), titled(&trace.source));
-        format!("{question} | {source} | {}", cell(&trace.changed))
-    });
-    let rows = rows.collect::<Vec<_>>();
-    if rows.is_empty() {
-        return String::new();
-    }
-    table("Question | Comes from | What changed", rows)
 }
 
 fn plan_page(standing: &Standing<'_>) -> String {
@@ -441,7 +335,6 @@ fn plan_page(standing: &Standing<'_>) -> String {
     let sessions = listed(target.sessions.iter().cloned());
     let tasks = target.blocks.iter().flat_map(|block| block.tasks.iter());
     let tasks = tasks.filter_map(|task| task_line(standing, task));
-    let traced = "Earlier tests, traced to the material";
     let sections = [
         section("Facts", facts(standing)),
         section("The instructor's words", or(listed(words), "none found")),
@@ -449,15 +342,7 @@ fn plan_page(standing: &Standing<'_>) -> String {
         section("The test to expect", test_to_expect(target)),
         section("Blocks", blocks(standing)),
         section("Tasks", listed(tasks)),
-        section("Left out of this plan", left_out(standing)),
-        section(
-            "Every item in scope",
-            every_item(standing, &standing.forms()),
-        ),
         cuts(&standing.scoped),
-        section("Weight of each section", weight_of_each(standing)),
-        section("Coverage", coverage(standing)),
-        section(traced, earlier_tests(standing)),
     ];
     format!(
         "# {}: study plan\n\nMagnesium writes this page from the course map (revision {}): `map.md` beside it lists every item. The planning run changes the plan; an edit made here is saved under `.magnesium/backups/map/` and replaced.\n{}",
@@ -503,7 +388,7 @@ fn write_page(open: &Open<'_>, page: &str, text: &str) -> Result<Option<String>,
 pub(crate) fn write_pages(open: &Open<'_>) -> (Vec<String>, Vec<String>) {
     let mut pages = Vec::new();
     let mut problems = Vec::new();
-    for target in &open.map.targets {
+    for target in &open.course.map.targets {
         let evidence = match open.evidence(Some(&target.slug)) {
             Ok(evidence) => evidence,
             Err(error) => {

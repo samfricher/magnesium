@@ -5,25 +5,19 @@ use rusqlite::{Connection, params};
 use serde_json::{Map, Value, json};
 
 use super::book::{Answer, Book, Chosen, Part, Task};
-use super::commit::{Answered, Committed};
-use super::rules::{NO_ANSWER, SOURCE_NOT_SAID, Verdict};
+use super::commit::Committed;
+use super::rules::{NO_ANSWER, SOURCE_NOT_SAID};
 use super::schedule::Schedule;
 use super::standing;
-use super::turn::{AnswerKind, Choice, IF_FROM_MEMORY, Mark, Sureness, TurnRequest, wire};
-use crate::course_map::{Json, many};
+use super::turn::{Choice, Mark, Outcome, Sureness, TurnRequest, wire};
+use crate::course_map::many;
 use crate::sql::{Sql, rows_of};
 
 const LISTED: usize = 6;
 const MISSES: usize = 20;
-const WATCHED: usize = 3;
 const OPEN_TASK_CHARS: usize = 200;
-const WRAPPER: [&str; 3] = [
-    "1. Ask how they prepared: what they did, for how long, and how much of it was answering from a blank page.",
-    "2. Go through each lost mark with them and sort it: a gap (could not do it), recognised but not recalled (knew it on sight, could not produce it), or a slip (could do it, did it wrong).",
-    "3. Have them state one rule for next time, aimed at the largest kind, as \"If <situation>, then I <action>\". Save their words with course_map write, facts.study_rule, on this target; the next plan is built on it.",
-];
 pub(crate) const DISPUTED: &str = "The learner disputes these marks. Look again at what they sent, attachments included, and at your key. Send correct for a mark that was wrong; where it stands, say why in a line or two.";
-pub(crate) const OWN_IDS: &str = "No course map yet: name each item by a short id of your own for the idea, such as variance-definition, and use the same id every time. The record cannot tell two ids apart, so an id first named in a reply that explains, works or hints at another counts as practice that day, not a pass.";
+pub(crate) const OWN_IDS: &str = "No course map yet: name each item by a short id of your own for the idea, such as variance-definition, and use the same id every time.";
 
 pub(super) fn clip(text: &str, chars: usize) -> String {
     let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -52,7 +46,7 @@ pub(crate) fn phrase(book: &Book, item: &str) -> String {
         .counted(item)
         .into_iter()
         .partition(|(answer, _)| answer.is_test());
-    let credited = |outcome: &str| {
+    let credited = |outcome: Outcome| {
         practice
             .iter()
             .filter(|(_, part)| part.outcome == outcome)
@@ -60,12 +54,12 @@ pub(crate) fn phrase(book: &Book, item: &str) -> String {
     };
     if let Some(last) = practice.iter().map(|(answer, _)| answer.at).max() {
         let answers = many(practice.len(), "answer");
-        parts.push(match credited("pass") {
+        parts.push(match credited(Outcome::Pass) {
             0 => format!("{answers}, no pass"),
             1 => format!("{answers}, 1 pass"),
             n => format!("{answers}, {n} passes"),
         });
-        let practised = credited("practised");
+        let practised = credited(Outcome::Practised);
         if practised > 0 {
             parts.push(format!("{practised} counted as practice"));
         }
@@ -105,7 +99,7 @@ fn cut_words(chosen: &Chosen) -> String {
 }
 
 pub(crate) fn task_words(book: &Book, task: &Task, with_knowledge: bool) -> String {
-    let item = |item: &String| match book.view.knowledge(item).filter(|_| with_knowledge) {
+    let item = |item: &String| match book.course.map.knowledge(item).filter(|_| with_knowledge) {
         Some(kind) => format!("{item} [{kind}]"),
         None => item.clone(),
     };
@@ -118,23 +112,9 @@ pub(crate) fn task_words(book: &Book, task: &Task, with_knowledge: bool) -> Stri
     )
 }
 
-fn steps_to_watch(book: &Book, task: &Task) -> Option<String> {
-    let unsure = book.unsure_under(task.items.iter().map(String::as_str));
-    let watched = unsure.iter().map(|one| one.item);
-    let watched = watched
-        .filter(|item| !task.items.contains(*item))
-        .take(WATCHED);
-    let watched = watched.collect::<Vec<_>>().join(", ");
-    (!watched.is_empty()).then(|| {
-        format!(
-            " It rests on {watched}, still unsure: if the answer does that step, say in noticed, with in_answer, how it went, right or not."
-        )
-    })
-}
-
 fn known(book: &Book, item: &str) -> String {
     let phrase = phrase(book, item);
-    match book.view.knowledge(item) {
+    match book.course.map.knowledge(item) {
         Some(kind) => format!("{kind}; {phrase}"),
         None => phrase,
     }
@@ -149,7 +129,7 @@ fn latest_misses(book: &Book) -> Vec<String> {
         .iter()
         .filter_map(|(answer, part)| Some((*answer, *part, part.note.as_ref()?)))
         .collect();
-    noted.sort_by_key(|(answer, part, _)| (Reverse((answer.at, answer.no)), part.sent));
+    noted.sort_by_key(|(answer, _, _)| Reverse((answer.at, answer.no)));
     if noted.is_empty() {
         return Vec::new();
     }
@@ -162,7 +142,7 @@ fn latest_misses(book: &Book) -> Vec<String> {
             1 => String::new(),
             _ => format!(", missed {times} times"),
         };
-        let name = book.view.named(&part.item);
+        let name = book.course.map.named(&part.item);
         format!(
             "- {name}, {}{times}: {}",
             book.when(answer.at),
@@ -175,13 +155,13 @@ fn latest_misses(book: &Book) -> Vec<String> {
         .collect()
 }
 
-fn decided(verdict: &Verdict) -> String {
-    let why = verdict.why.as_str();
-    match verdict.outcome {
-        "pass" => format!("a pass, {why}"),
-        "practised" => format!("practised, not a pass, {why}"),
-        "helped" => format!("helped, not a pass, {why}"),
-        _ => why.to_owned(),
+fn decided(part: &Part) -> String {
+    let why = part.why.as_str();
+    match part.outcome {
+        Outcome::Pass => format!("a pass, {why}"),
+        Outcome::Practised => format!("practised, not a pass, {why}"),
+        Outcome::Helped => format!("helped, not a pass, {why}"),
+        Outcome::Missed | Outcome::Test => why.to_owned(),
     }
 }
 
@@ -207,10 +187,21 @@ fn target_line(schedule: &Schedule) -> Option<String> {
 rows_of! {
     struct Written {
         reference: String,
-        items: Json<Vec<String>>,
+        items: Value,
         text: String,
         key: String,
         posed: bool,
+    }
+}
+
+impl Written {
+    pub(crate) fn asks(&self, item: &str) -> bool {
+        self.items().any(|own| own == item)
+    }
+
+    pub(crate) fn items(&self) -> impl Iterator<Item = &str> {
+        let items = self.items.as_array().into_iter().flatten();
+        items.filter_map(Value::as_str)
     }
 }
 
@@ -243,7 +234,7 @@ fn opening_lines(book: &Book) -> Vec<String> {
             format!(
                 "{}. {reference} ({}): {text} Key: {key}",
                 n + 1,
-                task.items.join(", ")
+                task.items().collect::<Vec<_>>().join(", ")
             )
         })
         .collect();
@@ -256,9 +247,10 @@ fn opening_lines(book: &Book) -> Vec<String> {
 fn unwritten_checks(schedule: &Schedule) -> Option<String> {
     let book = schedule.book;
     let written = written_openings(book);
-    let covered = |item: &String| written.iter().any(|task| task.items.contains(item));
-    let mut bare = schedule.sitting().checks;
-    bare.retain(|item| !covered(item));
+    let covered = |item: &String| written.iter().any(|task| task.asks(item));
+    let checks = schedule.sitting().iter().filter(|entry| entry.is_check());
+    let checks = checks.map(|entry| entry.item.clone());
+    let bare: Vec<String> = checks.filter(|item| !covered(item)).collect();
     let whose = if bare.len() == 1 {
         "its own"
     } else {
@@ -309,7 +301,6 @@ pub(crate) fn turn_facts(schedule: &Schedule, thread: &str, room: usize) -> Vec<
             format!(" Open task: {words}.")
         };
         facts.push(line);
-        facts.extend(steps_to_watch(book, task));
     }
     facts.splice(0..0, requests_fact(Some(book.conn), &facts, room));
     facts
@@ -338,7 +329,7 @@ pub(crate) fn state_lines(schedule: &Schedule, thread: &str) -> Vec<String> {
     let book = schedule.book;
     let (requests, older_requests) = standing::opening(book.conn);
     let mut lines: Vec<String> = requests.into_iter().chain(target_line(schedule)).collect();
-    if book.view.has_no_map() {
+    if book.course.map.items.is_empty() {
         lines.push(OWN_IDS.into());
     }
     lines.extend(opening_lines(book));
@@ -369,7 +360,6 @@ pub(crate) fn state_lines(schedule: &Schedule, thread: &str) -> Vec<String> {
     if !aside.is_empty() {
         lines.push(format!("Set aside, to come back to: {}.", aside.join(", ")));
     }
-    lines.extend(cut_with_no_test_named(schedule, &choices));
     lines.extend(older_requests);
     lines
 }
@@ -380,112 +370,23 @@ fn latest_choices<'a>(book: &'a Book) -> Vec<&'a Chosen> {
     newest.filter(|chosen| seen.insert(&chosen.home)).collect()
 }
 
-fn cut_with_no_test_named(schedule: &Schedule, choices: &[&Chosen]) -> Vec<String> {
-    let Some(target) = schedule.target else {
-        return Vec::new();
-    };
-    let view = schedule.book.view;
-    let in_scope = |item: &String| {
-        target.scope.is_empty() || target.scope.contains(item) || !view.items.contains_key(item)
-    };
-    let mut lines: Vec<String> = choices
-        .iter()
-        .filter(|chosen| chosen.choice == Choice::Cut && chosen.target.is_none())
-        .filter(|chosen| !target.cut.contains(&chosen.home) && in_scope(&chosen.home))
-        .take(LISTED)
-        .map(|chosen| format!("- {}: {}", view.named(&chosen.home), cut_words(chosen)))
-        .collect();
-    if !lines.is_empty() {
-        lines.insert(0, format!(
-            "Cut in a lesson that named no test, so still on the list for {}: ask the learner whether each cut holds for this test too, and if it does, send leave cut for it.",
-            target.label
-        ));
-    }
-    lines
+fn answered<'a>(book: &'a Book, committed: &Committed) -> Vec<&'a Answer> {
+    let answers = committed.answers.iter();
+    answers.filter_map(|no| book.answer(*no)).collect()
 }
 
-fn exam_wrapper(schedule: &Schedule, request: &TurnRequest) -> Option<Value> {
-    let book = schedule.book;
-    let mut sent = request.answers.iter();
-    let test = sent
-        .find(|answer| answer.kind == AnswerKind::Test)?
-        .test
-        .as_deref();
-    let on_it = |(answer, _): &(&Answer, &Part)| {
-        answer.is_test() && answer.test.as_deref().unwrap_or("") == test.unwrap_or("")
-    };
-    let marks: Vec<(&Answer, &Part)> = book.marks().filter(on_it).collect();
-    let lost = marks
-        .iter()
-        .filter(|(_, part)| part.mark != Mark::Right)
-        .count();
-    let slips = marks.iter().filter(|(_, part)| part.is_slip()).count();
-    let first = marks
-        .iter()
-        .map(|(answer, _)| book.turn(answer.turn).at)
-        .min();
-    let ruled = schedule.target.and_then(|target| target.rule_at) >= first;
-    if lost == 0 || ruled {
-        return None;
-    }
-    let gaps = lost - slips;
-    Some(json!({
-        "lost": format!("{lost} parts not right on this test so far: {gaps} recorded as gaps, {slips} as slips."),
-        "steps": WRAPPER,
-        "note": "Once every mark of this test is in, take about ten minutes over these three steps, one question at a time, before anything new is set. The learner may decline.",
-    }))
-}
-
-fn tell_learner(committed: &Committed) -> Option<String> {
-    let paper = committed.answers.len() > 1;
-    let only_the_source = |marks: &[(Mark, &Verdict)]| {
-        let passed =
-            |(mark, verdict): &(Mark, &Verdict)| *mark != Mark::Right || verdict.outcome == "pass";
-        let would = |(_, verdict): &(Mark, &Verdict)| {
-            verdict.if_from_memory && (paper || !verdict.first_met)
-        };
-        !marks.iter().any(passed) && marks.iter().any(would)
-    };
-    let mut names = Vec::new();
-    for answer in &committed.answers {
-        let marks: Vec<_> = answer.marks.iter().map(|m| (m.mark, &m.verdict)).collect();
-        if only_the_source(&marks) {
-            let items: Vec<&str> = answer.marks.iter().map(|m| m.item.as_str()).collect();
-            let question = answer.answer.reference.clone();
-            names.push(question.unwrap_or_else(|| items.join(", ")));
-        }
-    }
-    let mut corrected: BTreeMap<&str, Vec<_>> = BTreeMap::new();
-    for (answer, fix) in &committed.corrected {
-        corrected.entry(answer).or_default().push(fix);
-    }
-    for fixes in corrected.values() {
-        let marks: Vec<_> = fixes.iter().map(|fix| (fix.mark, &fix.verdict)).collect();
-        if only_the_source(&marks) {
-            let items: Vec<&str> = fixes.iter().map(|fix| &*fix.item).collect();
-            names.push(items.join(", "));
-        }
-    }
-    match names.len() {
-        0 => None,
-        _ if committed.answers.len() + corrected.len() == 1 => Some(IF_FROM_MEMORY.to_owned()),
-        _ => Some(format!("{}: {IF_FROM_MEMORY}", names.join(", "))),
-    }
-}
-
-fn recorded(committed: &Committed) -> Vec<String> {
-    let several = committed.answers.len() > 1;
+fn recorded(answers: &[&Answer]) -> Vec<String> {
     let mut lines = Vec::new();
-    for answer in &committed.answers {
-        let question = answer.answer.reference.as_ref().filter(|_| several);
+    for answer in answers {
+        let question = answer.reference.as_ref().filter(|_| answers.len() > 1);
         let head = question
             .map(|question| format!("{question}: "))
             .unwrap_or_default();
-        let sure = answer.answer.sure.map(|sure| format!(" ({})", wire(sure)));
+        let sure = answer.sure.map(|sure| format!(" ({})", wire(sure)));
         let sure = sure.unwrap_or_default();
-        lines.extend(answer.marks.iter().map(|part| {
-            let decided = decided(&part.verdict);
-            format!("{head}{} {}{sure}: {decided}", part.item, wire(part.mark))
+        lines.extend(answer.parts.iter().map(|part| {
+            let (mark, decided) = (wire(part.mark), decided(part));
+            format!("{head}{} {mark}{sure}: {decided}", part.item)
         }));
     }
     let mut unsaid = lines.iter_mut();
@@ -495,8 +396,8 @@ fn recorded(committed: &Committed) -> Vec<String> {
     lines
 }
 
-fn named_items(committed: &Committed, request: &TurnRequest) -> Vec<String> {
-    let marks = committed.answers.iter().flat_map(|answer| &answer.marks);
+fn named_items(answers: &[&Answer], committed: &Committed, request: &TurnRequest) -> Vec<String> {
+    let marks = answers.iter().flat_map(|answer| &answer.parts);
     let mut named: Vec<String> = marks.map(|part| part.item.clone()).collect();
     if let Some(reply) = &request.reply {
         named.extend(reply.explained_items());
@@ -506,7 +407,7 @@ fn named_items(committed: &Committed, request: &TurnRequest) -> Vec<String> {
             .chain(task);
         named.extend(shown.flatten().cloned());
     }
-    named.extend(committed.corrected.iter().map(|(_, fix)| fix.item.clone()));
+    named.extend(committed.corrected.iter().map(|fix| fix.item.clone()));
     named.extend(committed.disputed.iter().map(|one| one.item.clone()));
     let mut seen = BTreeSet::new();
     named.retain(|item| seen.insert(item.clone()));
@@ -514,20 +415,21 @@ fn named_items(committed: &Committed, request: &TurnRequest) -> Vec<String> {
     named
 }
 
-fn risks(schedule: &Schedule, committed: &Committed, request: &TurnRequest) -> Vec<String> {
+fn risks(schedule: &Schedule, answers: &[&Answer], request: &TurnRequest) -> Vec<String> {
     let book = schedule.book;
     let task = request.reply.iter().filter_map(|reply| reply.task.as_ref());
     let set = task.flat_map(|task| &task.items);
     let set = set.chain(request.opening.iter().flat_map(|opening| &opening.items));
-    let marks = committed.answers.iter().flat_map(|answer| &answer.marks);
+    let marks = answers.iter().flat_map(|answer| &answer.parts);
     let missed = marks
-        .filter(|part| part.verdict.outcome == "missed" && !part.verdict.is_slip())
-        .filter_map(|part| book.view.used_by.get(&part.item));
+        .filter(|part| part.outcome == Outcome::Missed && !part.is_slip())
+        .flat_map(|part| book.course.map.used_by(&part.item));
     let mut seen = BTreeSet::new();
-    set.chain(missed.flatten())
+    set.map(String::as_str)
+        .chain(missed)
         .filter(|item| seen.insert(*item))
         .filter_map(|item| {
-            let unsure = book.unsure_under([&**item]);
+            let unsure = book.unsure_under([item]);
             (!unsure.is_empty()).then(|| {
                 let rests_on = schedule.rests_on(&unsure);
                 format!("{item} {rests_on}: check that first, or open this with a worked example")
@@ -587,17 +489,20 @@ pub(crate) fn result(schedule: &Schedule, committed: &Committed, request: &TurnR
     };
     let some = |list: Vec<String>| (!list.is_empty()).then(|| json!(list));
     say("turn", Some(json!(committed.turn_id)));
-    say("recorded", some(recorded(committed)));
-    if let Some((name, ids)) = answer_ids(committed.answers.iter().map(|one| &one.answer)) {
+    let answers = answered(book, committed);
+    say("recorded", some(recorded(&answers)));
+    if let Some((name, ids)) = answer_ids(answers.iter().copied()) {
         say(&name, Some(ids));
     }
-    let fixes = committed.corrected.iter().map(|(answer, fix)| {
-        if fix.verdict.why == NO_ANSWER {
-            return format!("{} in {answer} {NO_ANSWER}", fix.item);
+    let fixes = committed.corrected.iter().filter_map(|fix| {
+        let answer = book.answer(fix.answer)?;
+        let (item, id) = (&fix.item, &answer.id);
+        if fix.no_answer {
+            return Some(format!("{item} in {id} {NO_ANSWER}"));
         }
-        let decided = decided(&fix.verdict);
-        let mark = wire(fix.mark);
-        format!("{} in {answer} now {mark}: {decided}", fix.item)
+        let part = answer.parts.iter().find(|part| part.item == *item)?;
+        let (mark, decided) = (wire(part.mark), decided(part));
+        Some(format!("{item} in {id} now {mark}: {decided}"))
     });
     say("corrected", some(fixes.collect()));
     let disputed = committed.disputed.iter().map(|one| {
@@ -606,31 +511,34 @@ pub(crate) fn result(schedule: &Schedule, committed: &Committed, request: &TurnR
             .as_ref()
             .map(|note| format!(", note: {}", clip(note, 200)));
         let note = note.unwrap_or_default();
-        format!("{} in {}: marked {}{note}", one.item, one.answer, one.mark)
+        format!(
+            "{} in {}: marked {}{note}",
+            one.item,
+            one.answer,
+            wire(one.mark)
+        )
     });
     let disputed = some(disputed.collect());
     say(
         "disputed",
         disputed.map(|marks| json!({"marks": marks, "note": DISPUTED})),
     );
-    say("tell_learner", tell_learner(committed).map(Value::from));
-    let sure = |one: &&Answered| one.answer.sure == Some(Sureness::Sure) && !one.answer.guess;
-    let answers = committed.answers.iter();
+    let sure = |one: &&&Answer| one.sure == Some(Sureness::Sure) && !one.guess;
     let sure_and_wrong = answers
+        .iter()
         .filter(sure)
-        .flat_map(|answer| &answer.marks)
-        .filter(|part| part.mark != Mark::Right && !part.verdict.is_slip())
+        .flat_map(|answer| &answer.parts)
+        .filter(|part| part.mark != Mark::Right && !part.is_slip())
         .map(|part| part.item.clone());
     say("hypercorrection", some(sure_and_wrong.collect()));
-    say("exam_wrapper", exam_wrapper(schedule, request));
     let open = book.open_task(&committed.thread);
     say(
         "open_task",
         open.map(|task| json!(task_words(book, task, true))),
     );
-    say("foundation_risk", some(risks(schedule, committed, request)));
+    say("foundation_risk", some(risks(schedule, &answers, request)));
     let mut items = Map::new();
-    for item in named_items(committed, request) {
+    for item in named_items(&answers, committed, request) {
         let plan = schedule.items.get(&*item);
         let status = plan.and_then(|plan| schedule.status(plan));
         let status = status

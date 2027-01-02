@@ -1,4 +1,7 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+
+use rustix::io::Errno;
+use rustix::process::{Pid, test_kill_process};
 
 use crate::message::HostContext;
 use crate::workspace::{Workspace, write_private_atomic};
@@ -6,9 +9,6 @@ use crate::workspace::{Workspace, write_private_atomic};
 const MAX_NATIVE_ID_BYTES: usize = 512;
 const HOST_SESSION_ENV: &str = "CLAUDE_CODE_SESSION_ID";
 const LESSON_ENV: &str = "MAGNESIUM_LESSON";
-const SESSION_ON_ENV: &str = "MAGNESIUM_SESSION";
-const TURN_ON_COMMANDS: [&str; 2] = ["/magnesium:learn", "/magnesium:papers"];
-const TOLD_FOR_MS: i64 = 60 * 60 * 1000;
 
 #[derive(Clone, Debug)]
 pub(crate) struct HostIdentity {
@@ -36,10 +36,6 @@ impl HostIdentity {
         stored(self.lesson.as_deref().unwrap_or(&self.native_session_id))
     }
 
-    pub(crate) fn stored_turn_id(&self, native_turn_id: &str) -> Result<String, String> {
-        valid(native_turn_id).map(stored)
-    }
-
     pub(crate) fn context(&self) -> HostContext {
         HostContext {
             host_kind: "claude".into(),
@@ -60,80 +56,67 @@ fn valid(native_id: &str) -> Result<&str, String> {
     Ok(native_id)
 }
 
+pub(crate) fn stored_turn_id(native_turn_id: &str) -> Result<String, String> {
+    valid(native_turn_id).map(stored)
+}
+
 fn stored(native_id: &str) -> String {
     format!("magnesium-h1:claude:{native_id}")
 }
 
-pub(crate) fn process_host_identity() -> Option<HostIdentity> {
-    let id = std::env::var(HOST_SESSION_ENV).ok()?;
+const HOST: &str = "host-";
+
+fn conversation_of_the_host(workspace: &Workspace) -> Result<PathBuf, String> {
+    let name = format!("sessions/{HOST}{}", std::os::unix::process::parent_id());
+    let path = workspace.private_file(&name);
+    path.map_err(|error| error.to_string())
+}
+
+pub(crate) fn begins(workspace: &Workspace, host: &HostIdentity) -> Result<(), String> {
+    let path = conversation_of_the_host(workspace)?;
+    write_private_atomic(&path, host.native_session_id.as_bytes())
+        .map_err(|error| error.to_string())?;
+    forget_closed_hosts(&path);
+    Ok(())
+}
+
+fn forget_closed_hosts(beside: &Path) {
+    let files = beside.parent().and_then(|folder| folder.read_dir().ok());
+    for file in files.into_iter().flatten().flatten() {
+        let name = file.file_name();
+        let host = name.to_str().and_then(|name| name.strip_prefix(HOST));
+        let host = host.and_then(|id| Pid::from_raw(id.parse().ok()?));
+        if host.is_some_and(|host| test_kill_process(host) == Err(Errno::SRCH)) {
+            let _ = std::fs::remove_file(file.path());
+        }
+    }
+}
+
+pub(crate) fn process_host_identity(workspace: Option<&Workspace>) -> Option<HostIdentity> {
+    let now = workspace.and_then(|it| conversation_of_the_host(it).ok());
+    let now = now.and_then(|path| std::fs::read_to_string(path).ok());
+    let id = now.or_else(|| std::env::var(HOST_SESSION_ENV).ok())?;
     HostIdentity::new(&id)
         .ok()
         .map(HostIdentity::in_this_process)
 }
 
-pub(crate) const ENDED: &str = "ended";
-pub(crate) const ON: &str = "on";
-pub(crate) const TICKET: &str = "ticket";
 pub(crate) const HANDED: &str = "handed";
 pub(crate) const TAUGHT: &str = "taught";
-const TOLD: &str = "told";
 
-pub(crate) fn session_file(
-    workspace: &Workspace,
-    stored_session_id: &str,
-    kind: &str,
-) -> Result<PathBuf, String> {
-    let session = super::sha256_hex(stored_session_id.as_bytes());
-    workspace
-        .private_file(&format!("sessions/{session}.{kind}"))
+fn session_file(workspace: &Workspace, session: &str, step: &str) -> Result<PathBuf, String> {
+    let session = super::sha256_hex(session.as_bytes());
+    let path = workspace.private_file(&format!("sessions/{session}.{step}"));
+    path.map_err(|error| error.to_string())
+}
+
+fn marked(workspace: &Workspace, session: &str, step: &str) -> Result<bool, String> {
+    session_file(workspace, session, step).map(|path| path.exists())
+}
+
+fn mark(workspace: &Workspace, session: &str, step: &str) -> Result<(), String> {
+    write_private_atomic(&session_file(workspace, session, step)?, b"")
         .map_err(|error| error.to_string())
-}
-
-pub(crate) fn marked(
-    workspace: &Workspace,
-    stored_session_id: &str,
-    kind: &str,
-) -> Result<bool, String> {
-    session_file(workspace, stored_session_id, kind).map(|path| path.exists())
-}
-
-pub(crate) fn mark(
-    workspace: &Workspace,
-    stored_session_id: &str,
-    kind: &str,
-    text: &str,
-) -> Result<(), String> {
-    let path = session_file(workspace, stored_session_id, kind)?;
-    write_private_atomic(&path, text.as_bytes()).map_err(|error| error.to_string())
-}
-
-pub(crate) fn unmark(
-    workspace: &Workspace,
-    stored_session_id: &str,
-    kind: &str,
-) -> Result<(), String> {
-    match std::fs::remove_file(session_file(workspace, stored_session_id, kind)?) {
-        Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error.to_string()),
-        _ => Ok(()),
-    }
-}
-
-pub(crate) fn started_on() -> bool {
-    crate::mcp::catalog::window_surface()
-        || std::env::var(SESSION_ON_ENV).is_ok_and(|value| value == "on")
-}
-
-pub(crate) fn session_on(workspace: &Workspace, stored_session_id: &str) -> Result<bool, String> {
-    Ok(started_on() || marked(workspace, stored_session_id, ON)?)
-}
-
-pub(crate) fn turns_on(prompt: &str) -> bool {
-    TURN_ON_COMMANDS.iter().any(|command| {
-        prompt
-            .trim_start()
-            .strip_prefix(command)
-            .is_some_and(|rest| rest.is_empty() || rest.starts_with(char::is_whitespace))
-    })
 }
 
 pub(crate) fn still_to_be(
@@ -149,33 +132,5 @@ pub(crate) fn mark_carried(
     host: &HostIdentity,
     step: &str,
 ) -> Result<(), String> {
-    mark(workspace, &stored(&host.native_session_id), step, "")
-}
-
-pub(crate) fn mark_told(
-    workspace: &Workspace,
-    host: &HostIdentity,
-    target: Option<&str>,
-    now_ms: i64,
-) -> Result<(), String> {
-    let told = format!("{now_ms} {}", target.unwrap_or_default());
-    mark(workspace, &stored(&host.native_session_id), TOLD, &told)
-}
-
-pub(crate) fn still_told(
-    workspace: &Workspace,
-    host: &HostIdentity,
-    target: Option<&str>,
-    now_ms: i64,
-) -> bool {
-    let told = session_file(workspace, &stored(&host.native_session_id), TOLD)
-        .ok()
-        .and_then(|path| std::fs::read_to_string(path).ok());
-    let told = told.as_deref().and_then(|text| text.split_once(' '));
-    let Some((Ok(at), about)) = told.map(|(at, about)| (at.parse::<i64>(), about)) else {
-        return false;
-    };
-    about == target.unwrap_or_default()
-        && (0..TOLD_FOR_MS).contains(&(now_ms - at))
-        && crate::study_day::local_day(at) == crate::study_day::local_day(now_ms)
+    mark(workspace, &stored(&host.native_session_id), step)
 }

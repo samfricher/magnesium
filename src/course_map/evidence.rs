@@ -3,11 +3,14 @@ use std::ops::Bound;
 
 use serde_json::{Value, json};
 
-use super::for_record::RecordView;
+use super::for_record::Course;
 use super::map::Map;
+use super::request::ItemKind;
 use super::{day, now_ms, tenth};
-use crate::record::{ItemEvidence, PlanEvidence, RecordEvidence, asks_what_it_uses};
+use crate::record::{ItemEvidence, PlanEvidence, RecordEvidence};
 use crate::workspace::Workspace;
+
+pub(crate) const NEVER_ASKED: &str = "never asked";
 
 pub(crate) struct Evidence<'a> {
     pub(crate) map: &'a Map,
@@ -34,14 +37,13 @@ impl<'a> Evidence<'a> {
 
     pub(crate) fn on_file(
         workspace: &Workspace,
-        map: &'a Map,
-        view: Option<&RecordView>,
+        course: &'a Course,
         target: Option<&str>,
     ) -> Result<Self, String> {
-        let record = crate::record::evidence(workspace, view, target, now_ms())?;
+        let record = crate::record::evidence(workspace, course, target, now_ms())?;
         let mut record = record.unwrap_or_default();
         Ok(Self {
-            map,
+            map: &course.map,
             marks: Cow::Owned(std::mem::take(&mut record.marks)),
             record,
         })
@@ -53,7 +55,7 @@ impl<'a> Evidence<'a> {
 
     pub(crate) fn answered_at(&self, id: &str) -> Option<i64> {
         let answered = &self.marks.answered;
-        let task = self.map.item(id).filter(|item| item.kind == "task");
+        let task = self.map.item(id).filter(|item| item.kind == ItemKind::Task);
         let own_ref = task.and_then(|item| answered.get(item.r#ref.as_deref()?));
         let parts = answered
             .range::<str, _>((Bound::Excluded(id), Bound::Unbounded))
@@ -73,7 +75,7 @@ impl<'a> Evidence<'a> {
         let mut at = 0;
         while let Some(used) = asking.get(at) {
             for by in self.map.used_by(used) {
-                if asks_what_it_uses(self.map.kind(by)) && !asking.contains(&by) {
+                if self.map.asks_what_it_uses(by) && !asking.contains(&by) {
                     asking.push(by);
                 }
             }
@@ -108,7 +110,7 @@ impl<'a> Evidence<'a> {
             Some(detail) if detail.due => "; due",
             _ => "",
         };
-        format!("{}{due}", facts.unwrap_or("never asked"))
+        format!("{}{due}", facts.unwrap_or(NEVER_ASKED))
     }
 
     pub(crate) fn detail_json(&self, id: &str) -> Value {

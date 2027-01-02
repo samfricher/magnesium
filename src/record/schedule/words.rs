@@ -5,21 +5,24 @@ use serde_json::{Value, json};
 
 use super::super::evidence;
 use super::super::facts::{named, written_openings};
-use super::super::queue::{Entry, Why};
+use super::super::queue::{Ask, Entry};
 use super::super::turn::{Help, Mark, wire};
-use super::super::untried::{self, Untried, full_title, idea_of, title};
-use super::{ItemPlan, Schedule, Sitting, order};
+use super::super::untried::{self, Untried, full_title};
+use super::{ItemPlan, Schedule};
 use crate::closing::{Closing, FirstTried};
-use crate::course_map::many;
+use crate::course_map::{ItemKind, many};
 use crate::record::book::Unsure;
+use crate::record::state::Kind;
 
-const LATER_NAMED: usize = 5;
 const TASKS_NAMED: usize = 6;
 const IN_LINE: usize = 2;
 const RECHECK: &str = "asked again today because the test is close: a right answer now is practice, not a pass, and it is not asked again today";
 
 fn untried_count(untried: &[Untried]) -> String {
-    let forms = untried.iter().filter(|one| one.kind == "form").count();
+    let forms = untried
+        .iter()
+        .filter(|one| one.kind == Some(ItemKind::Form))
+        .count();
     let problems = many(untried.len() - forms, "problem");
     match (forms, untried.len() - forms) {
         (0, _) => problems,
@@ -76,7 +79,9 @@ impl Schedule<'_> {
     pub(crate) fn rests_on(&self, unsure: &[Unsure]) -> String {
         let of = |missed: bool, why: &str| {
             let names = unsure.iter().filter(|one| one.missed == missed);
-            let names: Vec<String> = names.map(|one| self.book.view.named(one.item)).collect();
+            let names: Vec<String> = names
+                .map(|one| self.book.course.map.named(one.item))
+                .collect();
             (!names.is_empty()).then(|| format!("{}, {why}", names.join(" and ")))
         };
         let missed = of(true, "missed with no pass since");
@@ -109,7 +114,7 @@ impl Schedule<'_> {
             wire(last.mark),
             self.short_day(last.day)
         ));
-        if last.slip {
+        if last.kind == Kind::Slip {
             text.push_str(" (a slip)");
         }
         if last.help != Help::None {
@@ -124,31 +129,38 @@ impl Schedule<'_> {
         Some(text)
     }
 
-    fn how_to_ask(&self, plan: &ItemPlan, untried_form: Option<&str>) -> Option<String> {
-        let form = untried_form.map(|form| {
-            let name = title(self.book.view, form);
-            format!("in the form never tried, {form} ({name})")
+    fn how_to_ask(&self, plan: &ItemPlan, entry: &Entry) -> Option<String> {
+        let taught =
+            (plan.has_gap() || plan.last_was_a_gap()).then(|| "as it was first taught".to_owned());
+        let form = entry.form().map(|form| {
+            let name = self.book.course.map.title(&form.item);
+            let inside = form
+                .inside
+                .as_ref()
+                .map(|task| format!(", which {task} asks"));
+            format!(
+                "in the form never tried, {} ({name}){}",
+                form.item,
+                inside.unwrap_or_default()
+            )
         });
-        let taught = plan.has_gap() || plan.last_was_a_gap();
-        match (taught.then_some("as it was first taught"), form) {
-            (Some(taught), Some(form)) => Some(format!("{taught}, then {form}")),
-            (Some(taught), None) => Some(taught.into()),
-            (None, None) if plan.form_of.is_some() => {
-                Some("in this same form, with new values".into())
-            }
-            (None, form) => form,
-        }
+        let same = (taught.is_none() && form.is_none() && plan.form_of.is_some())
+            .then(|| "in this same form, with new values".to_owned());
+        let how: Vec<String> = [taught, form, same].into_iter().flatten().collect();
+        (!how.is_empty()).then(|| how.join(", then "))
     }
 
     fn asked_words(&self, entry: &Entry, written: Option<&str>) -> String {
         let plan = &self.items[&*entry.item];
-        let mut words = vec![self.book.view.named(&entry.item)];
-        let asked = self.how_to_ask(plan, entry.form.as_deref());
-        words.extend(asked.map(|how| match &entry.form_in {
-            Some(task) => format!("{how}, which {task} asks"),
-            None => how,
-        }));
-        words.extend(self.book.view.knowledge(&entry.item).map(str::to_owned));
+        let mut words = vec![self.book.course.map.named(&entry.item)];
+        words.extend(self.how_to_ask(plan, entry));
+        words.extend(
+            self.book
+                .course
+                .map
+                .knowledge(&entry.item)
+                .map(str::to_owned),
+        );
         words.extend(written.map(|task| format!("its task and key are written as {task}")));
         words.extend(likely_words(entry));
         words.push(self.pass_words(plan));
@@ -167,7 +179,7 @@ impl Schedule<'_> {
             format!(
                 "and inside it, {}, {} ({}{})",
                 if plan.held() { "also due" } else { "again" },
-                self.book.view.named(item),
+                self.book.course.map.named(item),
                 self.pass_words(plan),
                 last.unwrap_or_default()
             )
@@ -176,22 +188,22 @@ impl Schedule<'_> {
     }
 
     fn new_words(&self, entry: &Entry) -> String {
-        let view = self.book.view;
+        let map = &self.book.course.map;
         let id = |item: &str| item.to_owned();
-        if !entry.paper.is_empty() {
+        if let Ask::Paper { tasks } = &entry.ask {
             let block = entry.block.as_ref();
             let name = block
                 .map(|(n, title)| format!(" {title} (block {n})"))
                 .unwrap_or_default();
-            let tasks = named(&entry.paper, TASKS_NAMED, ", ", id);
+            let tasks = named(tasks, TASKS_NAMED, ", ", id);
             return format!("the whole paper in one sitting,{name}: {tasks}");
         }
-        let own = title(view, &entry.item);
-        let mut words = vec![match idea_of(view, &entry.item) {
-            Some(idea) => format!("{} ({own}; a form of {})", entry.item, title(view, &idea)),
+        let own = map.title(&entry.item);
+        let mut words = vec![match map.idea_of(&entry.item) {
+            Some(idea) => format!("{} ({own}; a form of {})", entry.item, map.title(idea)),
             None => format!("{} ({own})", entry.item),
         }];
-        let others = entry.tries.iter().filter(|item| **item != entry.item);
+        let others = entry.tries().iter().filter(|item| **item != entry.item);
         let tries: Vec<String> = others.cloned().collect();
         if !tries.is_empty() {
             words.push(format!("trying {}", named(&tries, TASKS_NAMED, ", ", id)));
@@ -207,111 +219,98 @@ impl Schedule<'_> {
         words.join(", ")
     }
 
-    fn line_words(&self, sitting: &Sitting) -> String {
+    fn line_words(&self, entries: &[Entry]) -> String {
         let written = written_openings(self.book);
-        let task_for = |item: &String| {
-            let task = written.iter().find(|task| task.items.contains(item))?;
+        let task_for = |item: &str| {
+            let task = written.iter().find(|task| task.asks(item))?;
             Some(&*task.reference)
         };
-        let one = |(at, entry): (usize, &Entry)| {
+        let words = entries.iter().enumerate().map(|(at, entry)| {
             let words = if entry.is_check() {
                 self.asked_words(entry, task_for(&entry.item))
             } else {
                 self.new_words(entry)
             };
-            let number = match sitting.entries.len() {
-                1 => String::new(),
-                _ => format!("({}) ", at + 1),
-            };
-            format!("{number}{}: {words}", entry.why.as_str())
-        };
-        let words: Vec<String> = sitting.entries.iter().enumerate().map(one).collect();
-        let words = words.join("; ");
-        let mut text = if self.untried.is_empty() {
-            format!("Set these next, in this order: {words}.")
-        } else {
-            let first = if self.queue.iter().any(|entry| !entry.likely.is_empty()) {
-                "every question the test is expected to ask, and every topic,"
-            } else {
-                "every topic"
-            };
-            format!(
-                "Set these next, in this order, which gives {first} a first pass before any gets a second and then goes by the marks at stake on the test: {words}."
-            )
-        };
-        let has = |why: Why| sitting.entries.iter().any(|entry| entry.why == why);
-        let mut say = |when: bool, words: &str| {
+            format!("({}) {}: {words}", at + 1, entry.why())
+        });
+        let words = words.collect::<Vec<_>>().join("; ");
+        let mut text = format!("Set these next, in this order: {words}.");
+        if !self.untried.is_empty() {
+            text.push_str(" The order gives every topic a first pass before any gets a second, then goes by the marks at stake on the test.");
+        }
+        let checks = || entries.iter().filter(|entry| entry.is_check());
+        let is_form = |item: &String| self.book.course.map.idea_of(item).is_some();
+        let unwritten = checks().any(|entry| task_for(&entry.item).is_none());
+        let shaky = checks().any(|entry| !self.items[&*entry.item].rests_on.is_empty());
+        for (when, words) in [
+            (
+                entries
+                    .iter()
+                    .any(|entry| matches!(entry.ask, Ask::Again(_))),
+                " An \"again\" was missed: it comes back even when the learner wants no review checks.",
+            ),
+            (
+                entries.iter().any(|entry| matches!(entry.ask, Ask::Due)),
+                " A \"due\" was right last time: leave it out if they want no review checks.",
+            ),
+            (
+                checks().next().is_some(),
+                " Ask each again or due whole, with no method named, and in a structure the learner has not met (posed new_setting) unless the entry says how. If a larger task you set asks one whole, name it in that task's items and do not ask it alone.",
+            ),
+            (
+                entries
+                    .iter()
+                    .any(|entry| entry.form().is_some() || entry.tries().iter().any(is_form)),
+                " Record an answer in a named form on both the idea and the form, posed new_setting.",
+            ),
+            (
+                shaky,
+                " Where one rests on something shaky, check that first, or open it with a worked example.",
+            ),
+            (
+                unwritten,
+                " Before you pose a check with no task written, send its task and key in `opening`.",
+            ),
+        ] {
             if when {
                 text.push_str(words);
             }
-        };
-        say(
-            has(Why::Again),
-            " An \"again\" was missed: it comes back even when the learner wants no review checks.",
-        );
-        say(
-            has(Why::Held),
-            " A \"due\" was right last time: leave it out if they want no review checks.",
-        );
-        let any = !sitting.checks.is_empty();
-        say(
-            any,
-            " Ask each again or due whole, with no method named, and in a structure the learner has not met (posed new_setting) unless the entry says how.",
-        );
-        let is_form = |item: &String| idea_of(self.book.view, item).is_some();
-        let in_a_form = |entry: &Entry| entry.form.is_some() || entry.tries.iter().any(is_form);
-        say(
-            sitting.entries.iter().any(in_a_form),
-            " Record an answer in a named form on both the idea and the form, posed new_setting.",
-        );
-        let mut checks = sitting.checks.iter();
-        say(
-            checks.any(|item| !self.items[&**item].rests_on.is_empty()),
-            " Where one rests on something shaky, check that first, or open it with a worked example.",
-        );
-        say(
-            any,
-            " If a larger task you set asks one whole, name it in that task's items and do not ask it alone.",
-        );
-        let checks = sitting.checks.iter();
-        let unwritten = checks.filter(|item| task_for(item).is_none()).count();
-        say(
-            unwritten > 0,
-            if unwritten == sitting.checks.len() {
-                " First send in `opening` the task and key of each one you will ask alone."
-            } else {
-                " Before you pose one with no task written, send its task and key in `opening`."
-            },
-        );
+        }
         text
     }
 
     pub(crate) fn sitting_lines(&self) -> Vec<String> {
+        let today = self.book.today;
+        let name = |item: &str| self.book.course.map.named(item);
         let on_list = self.on_list().count();
-        let sitting = self.sitting();
-        let Sitting {
-            checks,
-            carried,
-            later,
-            ..
-        } = &sitting;
-        let due = checks.len() + carried + later.len() + self.repeats.len();
-        let name = |item: &str| self.book.view.named(item);
+        let due = self.on_list().filter(|plan| plan.due_on(today));
+        let (left_out, due): (Vec<&ItemPlan>, Vec<&ItemPlan>) =
+            due.partition(|plan| self.leaves_out(plan));
+        let held_back: Vec<String> = due
+            .iter()
+            .filter(|plan| self.waits_for_the_untried(plan))
+            .map(|plan| plan.item.to_owned())
+            .collect();
+        let entries = self.sitting();
         let mut lines = Vec::new();
         if on_list > 0 {
             lines.push(format!(
-                "Ask-again list: {}, {due} due.",
-                many(on_list, "item")
+                "Ask-again list: {}, {} due.",
+                many(on_list, "item"),
+                due.len()
             ));
         }
-        if !sitting.entries.is_empty() {
-            lines.push(self.line_words(&sitting));
+        if !entries.is_empty() {
+            lines.push(self.line_words(entries));
         }
-        if !sitting.back_to_back.is_empty() {
-            let pairs = sitting.back_to_back.iter();
-            let pairs: Vec<String> = pairs
-                .map(|(a, b)| format!("{} and {}", name(a), name(b)))
-                .collect();
+        let pairs = entries.windows(2).filter(|pair| {
+            pair.iter().all(Entry::is_check)
+                && self.book.course.map.alike(&pair[0].item, &pair[1].item)
+        });
+        let pairs: Vec<String> = pairs
+            .map(|pair| format!("{} and {}", name(&pair[0].item), name(&pair[1].item)))
+            .collect();
+        if !pairs.is_empty() {
             lines.push(format!(
                 "Easily confused: after the second of a pair, have the learner say in a sentence what tells the two apart: {}.",
                 pairs.join("; ")
@@ -323,28 +322,17 @@ impl Schedule<'_> {
                 untried_count(&self.untried)
             ));
         }
-        let left_out = self
-            .due()
-            .into_iter()
-            .filter(|plan| self.leaves_out(plan))
-            .count();
-        if left_out > 0 {
+        if !left_out.is_empty() {
             lines.push(format!(
                 "They want no review checks, so {} right last time and due now {} left out of the line. Taking the wish back in `standing` brings them back.",
-                many(left_out, "item"),
-                if left_out == 1 { "is" } else { "are" }
+                many(left_out.len(), "item"),
+                if left_out.len() == 1 { "is" } else { "are" }
             ));
         }
-        if !self.repeats.is_empty() {
+        if !held_back.is_empty() {
             lines.push(format!(
-                "Right at least twice with no gap since, so only inside a larger task while anything is untried: {}.",
-                named(&self.repeats, LATER_NAMED, ", ", name)
-            ));
-        }
-        if !later.is_empty() {
-            lines.push(format!(
-                "Also to come back, later in the line or inside a larger task: {}.",
-                named(later, LATER_NAMED, ", ", name)
+                "Right at least twice with no gap since, so left out of the line while anything is untried; ask one only inside a larger task: {}.",
+                named(&held_back, TASKS_NAMED, ", ", name)
             ));
         }
         if on_list > 0 {
@@ -361,18 +349,18 @@ impl Schedule<'_> {
         let mut waiting = line
             .iter()
             .filter(|entry| !open.iter().any(|item| entry.asks(item)));
-        let name = |entry: &Entry| match (&entry.form, &entry.form_in, &entry.block) {
-            (Some(form), Some(task), _) => format!("{} as {form} in {task}", entry.item),
-            (Some(form), None, _) => format!("{} as {form}", entry.item),
-            (None, _, Some((n, title))) if !entry.paper.is_empty() => {
+        let name = |entry: &Entry| match (entry.form(), &entry.ask, &entry.block) {
+            (Some(form), ..) => match &form.inside {
+                Some(task) => format!("{} as {} in {task}", entry.item, form.item),
+                None => format!("{} as {}", entry.item, form.item),
+            },
+            (None, Ask::Paper { .. }, Some((n, title))) => {
                 format!("the whole paper of block {n}, {title}")
             }
             _ => entry.item.clone(),
         };
         let next = waiting.by_ref().take(IN_LINE);
-        let next: Vec<String> = next
-            .map(|e| format!("{} {}", e.why.as_str(), name(e)))
-            .collect();
+        let next: Vec<String> = next.map(|e| format!("{} {}", e.why(), name(e))).collect();
         let next = next.join(", then ");
         let checks = waiting.filter(|entry| entry.is_check()).count();
         let mut text = match (next.is_empty(), checks) {
@@ -400,8 +388,10 @@ impl Schedule<'_> {
             return None;
         }
         let name = |item: &str| {
-            let title = self.book.view.items.get(item);
-            title.cloned().unwrap_or_else(|| item.to_owned())
+            let title = self.book.course.map.item(item);
+            title
+                .map(|item| item.title.clone())
+                .unwrap_or_else(|| item.to_owned())
         };
         let mut closing = Closing {
             today,
@@ -425,10 +415,10 @@ impl Schedule<'_> {
             }
         }
         closing.next = next.into_iter().collect();
-        if let Some(askable) = &self.askable {
-            let view = self.book.view;
-            let titles = |item: &String| full_title(view, item);
-            let first = untried::first_tried_on(askable, &untried::tried(self.book), today);
+        if self.target.is_some() {
+            let map = &self.book.course.map;
+            let titles = |item: &String| full_title(map, item);
+            let first = untried::first_tried_on(&self.askable, &untried::tried(self.book), today);
             let up_next = self.queue.iter().find(|entry| !entry.is_check());
             closing.first_tried = FirstTried {
                 problems: first.iter().map(titles).collect(),
@@ -440,68 +430,45 @@ impl Schedule<'_> {
     }
 
     pub(crate) fn to_json(&self) -> Value {
-        let (book, view) = (self.book, self.book.view);
-        let titled = |item: &String| full_title(view, item);
+        let (book, map) = (self.book, &self.book.course.map);
         let day = |day: NaiveDate| day.to_string();
-        let sitting = self.sitting();
-        let mut ranked: Vec<&ItemPlan> = self.on_list().collect();
-        ranked.sort_by(|a, b| order(a, b));
-        ranked.sort_by_key(|plan| {
-            let place = self.queue.iter().position(|entry| entry.asks(plan.item));
-            (!plan.due_on(book.today), place.unwrap_or(usize::MAX))
-        });
         let row = |plan: &ItemPlan| {
-            let state = plan.state;
             let wanted = plan.on_list() && !self.leaves_out(plan);
+            let passes = plan.state.passes.iter();
             json!({
                 "item": plan.item,
-                "title": view.items.get(plan.item),
                 "due": wanted.then(|| day(plan.due)),
-                "pass_days": state.passes.iter().map(|(at, new)| json!({"day": day(*at), "new_setting": new})).collect::<Vec<_>>(),
                 "due_now": plan.due_on(book.today) && wanted,
+                "pass_days": passes.map(|(at, new)| json!({"day": day(*at), "new_setting": new})).collect::<Vec<_>>(),
                 "settled": plan.settled,
-                "order": plan.why(),
                 "status": self.status(plan),
-                "forecast": {"recall_today": plan.forecast.today},
+                "recall_today": plan.recall_today,
             })
         };
         let queued = |entry: &Entry| {
-            let last = self
-                .items
-                .get(&*entry.item)
-                .and_then(|plan| plan.state.last.as_ref());
+            let plan = self.items.get(&*entry.item);
+            let last = plan.and_then(|plan| plan.state.last.as_ref());
             json!({
                 "item": entry.item,
-                "title": titled(&entry.item),
-                "why": entry.why.as_str(),
-                "asked_in": entry.form_in,
+                "title": full_title(map, &entry.item),
+                "why": entry.why(),
+                "form": entry.form().map(|form| &form.item),
+                "asked_in": entry.form().and_then(|form| form.inside.as_ref()),
                 "carries": entry.carries,
-                "paper": entry.paper,
+                "paper": entry.paper(),
                 "block": entry.block.as_ref().map(|(n, title)| json!({"n": n, "title": title})),
                 "last_day": last.map(|last| day(last.day)),
             })
         };
-        let entries = &sitting.entries;
-        let forms = entries
-            .iter()
-            .filter_map(|entry| Some((&entry.item, entry.form.as_ref()?)));
+        let entries = self.sitting();
         json!({
             "today": day(book.today),
             "test_day": self.test_day.map(day),
             "sitting": {
                 "queue": entries.iter().map(queued).collect::<Vec<_>>(),
-                "checks": sitting.checks,
-                "later": sitting.later,
-                "repeats": self.repeats,
-                "asked_as": forms.collect::<BTreeMap<_, _>>(),
+                "waiting": self.queue.len() - entries.len(),
             },
             "untried": {"count": self.untried.len()},
-            "unchecked": self.unchecked().map(|unchecked| json!({
-                "never_passed": unchecked.never_passed,
-                "fit": unchecked.fit,
-                "cannot": unchecked.cannot.iter().map(|item| json!({"item": item, "title": view.items.get(item)})).collect::<Vec<_>>(),
-            })),
-            "ranked": ranked.into_iter().map(row).collect::<Vec<_>>(),
             "items": self.items.values().map(row).collect::<Vec<_>>(),
         })
     }
@@ -516,75 +483,4 @@ impl ItemPlan<'_> {
             format!("passes on {days} of {} days", self.needed)
         }
     }
-}
-
-fn strings<'a>(list: &'a Value, keys: &[&str]) -> Vec<&'a str> {
-    let list = list.as_array().into_iter().flatten();
-    let name = |row: &'a Value| {
-        row.as_str()
-            .or_else(|| keys.iter().find_map(|key| row[*key].as_str()))
-    };
-    list.filter_map(name).collect()
-}
-
-pub(crate) fn text(value: &Value) -> String {
-    let sitting = &value["sitting"];
-    if value["items"][0].is_null() && sitting["queue"][0].is_null() {
-        return "Nothing is due: no answer has joined this list yet. `magnesium attempts` shows every mark, older ones too.".into();
-    }
-    let mut out = format!(
-        "Today {}. Test day: {}.\n",
-        value["today"].as_str().unwrap_or(""),
-        value["test_day"].as_str().unwrap_or("none"),
-    );
-    let names = strings(&sitting["queue"], &["title", "item"]);
-    let whys = strings(&sitting["queue"], &["why"]);
-    let line: Vec<String> = whys
-        .iter()
-        .zip(names)
-        .map(|(why, name)| format!("{why} {name}"))
-        .collect();
-    for (label, list) in [
-        ("Next in line", line.join("; ")),
-        (
-            "Not this sitting",
-            strings(&sitting["later"], &[]).join(", "),
-        ),
-        (
-            "Held back while something is untried",
-            strings(&sitting["repeats"], &[]).join(", "),
-        ),
-    ] {
-        let stop = if label == "Next in line" { "." } else { "" };
-        if !list.is_empty() {
-            out.push_str(&format!("{label}: {list}{stop}\n"));
-        }
-    }
-    if value["untried"]["count"] != 0 {
-        out.push_str(&format!("Never tried: {}.\n", value["untried"]["count"]));
-    }
-    let unchecked = &value["unchecked"];
-    if !unchecked.is_null() {
-        let cannot = strings(&unchecked["cannot"], &["title", "item"]);
-        out.push_str(&format!(
-            "Never passed: {}. Before the test {} can be checked, so {} cannot: {}.\n",
-            unchecked["never_passed"],
-            unchecked["fit"],
-            cannot.len(),
-            cannot.join(", ")
-        ));
-    }
-    if !value["ranked"][0].is_null() {
-        out.push_str("The list in the order it is asked; a star marks what is due now:\n");
-    }
-    for row in value["ranked"].as_array().into_iter().flatten() {
-        out.push_str(&format!(
-            "  {} {}  {}  {}\n",
-            if row["due_now"] == true { "*" } else { " " },
-            row["item"].as_str().unwrap_or(""),
-            row["order"].as_str().unwrap_or(""),
-            row["status"].as_str().unwrap_or("")
-        ));
-    }
-    out
 }

@@ -6,28 +6,28 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde_json::Value;
 
-pub mod clock;
-pub mod lesson;
-pub mod lessons;
-pub mod mcp;
-pub mod sources;
-pub mod v2;
+pub(crate) mod clock;
+pub(crate) mod lesson;
+pub(crate) mod lessons;
+pub(crate) mod mcp;
+pub(crate) mod sources;
+pub(crate) mod v2;
 
-pub const CONTROL_DIR: &str = ".magnesium";
+pub(crate) const CONTROL_DIR: &str = ".magnesium";
 
 static NEXT_TEST_ROOT: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Debug)]
-pub struct TestEnvironment {
-    pub root: PathBuf,
-    pub workspace: PathBuf,
+pub(crate) struct TestEnvironment {
+    pub(crate) root: PathBuf,
+    pub(crate) workspace: PathBuf,
     global_data: PathBuf,
     fake_home: PathBuf,
     temp: PathBuf,
 }
 
 impl TestEnvironment {
-    pub fn new() -> Self {
+    pub(crate) fn new() -> Self {
         let number = NEXT_TEST_ROOT.fetch_add(1, Ordering::Relaxed);
         let root = env::temp_dir()
             .join("magnesium-tests")
@@ -48,11 +48,11 @@ impl TestEnvironment {
         environment
     }
 
-    pub fn command(&self) -> Command {
+    pub(crate) fn command(&self) -> Command {
         self.command_in(&self.workspace)
     }
 
-    pub fn command_in(&self, current_dir: &Path) -> Command {
+    pub(crate) fn command_in(&self, current_dir: &Path) -> Command {
         let mut command = Command::new(env!("CARGO_BIN_EXE_magnesium"));
         command.env_clear();
         let kept =
@@ -74,38 +74,37 @@ impl TestEnvironment {
             .current_dir(current_dir)
             .env("MAGNESIUM_UNSAFE_NO_SYNC", "1")
             .env("MAGNESIUM_NO_BACKGROUND_INDEX", "1")
-            .env("MAGNESIUM_TEST_AHEAD", self.root.join("ahead"))
-            .env("MAGNESIUM_SESSION", "on");
+            .env("MAGNESIUM_TEST_AHEAD", self.root.join("ahead"));
         command
     }
 
-    pub fn study() -> Self {
+    pub(crate) fn study() -> Self {
         let environment = Self::new();
         v2::init(&environment);
         environment
     }
 
-    pub fn control(&self, relative: &str) -> PathBuf {
+    pub(crate) fn control(&self, relative: &str) -> PathBuf {
         self.workspace.join(CONTROL_DIR).join(relative)
     }
 
-    pub fn run(&self, arguments: &[&str]) -> process::Output {
+    pub(crate) fn run(&self, arguments: &[&str]) -> process::Output {
         self.command().args(arguments).output().unwrap()
     }
 
-    pub fn json(&self, arguments: &[&str]) -> Value {
+    pub(crate) fn json(&self, arguments: &[&str]) -> Value {
         let output = self.run(arguments);
         assert!(output.status.success(), "{arguments:?}: {output:?}");
         serde_json::from_slice(&output.stdout).unwrap()
     }
 
-    pub fn refused(&self, arguments: &[&str]) -> String {
+    pub(crate) fn refused(&self, arguments: &[&str]) -> String {
         let output = self.run(arguments);
         assert!(!output.status.success(), "{arguments:?}: {output:?}");
         String::from_utf8_lossy(&output.stderr).into_owned()
     }
 
-    pub fn data_dir(&self) -> PathBuf {
+    pub(crate) fn data_dir(&self) -> PathBuf {
         if cfg!(target_os = "macos") {
             self.fake_home.join("Library/Application Support/magnesium")
         } else {
@@ -120,11 +119,11 @@ impl Drop for TestEnvironment {
     }
 }
 
-pub fn repo_root() -> PathBuf {
+pub(crate) fn repo_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
 }
 
-pub fn files_under(root: &Path) -> Vec<PathBuf> {
+pub(crate) fn files_under(root: &Path) -> Vec<PathBuf> {
     let mut found = Vec::new();
     for entry in fs::read_dir(root).unwrap() {
         let path = entry.unwrap().path();
@@ -138,12 +137,15 @@ pub fn files_under(root: &Path) -> Vec<PathBuf> {
     found
 }
 
-pub fn plugin_command(from: &str, at: &str) -> Vec<String> {
+pub(crate) fn plugin_command(from: &str, at: &str) -> Vec<String> {
     let file = repo_root().join("claude-plugin").join(from);
     let whole: Value = serde_json::from_slice(&fs::read(file).unwrap()).unwrap();
     let found = &whole.pointer(at).unwrap_or_else(|| panic!("{from}: {at}"));
     let words: Vec<String> = match found {
-        Value::String(line) => line.split(' ').map(str::to_owned).collect(),
+        Value::String(line) => {
+            let line = line.trim_start_matches("exec ");
+            line.split(' ').map(str::to_owned).collect()
+        }
         server => std::iter::once(&server["command"])
             .chain(server["args"].as_array().unwrap())
             .map(|word| word.as_str().unwrap().to_owned())
@@ -153,15 +155,15 @@ pub fn plugin_command(from: &str, at: &str) -> Vec<String> {
     words[1..].to_vec()
 }
 
-pub fn run_hook(environment: &TestEnvironment, event: &str, input: Value) -> process::Output {
+pub(crate) fn run_hook(
+    environment: &TestEnvironment,
+    event: &str,
+    input: Value,
+) -> process::Output {
     spawn_hook(environment, event, input, &[])
 }
 
-pub fn run_hook_off(environment: &TestEnvironment, event: &str, input: Value) -> process::Output {
-    spawn_hook(environment, event, input, &[("MAGNESIUM_SESSION", "off")])
-}
-
-pub fn spawn_hook(
+pub(crate) fn spawn_hook(
     environment: &TestEnvironment,
     event: &str,
     mut input: Value,
@@ -177,7 +179,7 @@ pub fn spawn_hook(
     v2::feed(piped(&mut command), &input)
 }
 
-pub fn piped(command: &mut Command) -> process::Child {
+pub(crate) fn piped(command: &mut Command) -> process::Child {
     command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

@@ -121,7 +121,7 @@ fn put_back(window: &NSWindow, [x, y, width, height]: [f64; 4]) {
     }
 }
 
-pub fn cover(window: &WebviewWindow, reading: Reading) -> Option<()> {
+pub fn cover(window: &WebviewWindow, reading: &Reading) -> Option<()> {
     let Picture { facts, image } = reading.recv_timeout(READ_AT_MOST).ok()??;
     let ns_window = unsafe { &*(window.ns_window().ok()? as *const NSWindow) };
     put_back(ns_window, facts.frame);

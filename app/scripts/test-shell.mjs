@@ -74,10 +74,29 @@ shell.saveOpen();
 Date.now = now;
 assert.ok(saved().seen_ms > savedOnce, "a long sitting in one tab is still a recent one");
 
-const doc = { open: [{ path: "w4.pdf" }], shown: "w4.pdf", expanded: false, lessonFront: false };
+const doc = { open: [{ path: "w4.pdf" }], shown: "w4.pdf", expanded: false, lessonFront: false, went: 0 };
 const off = (covered) => docCommandsOff(doc, { session: true, panel: true, covered }).sort();
 assert.deepEqual(off(false), []);
 assert.deepEqual(off(true), ["expand-panel", "flip-panel", "share-document", "zoom-fit-document", "zoom-in-document", "zoom-out-document"], "a check that covers the notes leaves only closing them");
+
+const leftOut = 'Search leaves out "api tokens.md" because its name has the word "tokens". Rename it and add it again.';
+const inLesson = [];
+let searchAnswers;
+shell.handles.s1 = { note: (line) => inLesson.push(line) };
+answers.window_state = { tabs, active: 1, panel: false, seen_ms: Date.now() };
+answers.search_says = new Promise((done) => (searchAnswers = done));
+await shell.start();
+await shell.addMaterial("/c/Stats", async () => ({ said: ["Added 2 files to Study/materials."], problems: [], to_search: ["Study/materials/api tokens.md"] }));
+assert.deepEqual(state.notes.slice(-1), ["Added 2 files to the material."], "files are said to be added before search has read them");
+shell.saveOpen();
+Object.assign(state, { notes: [], checking: [] });
+answers.window_state = saved();
+await shell.start();
+searchAnswers({ said: [], problems: [leftOut], to_search: [] });
+await new Promise((done) => setTimeout(done));
+assert.deepEqual(state.notes, ["Added 2 files to the material.", leftOut], "a file search leaves out is still named after the window was closed");
+assert.ok(inLesson.length > 0 && inLesson.every((line) => line === leftOut), "a lesson that is open by then is told, and only of what to fix");
+assert.deepEqual(state.checking, []);
 
 console.log("the window's tabs: ok");
 process.exit(0);

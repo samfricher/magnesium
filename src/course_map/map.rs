@@ -1,122 +1,109 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use rusqlite::Connection;
+use serde::{Deserialize, Serialize};
 
-use super::request::{ForecastWrite, Quote};
-use super::store::{Json, Table, fill, table};
-use crate::sql::Sql;
+use super::A_GUESS_WITH_REPAIR;
+use super::request::{ForecastWrite, ItemKind, KnowledgeType, OpensWith, Quote};
 use crate::workspace::shown_path;
 
-table! { "files" File {
-    code: String,
-    path: String,
-    content_sha256: Option<String>,
-    anchor_kind: Option<String>,
-    readable: bool,
-} }
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Origin {
+    Extracted,
+    #[default]
+    Read,
+}
 
-table! { "items" Item {
-    id: String,
-    file: Option<String>,
-    parent: Option<String>,
-    kind: String,
-    origin: String,
-    title: String,
-    r#ref: Option<String>,
-    knowledge_type: Option<String>,
-    note: Option<String>,
-    anchor_start: Option<u32>,
-    anchor_end: Option<u32>,
-    position: i64,
-    content_sha256: Option<String>,
-    marks: Option<f64>,
-} }
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub(crate) struct File {
+    pub(crate) code: String,
+    pub(crate) path: String,
+    pub(crate) content_sha256: Option<String>,
+    pub(crate) readable: bool,
+}
 
-table! { "traces" Trace {
-    question: String,
-    source: String,
-    changed: String,
-} }
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+pub(crate) struct Item {
+    pub(crate) id: String,
+    pub(crate) file: Option<String>,
+    pub(crate) parent: Option<String>,
+    pub(crate) kind: ItemKind,
+    pub(crate) origin: Origin,
+    pub(crate) title: String,
+    pub(crate) r#ref: Option<String>,
+    pub(crate) knowledge_type: Option<KnowledgeType>,
+    pub(crate) note: Option<String>,
+    pub(crate) anchor_start: Option<u32>,
+    pub(crate) anchor_end: Option<u32>,
+    pub(crate) position: i64,
+    pub(crate) marks: Option<f64>,
+}
 
-table! { "targets" Target {
-    slug: String,
-    label: String,
-    at: Option<String>,
-    hours: Option<f64>,
-    length_minutes: Option<i64>,
-    goal: Option<String>,
-    aids: Option<String>,
-    words: Json<Vec<Quote>>,
-    sessions: Json<Vec<String>>,
-    forecast: Json<ForecastWrite>,
-} with {
-    scope: Vec<ScopeRow>,
-    blocks: Vec<Block>,
-    carried: Vec<Carry>,
-    planned: BTreeMap<String, i64>,
-    schedule: Option<Schedule>,
-    rolled: Vec<Rolled>,
-    left_out: Vec<LeftOut>,
-} }
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+pub(crate) struct Target {
+    pub(crate) slug: String,
+    pub(crate) label: String,
+    pub(crate) at: Option<String>,
+    pub(crate) hours: Option<f64>,
+    pub(crate) length_minutes: Option<u32>,
+    pub(crate) goal: Option<String>,
+    pub(crate) aids: Option<String>,
+    pub(crate) words: Vec<Quote>,
+    pub(crate) sessions: Vec<String>,
+    pub(crate) forecast: ForecastWrite,
+    pub(crate) scope: Vec<ScopeRow>,
+    pub(crate) blocks: Vec<Block>,
+    pub(crate) carried: BTreeMap<String, Carry>,
+    pub(crate) planned: BTreeMap<String, i64>,
+    pub(crate) written_ms: Option<i64>,
+    pub(crate) replan_asked_ms: Option<i64>,
+    pub(crate) earlier: Vec<Earlier>,
+}
 
-table! { "study_rules" StudyRule {
-    rule_no: i64,
-    target: String,
-    rule: String,
-    at_ms: i64,
-} }
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub(crate) struct ScopeRow {
+    pub(crate) r#ref: String,
+    pub(crate) placed: Placed,
+}
 
-table! { "scope" ScopeRow {
-    target: String,
-    r#ref: String,
-    state: String,
-    position: i64,
-    reason: Option<String>,
-    confirmed: bool,
-} }
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Placed {
+    In,
+    Cut { reason: String, agreed: bool },
+}
 
-table! { "blocks" Block {
-    target: String,
-    n: i64,
-    title: String,
-    sections: Json<Vec<String>>,
-    tasks: Json<Vec<String>>,
-    minutes: Option<i64>,
-    opens_with: Option<String>,
-    note: Option<String>,
-    done: Option<String>,
-    spent: Option<i64>,
-} }
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+pub(crate) struct Block {
+    pub(crate) n: i64,
+    pub(crate) title: String,
+    pub(crate) sections: Vec<String>,
+    pub(crate) tasks: Vec<String>,
+    pub(crate) minutes: Option<i64>,
+    pub(crate) opens_with: Option<OpensWith>,
+    pub(crate) note: Option<String>,
+    pub(crate) done: Option<Done>,
+}
 
-table! { "carried" Carry {
-    target: String,
-    idea: String,
-    by_item: String,
-    reserve: Option<String>,
-} }
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub(crate) struct Done {
+    pub(crate) day: String,
+    pub(crate) spent: Option<u32>,
+}
 
-table! { "schedules" Schedule {
-    target: String,
-    written_ms: i64,
-    replan_asked_ms: Option<i64>,
-} }
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub(crate) struct Carry {
+    pub(crate) by: String,
+    pub(crate) reserve: Option<String>,
+}
 
-table! { "rolled" Rolled {
-    target: String,
-    task: String,
-    from_block: String,
-    closed: String,
-    at_ms: i64,
-} }
-
-table! { "left_out" LeftOut {
-    target: String,
-    item: String,
-    what: String,
-    from_block: String,
-    at_ms: i64,
-} }
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub(crate) struct Earlier {
+    pub(crate) fact: String,
+    pub(crate) was: String,
+    pub(crate) until_ms: i64,
+}
 
 impl Block {
     pub(crate) fn label(&self) -> String {
@@ -135,20 +122,21 @@ impl File {
 
 pub(crate) type Links = BTreeMap<String, BTreeSet<String>>;
 
-#[derive(Default)]
+#[derive(Default, Deserialize, Serialize)]
 pub(crate) struct Map {
     pub(crate) revision: i64,
     pub(crate) files: Vec<File>,
     pub(crate) items: Vec<Item>,
     pub(crate) uses: Links,
-    pub(crate) used_by: Links,
     pub(crate) confusable: Links,
-    pub(crate) traces: Vec<Trace>,
-    pub(crate) takes: BTreeMap<String, i64>,
+    pub(crate) takes: BTreeMap<String, u32>,
     pub(crate) retired: BTreeSet<String>,
     pub(crate) targets: Vec<Target>,
-    pub(crate) rules: Vec<StudyRule>,
+    #[serde(skip)]
+    pub(crate) used_by: Links,
+    #[serde(skip)]
     index: BTreeMap<String, usize>,
+    #[serde(skip)]
     children: BTreeMap<String, Vec<String>>,
 }
 
@@ -207,73 +195,6 @@ fn after_the_number<'a>(text: &'a str, number: &str) -> Option<&'a str> {
 }
 
 impl Map {
-    pub(crate) fn load(conn: &Connection) -> rusqlite::Result<Self> {
-        let revision = conn.value("SELECT revision FROM meta", [])?;
-        if revision == 0 {
-            return Ok(Self::default());
-        }
-        let mut map = Map {
-            revision,
-            files: File::load(conn, "", [])?,
-            items: Item::load(conn, "", [])?,
-            traces: Trace::load(conn, "ORDER BY question, source", [])?,
-            targets: Target::load(conn, "ORDER BY slug", [])?,
-            rules: StudyRule::load(conn, "ORDER BY rule_no DESC", [])?,
-            ..Map::default()
-        };
-        let retired: Vec<String> = conn.values("SELECT id FROM retired", [])?;
-        map.retired.extend(retired);
-        let takes: Vec<(String, i64)> = conn.rows("SELECT task, minutes FROM takes", [])?;
-        map.takes.extend(takes);
-        for (item, used) in conn.rows("SELECT item, uses FROM uses", [])? {
-            relink(&mut map.uses, item, used, true);
-        }
-        for (a, b) in conn.rows::<(String, String)>("SELECT a, b FROM confusable_with", [])? {
-            relink(&mut map.confusable, a.clone(), b.clone(), true);
-            relink(&mut map.confusable, b, a, true);
-        }
-        for target in &mut map.targets {
-            let slug = [target.slug.as_str()];
-            let of = "WHERE target = ?1 ORDER BY";
-            let planned = "SELECT task, planned_ms FROM planned WHERE target = ?1";
-            target.planned = conn.rows(planned, slug)?.into_iter().collect();
-            target.scope = Table::load(conn, &format!("{of} position, ref"), slug)?;
-            target.blocks = Table::load(conn, &format!("{of} n"), slug)?;
-            target.carried = Table::load(conn, &format!("{of} idea"), slug)?;
-            target.schedule = Table::load(conn, &format!("{of} target"), slug)?.pop();
-            target.rolled = Table::load(conn, &format!("{of} rowid"), slug)?;
-            target.left_out = Table::load(conn, &format!("{of} rowid"), slug)?;
-        }
-        map.arrange();
-        Ok(map)
-    }
-
-    pub(crate) fn save(&self, conn: &Connection) -> rusqlite::Result<()> {
-        conn.execute("UPDATE meta SET revision = ?1", [self.revision])?;
-        let targets = &self.targets;
-        File::save(conn, &self.files)?;
-        Item::save(conn, &self.items)?;
-        Trace::save(conn, &self.traces)?;
-        StudyRule::save(conn, &self.rules)?;
-        Target::save(conn, targets)?;
-        ScopeRow::save(conn, targets.iter().flat_map(|t| &t.scope))?;
-        Block::save(conn, targets.iter().flat_map(|t| &t.blocks))?;
-        Carry::save(conn, targets.iter().flat_map(|t| &t.carried))?;
-        Schedule::save(conn, targets.iter().flat_map(|t| &t.schedule))?;
-        Rolled::save(conn, targets.iter().flat_map(|t| &t.rolled))?;
-        LeftOut::save(conn, targets.iter().flat_map(|t| &t.left_out))?;
-        fill(conn, "uses(item, uses)", pairs(&self.uses))?;
-        let alike = pairs(&self.confusable).filter(|(a, b)| a < b);
-        fill(conn, "confusable_with(a, b)", alike)?;
-        fill(conn, "takes(task, minutes)", &self.takes)?;
-        fill(conn, "retired(id)", self.retired.iter().map(|id| [id]))?;
-        let planned = targets.iter().flat_map(|target| {
-            let tasks = target.planned.iter();
-            tasks.map(move |(task, at)| (&target.slug, task, at))
-        });
-        fill(conn, "planned(target, task, planned_ms)", planned)
-    }
-
     pub(crate) fn arrange(&mut self) {
         self.files.sort_by(|a, b| a.path.cmp(&b.path));
         let files = self.files.iter().enumerate();
@@ -283,8 +204,6 @@ impl Map {
             let file = item.file.as_deref().and_then(|code| files.get(code));
             (*file.unwrap_or(&last), item.position, item.id.clone())
         });
-        self.traces
-            .sort_by(|a, b| (&a.question, &a.source).cmp(&(&b.question, &b.source)));
         self.index.clear();
         self.children.clear();
         for item in std::mem::take(&mut self.items) {
@@ -314,8 +233,6 @@ impl Map {
             links.retain(|item, _| stays(item));
             links.values_mut().for_each(|linked| linked.retain(stays));
         }
-        self.traces
-            .retain(|trace| stays(&trace.question) && stays(&trace.source));
         self.takes.retain(|task, _| stays(task));
         for target in &mut self.targets {
             target.scope.retain(|row| stays(&row.r#ref));
@@ -325,13 +242,11 @@ impl Map {
             }
             target
                 .carried
-                .retain(|carry| stays(&carry.idea) && stays(&carry.by_item));
-            for carry in &mut target.carried {
+                .retain(|idea, carry| stays(idea) && stays(&carry.by));
+            for carry in target.carried.values_mut() {
                 carry.reserve = carry.reserve.take().filter(stays);
             }
             target.planned.retain(|task, _| stays(task));
-            target.rolled.retain(|row| stays(&row.task));
-            target.left_out.retain(|row| stays(&row.item));
         }
         self.retired.extend(gone.iter().cloned());
         self.arrange();
@@ -392,22 +307,56 @@ impl Map {
         self.items.iter().filter(inside)
     }
 
-    pub(crate) fn kind(&self, id: &str) -> &str {
-        self.item(id).map_or("", |item| &item.kind)
+    pub(crate) fn kind(&self, id: &str) -> Option<ItemKind> {
+        self.item(id).map(|item| item.kind)
+    }
+
+    pub(crate) fn is(&self, id: &str, kind: ItemKind) -> bool {
+        self.kind(id) == Some(kind)
     }
 
     pub(crate) fn is_form(&self, id: &str) -> bool {
-        matches!(self.kind(id), "form" | "bridge")
+        self.kind(id).is_some_and(ItemKind::is_form)
+    }
+
+    pub(crate) fn is_idea(&self, id: &str) -> bool {
+        self.kind(id).is_some_and(ItemKind::is_idea)
+    }
+
+    pub(crate) fn is_problem(&self, id: &str) -> bool {
+        self.kind(id).is_some_and(ItemKind::is_problem)
+    }
+
+    pub(crate) fn asks_what_it_uses(&self, id: &str) -> bool {
+        self.kind(id).is_some_and(ItemKind::asks_what_it_uses)
+    }
+
+    pub(crate) fn named(&self, id: &str) -> String {
+        match self.item(id) {
+            Some(item) => format!("{id} ({})", item.title),
+            None => id.to_owned(),
+        }
+    }
+
+    pub(crate) fn minutes_for(&self, task: &str) -> Option<f64> {
+        let told = self.takes.get(task)?;
+        Some(f64::from(*told) * A_GUESS_WITH_REPAIR)
+    }
+
+    pub(crate) fn alike(&self, a: &str, b: &str) -> bool {
+        self.confusable
+            .get(a)
+            .is_some_and(|alike| alike.contains(b))
     }
 
     pub(crate) fn title(&self, id: &str) -> String {
         let Some(item) = self.item(id) else {
             return id.to_owned();
         };
-        let word = match item.kind.as_str() {
-            "exercise" => "Exercise",
-            "question" => "Question",
-            "example" => "Example",
+        let word = match item.kind {
+            ItemKind::Exercise => "Exercise",
+            ItemKind::Question => "Question",
+            ItemKind::Example => "Example",
             _ => return item.title.clone(),
         };
         let reference = item.r#ref.as_deref().unwrap_or_default();
@@ -456,51 +405,57 @@ impl Map {
     }
 
     pub(crate) fn counted(&self, id: &str) -> bool {
-        let split: &[&str] = match self.kind(id) {
-            "idea" | "foundation" | "form" | "bridge" => &["idea", "form", "foundation"],
-            "exercise" | "question" | "example" => &["exercise", "question", "example"],
-            _ => return false,
+        let Some(kind) = self.kind(id) else {
+            return false;
         };
-        !self
-            .children(id)
-            .any(|child| split.contains(&self.kind(child)))
+        let taught = |kind: ItemKind| kind.is_idea() || kind.is_form();
+        let splits = |child: &str| {
+            let child = self.kind(child).filter(|child| *child != ItemKind::Bridge);
+            child.is_some_and(|child| match kind.is_problem() {
+                true => child.is_problem(),
+                false => taught(child),
+            })
+        };
+        (kind.is_problem() || taught(kind)) && !self.children(id).any(splits)
     }
 
     pub(crate) fn has_forms(&self, id: &str) -> bool {
-        self.children(id).any(|child| self.kind(child) == "form")
+        self.children(id)
+            .any(|child| self.is(child, ItemKind::Form))
+    }
+
+    pub(crate) fn idea_of<'a>(&'a self, form: &str) -> Option<&'a str> {
+        let above = self.is(form, ItemKind::Form).then(|| self.above(form))?;
+        above.into_iter().find(|parent| !self.is_form(parent))
     }
 
     pub(crate) fn ideas_behind<'a>(&'a self, form: &'a str) -> Vec<&'a str> {
-        let idea_of = |form| {
-            let mut above = self.above(form).into_iter();
-            above.find(|parent| !self.is_form(parent))
-        };
-        if self.kind(form) == "form" {
-            return idea_of(form).into_iter().collect();
-        }
-        if self.kind(form) != "bridge" {
-            return Vec::new();
+        if !self.is(form, ItemKind::Bridge) {
+            return self.idea_of(form).into_iter().collect();
         }
         let parent = self.item(form).and_then(|item| item.parent.as_deref());
-        let parent = parent.filter(|id| matches!(self.kind(id), "idea" | "form" | "foundation"));
+        let parent = parent.filter(|id| self.is_idea(id) || self.is(id, ItemKind::Form));
         let mut ideas = Vec::new();
         for used in self.uses(form).chain(parent) {
-            let of_a_form = (self.kind(used) == "form").then(|| idea_of(used)).flatten();
-            let idea = of_a_form.unwrap_or(used);
-            if self.kind(idea) != "task" && !ideas.contains(&idea) {
+            let idea = self.idea_of(used).unwrap_or(used);
+            if !self.is(idea, ItemKind::Task) && !ideas.contains(&idea) {
                 ideas.push(idea);
             }
         }
         ideas
     }
 
-    pub(crate) fn knowledge_type(&self, id: &str) -> Option<&str> {
-        let own = |id: &str| self.item(id)?.knowledge_type.as_deref();
-        let of_the_idea = || match self.kind(id) {
-            "form" => own(self.ideas_behind(id).first()?),
-            _ => None,
-        };
-        own(id).or_else(of_the_idea)
+    pub(crate) fn knowledge_type(&self, id: &str) -> Option<KnowledgeType> {
+        let own = |id: &str| self.item(id)?.knowledge_type;
+        own(id).or_else(|| own(self.idea_of(id)?))
+    }
+
+    pub(crate) fn knowledge(&self, id: &str) -> Option<&'static str> {
+        Some(match self.knowledge_type(id)? {
+            KnowledgeType::Fact => "fact",
+            KnowledgeType::Skill => "skill",
+            KnowledgeType::Causal => "causal model",
+        })
     }
 
     pub(crate) fn asks<'a>(&'a self, task: &'a str) -> Vec<&'a str> {
@@ -513,11 +468,7 @@ impl Map {
         let mut at = 0;
         while let Some(&id) = reached.get(at) {
             let used = self.uses(id).filter(|_| at == 0 || self.is_form(id));
-            let idea = match self.kind(id) {
-                "form" => self.ideas_behind(id),
-                _ => Vec::new(),
-            };
-            for next in used.chain(idea) {
+            for next in used.chain(self.idea_of(id)) {
                 if !reached.contains(&next) {
                     reached.push(next);
                 }
@@ -585,7 +536,7 @@ mod tests {
             let mut map = Map::default();
             map.add(Item {
                 id: "outline.q".into(),
-                kind: "question".into(),
+                kind: ItemKind::Question,
                 title: title.into(),
                 r#ref: Some(reference.into()),
                 ..Item::default()
