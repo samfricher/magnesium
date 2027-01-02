@@ -94,6 +94,8 @@ pub static SHARED: &[(&str, Handler)] = commands![manager, args;
     };
     new_folder(path: PathBuf) => json(manager.new_folder(&path)?);
     setup() => json(manager.setup());
+    account(provider: Provider) => json(manager.account(provider));
+    cancel_sign_in(provider: Provider) => { manager.cancel_sign_in(provider); json(()) };
     connect(provider: Provider) => json(manager.connect(provider));
     disconnect(provider: Provider) => json(manager.disconnect(provider));
     set_payment(payment: Payment) => json(manager.set_payment(payment));

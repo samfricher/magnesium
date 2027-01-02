@@ -31,6 +31,7 @@ pub(crate) struct Desk {
 pub struct Manager {
     pub(crate) desk: Arc<Desk>,
     current: Mutex<Option<Arc<Lesson>>>,
+    logins: Mutex<HashMap<Provider, crate::account::Login>>,
     pub(crate) opening: Mutex<()>,
     pub(crate) asking_models: Mutex<()>,
 }
@@ -157,6 +158,7 @@ impl Manager {
         Self {
             desk: Arc::new(desk),
             current: Mutex::default(),
+            logins: Mutex::default(),
             opening: Mutex::default(),
             asking_models: Mutex::default(),
         }
@@ -238,6 +240,7 @@ impl Manager {
 
     pub fn disconnect(&self, provider: Provider) -> bool {
         let _opening = lock(&self.opening);
+        self.cancel_sign_in(provider);
         self.store().disconnect(provider);
         let lesson = lock(&self.current).take_if(|l| l.provider == provider);
         if let Some(lesson) = &lesson {
@@ -251,11 +254,18 @@ impl Manager {
 
     pub fn set_payment(&self, payment: Payment) -> Account {
         self.store().set(|all| all.payment = Some(payment));
-        self.account(Provider::Claude)
+        self.connect(Provider::Claude)
     }
 
     pub fn sign_in(&self, provider: Provider) -> Result<(), String> {
-        self.desk.find(provider)?.sign_in(self.desk.payment())
+        self.cancel_sign_in(provider);
+        let login = self.desk.find(provider)?.sign_in(self.desk.payment())?;
+        lock(&self.logins).insert(provider, login);
+        Ok(())
+    }
+
+    pub fn cancel_sign_in(&self, provider: Provider) {
+        lock(&self.logins).remove(&provider);
     }
 
     pub fn set_permissions(&self, permissions: Permissions) -> Result<(), String> {
@@ -323,6 +333,7 @@ impl Manager {
     }
 
     pub fn quit(&self) {
+        lock(&self.logins).clear();
         self.shut_down();
         for planning in lock(&self.desk.planning).values() {
             planning.stop();

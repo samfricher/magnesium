@@ -283,14 +283,19 @@ export async function checkAgain(): Promise<void> {
   void loadSpaces();
 }
 
-export const connect = (provider: Provider) =>
+const setLogin = (provider: Provider, login?: "checking" | symbol) =>
+  change({ logins: { ...state.logins, [provider]: login } });
+
+export const connect = (provider: Provider, payment?: Payment) =>
   attempt(async () => {
-    if (state.checkingAccount || state.signingIn) return;
-    change({ checkingAccount: provider });
+    if (state.logins[provider]) return;
+    setLogin(provider, "checking");
     try {
-      keptAccount(provider, await api.connect(provider));
+      const account = payment ? await api.setPayment(payment) : await api.connect(provider);
+      if (payment) keepSetup({ payment });
+      keptAccount(provider, account);
     } finally {
-      change({ checkingAccount: null });
+      setLogin(provider);
     }
   });
 
@@ -304,31 +309,43 @@ export const disconnect = (provider: Provider) =>
     if (await api.disconnect(provider)) releaseTutor();
     const accounts = {...state.setup?.accounts};
     delete accounts[provider];
-    keepSetup({ accounts });
+    keepSetup({ accounts, ...(provider === "claude" && { payment: "plan" }) });
+  });
+
+export const cancelSignIn = (provider: Provider) =>
+  attempt(async () => {
+    setLogin(provider, "checking");
+    try {
+      await api.cancelSignIn(provider);
+    } finally {
+      setLogin(provider);
+    }
   });
 
 export const signIn = (provider: Provider) =>
   attempt(async () => {
-    if (state.signingIn || state.checkingAccount) return;
-    change({ signingIn: provider });
+    if (state.logins[provider]) return;
+    const login = Symbol();
+    const current = () => state.logins[provider] === login;
+    setLogin(provider, login);
     try {
       await api.signIn(provider);
       const until = Date.now() + SIGN_IN_MS;
       while (Date.now() < until) {
         await new Promise((done) => window.setTimeout(done, 2000));
-        const account = await api.connect(provider);
-        keptAccount(provider,account);
-        if (account.signed_in) return;
+        if (!current()) return;
+        const account = await api.account(provider);
+        if (!current()) return;
+        if (account.signed_in) {
+          setLogin(provider);
+          await connect(provider);
+          return;
+        }
       }
     } finally {
-      change({ signingIn: null });
+      if (current()) setLogin(provider);
     }
   });
-
-export async function choosePayment(payment: Payment): Promise<void> {
-  keepSetup({ payment });
-  keptAccount("claude", await api.setPayment(payment));
-}
 
 export function choosePermissions(permissions: Permissions): void {
   keepSetup({ permissions });

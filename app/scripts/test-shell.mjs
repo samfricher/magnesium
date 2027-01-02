@@ -4,6 +4,7 @@ import "./resolve-ts.mjs";
 const kept = new Map();
 const calls = [];
 const answers = {
+  setup: { runtime: { state: "ready" }, accounts: { chatgpt: { installed: true, signed_in: true } }, payment: "plan", permissions: "auto" },
   workspaces: [
     { folder: "/c/Stats", name: "Stats", latest: { session: "a", opened_ms: 1, title: "Intervals" } },
     { folder: "/c/Algebra", name: "Algebra", latest: null },
@@ -98,5 +99,17 @@ assert.deepEqual(state.notes, ["Added 2 files to the material.", leftOut], "a fi
 assert.ok(inLesson.length > 0 && inLesson.every((line) => line === leftOut), "a lesson that is open by then is told, and only of what to fix");
 assert.deepEqual(state.checking, []);
 
-console.log("the window's tabs: ok");
+state.setup.accounts = {};
+answers.connect = { installed: true, signed_in: true };
+const pending = shell.signIn("chatgpt");
+await shell.connect("claude");
+assert.equal(state.setup.accounts.claude.signed_in, true, "a pending ChatGPT login does not prevent connecting Claude");
+await shell.cancelSignIn("chatgpt");
+const retry = shell.signIn("chatgpt");
+await shell.cancelSignIn("chatgpt");
+await Promise.all([pending, retry]);
+assert.equal(calls.filter(([name]) => name === "sign_in").length, 2);
+assert.ok(!calls.some(([name]) => name === "account"), "cancelled attempts stop polling");
+
+console.log("the window's tabs and sign-in: ok");
 process.exit(0);

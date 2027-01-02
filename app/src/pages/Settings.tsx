@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, type ReactNode } from "react";
 
 import { DEFAULTS, keyName, KEYS } from "../prefs";
-import { choosePayment, choosePermissions, prefer } from "../shell";
+import { choosePermissions, prefer } from "../shell";
 import { useShell } from "../state";
 import { Accounts } from "../surface/Accounts";
 import { Line } from "../surface/Line";
@@ -47,9 +47,6 @@ function Lessons() {
   return (
     <Section id="lessons" head="Lessons">
       <Setting name="Subscriptions"><Accounts /></Setting>
-      {setup?.accounts.claude?.signed_in && (
-        <Choice name="Claude billing" options={[["plan", "Your Claude plan"], ["api_key", "An API key"]]} value={setup.payment} onPick={(payment) => void choosePayment(payment)} />
-      )}
       {setup?.accounts.claude?.signed_in && (
         <Choice
           name="Before Claude uses a tool"

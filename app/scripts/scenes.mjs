@@ -597,7 +597,7 @@ const SCENES = {
     home: () => ({ ...HOME, state: "not_set_up", message: "This space isn’t set up for Magnesium yet. Setting it up adds a hidden folder for the record of your answers and leaves your own files as they are." }),
   },
   "setup-new": { ...atHome, workspaces: () => [], setup: () => ({ ...SETUP, accounts: {} }) },
-  "setup-signed-out": without({ problem: "Claude Code is not signed in. Sign in with your Claude account." }),
+  "setup-signed-out": without({}),
   "setup-no-claude": without({ installed: false, problem: "Claude Code is not on this Mac, or the window cannot find it." }),
 };
 

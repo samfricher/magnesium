@@ -32,8 +32,7 @@ type State = {
   panelWidth: number;
   overlay: Overlay | null;
   notes: string[];
-  checkingAccount: Provider | null;
-  signingIn: Provider | null;
+  logins: Partial<Record<Provider, "checking" | symbol>>;
   dragging: boolean;
   section: { name: string | null; asked: number };
   readAgain: number;
@@ -56,8 +55,7 @@ export const state: State = {
   panelWidth: 0,
   overlay: null,
   notes: [],
-  checkingAccount: null,
-  signingIn: null,
+  logins: {},
   dragging: false,
   section: { name: null, asked: 0 },
   readAgain: 0,

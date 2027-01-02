@@ -55,7 +55,7 @@ impl Agent {
         }
     }
 
-    pub(crate) fn sign_in(&self, payment: Payment) -> Result<(), String> {
+    pub(crate) fn sign_in(&self, payment: Payment) -> Result<account::Login, String> {
         let mut command = paths::command(&self.program);
         match self.provider {
             Provider::Claude => {

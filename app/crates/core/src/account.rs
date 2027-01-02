@@ -1,11 +1,12 @@
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-use crate::agent::{Payment, clip};
+use crate::agent::{Payment, clip, lock};
 use crate::paths;
 
 const SIGN_IN_LIMIT: Duration = Duration::from_secs(15 * 60);
@@ -59,10 +60,7 @@ impl Status {
             Some(key_words(self.api_key_source.as_deref()))
         };
         match (payment, key) {
-            _ if !self.logged_in => Some(match payment {
-                Payment::Plan => "Claude Code is not signed in. Sign in with your Claude account.".into(),
-                Payment::ApiKey => "Claude Code is not signed in. Sign in with an Anthropic Console account, which pays per use.".into(),
-            }),
+            _ if !self.logged_in => None,
             (_, None) if self.subscription_type.as_deref() == Some("free") => Some("Your Claude account has no paid plan, and Claude Code needs one: Pro or Max, or an Anthropic Console account that pays per use.".into()),
             (Payment::Plan, Some(key)) => Some(format!("Claude Code would pay with {key}, not your Claude plan. Sign in with your Claude account to use the plan.")),
             (Payment::ApiKey, None) => Some("Claude Code found no API key, so it would use your Claude plan. Sign in with an Anthropic Console account to pay per use.".into()),
@@ -90,13 +88,29 @@ pub(crate) fn account(claude: &Path, payment: Payment) -> Account {
     }
 }
 
-pub(crate) fn sign_in(mut command: Command) -> Result<(), String> {
-    let mut child = command
+pub(crate) struct Login(Arc<Mutex<Child>>);
+
+impl Drop for Login {
+    fn drop(&mut self) {
+        let mut child = lock(&self.0);
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+}
+
+pub(crate) fn sign_in(mut command: Command) -> Result<Login, String> {
+    let child = command
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
         .map_err(|e| format!("The window could not start sign-in: {e}."))?;
-    thread::spawn(move || paths::wait_or_kill(&mut child, SIGN_IN_LIMIT));
-    Ok(())
+    let login = Login(Arc::new(Mutex::new(child)));
+    let child = Arc::clone(&login.0);
+    thread::spawn(move || {
+        if paths::within(SIGN_IN_LIMIT, || lock(&child).try_wait().ok().flatten()).is_none() {
+            drop(Login(child));
+        }
+    });
+    Ok(login)
 }

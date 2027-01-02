@@ -436,6 +436,9 @@ input[type="range"]::-webkit-slider-thumb {
 .accounts .plain { color: var(--ink); }
 .account { padding: 0.6rem 0; border-bottom: 1px solid var(--faint); }
 .account > div { display: flex; align-items: baseline; flex-wrap: wrap; gap: 0.35rem 0.8rem; }
+.account > :is(label, div:not(:first-child)) { display: flex; margin-top: 0.45rem; }
+.account label { align-items: center; justify-content: space-between; flex-wrap: wrap; }
+.account select { font: inherit; color: var(--ink); background: transparent; border: none; }
 .account strong { color: var(--ink); font-weight: 500; margin-right: auto; }
 .account button:hover { text-decoration: underline; }
 .home-setup .accounts { margin-top: 1.15rem; }
