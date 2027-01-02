@@ -3,16 +3,12 @@ import "./resolve-ts.mjs";
 
 const { readingSpot } = await import("../src/reading.ts");
 
-let frames = [];
-globalThis.requestAnimationFrame = (run) => frames.push(run);
-const frame = () => frames.splice(0).forEach((run) => run());
-
-const section = { classList: { contains: () => false }, children: [] };
 const lesson = () => {
+  const boxed = (from, height, more) => ({ from, height, isConnected: true, ...more });
+  const rect = (el) => ({ getBoundingClientRect: () => ({ top: el.from - view.at, bottom: el.from + el.height - view.at }) });
   const view = {
-    clientWidth: 700,
     clientHeight: 500,
-    scrollHeight: 1000,
+    scrollHeight: 0,
     at: 0,
     get scrollTop() {
       return this.at;
@@ -22,57 +18,71 @@ const lesson = () => {
     },
     foot: () => view.scrollHeight - view.clientHeight,
     getBoundingClientRect: () => ({ top: 0 }),
+    querySelectorAll: () => turns,
   };
-  const spot = readingSpot(() => view, () => section);
+  const turns = [];
+  const add = (height, at = turns.length) => {
+    const piece = boxed(0, height);
+    const turn = boxed(0, height, { dataset: { ms: String(100 * (turns.length + 1)) }, querySelectorAll: () => [piece] });
+    turns.splice(at, 0, Object.assign(turn, rect(turn), { piece: Object.assign(piece, rect(piece)) }));
+    lay();
+  };
+  const lay = () => {
+    let from = 0;
+    for (const turn of turns) {
+      turn.from = turn.piece.from = from;
+      turn.height = turn.piece.height;
+      from += turn.height;
+    }
+    view.scrollHeight = from;
+  };
+  add(600);
+  add(400);
+  const spot = readingSpot(() => view);
   spot.settle();
-  const scroll = (by) => {
-    view.at += by;
-    spot.scrolled();
+  return {
+    view,
+    spot,
+    scroll: (by) => ((view.at += by), spot.scrolled()),
+    grow: (by, turn = 1) => ((turns[turn].piece.height += by), lay(), spot.settle()),
+    before: (height) => (add(height, 0), spot.settle()),
   };
-  const grow = (by) => {
-    view.scrollHeight += by;
-    spot.settle();
-  };
-  return { view, spot, scroll, grow };
 };
 
 {
-  const { view, spot, scroll, grow } = lesson();
+  const { view, scroll, grow } = lesson();
   grow(60);
   assert.equal(view.at, view.foot(), "the page follows what is written");
   scroll(-200);
   grow(60);
   assert.equal(view.at, 360, "a reader who scrolls up is left there");
-  scroll(256);
-  spot.settle();
-  assert.equal(view.at, 616, "one who scrolls back near the foot is not pulled the last few pixels");
+  scroll(view.foot() - view.at);
   grow(60);
-  assert.equal(view.at, view.foot(), "but is followed again once more comes");
+  assert.equal(view.at, view.foot(), "one who comes back to the foot is followed again");
 }
 
 {
-  const { view, spot } = lesson();
-  spot.wrote();
-  frame();
-  spot.wrote();
-  frame();
-  view.at -= 30;
-  spot.settle();
-  assert.equal(view.at, view.foot(), "a move the browser makes while the learner types is taken back");
-  frame();
-  view.at -= 30;
-  spot.settle();
-  assert.equal(view.at, view.foot() - 30, "once the typing has rested, a move is the reader's own");
+  const { view, grow } = lesson();
+  view.at -= 120;
+  grow(60);
+  assert.equal(view.at, 380, "a reader who scrolls as the page grows is left there too");
 }
 
 {
-  const { view, spot } = lesson();
-  view.clientWidth += 200;
-  view.scrollHeight -= 40;
-  view.scrollTop = view.at;
-  view.scrollHeight += 14;
-  spot.scrolled();
-  assert.equal(view.at, view.foot(), "a window made wider keeps a reader at the foot there");
+  const { view, scroll, before } = lesson();
+  scroll(-200);
+  before(700);
+  assert.equal(view.at, 1000, "older turns that arrive above do not move what is being read");
 }
 
-console.log("the reader's place while writing: every case passed");
+{
+  const { view, spot, scroll } = lesson();
+  scroll(-200);
+  const kept = spot.reader(view);
+  spot.restore({ fromFoot: 0, words: null });
+  assert.equal(view.at, view.foot());
+  spot.restore(kept);
+  assert.equal(view.at, 300, "a lesson opens again at the words it was left at");
+}
+
+console.log("the reader's place: ok");

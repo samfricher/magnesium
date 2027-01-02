@@ -10,7 +10,7 @@ from functools import lru_cache
 from pathlib import Path
 
 import model
-from common import load, opened, save
+from common import course_map, load, save
 
 PICTURES = {".png", ".jpg", ".jpeg", ".heic", ".heif", ".webp", ".gif"}
 BATCH, WHOLE_FILE, READABLE, AROUND, MOST_PICTURES = 8, 90_000, 350, 90, 24
@@ -44,10 +44,9 @@ class Task:
 
 
 def tasks_in(map_file: Path, refs: list[str]) -> list[Task]:
-    with opened(map_file) as db:
-        paths = dict(db.execute("SELECT code, path FROM files"))
-        rows = {r[0]: Task(r[0], r[1], r[2], paths.get(r[3]), r[4] or "", r[5], r[6]) for r in
-                db.execute("SELECT id, title, kind, file, ref, anchor_start, anchor_end FROM items")}
+    value = course_map(map_file)
+    paths = {file["code"]: file["path"] for file in value["files"]}
+    rows = {i["id"]: Task(i["id"], i["title"], i["kind"], paths.get(i["file"]), i["ref"] or "", i["anchor_start"], i["anchor_end"]) for i in value["items"]}
     return [rows[ref] for ref in dict.fromkeys(refs) if ref in rows]
 
 

@@ -37,8 +37,7 @@
 }
 .side-grip:hover,
 :root[data-dragging="panel"] .side-grip { background: linear-gradient(to right, transparent 3px, var(--faint) 3px, var(--faint) 5px, transparent 5px); }
-:root[data-dragging="panel"],
-:root[data-dragging="panel"] * { cursor: col-resize !important; user-select: none; }
+:root[data-dragging="panel"] .app::after { content: ""; position: fixed; inset: 0; z-index: 30; cursor: col-resize; user-select: none; }
 
 .side-head {
   flex: none;

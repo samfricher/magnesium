@@ -1,6 +1,8 @@
-import { NO_DRAFT, type Draft, type Sent } from "./draft";
+import { useSyncExternalStore } from "react";
+
+import { NO_ANSWER, NO_DRAFT, type AnswerDraft, type Draft, type Sent } from "./draft";
 import { keptUnder, readJson, writeJson } from "./kept";
-import type { PlanDiff } from "./words";
+import type { Memory } from "./lesson";
 
 export const KEYS = [
   ["home", "Home", "cmd+1"],
@@ -20,7 +22,6 @@ export const KEYS = [
   ["share-document", "Share document", "none"],
   ["settings", "Settings", "cmd+,"],
   ["commands", "Command menu", "cmd+k"],
-  ["look-back", "Show or hide the lesson", "cmd+arrowup"],
   ["symbols", "Symbols", "cmd+shift+m"],
   ["model", "Model and effort", "cmd+shift+j"],
   ["stop-reply", "Stop the reply", "cmd+."],
@@ -42,7 +43,7 @@ export const DEFAULTS: Prefs = { size: 17, measure: 66, scheme: "system", hints:
 
 const PREFS = "mg.prefs.2";
 
-export const loadPrefs = (): Prefs => ({ ...DEFAULTS, ...readJson<Partial<Prefs>>(PREFS) });
+export const loadPrefs = (): Prefs => readJson(PREFS, DEFAULTS);
 export const savePrefs = (prefs: Prefs): void => writeJson(PREFS, prefs);
 
 export function applyPrefs(prefs: Prefs): void {
@@ -59,55 +60,43 @@ export function applyPrefs(prefs: Prefs): void {
 type Press = { key: string; code: string; metaKey: boolean; ctrlKey: boolean; altKey: boolean; shiftKey: boolean };
 
 const modsOf = (event: Press) => [event.metaKey && "cmd", event.ctrlKey && "ctrl", event.altKey && "alt", event.shiftKey && "shift"].filter((mod) => mod !== false);
-const letterOf = (event: Press) => /^(?:Key|Digit)(\w)$/.exec(event.code)?.[1].toLowerCase();
+const letterOf = (event: Press) => /^(?:Key|Digit)(\w)$/.exec(event.code)?.[1]?.toLowerCase();
 
 export function actionOf(event: Press): KeyAction | null {
   const pressed = [event.key.toLowerCase(), letterOf(event)].map((key) => [...modsOf(event), key].join("+"));
   return KEYS.find(([, , combo]) => pressed.includes(combo))?.[0] ?? null;
 }
 
-const MODS = [["alt", "⌥"], ["shift", "⇧"], ["cmd", "⌘"]];
+const MODS = { alt: "⌥", shift: "⇧", cmd: "⌘" };
 
 export function keyName(combo: string): string {
   if (combo === "none") return "";
-  const [, mods, key] = /^((?:\w+\+)*)(.+)$/.exec(combo)!;
-  return `${MODS.map(([mod, mark]) => (mods.includes(mod) ? mark : "")).join("")}${key === "arrowup" ? "↑" : key.toUpperCase()}`;
+  const [, mods = "", key = ""] = /^((?:\w+\+)*)(.+)$/.exec(combo) ?? [];
+  return `${Object.entries(MODS).map(([mod, mark]) => (mods.includes(mod) ? mark : "")).join("")}${key.toUpperCase()}`;
 }
 
-export const keyFor = (action: KeyAction): string => keyName(KEYS.find(([each]) => each === action)![2]);
+export const keyFor = (action: KeyAction): string => keyName(KEYS.find(([each]) => each === action)?.[2] ?? "none");
 
 const PANEL = "mg.panel";
 
 export function panelWidthKept(): number {
   const usual = Math.round(15.5 * parseFloat(getComputedStyle(document.documentElement).fontSize));
-  return readJson<{ width: number }>(PANEL)?.width ?? usual;
+  return readJson(PANEL, { width: usual }).width;
 }
 
 export const keepPanelWidth = (width: number): void => writeJson(PANEL, { width });
 
-export type Memory = { task: string; on: boolean; seen: boolean; opened?: boolean };
+export type Reader = { fromFoot: number; words: { ms: number; at: number; y: number } | null };
 
-export type Place = {
+export type Place = Reader & {
   line: Draft;
-  answer: Draft;
+  answer: AnswerDraft;
   sent: Sent | null;
-  fromFoot: number;
   memory: Memory | null;
 };
 
-const BLANK: Place = { line: NO_DRAFT, answer: NO_DRAFT, sent: null, fromFoot: 0, memory: null };
-
-const places = keptUnder<Place>("mg.place", 200);
+const places = keptUnder<Place>("mg.place", 200, { line: NO_DRAFT, answer: NO_ANSWER, sent: null, fromFoot: 0, words: null, memory: null });
 
 export const placeKey = (folder: string, session: string | null, tab: string) => `${folder}#${session ?? tab}`;
-export const placeOf = (key: string): Place => ({ ...BLANK, ...places.get(key) });
-export const keepPlace = (key: string, change: Partial<Place>): void => places.put(key, { ...placeOf(key), ...change });
-export const movePlace = places.move;
-export const flushPlaces = places.flush;
-
-const changes = keptUnder<{ change: PlanDiff }>("mg.changes", 300);
-
-const changeKey = (session: string, learner: string, tutor: string) => `${session}\u241f${learner.trim()}\u241f${tutor.replace(/\s+/g, " ").trim().slice(0, 80)}`;
-
-export const keepChange = (session: string, learner: string, tutor: string, change: PlanDiff): void => changes.put(changeKey(session, learner, tutor), { change });
-export const changesOf = (session: string) => (learner: string, tutor: string): PlanDiff | null => changes.get(changeKey(session, learner, tutor))?.change ?? null;
+export const { get: placeOf, keep: keepPlace, move: movePlace, flush: flushPlaces } = places;
+export const usePlaced = <Part extends keyof Place>(key: string, part: Part): Place[Part] => useSyncExternalStore(places.listen, () => places.get(key)[part]);

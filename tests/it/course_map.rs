@@ -132,12 +132,6 @@ impl Study {
         self.turn(json!({"message": "talk", "end_sitting": true}));
         text(&self.turn(json!({"message": "talk", "target": "m"}))["state"])
     }
-
-    fn command(&self, args: &[&str]) -> (bool, String) {
-        let output = self.e.command().args(args).output().unwrap();
-        let said = [output.stdout, output.stderr].concat();
-        (output.status.success(), String::from_utf8(said).unwrap())
-    }
 }
 
 fn block(title: &str, minutes: u32, tasks: &[&str]) -> Value {
@@ -218,6 +212,37 @@ fn a_changed_file_keeps_the_id_of_every_heading_it_still_has() {
     assert_eq!(kept["knowledge_type"], "causal", "{kept}");
     assert_eq!(kept["anchor_start"], 7, "{kept}");
     assert_eq!(kept["children"], json!(["lecture-08.2.reset"]), "{kept}");
+}
+
+#[test]
+fn a_large_map_is_read_in_one_look_and_says_what_it_leaves_out() {
+    let _one = source_test_guard();
+    let study = Study::new();
+    let empty = (0..200).map(|n| format!("## Slide title {n}\n\nWords.\n\n"));
+    let text = empty.collect::<String>() + "## The topic asked\n\nWords.\n";
+    study.file("Materials/notes.md", &text);
+    study.call(json!({"action": "add_files", "target": "m", "files": [{"path": "Materials/notes.md", "code": "notes"}]}));
+    let found = study.on_file("Materials/notes.md");
+    let topic = id_of(&found, "The topic asked");
+    let long = "a way of asking it that takes a long line to tell from the others ".repeat(2);
+    let forms = (0..150).map(|n| json!({"parent": format!("{topic}.idea"), "ref": format!("f{n}"), "kind": "form", "title": format!("{n} {long}")}));
+    let idea = json!({"parent": topic, "ref": "idea", "kind": "idea", "title": "The idea"});
+    study.write(json!({"items": [idea], "facts": {"label": "Midterm", "at": "2999-01-02 09:00"}}));
+    study.write(
+        json!({"items": forms.collect::<Vec<_>>(), "scope": [{"ref": "notes", "state": "in"}]}),
+    );
+
+    let read = study.read();
+    let size = read.to_string().len();
+    assert!(size < 50_000, "{size} characters go to a file");
+    assert_eq!(each(&read["sections"], "id"), [topic]);
+    assert_eq!(read["sections_nothing_asked"]["count"], 200);
+    assert_eq!(read["coverage"]["never_asked"], 150);
+    let asked_as = read["forms"]["ideas"][0]["asked_as"].as_array().unwrap();
+    assert_eq!(asked_as.len(), 150);
+    let listed = read["never_asked"].as_array().unwrap().len();
+    let note = read["note"].as_str().unwrap();
+    assert!(note.contains(&format!("first {listed},")), "{note}");
 }
 
 #[test]
@@ -328,9 +353,7 @@ fn the_window_shows_the_map_of_the_nearest_test_ahead_or_of_the_one_asked_for() 
         study.call(json!({"action": "write", "target": target, "facts": facts}));
     }
     let shown = |asked: &str| {
-        let map = study
-            .e
-            .json(&["_internal", "map", &format!("--target={asked}")]);
+        let map = study.e.json(&["map", &format!("--target={asked}")]);
         assert_eq!(map["targets"].as_array().unwrap().len(), 3, "{map}");
         map["label"].clone()
     };
@@ -394,7 +417,6 @@ fn no_plan_is_written_or_shown_from_a_record_that_cannot_be_read() {
     assert!(!read.status.success(), "{read:?}");
 }
 
-#[cfg(unix)]
 #[test]
 fn nothing_is_read_or_written_through_a_link_out_of_the_folder() {
     use std::os::unix::fs::symlink;
@@ -623,9 +645,14 @@ fn every_way_an_idea_is_asked_has_a_task_or_is_named_as_missing() {
             .get("forms_with_no_task")
             .is_none()
     );
-    let row = "| `outline.bias.table` | Form: from a table | `outline.bias` Bias of an estimator | tried |";
-    let plan = study.page("plan.md");
-    assert!(plan.contains(row), "{plan}");
+    let page = study.page("map.md");
+    let row = page
+        .lines()
+        .find(|line| line.contains("- `outline.bias.table` "));
+    assert!(
+        row.is_some_and(|row| row.contains("Asked: tried")),
+        "{page}"
+    );
 }
 
 #[test]
@@ -633,24 +660,68 @@ fn what_a_new_plan_drops_is_named_until_it_is_placed_or_cut() {
     let study = Study::estimators(30, &["task.d1", "task.d2", "task.d4"]);
     study.answer("task.d2", &[("outline.bias", "wrong")]);
     let replanned = study.write(json!({"blocks": [block("Estimators", 20, &["task.d2"])]}));
-    let left = |value: &Value| {
-        let rows = value["left_out"]["items"].as_array().cloned();
-        let rows = rows.unwrap_or_default().into_iter();
-        let id = |row: Value| row["id"].as_str().unwrap().to_owned();
-        rows.map(id).collect::<Vec<_>>()
-    };
-    let dropped = ["task.d1", "task.d4"];
-    assert_eq!(left(&replanned), dropped, "{replanned}");
-    assert_eq!(left(&study.read()), dropped);
-    let heading = "## Left out of this plan";
-    assert!(study.page("plan.md").contains(heading));
+    assert_eq!(replanned["coverage"]["asked_by_no_planned_task"], 3);
+    let dropped = ["outline.variance", "outline.mse", "outline.consistency"];
+    assert_eq!(
+        each(&study.read()["asked_by_no_planned_task"], "id"),
+        dropped
+    );
 
-    let placed = study.write(json!({
+    study.write(json!({
         "blocks": [block("Estimators", 20, &["task.d2", "task.d1"])],
         "scope": [{"ref": "outline.consistency", "state": "cut", "reason": "not asked"}]}));
-    assert_eq!(left(&placed), [""; 0], "{placed}");
-    assert_eq!(left(&study.read()), [""; 0]);
-    assert!(!study.page("plan.md").contains(heading));
+    let left = study.read()["asked_by_no_planned_task"].clone();
+    assert_eq!(left, json!([]));
+}
+
+#[test]
+fn a_new_plan_that_drops_a_course_question_never_answered_says_so() {
+    let study = Study::estimators(30, &["task.d1"]);
+    let first = block(
+        "Estimators",
+        40,
+        &["outline.x1", "outline.x2", "outline.q1", "outline.bias.q2"],
+    );
+    let planned = study.write(json!({
+        "items": [
+            {"kind": "exercise", "title": "Bias of the maximum", "ref": "x1"},
+            {"kind": "exercise", "title": "Bias of the minimum", "ref": "x2"},
+            {"kind": "question", "title": "Last year's question 1", "ref": "q1"},
+            {"kind": "question", "parent": "outline.bias", "title": "Last year's question 2", "ref": "q2"},
+            {"kind": "task", "title": "The minimum again", "ref": "d9"}],
+        "links": [{"item": "task.d9", "uses": ["outline.x2"]}],
+        "blocks": [first]}));
+    assert!(planned.get("warnings").is_none(), "{planned}");
+    study.answer("outline.x1", &[("outline.bias", "right")]);
+    let blocks = json!([block("Estimators", 20, &["task.d9", "task.d1"])]);
+    let dropped = study.write(json!({"blocks": blocks}));
+    let warned = text(&dropped["warnings"]);
+    assert!(warned.contains("Last year's question 1 (outline.q1)"));
+    assert!(warned.contains("Last year's question 2 (outline.bias.q2)"));
+    assert!(!warned.contains("outline.x"), "{warned}");
+}
+
+#[test]
+fn a_block_closed_in_a_new_plan_hands_on_what_was_never_done() {
+    let study = Study::estimators(30, &["task.d1", "task.d2"]);
+    study.answer("task.d3", &[("outline.variance", "wrong")]);
+    let mut done = block("Estimators", 30, &["task.d1", "task.d2", "task.d3"]);
+    done["done"] = json!("2026-12-01");
+    let blocks = json!([done, block("Consistency", 10, &["task.d4"])]);
+    let closed = study.write(json!({"blocks": blocks}));
+    let moved = &closed["rolled_forward"]["tasks"];
+    assert_eq!(each(moved, "task"), ["task.d1", "task.d2"], "{closed}");
+    let schedule = study.read()["schedule"].clone();
+    assert_eq!(schedule[0]["tasks"], json!(["task.d3"]), "{schedule}");
+    let next = ["task.d1", "task.d2", "task.d4"];
+    assert_eq!(schedule[1]["tasks"], json!(next), "{schedule}");
+
+    let blocks = json!([
+        block("Estimators", 10, &["task.d3"]),
+        block("Consistency", 30, &next)
+    ]);
+    let again = study.write(json!({"blocks": blocks}));
+    assert!(again.get("rolled_forward").is_none(), "{again}");
 }
 
 #[test]
@@ -669,7 +740,6 @@ fn a_block_that_closes_hands_on_only_what_was_never_done() {
     assert_eq!(schedule[0]["minutes"], 20, "{schedule}");
     assert_eq!(schedule[1]["tasks"], json!(["task.d1", "task.d4"]));
     assert_eq!(schedule[1]["minutes"], 20, "{schedule}");
-    assert_eq!(each(&schedule[1]["rolled_in"], "from"), ["Estimators"]);
 
     let again = study.write(json!({"blocks": [
         block("estimators", 20, &["task.d2"]), block("Consistency", 30, &["task.d1", "task.d4"])]}));
@@ -771,6 +841,31 @@ fn time_goes_where_the_instructor_puts_the_marks_and_no_section_gets_none() {
 }
 
 #[test]
+fn a_question_on_a_bridge_gives_its_marks_to_each_idea_the_bridge_joins() {
+    let study = Study::estimators(40, &["task.d1"]);
+    study.write(json!({
+        "items": [
+            {"kind": "bridge", "title": "Bias and variance together", "ref": "both"},
+            {"kind": "question", "title": "Last year's question 1", "ref": "q1", "marks": 6}],
+        "links": [
+            {"item": "bridge.both", "uses": ["outline.bias", "outline.variance"]},
+            {"item": "outline.q1", "uses": ["bridge.both"]}]}));
+    let read = study.read();
+    let marks = [0, 1, 2].map(|at| read["sections"][at]["paper_marks"].as_f64().unwrap());
+    assert_eq!(marks, [3.0, 3.0, 0.0], "{read}");
+
+    study.write(json!({
+        "items": [
+            {"kind": "exercise", "title": "Homework 2", "ref": "x1"},
+            {"kind": "question", "title": "Homework 2, changed", "ref": "q2", "marks": 4}],
+        "links": [
+            {"item": "outline.x1", "uses": ["outline.mse"]},
+            {"item": "outline.q2", "uses": ["outline.x1"]}]}));
+    let read = study.read();
+    assert_eq!(read["sections"][2]["paper_marks"], 4.0, "{read}");
+}
+
+#[test]
 fn parts_set_from_a_question_stand_on_its_page_and_add_nothing_to_its_sections_share() {
     let _one = source_test_guard();
     let study = Study::estimators(40, &["task.d1"]);
@@ -838,11 +933,7 @@ fn a_plan_is_held_to_the_time_the_learner_has() {
 #[test]
 fn the_date_a_test_had_is_kept_with_the_time_it_changed() {
     let study = Study::estimators(30, &["task.d1"]);
-    let pause = || std::thread::sleep(std::time::Duration::from_millis(20));
-    pause();
     study.turn(json!({"message": "talk", "target": "m"}));
-    let between = chrono::Local::now().to_rfc3339();
-    pause();
     assert!(study.read().get("earlier_values").is_none());
     study.write(json!({"facts": {"at": "2999-01-09 09:00"}}));
     let (was, now) = ("2999-01-02 09:00", "2999-01-09 09:00");
@@ -858,20 +949,6 @@ fn the_date_a_test_had_is_kept_with_the_time_it_changed() {
         (&changed["was"], &changed["now"]),
         (&json!(was), &json!(now))
     );
-
-    let date_at = |time: &str| {
-        let (ok, said) = study.command(&["map", "--json", "--as-of", time]);
-        assert!(ok, "{said}");
-        let facts = serde_json::from_str::<Value>(&said).unwrap()["facts"].clone();
-        let facts = facts.as_array().unwrap().iter();
-        let mut dates = facts.filter(|fact| fact["fact"] == "at");
-        dates.next().unwrap()["value"].as_str().unwrap().to_owned()
-    };
-    let later = chrono::Local::now() + chrono::Duration::seconds(5);
-    assert_eq!(date_at(&between), was);
-    assert_eq!(date_at(&later.to_rfc3339()), now);
-    let (_, told) = study.command(&["map", "--as-of", &between]);
-    assert!(told.contains(&format!("m at: {was} (from ")), "{told}");
 }
 
 fn past_twice_its_minutes() -> Study {
@@ -941,11 +1018,11 @@ fn a_cut_made_in_the_turn_that_hears_of_a_new_plan_changes_what_is_next() {
 }
 
 #[test]
-fn a_map_this_version_cannot_read_stops_the_lesson_and_is_left_as_it_is() {
+fn a_lesson_goes_on_beside_a_map_this_version_cannot_read_and_leaves_it_as_it_is() {
     for unreadable in [
-        "ALTER TABLE targets DROP COLUMN forecast",
-        "UPDATE targets SET sessions = '{\"another\": \"shape\"}'",
-        "DROP VIEW facts_now; DROP VIEW facts_valid; DROP TABLE meta; DROP TABLE pages",
+        "UPDATE map SET document = json_remove(document, '$.targets[0].forecast')",
+        "UPDATE map SET document = '{\"another\": \"shape\"}'",
+        "DROP TABLE map",
     ] {
         let study = Study::estimators(30, &["task.d1"]);
         let map = study.e.control("map.sqlite");
@@ -954,13 +1031,16 @@ fn a_map_this_version_cannot_read_stops_the_lesson_and_is_left_as_it_is() {
             .unwrap();
         drop(conn);
         let before = std::fs::read(&map).unwrap();
-        let talk = json!({"message": "talk", "target": "m"});
-        let refused = v2::tool_output(&study.e, lessons::THREAD, "turn", talk);
-        let said = String::from_utf8_lossy(&refused.stderr);
+        let warned = v2::context(&v2::prompt(&study.e, lessons::THREAD, None, "x = 3"));
         assert!(
-            said.contains("course map cannot be read by this Magnesium"),
-            "{unreadable}: {refused:?}"
+            warned.contains("course map cannot be read by this Magnesium"),
+            "{unreadable}: {warned}"
         );
+        let answer = json!({"message": "answer", "answers": [{"items": [{"item": "task.d1", "mark": "right"}], "help": "none", "posed": "as_source"}]});
+        let told = v2::tool(&study.e, lessons::THREAD, "turn", answer).to_string();
+        assert!(told.contains("course map cannot be read"), "{told}");
+        let kept = v2::rows(&study.e, "SELECT mark FROM marks WHERE item = 'task.d1'");
+        assert_eq!(kept, [["right"]], "{unreadable}");
         assert_eq!(std::fs::read(&map).unwrap(), before);
     }
 }

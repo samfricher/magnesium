@@ -40,14 +40,15 @@ if (process.platform !== "darwin") {
 const DRAWN = [
   ["So $x_{max} = 5$, `$y$`, $5 and $6.", "<p>So [x_{\\text{max}} = 5], <code>$y$</code>, $5 and $6.</p>"],
   ["It is\n\n$$\nx^2\n$$\n\nand \\(a\\) \\[b\\]", '<p>It is</p>\n<span class="formula-display">[x^2]</span>\n<p>and [a] </p>\n<span class="formula-display">[b]</span>\n'],
+  ["The set $\\{1, 2\\}$ and \\(x", "<p>The set [\\{1, 2\\}] and (x</p>"],
+  [`Of $5, \\(${"\\,".repeat(30)}x\\)\n\nis`, `<p>Of $5, [${"\\,".repeat(30)}x]</p>\n<p>is</p>`],
   ["$\\badcommand{x}$", "<p>[undrawn \\badcommand{x}]</p>"],
-  ["One.\n\n**Task:** Find $x$.\n\n- a", '<p>One.</p>\n<div class="task"><p class="task"><strong>Task</strong> Find [x].</p>\n<ul>\n<li>a</li>\n</ul>\n</div>'],
+  ["One.\n\n**Task:** Find $x$.\n\n- a", '<p>One.</p>\n<p><strong>Task:</strong> Find [x].</p>\n<ul>\n<li>a</li>\n</ul>'],
   ["```steps\nGiven $a$.\n1. One.\n2. $b = $ ?\n```", '<div class="fmt fmt-steps" data-format="steps"><p>Given [a].</p>\n<ol class="fmt-list"><li class="fmt-step" data-step="1"><p>One.</p>\n</li><li class="fmt-step fmt-blank" data-step="2">[b =] <span class="fmt-blank-words">Your step</span></li></ol></div>'],
   ["```compare\n## A\none\n## B\ntwo\n```", '<div class="fmt fmt-compare" data-format="compare"><div class="fmt-cases"><section class="fmt-case"><p class="fmt-case-title">A</p><p>one</p>\n</section><section class="fmt-case"><p class="fmt-case-title">B</p><p>two</p>\n</section></div></div>'],
-  ["```visual\ndraw(`<b>`)\n```", '<div class="visual" data-source="draw(`&lt;b&gt;`)"></div>'],
   ["```mermaid\ngraph LR\n```", '<pre class="diagram-wait"><code class="language-mermaid">graph LR\n</code></pre>\n'],
   ["| a |\n|---|\n| $b$ |", '<div class="table"><table>\n<thead>\n<tr>\n<th>a</th>\n</tr>\n</thead>\n<tbody><tr>\n<td>[b]</td>\n</tr>\n</tbody></table></div>\n'],
-  ["[Week 4](a.pdf#page=2) ![plot of $x$](https://e.com/p.png)", '<p><span class="source-shut" data-href="a.pdf#page=2">Week 4</span> <img alt="plot of x" data-src="https://e.com/p.png"></p>\n'],
+  ["[Week 4](a.pdf#page=2) ![plot of $x$](https://e.com/p.png)", '<p><a data-href="a.pdf#page=2" class="source-shut">Week 4</a> <img alt="plot of x" data-src="https://e.com/p.png"></p>\n'],
   ["$\\rule{1cm}{17000cm}$", "<p>[\\rule{1cm}{17000cm}]</p>"],
 ];
 const HOSTILE = [
@@ -55,13 +56,13 @@ const HOSTILE = [
   "<a href='javascript:window.ran=1'>a</a> [b](javascript:window.ran=1) <math><mi onclick='window.ran = 1'>x</mi></math>",
   "$\\href{javascript:window.ran=1}{x}$ $\\includegraphics{https://e.com/x.png}$ $\\text{<img src=x onerror='window.ran = 1'>}$ $\\bad{<img src=x onerror='window.ran = 1'>}$",
   "![a](https://e.com/a.png) <style>@import 'https://e.com/a.css'</style> <p style='background: url(https://e.com/b.png)'>b</p> <video src='https://e.com/v'></video>",
-  "```visual\n\"><img src=x onerror='window.ran = 1'>\n```\n\n```steps\n1. <img src=x onerror='window.ran = 1'>\n2. ?\n```",
+  "```steps\n1. <img src=x onerror='window.ran = 1'>\n2. ?\n```",
 ];
 
-const modules = ["render", "blocks", "taskRule"].map((name) => `export * from "${new URL(`../src/${name}.ts`, import.meta.url).pathname}";`);
+const modules = ["render", "blocks"].map((name) => `export * from "${new URL(`../src/${name}.ts`, import.meta.url).pathname}";`);
 const asEntry = { name: "entry", resolveId: (id) => (id.endsWith("/replies") ? id : null), load: (id) => (id.endsWith("/replies") ? modules.join("\n") : null) };
 const built = { write: false, lib: { entry: "replies", formats: ["iife"], name: "replies" } };
-const [{ output }] = await build({ configFile: false, logLevel: "error", build: built, plugins: [asEntry] });
+const [{ output }] = await build({ configFile: false, logLevel: "error", define: { "process.env.NODE_ENV": "\"production\"" }, build: built, plugins: [asEntry] });
 
 const { webkit } = await import("playwright-core");
 const browser = await webkit.launch();
@@ -73,7 +74,8 @@ await view.addScriptTag({ content: output[0].code });
 
 const drawn = await view.evaluate((sources) => sources.map((source) => {
   const root = document.querySelector("main");
-  root.innerHTML = replies.setSourcesApart(replies.renderMarkdown(source), false);
+  root.innerHTML = replies.renderMarkdown(source);
+  replies.markSources(root, () => false);
   if (root.scrollHeight > 5000) return `${root.scrollHeight}px high`;
   root.querySelectorAll(".formula").forEach((each) => each.replaceWith(`[${each.dataset.tex ?? `undrawn ${each.textContent}`}]`));
   return root.innerHTML;
@@ -89,7 +91,7 @@ const unsafe = await view.evaluate((sources) => sources.flatMap((source) => {
 await view.waitForTimeout(200);
 assert.deepEqual({ unsafe, ran: await view.evaluate(() => window.ran ?? null), asked }, { unsafe: [], ran: null, asked: [] }, "a reply ran script or reached the network");
 
-const STREAMED = "First $x^2$ and **bold** words.\n\n$$\\begin{aligned} a &= b \\end{aligned}$$\n\nSee [the slides](a.pdf) here.\n\n**Task.** Find \\(y\\).\n\n```steps\n1. One.\n2. ?\n```\n\nThen say why.";
+const STREAMED = "First $x^2$ and **bold** words.\n\n$$\\begin{aligned} a &= b \\end{aligned}$$\n\nSee [the slides](a.pdf) here:\n| $n$ | mean |\n|---|:--|\n| 1 | $x$ |\n\n**Task.** Find \\(y\\).\n\n```steps\n1. One.\n2. ?\n```\n\nThen say why.";
 const streaming = await view.evaluate((whole) => {
   const root = document.createElement("div");
   const problems = [];
@@ -100,7 +102,7 @@ const streaming = await view.evaluate((whole) => {
     replies.drawBlocks(root, replies.renderMarkdown(text));
     const words = root.cloneNode(true);
     words.querySelectorAll(".formula[data-tex]").forEach((each) => each.remove());
-    if (/\$|\*\*|\\|\]\(/.test(words.textContent)) problems.push(`${end}: ${words.textContent.slice(-40)}`);
+    if (/\$|\*\*|\\|\]\(|\|/.test(words.textContent)) problems.push(`${end}: ${words.textContent.slice(-40)}`);
     if (end > 40) first ??= root.firstElementChild;
     if (first && root.firstElementChild !== first) problems.push(`the first paragraph was made again at ${end}`);
   }
@@ -108,23 +110,5 @@ const streaming = await view.evaluate((whole) => {
 }, STREAMED);
 assert.deepEqual(streaming, [], "a reply shows half-written marks, or moves, while it streams");
 
-const FOUND = [
-  ["Good.\n\nIt cancels.\n\n**Task.** Expand $(x+4)(x+5)$.", "Expand $(x + 4)(x + 5)$.", ["Good.", "It cancels."], [2]],
-  ["First.\n\nFind $V_{max}$ from the slope.\n\n## Why it helps\n\nIt reads off.", "Find $V_\\text{max}$ from the slope.", null, [1]],
-  ["Take $x^2+5x+6$ apart.\n\n## Next\n\nRead on.", "5x+6", null, []],
-];
-const found = await view.evaluate((cases) => cases.map(([reply, task]) => {
-  const root = document.createElement("div");
-  root.innerHTML = replies.renderMarkdown(reply);
-  document.body.append(root);
-  const blocks = [...root.querySelectorAll("p, h2")];
-  replies.drawTaskRule(root, task);
-  const [top, height] = ["--task-top", "--task-height"].map((name) => parseFloat(root.style.getPropertyValue(name)));
-  const middles = blocks.map((block) => block.getBoundingClientRect().top + block.offsetHeight / 2 - root.getBoundingClientRect().top);
-  const ruled = middles.flatMap((middle, at) => (middle > top && middle < top + height ? [at] : []));
-  const left = replies.liftTask(root, task) ? blocks.filter((block) => !block.closest("[data-lifted]")).map((block) => block.textContent) : null;
-  return [left, ruled];
-}), FOUND);
-assert.deepEqual(found, FOUND.map(([, , left, ruled]) => [left, ruled]), "only the question goes to the card, and the rule stands beside it");
 await browser.close();
 console.log("replies: ok");

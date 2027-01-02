@@ -1,11 +1,11 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use chrono::NaiveDate;
 use rusqlite::{Connection, Transaction, TransactionBehavior, params};
 use serde_json::{Value, json};
 
 use super::book::{self, Answer, Book, Rows, Task};
-use super::rules::{FOREVER, Fix, Past, Verdict};
+use super::rules::{FOREVER, Fix};
 use super::said::{Captured, Said};
 use super::schedule::{Schedule, current_target, only_test_to_come};
 use super::shape::{SAT_ON_DAY, check_shape, place_items};
@@ -13,7 +13,7 @@ use super::store::{self, Done};
 use super::turn::*;
 use super::{adapt, facts, log, noticed, openings, standing};
 use crate::adapter::{host as hosts, native_capture};
-use crate::course_map::{RecordView, record_view};
+use crate::course_map::Course;
 use crate::mcp::catalog::{guided_by_the_window, window_surface};
 use crate::message::{HostContext, MESSAGE, NewMessage, Origin, Speaker};
 use crate::sql::Sql;
@@ -26,25 +26,21 @@ const REPLAYED: &str =
     "This turn was already recorded exactly as sent, and nothing was added. Do not send it again.";
 const NO_REPLY: &str = "This turn records no reply yet. If your reply explains, hints at or works an item, or sets a task other than the open one, send turn again with reply, and with answers for marks not sent yet, before you write it.";
 const CLOSING: &str = "Under your reply, Magnesium shows the learner what the record says they earned today and when each item can count next. Do not say it yourself. Set no task and ask no question: close in a line.";
+const CLOSING_HERE: &str = "End your reply with these lines as they are: what the record says the learner earned today, and when each item can count next. Set no task and ask no question.";
 const PLANNER_BY_WINDOW: &str = "The window starts the planning run with this brief and brings its report back to you as a message from the planner. Teach meanwhile, as the guidance says.";
 const PLANNER_BY_TUTOR: &str =
     "Start the magnesium:planner agent with this brief, then reply as usual.";
 
-pub(crate) struct Marked {
+pub(crate) struct Corrected {
+    pub(crate) answer: i64,
     pub(crate) item: String,
-    pub(crate) mark: Mark,
-    pub(crate) verdict: Verdict,
-}
-
-pub(crate) struct Answered {
-    pub(crate) answer: Answer,
-    pub(crate) marks: Vec<Marked>,
+    pub(crate) no_answer: bool,
 }
 
 pub(crate) struct Disputed {
     pub(crate) answer: String,
     pub(crate) item: String,
-    pub(crate) mark: String,
+    pub(crate) mark: Mark,
     pub(crate) note: Option<String>,
 }
 
@@ -56,14 +52,14 @@ pub(crate) struct Cut {
 
 pub(crate) struct Committed {
     pub(crate) thread: String,
-    pub(crate) corrected: Vec<(String, Marked)>,
+    pub(crate) corrected: Vec<Corrected>,
     pub(crate) disputed: Vec<Disputed>,
     pub(crate) turn_no: i64,
     pub(crate) task: Option<i64>,
     pub(crate) turn_id: String,
     pub(crate) first: bool,
     pub(crate) amended: bool,
-    pub(crate) answers: Vec<Answered>,
+    pub(crate) answers: Vec<i64>,
     pub(crate) cuts: Vec<Cut>,
     pub(crate) target: Option<String>,
     pub(crate) standing: Vec<String>,
@@ -114,7 +110,7 @@ fn names_a_part(words: &str, named: &str) -> bool {
 
 fn sat_when(
     answer: &AnswerRecord,
-    view: &RecordView,
+    course: &Course,
     at_ms: i64,
 ) -> Result<(i64, NaiveDate), String> {
     let today = crate::study_day::local_day(at_ms);
@@ -130,7 +126,7 @@ fn sat_when(
             let kept = text.chars().filter(char::is_ascii_alphanumeric);
             kept.collect::<String>().to_ascii_lowercase()
         };
-        let mut dated = view.targets.iter().filter(|target| target.at.is_some());
+        let mut dated = course.targets.iter().filter(|target| target.at.is_some());
         let mapped = dated.find(|t| key(&t.slug) == key(test) || key(&t.label) == key(test));
         let sat = mapped.and_then(|target| day_in(target.at.as_deref()?));
         sat.ok_or_else(|| {
@@ -183,7 +179,6 @@ fn posed_how(answer: &AnswerRecord, open: Option<&Task>, on: Option<&Task>) -> D
 }
 
 fn capture(
-    workspace: &Workspace,
     conn: &Connection,
     host: &HostContext,
     request: &TurnRequest,
@@ -196,12 +191,6 @@ fn capture(
         reported,
     };
     let learner_text = request.learner_text.as_deref();
-    if let Some(ticket) = request.ticket.as_deref() {
-        let text = learner_text.ok_or(
-            "turn: a ticket comes with learner_text, the learner's message exactly as written",
-        )?;
-        crate::adapter::start_with_ticket(workspace, conn, host, ticket, text, now_ms)?;
-    }
     let mut waiting = log::waiting(conn, host)?;
     if !waiting.is_empty() {
         let newest = waiting.remove(0);
@@ -221,7 +210,7 @@ fn capture(
         text: words.to_owned(),
         metadata: Default::default(),
     };
-    let event = log::capture_opening(conn, host, &message, Origin::ModelReported, now_ms)?;
+    let event = log::capture(conn, host, &message, Origin::ModelReported, now_ms)?;
     Ok(of(event, Vec::new(), true))
 }
 
@@ -297,11 +286,11 @@ fn marked_before(book: &Book, said: &Said, answer: &AnswerRecord, on: Option<&Ta
 fn write_answers(
     tx: &Connection,
     book: &Book,
-    past: &mut Past,
+    after: &mut Rows,
     turn: &book::Turn,
     sent: &Sent,
     sent_ms: i64,
-) -> Done<Vec<Answered>> {
+) -> Done<Vec<Answer>> {
     let Sent { request, said, .. } = sent;
     let open = book.open_before(sent.thread, turn.no);
     let mut answers = Vec::new();
@@ -318,7 +307,7 @@ fn write_answers(
         }
         closes = closes.or(on);
         let posed = posed_how(&marked, open, on)?;
-        let (at, day) = sat_when(&marked, book.view, sent_ms)?;
+        let (at, day) = sat_when(&marked, book.course, sent_ms)?;
         let question = named.or(on.map(|task| task.reference.as_str()));
         let mut answer = Answer {
             no: 0,
@@ -346,13 +335,11 @@ fn write_answers(
             ],
         )?;
         answer.no = tx.last_insert_rowid();
-        past.answers.insert(answer.no, answer.clone());
-        let mut marks = Vec::new();
         for part in &marked.items {
-            let verdict = past.mark(answer.no, &part.item, part.mark, part.error, sent.now_ms);
+            let judged = after.judged(&answer, part, sent.now_ms);
             tx.execute(
                 "INSERT INTO answer_items(answer_no, item, mark, outcome, why, error) VALUES(?1, ?2, ?3, ?4, ?5, ?6)",
-                params![answer.no, part.item, part.mark, verdict.outcome, verdict.why, verdict.error],
+                params![answer.no, part.item, part.mark, judged.outcome, judged.why, judged.error],
             )?;
             let beside =
                 || request.noticed_beside(part, named.filter(|_| request.answers.len() > 1));
@@ -362,13 +349,10 @@ fn write_answers(
                     params![answer.no, part.item, note],
                 )?;
             }
-            marks.push(Marked {
-                item: part.item.clone(),
-                mark: part.mark,
-                verdict,
-            });
+            answer.parts.push(judged);
         }
-        answers.push(Answered { answer, marks });
+        after.answers.push(answer.clone());
+        answers.push(answer);
     }
     if let Some(task) = closes {
         tx.execute(
@@ -392,10 +376,10 @@ fn write_reply(tx: &Connection, sent: &Sent, turn_no: i64) -> Done<Option<i64>> 
         }
     }
     for (how, items) in [
-        ("explained", &reply.explained_items()),
-        ("hinted", &reply.hinted),
-        ("worked", &reply.worked),
-        ("read", &reply.read),
+        (How::Explained, &reply.explained_items()),
+        (How::Hinted, &reply.hinted),
+        (How::Worked, &reply.worked),
+        (How::Read, &reply.read),
     ] {
         for item in items {
             tx.execute(
@@ -443,11 +427,10 @@ fn write_reply(tx: &Connection, sent: &Sent, turn_no: i64) -> Done<Option<i64>> 
 fn correct(
     tx: &Connection,
     book: &Book,
-    past: &mut Past,
+    after: &mut Rows,
     turn_no: i64,
     sent: &Sent,
-) -> Done<Vec<(String, Marked)>> {
-    let mut ids = BTreeMap::new();
+) -> Done<Vec<Corrected>> {
     let mut fixes = Vec::new();
     let mut notes = Vec::new();
     for fix in &sent.request.correct {
@@ -472,7 +455,6 @@ fn correct(
             )
             .into());
         }
-        ids.insert(answer.no, id);
         for item in named {
             fixes.push(Fix {
                 answer: answer.no,
@@ -487,7 +469,7 @@ fn correct(
     }
     let notes = notes.into_iter().chain(std::iter::repeat(None));
     let mut corrected = Vec::new();
-    for ((fix, verdict), note) in past.correct(&fixes, sent.now_ms).into_iter().zip(notes) {
+    for ((fix, verdict), note) in after.correct(&fixes, sent.now_ms).into_iter().zip(notes) {
         tx.execute(
             "INSERT INTO corrections(answer_no, item, turn_no, mark, outcome, why, note, at_ms, error, source)
              VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
@@ -496,12 +478,11 @@ fn correct(
                 sent.now_ms, verdict.error, fix.source
             ],
         )?;
-        let marked = Marked {
+        corrected.push(Corrected {
+            answer: fix.answer,
             item: fix.item,
-            mark: fix.mark,
-            verdict,
-        };
-        corrected.push((ids[&fix.answer].to_owned(), marked));
+            no_answer: fix.no_answer,
+        });
     }
     Ok(corrected)
 }
@@ -526,16 +507,16 @@ fn dispute(
     Ok(Some(Disputed {
         answer: answer.id.clone(),
         item: part.item.clone(),
-        mark: wire(part.mark),
+        mark: part.mark,
         note: part.fix_note.clone().or_else(|| part.note.clone()),
     }))
 }
 
-fn misplaced(noticed: &Noticed, answers: &[Answered]) -> Option<String> {
+fn misplaced(noticed: &Noticed, answers: &[Answer]) -> Option<String> {
     let named = noticed.named_answer()?;
     let refs: Vec<&str> = answers
         .iter()
-        .filter_map(|a| a.answer.reference.as_deref())
+        .filter_map(|a| a.reference.as_deref())
         .collect();
     if answers.len() == 1 || refs.contains(&named) {
         return None;
@@ -555,9 +536,9 @@ fn misplaced(noticed: &Noticed, answers: &[Answered]) -> Option<String> {
 
 pub(crate) fn write(
     conn: &Connection,
-    view: &RecordView,
+    course: &Course,
     read: Rows,
-    sent: Sent,
+    sent: &Sent,
 ) -> Done<Committed> {
     let Sent {
         thread,
@@ -565,7 +546,7 @@ pub(crate) fn write(
         said,
         now_ms,
         ..
-    } = &sent;
+    } = sent;
     let now_ms = *now_ms;
     if said.only_looked_again && !request.answers.is_empty() {
         return Err(LOOK_AGAIN.into());
@@ -575,16 +556,13 @@ pub(crate) fn write(
         true => read,
         false => Rows::read(&tx, FOREVER)?,
     };
-    let book = Book::of(&tx, &rows, view, FOREVER);
-    let mut past = Past::of(&book);
+    let book = Book::of(&tx, &rows, course, FOREVER);
+    let mut after = rows.clone();
     let first = book.on_thread(thread).next().is_none();
-    let turn = write_call(&tx, &book, &sent)?;
+    let turn = write_call(&tx, &book, sent)?;
     let sent_ms = said.sent_ms.map_or(turn.at, |sent| sent.min(turn.at));
-    let answers = write_answers(&tx, &book, &mut past, &turn, &sent, sent_ms)?;
-    let task = write_reply(&tx, &sent, turn.no)?;
-    if !view.has_no_map() {
-        noticed::mark_mapped(&tx, turn.no)?;
-    }
+    let answers = write_answers(&tx, &book, &mut after, &turn, sent, sent_ms)?;
+    let task = write_reply(&tx, sent, turn.no)?;
     let mut saw: Vec<&Noticed> = request.noticed.iter().collect();
     saw.retain(|noticed| noticed.saw == Saw::Gap || !said.assent);
     let warned = saw
@@ -604,7 +582,7 @@ pub(crate) fn write(
     for leave in &request.leave {
         let holds = kept_words(leave.holds.as_deref());
         let cut = leave.choice == Choice::Cut;
-        let only_test = || only_test_to_come(&view.targets, now_ms).filter(|_| cut);
+        let only_test = || only_test_to_come(&course.targets, now_ms).filter(|_| cut);
         let target = turn.target.clone().or_else(only_test);
         tx.execute(
             "INSERT INTO choices(turn_no, item, target, choice, holds, at_ms) VALUES(?1, ?2, ?3, ?4, ?5, ?6)",
@@ -630,7 +608,7 @@ pub(crate) fn write(
             )),
         }
     }
-    let corrected = correct(&tx, &book, &mut past, turn.no, &sent)?;
+    let corrected = correct(&tx, &book, &mut after, turn.no, sent)?;
     if request.end_sitting {
         tx.execute(
             "INSERT INTO sitting_ends(turn_no, at_ms) VALUES(?1, ?2)",
@@ -656,7 +634,7 @@ pub(crate) fn write(
         turn_no: turn.no,
         task,
         turn_id: turn.id,
-        answers,
+        answers: answers.iter().map(|answer| answer.no).collect(),
         cuts,
         target: turn.target,
         standing,
@@ -686,7 +664,7 @@ fn adds_to_message(request: &TurnRequest) -> bool {
     let any = |names: &[&str]| names.iter().any(|name| sent.contains(*name));
     any(&[
         "reply", "answers", "opening", "noticed", "standing", "correct",
-    ]) && !any(&["ticket", "leave", "dispute", "end_sitting"])
+    ]) && !any(&["leave", "dispute", "end_sitting"])
 }
 
 fn planning(conn: Option<&Connection>, request: &TurnRequest) -> Option<Value> {
@@ -760,6 +738,19 @@ pub(crate) fn commit(
     Ok(record(workspace, host, request, now_ms)?)
 }
 
+fn target_of(book: &Book, request: &TurnRequest, thread: &str) -> Done<Option<String>> {
+    let Some(named) = kept_words(request.target.as_deref()) else {
+        return Ok(current_target(book, Some(thread)));
+    };
+    let targets = &book.course.targets;
+    if targets.is_empty() || book.course.target(request.target.as_deref()).is_some() {
+        return Ok(request.target.clone());
+    }
+    let slugs: Vec<&str> = targets.iter().map(|target| &*target.slug).collect();
+    let slugs = slugs.join(", ");
+    Err(format!("turn: no target {named} on the course map; the map has {slugs}").into())
+}
+
 fn record(
     workspace: &Workspace,
     host: &HostContext,
@@ -775,24 +766,11 @@ fn record(
     let conn = store::open(workspace)?;
     let rows = Rows::read(&conn, FOREVER)?;
     let marks = adapt::read(&rows, None);
-    let view = record_view(workspace, &marks).unwrap_or_default();
-    let book = Book::of(&conn, &rows, &view, now_ms);
+    let course = Course::load(workspace, &marks);
+    let book = Book::of(&conn, &rows, &course, now_ms);
     let unplaced = place_items(&book, &mut request)?;
     let request = &request;
-    let target = match kept_words(request.target.as_deref()).and(request.target.clone()) {
-        Some(target) if view.targets.is_empty() || view.target(Some(&target)).is_some() => {
-            Some(target)
-        }
-        Some(target) => {
-            let slugs: Vec<&str> = view.targets.iter().map(|target| &*target.slug).collect();
-            return Err(format!(
-                "turn: no target {target} on the course map; the map has {}",
-                slugs.join(", ")
-            )
-            .into());
-        }
-        None => current_target(&book, Some(&thread)),
-    };
+    let target = target_of(&book, request, &thread)?;
     let message_waits = !log::waiting(&conn, host)?.is_empty();
     if !message_waits && let Some(out) = replay(&book, &thread, request)? {
         return Ok(out);
@@ -806,7 +784,7 @@ fn record(
             others: log::waiting_before(&conn, host, event.as_deref())?,
             reported: false,
         },
-        None => capture(workspace, &conn, host, request, &id, now_ms)?,
+        None => capture(&conn, host, request, &id, now_ms)?,
     };
     let sent = Sent {
         thread: &thread,
@@ -819,15 +797,18 @@ fn record(
         adds_to: unsent.map(|turn| turn.no),
         now_ms,
     };
-    let mut committed = write(&conn, &view, rows, sent)?;
-    let carried_on = hosts::process_host_identity()
+    let mut committed = write(&conn, &course, rows, &sent)?;
+    let carried_on = hosts::process_host_identity(Some(workspace))
         .filter(|found| found.stored_session_id() == host.host_thread_id)
         .filter(|found| hosts::still_to_be(workspace, found, hosts::TAUGHT).unwrap_or(false));
     committed.first |= carried_on.is_some();
     committed.warnings.extend(unplaced);
+    committed.warnings.extend(course.unread.clone());
     cut_from_plans(workspace, &mut committed);
-    let closing =
-        request.end_sitting && crate::closing::end_sitting(workspace, &host.host_thread_id, now_ms);
+    let closing = match request.end_sitting {
+        true => super::closing(workspace, now_ms),
+        false => None,
+    };
     let rows = Rows::read(&conn, now_ms)?;
     let Committed {
         answers,
@@ -835,19 +816,13 @@ fn record(
         cuts,
         ..
     } = &committed;
-    let view = match answers.is_empty() && corrected.is_empty() && cuts.is_empty() {
-        true => view,
-        false => record_view(workspace, &adapt::read(&rows, None)).unwrap_or_default(),
+    let course = match answers.is_empty() && corrected.is_empty() && cuts.is_empty() {
+        true => course,
+        false => Course::load(workspace, &adapt::read(&rows, None)),
     };
-    let book = Book::of(&conn, &rows, &view, now_ms);
+    let book = Book::of(&conn, &rows, &course, now_ms);
     let schedule = Schedule::of(&book, committed.target.as_deref());
     let mut out = facts::result(&schedule, &committed, request);
-    let told = carried_on.as_ref().is_some_and(|conversation| {
-        hosts::still_told(workspace, conversation, committed.target.as_deref(), now_ms)
-    });
-    if told && let Some(out) = out.as_object_mut() {
-        out.remove("state");
-    }
     adapt::after_turn(workspace, &schedule, &committed, request, &mut out);
     if let Some(lines) = out.get_mut("state").and_then(Value::as_array_mut)
         && committed.answers.is_empty()
@@ -872,8 +847,11 @@ fn record(
     if let Some(plan) = planning(Some(&conn), request) {
         out["planning"] = plan;
     }
-    if closing {
-        out["closing"] = json!(CLOSING);
+    if let Some(closing) = closing.filter(|closing| !closing.lines().is_empty()) {
+        out["closing"] = json!(match window_surface() {
+            true => CLOSING.to_owned(),
+            false => format!("{CLOSING_HERE}\n{}", closing.lines().join("\n")),
+        });
     }
     Ok(out)
 }

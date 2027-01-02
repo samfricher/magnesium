@@ -6,13 +6,10 @@ mod config;
 mod init;
 pub(crate) mod instructions;
 mod paths;
-#[cfg(windows)]
-mod windows;
 
 pub(crate) use init::run_init;
 pub(crate) use paths::{reject_symlink_components, shared_folder, shown_path};
 
-#[cfg(unix)]
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 
 pub(crate) const CONTROL_DIR: &str = ".magnesium";
@@ -107,13 +104,9 @@ impl Workspace {
 pub(crate) fn create_private_dir_all(path: &Path) -> io::Result<()> {
     let mut builder = DirBuilder::new();
     builder.recursive(true);
-    #[cfg(unix)]
     builder.mode(0o700);
     builder.create(path)?;
-    #[cfg(unix)]
     fs::set_permissions(path, fs::Permissions::from_mode(0o700))?;
-    #[cfg(windows)]
-    windows::allow_only_this_user(path)?;
     Ok(())
 }
 
@@ -131,7 +124,10 @@ pub(crate) fn syncs_to_disk() -> bool {
     !cfg!(test) && std::env::var_os(NO_SYNC_ENV).is_none_or(|value| value != "1")
 }
 
-#[allow(clippy::disallowed_methods)]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the one place that syncs, so the tests can turn it off"
+)]
 pub(crate) fn sync_to_disk(file: &fs::File) -> io::Result<()> {
     if syncs_to_disk() {
         file.sync_all()?;
@@ -157,14 +153,13 @@ const UNFINISHED_WRITE: &str = ".magnesium-write-";
 fn replace_file(
     path: &Path,
     bytes: &[u8],
-    #[cfg_attr(not(unix), allow(unused_variables))] mode: u32,
+    mode: u32,
     before_rename: impl FnOnce(&Path) -> io::Result<()>,
 ) -> io::Result<()> {
     let directory = parent_of(path)?;
     let temporary = directory.join(format!("{UNFINISHED_WRITE}{}.tmp", os_random_hex(8)?));
     let mut options = OpenOptions::new();
     options.write(true).create_new(true);
-    #[cfg(unix)]
     options.mode(mode);
     let written = options
         .open(&temporary)
@@ -178,7 +173,6 @@ fn replace_file(
         let _ = fs::remove_file(&temporary);
     }
     written?;
-    #[cfg(unix)]
     sync_to_disk(&fs::File::open(directory)?)?;
     Ok(())
 }
@@ -193,10 +187,7 @@ pub(crate) fn write_user_owned_atomic(path: &Path, bytes: &[u8]) -> io::Result<(
         if !path.try_exists()? {
             return Ok(());
         }
-        #[cfg(unix)]
         fs::set_permissions(temporary, fs::metadata(path)?.permissions())?;
-        #[cfg(windows)]
-        windows::copy_access(path, temporary)?;
         Ok(())
     })
 }
@@ -217,7 +208,6 @@ pub(crate) fn open_private_lock(path: &Path) -> io::Result<fs::File> {
     create_private_dir_all(parent_of(path)?)?;
     let mut options = OpenOptions::new();
     options.read(true).write(true).create(true).truncate(false);
-    #[cfg(unix)]
     options.mode(0o600);
     options.open(path)
 }

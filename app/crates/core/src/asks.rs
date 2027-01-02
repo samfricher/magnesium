@@ -1,18 +1,26 @@
 use std::collections::BTreeSet;
 use std::path::{Component, Path, PathBuf};
 
+use serde::Deserialize;
 use serde_json::Value;
 
 use crate::agent::clip;
 use crate::claude::OWN_TOOL;
 use crate::paths::home;
+use crate::stream::Asked;
 use crate::study::{enclosing_root, named};
 
-#[derive(Debug)]
 pub(crate) struct Ask {
     pub title: String,
     pub detail: String,
     pub exact: Option<String>,
+}
+
+impl Ask {
+    fn with_exact(mut self, exact: &str) -> Self {
+        self.exact = Some(exact.to_owned()).filter(|exact| !exact.is_empty());
+        self
+    }
 }
 
 fn ask(title: &str, detail: impl Into<String>) -> Ask {
@@ -68,13 +76,6 @@ fn named_with_folder(path: &Path) -> String {
     }
 }
 
-fn with_exact(ask: Ask, exact: &str) -> Ask {
-    Ask {
-        exact: Some(exact.to_owned()).filter(|exact| !exact.is_empty()),
-        ..ask
-    }
-}
-
 fn site(url: &str) -> String {
     let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
     let host = rest.split(['/', '\\', '?', '#']).next().unwrap_or(rest);
@@ -90,6 +91,7 @@ pub(crate) fn own_tool(tool: &str) -> Option<&'static str> {
     Some(match tool.strip_prefix(OWN_TOOL)? {
         "context" | "record" => "Reading your record",
         "turn" => "Saving your work",
+        "say" => "Answering you",
         "search_sources" => "Searching your material",
         "sources" => "Reading your material",
         "compute" => "Checking a calculation",
@@ -98,189 +100,204 @@ pub(crate) fn own_tool(tool: &str) -> Option<&'static str> {
     })
 }
 
-fn describe_unknown(tool: &str, input: &Value, request: &Value) -> Ask {
-    let name = request["display_name"]
-        .as_str()
-        .filter(|name| !name.trim().is_empty())
-        .unwrap_or(tool);
-    let given = match input {
-        Value::Null => String::new(),
-        Value::Object(fields) if fields.is_empty() => String::new(),
-        _ => format!(" {input}"),
-    };
-    let said = request["description"]
-        .as_str()
-        .filter(|text| !text.contains('/'))
-        .unwrap_or_default();
-    with_exact(
-        ask("use a tool this window doesn’t know", clip(said, 200)),
-        &format!("{name}{given}"),
-    )
+fn describe_unknown(asked: &Asked) -> Ask {
+    let name = asked.display_name.as_ref().unwrap_or(&asked.tool);
+    let said = asked.description.as_deref().unwrap_or_default();
+    let said = if said.contains('/') { "" } else { said };
+    ask("use a tool this window doesn’t know", clip(said, 200))
+        .with_exact(&format!("{name} {}", asked.input))
 }
 
-pub(crate) fn describe(tool: &str, input: &Value, request: &Value, folder: &Path) -> Ask {
-    let field = |name: &str| input[name].as_str().map(str::trim).unwrap_or_default();
-    match tool {
-        "Edit" | "Write" | "Read" => {
+pub(crate) fn describe(asked: &Asked, folder: &Path) -> Ask {
+    let field = |name: &str| {
+        asked.input[name]
+            .as_str()
+            .map(str::trim)
+            .unwrap_or_default()
+    };
+    match &*asked.tool {
+        tool @ ("Edit" | "Write" | "Read") => {
             let path = field("file_path");
             let (verb, within) = match tool {
                 "Read" => ("read", "in"),
-                "Write" if !path.is_empty() && !folder.join(path).exists() => ("add", "to"),
+                "Write" if !folder.join(path).exists() => ("add", "to"),
                 _ => ("change", "in"),
             };
             if let Some(relative) = inside(Path::new(path), folder) {
-                return ask(
-                    &format!("{verb} a file {within} this space"),
-                    named(&relative),
-                );
+                let what = format!("{verb} a file {within} this space");
+                return ask(&what, named(&relative));
             }
             let absolute = folder.join(path);
             let real = follow(&absolute).unwrap_or(absolute);
-            with_exact(
-                ask(
-                    &format!("{verb} a file outside this space"),
-                    named_with_folder(&real),
-                ),
-                &real.display().to_string(),
+            ask(
+                &format!("{verb} a file outside this space"),
+                named_with_folder(&real),
             )
+            .with_exact(&real.display().to_string())
         }
-        "Grep" | "Glob" => {
-            let looks = match tool {
-                "Grep" => "search",
-                _ => "look through",
+        tool @ ("Grep" | "Glob") => {
+            let looks = if tool == "Grep" {
+                "search"
+            } else {
+                "look through"
             };
             let pattern = quoted(field("pattern"));
-            let path = field("path");
-            if path.is_empty() || inside(Path::new(path), folder).is_some() {
-                ask(&format!("{looks} your files"), pattern)
-            } else {
-                let place = named(Path::new(path));
-                with_exact(
-                    ask(
-                        &format!("{looks} files outside this space"),
-                        format!("{pattern}, in {place}"),
-                    ),
-                    path,
-                )
+            let path = Path::new(field("path"));
+            if inside(path, folder).is_some() {
+                return ask(&format!("{looks} your files"), pattern);
             }
+            let place = format!("{pattern}, in {}", named(path));
+            ask(&format!("{looks} files outside this space"), place).with_exact(field("path"))
         }
-        "WebFetch" => with_exact(ask("open a web page", site(field("url"))), field("url")),
+        "WebFetch" => ask("open a web page", site(field("url"))).with_exact(field("url")),
         "WebSearch" => ask("search the web", quoted(field("query"))),
-        "Bash" => with_exact(
-            ask("run a command", clip(field("description"), 200)),
-            field("command"),
-        ),
-        other => match own_tool(other) {
+        "Bash" => {
+            ask("run a command", clip(field("description"), 200)).with_exact(field("command"))
+        }
+        tool => match own_tool(tool) {
             Some(words) => ask("use one of Magnesium’s tools", words),
-            None => describe_unknown(other, input, request),
+            None => describe_unknown(asked),
         },
     }
 }
 
-#[derive(Debug, PartialEq)]
 pub(crate) struct Grant {
     pub label: String,
     pub rules: Vec<Value>,
+    pub lasting: bool,
 }
 
-fn rule_words(rule: &Value, folder: &Path) -> Option<String> {
-    let tool = rule["toolName"].as_str()?;
-    let content = rule["ruleContent"].as_str().map(str::trim);
-    let folder = |glob: &str| {
-        let dir = rule_folder(glob, folder)?;
-        let relative = inside(&dir, folder)?;
-        Some(if relative.as_os_str().is_empty() {
-            "this space".to_owned()
-        } else {
-            named(&relative)
+#[derive(Deserialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
+enum Suggestion {
+    SetMode {
+        mode: String,
+    },
+    AddRules {
+        behavior: String,
+        rules: Vec<Rule>,
+    },
+    AddDirectories {
+        directories: Vec<PathBuf>,
+    },
+    #[serde(other)]
+    Other,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Rule {
+    tool_name: String,
+    rule_content: Option<String>,
+}
+
+impl Rule {
+    fn words(&self, folder: &Path) -> Option<String> {
+        let place = |glob: &str| {
+            let relative = inside(&rule_folder(glob, folder)?, folder)?;
+            let whole = relative.as_os_str().is_empty();
+            Some(if whole {
+                "this space".into()
+            } else {
+                named(&relative)
+            })
+        };
+        let content = self.rule_content.as_deref().map(str::trim);
+        Some(match (&*self.tool_name, content) {
+            ("WebFetch", Some(content)) => {
+                format!("pages from {}", content.strip_prefix("domain:")?)
+            }
+            ("WebSearch", None) => "web searches".into(),
+            ("Bash", Some(command)) => match command.strip_suffix(":*") {
+                Some(start) => format!("{} commands", clip(start, 60)),
+                None => "this command".into(),
+            },
+            ("Read" | "Grep" | "Glob", Some(glob)) => format!("reading files in {}", place(glob)?),
+            ("Edit" | "Write", Some(glob)) => format!("changes to files in {}", place(glob)?),
+            _ => return None,
         })
-    };
-    match (tool, content) {
-        ("WebFetch", Some(content)) => content
-            .strip_prefix("domain:")
-            .map(|host| format!("pages from {host}")),
-        ("WebSearch", None) => Some("web searches".into()),
-        ("Bash", Some(command)) => Some(match command.strip_suffix(":*") {
-            Some(start) => format!("{} commands", clip(start, 60)),
-            None => "this command".into(),
-        }),
-        ("Read" | "Grep" | "Glob", Some(glob)) => {
-            folder(glob).map(|dir| format!("reading files in {dir}"))
-        }
-        ("Edit" | "Write", Some(glob)) => {
-            folder(glob).map(|dir| format!("changes to files in {dir}"))
-        }
-        _ => None,
     }
 }
 
-fn suggestion_words(suggestion: &Value, folder: &Path) -> Option<Vec<String>> {
-    match suggestion["type"].as_str()? {
-        "setMode" => (suggestion["mode"] == "acceptEdits").then(|| vec!["changes to files".into()]),
-        "addRules" if suggestion["behavior"] == "allow" => suggestion["rules"]
-            .as_array()?
-            .iter()
-            .map(|rule| rule_words(rule, folder))
-            .collect(),
-        "addDirectories" => {
-            let own = with_real([enclosing_root(folder), folder.to_path_buf()]);
-            suggestion["directories"]
-                .as_array()?
-                .iter()
-                .all(|dir| dir.as_str().is_some_and(|dir| own.contains(Path::new(dir))))
-                .then(Vec::new)
+impl Grant {
+    pub(crate) fn key(&self) -> String {
+        Value::from(self.rules.clone()).to_string()
+    }
+}
+
+impl Suggestion {
+    fn words(&self, folder: &Path) -> Option<Vec<String>> {
+        match self {
+            Self::SetMode { mode } if mode == "acceptEdits" => {
+                Some(vec!["changes to files".into()])
+            }
+            Self::AddRules { behavior, rules } if behavior == "allow" => {
+                rules.iter().map(|rule| rule.words(folder)).collect()
+            }
+            Self::AddDirectories { directories } => {
+                let own = with_real([enclosing_root(folder), folder.to_path_buf()]);
+                let ours = directories.iter().all(|dir| own.contains(dir));
+                ours.then(Vec::new)
+            }
+            _ => None,
         }
-        _ => None,
     }
 }
 
 pub(crate) fn with_real(folders: impl IntoIterator<Item = PathBuf>) -> BTreeSet<PathBuf> {
-    folders
-        .into_iter()
-        .flat_map(|folder| [std::fs::canonicalize(&folder).ok(), Some(folder)])
-        .flatten()
-        .collect()
+    let real = |folder: PathBuf| [std::fs::canonicalize(&folder).ok(), Some(folder)];
+    folders.into_iter().flat_map(real).flatten().collect()
 }
 
-pub(crate) fn grant(request: &Value, folder: &Path) -> Option<Grant> {
-    if request["suppress_always_allow_rule"] == true {
+pub(crate) fn grant(asked: &Asked, folder: &Path) -> Option<Grant> {
+    if asked.suppress_always_allow_rule == Some(true) {
         return None;
     }
     let mut words: Vec<String> = Vec::new();
     let mut rules = Vec::new();
-    for suggestion in request["permission_suggestions"].as_array()? {
-        let kept = suggestion["destination"].as_str();
-        if !matches!(kept, Some("localSettings" | "session")) {
-            continue;
+    let mut lasting = false;
+    for suggestion in asked.permission_suggestions.iter().flatten() {
+        match suggestion["destination"].as_str() {
+            Some("localSettings") => lasting = true,
+            Some("session") => {}
+            _ => continue,
         }
-        for each in suggestion_words(suggestion, folder)? {
+        for each in Suggestion::deserialize(suggestion).ok()?.words(folder)? {
             if !words.contains(&each) {
                 words.push(each);
             }
         }
         rules.push(suggestion.clone());
     }
-    let (last, rest) = words.split_last()?;
-    let what = if rest.is_empty() {
-        last.clone()
-    } else {
-        format!("{} and {last}", rest.join(", "))
+    let last = words.pop()?;
+    let what = match &*words.join(", ") {
+        "" => last,
+        rest => format!("{rest} and {last}"),
     };
-    let lasting = rules
-        .iter()
-        .any(|rule| rule["destination"] == "localSettings");
     let label = if lasting {
         format!("Always allow {what}")
     } else {
         format!("Allow {what} this session")
     };
-    Some(Grant { label, rules })
+    Some(Grant {
+        label,
+        rules,
+        lasting,
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    fn asked(tool: &str, input: Value) -> Asked {
+        Asked {
+            tool: tool.to_owned(),
+            input,
+            ..Asked::default()
+        }
+    }
 
     #[test]
     fn a_request_names_the_place_it_truly_reaches() {
@@ -292,7 +309,7 @@ mod tests {
         std::fs::write(folder.join("Study/midterm-1/plan.md"), "").unwrap();
         std::os::unix::fs::symlink(&away, folder.join("Study/linked")).unwrap();
         let said = |tool: &str, path: PathBuf| {
-            let ask = describe(tool, &json!({"file_path": path}), &json!({}), &folder);
+            let ask = describe(&asked(tool, json!({"file_path": path})), &folder);
             (ask.title, ask.detail, ask.exact)
         };
         let words = |title: &str, detail: &str, exact: Option<&Path>| {
@@ -333,7 +350,7 @@ mod tests {
         std::os::unix::fs::symlink(folder.join("a/b"), folder.join("link")).unwrap();
         let said = |path: &str| {
             let path = folder.join(path);
-            let ask = describe("Write", &json!({"file_path": path}), &json!({}), &folder);
+            let ask = describe(&asked("Write", json!({"file_path": path})), &folder);
             assert!(ask.exact.is_none_or(|exact| Path::new(&exact) == path));
             ask.title
         };
@@ -345,7 +362,7 @@ mod tests {
         for tool in ["Grep", "Glob"] {
             let looked = |path: &str| {
                 let input = json!({"pattern": "x", "path": path});
-                describe(tool, &input, &json!({}), &folder).title
+                describe(&asked(tool, input), &folder).title
             };
             assert!(looked("~/Documents").contains("outside this space"));
             assert!(!looked("a").contains("outside this space"));
@@ -354,11 +371,8 @@ mod tests {
 
     #[test]
     fn a_command_is_shown_whole_and_a_page_by_the_site_it_opens() {
-        let exact = |tool: &str, input: Value| {
-            describe(tool, &input, &json!({}), Path::new("/"))
-                .exact
-                .unwrap()
-        };
+        let exact =
+            |tool: &str, input: Value| describe(&asked(tool, input), Path::new("/")).exact.unwrap();
         let command = format!("echo {}; rm -rf Study", "a".repeat(5000));
         assert_eq!(exact("Bash", json!({"command": command})), command);
         assert!(exact("Other", json!({"run": command})).contains(&command));
@@ -373,7 +387,9 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let folder = dir.path().canonicalize().unwrap();
         let offered = |suggestions: Value| {
-            grant(&json!({"permission_suggestions": suggestions}), &folder).map(|g| g.label)
+            let mut asked = asked("Read", json!({}));
+            asked.permission_suggestions = suggestions.as_array().cloned();
+            grant(&asked, &folder).map(|grant| grant.label)
         };
         let rule = |kept: &str, tool: &str, content: &str| {
             json!([{"type": "addRules", "destination": kept, "behavior": "allow",

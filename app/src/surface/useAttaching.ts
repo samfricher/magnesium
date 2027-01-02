@@ -1,47 +1,57 @@
+import { useMemo, useState } from "react";
+
 import { api } from "../bridge";
+import type { Role } from "../lesson";
+import { addMaterial } from "../shell";
 import { useStable } from "../stable";
-import type { ComposerHandle } from "./Composer";
+import { fileName } from "../words";
 
 const KINDS = /\.(jpe?g|png|heic|heif|tiff?|webp|bmp|pdf)$/i;
-const groupOf = (working: boolean) => (working ? "working" : "attached");
+const groupOf = (role: Role) => (role === "answer" ? "working" : "attached");
+
+function pastedName(file: File): string {
+  if (file.name && file.name !== "image.png") return file.name;
+  return `Pasted ${new Date().toTimeString().slice(0, 5).replace(":", ".")}.${file.type.split("/")[1] ?? "png"}`;
+}
+
+export type FilesOnTheWay = { saving: Role[]; pick: (role: Role) => void; paste: (role: Role, pictures: File[]) => void };
 
 type Given = {
   folder: string;
-  boxInFront: () => ComposerHandle | null;
-  toWorking: () => boolean;
+  tab: string;
+  front: Role;
+  onSaved: (role: Role, saved: string[]) => void;
+  onMissed: (role: Role) => void;
   onNote: (text: string) => void;
 };
 
-export function useAttaching({ folder, boxInFront, toWorking, onNote }: Given) {
-  const onAttach = useStable(async (paths: string[], working: boolean) => {
-    const saved: string[] = [];
-    for (const path of paths) {
-      try {
-        saved.push(await api.attach(path, groupOf(working), folder));
-      } catch (problem) {
-        onNote(`${path.split("/").pop()}: ${String(problem).replace(/^Error: /, "")}`);
-      }
-    }
-    return saved;
-  });
-  const onPasteImage = useStable((name: string, bytes: Uint8Array, working: boolean) => api.attachBytes(name, bytes, groupOf(working), folder));
+export function useAttaching({ folder, tab, front, onSaved, onMissed, onNote }: Given) {
+  const [saving, setSaving] = useState<Role[]>([]);
 
-  const drop = (paths: string[]) => {
-    const own = paths.filter((path) => KINDS.test(path));
-    const material = paths.filter((path) => !KINDS.test(path));
-    if (own.length > 0) {
-      const saving = onAttach(own, toWorking());
-      const box = boxInFront();
-      if (box) box.expect(saving, own.length);
-      else void saving.then((saved) => boxInFront()?.add(saved));
-    }
-    if (material.length > 0) {
-      void api.addMaterial(material, folder).then(
-        (lines) => lines.forEach(onNote),
-        (problem) => onNote(String(problem)),
+  const save = useStable(async (role: Role, files: { name: string; keep: () => Promise<string> }[]) => {
+    if (files.length === 0) return;
+    setSaving((now) => [...now, role]);
+    const saved: string[] = [];
+    for (const { name, keep } of files) {
+      await keep().then(
+        (path) => saved.push(path),
+        (problem: unknown) => onNote(`${name}: ${String(problem).replace(/^Error: /, "")}`),
       );
     }
+    onSaved(role, saved);
+    if (saved.length < files.length) onMissed(role);
+    setSaving((now) => now.filter((_, at) => at !== now.indexOf(role)));
+  });
+  const savePaths = (role: Role, paths: string[]) => save(role, paths.map((path) => ({ name: fileName(path), keep: () => api.attach(path, groupOf(role), folder) })));
+  const pick = useStable((role: Role) => void api.pickFiles().then((paths) => savePaths(role, paths), (problem: unknown) => onNote(String(problem))));
+  const paste = useStable((role: Role, pictures: File[]) => {
+    void save(role, pictures.map((file) => ({ name: pastedName(file), keep: () => api.attachBytes(pastedName(file), file, groupOf(role), folder) })));
+  });
+  const drop = (paths: string[]) => {
+    const material = paths.filter((path) => !KINDS.test(path));
+    void savePaths(front, paths.filter((path) => KINDS.test(path)));
+    if (material.length > 0) void addMaterial(folder, () => api.addMaterial(material, folder), tab);
   };
-
-  return { drop, tools: { onPick: api.pickFiles, onAttach, onPasteImage } };
+  const files = useMemo<FilesOnTheWay>(() => ({ saving, pick, paste }), [saving]);
+  return { files, drop };
 }

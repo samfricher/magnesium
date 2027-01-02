@@ -1,144 +1,109 @@
 use std::path::Path;
+use std::sync::LazyLock;
 
-use super::chunking::{ChunkDraft, plain_text};
-use super::policy::key_word_in_note_name;
+use regex::Regex;
+
+use super::policy::is_a_note_on_keys;
+use super::text::Passage;
 
 const SHORTEST_KEY: usize = 24;
-const SHORTEST_CODE: usize = 16;
-const SHORTEST_TOKEN: usize = 6;
 const LONGEST_VALUE: usize = 4096;
 
-const TOKEN_MARKS: &[&str] = &[
-    "aws_secret_access_key=",
-    "github_token=",
-    "github_pat_",
-    "ghp_",
-    "xoxb-",
-    "xoxp-",
-    "authorization: bearer ",
-];
+static MARK: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(concat!(
+        r"(?i)-----begin [^\n]{0,40}private key-----|aws_secret_access_key=|github_token=",
+        r"|github_pat_|ghp_|xox[bp]-|authorization: bearer ",
+    ))
+    .expect("the pattern is valid")
+});
+static NAMED: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(concat!(
+        r#"(?im)(?:^([ \t>*+-]*)|")(password|passwd|api[_-]key|secret|(?:secret|client)[_-](?:key|secret)"#,
+        r#"|token|access[_-]token)["*]*\s*(?::=|=>|[:=])"#,
+    ))
+    .expect("the pattern is valid")
+});
+static TYPE_OR_BLANK: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"(?i)^(str|string|text|(var)?char|bytes|bool(ean)?|int(eger)?|number|any|none|null|nil|true|false)$",
+    )
+    .expect("the pattern is valid")
+});
 
-const ASSIGNED_NAMES: &[&str] = &[
-    "password",
-    "passwd",
-    "api_key",
-    "api-key",
-    "secret",
-    "secret_key",
-    "secret-key",
-    "access_token",
-    "access-token",
-    "client_secret",
-    "client-secret",
-    "token",
-];
-const COURSE_WORDS: &[&str] = &["secret", "token"];
-const TYPES_AND_BLANKS: &[&str] = &[
-    "str", "string", "text", "varchar", "char", "bytes", "bool", "boolean", "int", "integer",
-    "number", "any", "none", "null", "nil", "true", "false",
-];
-
-pub(super) fn has_secret(bytes: &[u8]) -> bool {
-    let text = String::from_utf8_lossy(bytes);
-    let lower = text.to_ascii_lowercase();
-    if lower.contains("-----begin ") && lower.contains(" private key-----")
-        || TOKEN_MARKS.iter().any(|mark| lower.contains(mark))
-    {
-        return true;
-    }
-    ASSIGNED_NAMES.iter().any(|name| {
-        let quoted = format!("\"{name}\"");
-        lower
-            .match_indices(&quoted)
-            .any(|(at, _)| is_given_a_secret(name, &text[at + quoted.len()..]))
-    }) || text.lines().map(str::trim_start).any(|line| {
-        ASSIGNED_NAMES.iter().any(|name| {
-            without_prefix(line, name).is_some_and(|rest| is_given_a_secret(name, rest))
-        })
-    })
-}
-
-fn without_prefix<'a>(text: &'a str, prefix: &str) -> Option<&'a str> {
-    let (start, rest) = text.split_at_checked(prefix.len())?;
-    start.eq_ignore_ascii_case(prefix).then_some(rest)
-}
-
-fn is_given_a_secret(name: &str, rest: &str) -> bool {
-    let rest = rest[..rest.floor_char_boundary(LONGEST_VALUE)].trim_start();
-    let Some(value) = [":=", "=>", ":", "="]
-        .iter()
-        .find_map(|mark| rest.strip_prefix(mark))
-        .filter(|value| !value.starts_with([':', '=']))
-        .and_then(|value| value.trim_start().lines().next())
-    else {
-        return false;
+pub(super) fn has_secret(path: &Path, text: &str, passages: &[Passage]) -> bool {
+    let titled = |passage: &Passage| {
+        let title = passage.title.as_deref().unwrap_or_default();
+        title.split(" > ").any(in_text)
     };
-    let value = value.split_once(" = ").map_or(value, |(_, given)| given);
-    let value = without_prefix(value, "bearer ").unwrap_or(value).trim();
-    let quoted = value.trim_start_matches(|c: char| c.is_ascii_alphabetic());
-    if let Some(quote) = quoted.chars().next().filter(|c| "\"'`".contains(*c)) {
-        let word = quoted[1..].split(quote).next().unwrap_or_default();
-        return is_secret_word(name, word);
-    }
-    let word = value.split_whitespace().next().unwrap_or_default();
-    let word = word.trim_end_matches([',', ';', ')']);
-    let lower = word.to_ascii_lowercase();
-    let is_code = word.contains(['(', '[', '{', '<'])
-        && (COURSE_WORDS.contains(&name) || !looks_random(word))
-        || TYPES_AND_BLANKS.contains(&lower.as_str())
-        || lower.contains(name);
-    !is_code && is_secret_word(name, word)
+    in_text(text)
+        || passages
+            .iter()
+            .any(|passage| titled(passage) || in_text(&passage.body))
+        || is_a_note_on_keys(path) && text.lines().any(is_a_key)
 }
 
-fn is_secret_word(name: &str, word: &str) -> bool {
-    let is_placeholder = word.starts_with(['<', '{', '[', '(']);
-    !word.is_empty() && !is_placeholder && (!COURSE_WORDS.contains(&name) || looks_random(word))
+fn in_text(text: &str) -> bool {
+    MARK.is_match(text)
+        || NAMED.captures_iter(text).any(|found| {
+            let given = &text[found.get_match().end()..];
+            let given = &given[..given.floor_char_boundary(LONGEST_VALUE)];
+            let is_listed = found
+                .get(1)
+                .is_some_and(|lead| !lead.as_str().trim().is_empty());
+            is_secret(&found[2].to_lowercase(), is_listed, given)
+        })
+}
+
+fn is_secret(name: &str, is_listed: bool, given: &str) -> bool {
+    if given.starts_with([':', '=']) {
+        return false;
+    }
+    let value = given.trim_start_matches(|c: char| c == '*' || c.is_whitespace());
+    let value = value.lines().next().unwrap_or_default();
+    let value = value.split_once(" = ").map_or(value, |(_, given)| given);
+    let bearer = |start: &str| start.eq_ignore_ascii_case("bearer ");
+    let value = match value.split_at_checked(7) {
+        Some((start, rest)) if bearer(start) => rest,
+        _ => value,
+    };
+    let literal = value.trim_start_matches(|c: char| c.is_ascii_alphabetic());
+    let quote = literal.chars().next().filter(|c| "\"'`".contains(*c));
+    let word = match quote {
+        Some(quote) => literal[1..].split(quote).next().unwrap_or_default(),
+        None => value.split_whitespace().next().unwrap_or_default(),
+    };
+    let word = word.trim_end_matches([',', ';', ')']);
+    let is_a_course_word = is_listed || matches!(name, "secret" | "token");
+    let random = looks_random(word);
+    let is_code = quote.is_none()
+        && (TYPE_OR_BLANK.is_match(word)
+            || word.to_lowercase().contains(name)
+            || word.contains(['(', '[', '{', '<']) && (is_a_course_word || !random));
+    !word.is_empty()
+        && !word.starts_with(['<', '{', '[', '('])
+        && !is_code
+        && (random || !is_a_course_word)
 }
 
 fn looks_random(word: &str) -> bool {
     let has_digit = word.contains(|c: char| c.is_ascii_digit());
+    let all_capitals = |c: char| c.is_ascii_digit() || c.is_ascii_uppercase();
     word.len() >= SHORTEST_KEY
-        || word.len() >= SHORTEST_TOKEN && has_digit && word.contains(char::is_alphabetic)
-        || word.len() >= SHORTEST_CODE
-            && word
-                .chars()
-                .all(|c| c.is_ascii_digit() || c.is_ascii_uppercase())
+        || word.len() >= 6 && has_digit && word.contains(char::is_alphabetic)
+        || word.len() >= 16 && word.chars().all(all_capitals)
 }
 
-pub(super) fn has_real_key(path: &Path, text: &str) -> bool {
-    key_word_in_note_name(path).is_some() && text.lines().any(looks_like_a_key)
-}
-
-fn looks_like_a_key(line: &str) -> bool {
+fn is_a_key(line: &str) -> bool {
     let line = line.trim().trim_matches(['`', '"', '\'']);
     let signed = line.starts_with("eyJ") && line.split('.').count() == 3;
-    line.bytes().all(|byte| {
-        byte.is_ascii_alphanumeric()
-            || matches!(byte, b'-' | b'_' | b'+' | b'/' | b'=')
-            || (signed && byte == b'.')
-    }) && line.bytes().filter(u8::is_ascii_alphanumeric).count() >= SHORTEST_KEY
-}
-
-pub(super) fn text_has_secret(path: &Path, text: &str, passages: &[ChunkDraft]) -> bool {
-    has_secret(text.as_bytes())
-        || has_real_key(path, text)
-        || passages_have_secret(passages)
-        || plain_text(path, text).is_some_and(|plain| has_secret(plain.as_bytes()))
-}
-
-pub(super) fn passages_have_secret(passages: &[ChunkDraft]) -> bool {
-    passages.iter().any(|passage| {
-        has_secret(passage.body.as_bytes())
-            || passage
-                .structural_path
-                .as_deref()
-                .is_some_and(|titles| has_secret(titles.replace(" > ", "\n").as_bytes()))
-    })
+    let allowed = |c: char| c.is_ascii_alphanumeric() || "-_+/=".contains(c) || signed && c == '.';
+    line.chars().all(allowed)
+        && line.chars().filter(char::is_ascii_alphanumeric).count() >= SHORTEST_KEY
 }
 
 #[cfg(test)]
 mod tests {
-    use super::has_secret;
+    use super::in_text;
 
     #[test]
     fn a_password_is_told_from_an_ordinary_course_line() {
@@ -184,8 +149,16 @@ mod tests {
             "password: str | None = \"hunter2\"",
             "secret = JBSWYDPEHPKPXPAB;",
             "secret: JBSWYDPEHPKPXPAB (2FA)",
+            "secret:\n  password: swordfish9",
+            "{\"secret\":{\"password\":\"hunter2\"}}",
+            "token: bearer eyJhbGciOiJIUzI1NiJ9.e30.abc",
+            "token = 'a,b1c2d3e4f5'",
+            "-----BEGIN X25519 PRIVATE KEY-----",
+            "- password: hunter2",
+            "* **Password:** hunter2",
+            "> **API_KEY**: 9f8e7d6c5b4a",
         ] {
-            assert!(has_secret(held.as_bytes()), "{held}");
+            assert!(in_text(held), "{held}");
         }
         for ordinary in [
             "token :: Parser a -> Parser a",
@@ -226,8 +199,10 @@ mod tests {
             "token: [CLS] the first token of every sequence",
             "password: string | undefined;",
             "password=$DB_PASSWORD",
+            "- password: The password for the account",
+            "- **Password**: something you know",
         ] {
-            assert!(!has_secret(ordinary.as_bytes()), "{ordinary}");
+            assert!(!in_text(ordinary), "{ordinary}");
         }
     }
 
@@ -235,7 +210,7 @@ mod tests {
     fn a_very_long_line_is_judged_quickly() {
         let line = "{\"token\":\"the\"},".repeat(100_000);
         let started = std::time::Instant::now();
-        assert!(!has_secret(line.as_bytes()));
+        assert!(!in_text(&line));
         assert!(started.elapsed().as_secs() < 5);
     }
 }

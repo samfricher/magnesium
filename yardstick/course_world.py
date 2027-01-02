@@ -5,15 +5,17 @@ import json
 import os
 import pwd
 import shutil
+import sqlite3
 import subprocess
 import time
 import uuid
+from contextlib import closing
 from datetime import datetime, timedelta
 from pathlib import Path
 
 import earlier
 import model
-from common import REPO, load, now_local, opened
+from common import REPO, change_map, course_map, fit_map, in_tables, load, now_local
 
 LEAVES = {"form", "idea", "foundation", "bridge"}
 START, AT_ONCE = datetime.fromisoformat("2027-02-01T09:00:00-05:00").astimezone(), 6
@@ -33,17 +35,12 @@ def outside_instructions(root: Path):
 
 
 def blocks_in(map_file: Path) -> list[dict]:
-    with opened(map_file) as db:
-        rows = db.execute("SELECT n, title, tasks, minutes FROM blocks ORDER BY n").fetchall()
-    return [{"n": n, "title": title, "minutes": minutes, "tasks": [t["id"] if isinstance(t, dict) else t for t in json.loads(tasks or "[]")]} for n, title, tasks, minutes in rows]
+    return [block for target in course_map(map_file)["targets"] for block in target["blocks"]]
 
 
 def items_in(map_file: Path) -> dict[str, dict]:
-    with opened(map_file) as db:
-        found = {i: {"id": i, "kind": k, "title": t, "parent": p, "uses": []} for i, k, t, p in db.execute("SELECT id, kind, title, parent FROM items")}
-        for item, used in db.execute("SELECT item, uses FROM uses ORDER BY rowid"):
-            found[item]["uses"].append(used)
-    return found
+    value = course_map(map_file)
+    return {item["id"]: {**item, "uses": value["uses"].get(item["id"], [])} for item in value["items"]}
 
 
 def asks_of(items: dict[str, dict], ref: str, carries: list[str] = ()) -> list[str]:
@@ -175,6 +172,7 @@ class World(Folder):
         self.set(start)
         self.read("init", "--json")
         earlier.put(self.course.map, self.store / "map.sqlite", self.course.as_of, start)
+        fit_map(self.store / "map.sqlite", self.binary)
         if self.course.record.is_file():
             earlier.put(self.course.record, self.store / "record.sqlite", self.course.as_of, start)
         self.move_test(test_at)
@@ -182,9 +180,8 @@ class World(Folder):
 
     def place_materials(self) -> list[str]:
         left_out = []
-        with opened(self.course.map) as db:
-            named = db.execute("SELECT path, content_sha256 FROM files").fetchall()
-        for path, was in named:
+        for file in course_map(self.course.map)["files"]:
+            path, was = file["path"], file["content_sha256"]
             source, copy = self.course.materials / path, self.folder / path
             if not source.is_file() or not self.as_it_was(source, was):
                 left_out.append(path)
@@ -215,6 +212,11 @@ class World(Folder):
         value = self.read("schedule", "--json", "--target", self.target)
         if value["today"] != earlier.study_day(self.at).isoformat():
             raise RuntimeError(f"the engine's day is {value['today']}, the simulated day is {self.at}")
+        sitting = value["sitting"]
+        forms = sitting.get("asked_as", {})
+        for entry in sitting["queue"]:
+            entry.setdefault("form", forms.get(entry["item"]))
+        sitting.setdefault("waiting", len(sitting.get("later", [])))
         return value
 
     def turn(self, request: dict) -> dict:
@@ -227,4 +229,9 @@ class World(Folder):
     def move_test(self, moment: datetime | None):
         self.test_at = moment
         if moment:
-            earlier.change(self.store / "map.sqlite", "UPDATE targets SET at = ? WHERE slug = ?", (moment.strftime("%Y-%m-%d %H:%M"), self.target))
+            at, kept = moment.strftime("%Y-%m-%d %H:%M"), self.store / "map.sqlite"
+            if in_tables(kept):
+                with closing(sqlite3.connect(kept)) as db, db:
+                    db.execute("UPDATE targets SET at = ? WHERE slug = ?", (at, self.target))
+                return
+            change_map(kept, lambda value: {**value, "targets": [{**t, "at": at} if t["slug"] == self.target else t for t in value["targets"]]})

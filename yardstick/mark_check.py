@@ -13,7 +13,7 @@ from datetime import datetime
 from pathlib import Path
 
 import model
-from common import HERE, PRIVATE, RESULTS, load, save, table
+from common import HERE, PRIVATE, RESULTS, course_map, load, save, table
 from earlier import study_day
 from forecast_check import copied
 from lesson_faults import filled, once
@@ -74,8 +74,7 @@ def passes(folder: Path) -> list[dict]:
 def titles(path: Path) -> dict[str, str]:
     if not path.is_file():
         return {}
-    with closing(sqlite3.connect(path)) as db:
-        rows = {item: (title, parent) for item, title, parent in db.execute("SELECT id, title, parent FROM items")}
+    rows = {item["id"]: (item["title"], item["parent"]) for item in course_map(path)["items"]}
     return {item: f"{rows[parent][0]}: {title}" if parent in rows else title for item, (title, parent) in rows.items()}
 
 

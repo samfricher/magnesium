@@ -1,12 +1,20 @@
+#![expect(
+    clippy::unwrap_used,
+    reason = "a test stops at the first thing that is not there"
+)]
+#![expect(
+    clippy::needless_pass_by_value,
+    reason = "a test hands over the JSON it writes in place"
+)]
+
 mod support;
 
 mod asides;
 mod carried_on;
-#[cfg(any(target_os = "macos", target_os = "linux"))]
 mod closing;
 mod course_map;
-mod digest;
 mod disputes;
+mod home;
 mod info;
 mod init;
 mod lifecycle;
@@ -16,6 +24,7 @@ mod messages;
 mod noticed;
 mod paper_build;
 mod record;
+mod replies;
 mod schedule;
 mod searchable;
 mod security;

@@ -28,18 +28,18 @@ export function usePlacesFocus() {
     className: within ? "places within" : "places",
     onFocus: () => setWithin(true),
     onBlur: (event: FocusEvent<HTMLElement>) => {
-      if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setWithin(false);
+      if (!event.currentTarget.contains(event.relatedTarget)) setWithin(false);
     },
   };
 }
 
-export function stepRows(event: KeyboardEvent, rows: HTMLElement[], fromOutside = false, from = document.activeElement): void {
+export function stepRows(event: KeyboardEvent, rows: HTMLElement[], fromOutside = false, from: Element | null = document.activeElement): void {
   if (event.metaKey || event.ctrlKey || event.altKey) return;
   if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
-  const at = rows.indexOf(from as HTMLElement);
+  const at = rows.findIndex((row) => row === from);
   if (rows.length === 0 || (at === -1 && !fromOutside)) return;
   event.preventDefault();
-  rows[at === -1 ? 0 : Math.min(rows.length - 1, Math.max(0, at + (event.key === "ArrowDown" ? 1 : -1)))].focus();
+  rows[at === -1 ? 0 : Math.min(rows.length - 1, Math.max(0, at + (event.key === "ArrowDown" ? 1 : -1)))]?.focus();
 }
 
 export function Part({ head, group, className, label, children }: { head?: string; group?: boolean; className: string; label?: string; children?: ReactNode }) {

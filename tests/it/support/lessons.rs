@@ -1,35 +1,41 @@
-use super::{TestEnvironment, clock::study_day_of, lesson::noon_of, run_hook_off, v2};
+use super::{TestEnvironment, clock::study_day_of, lesson::noon_of, run_hook, v2};
 use chrono::{Days, Local};
 use serde_json::{Value, json};
 
-pub const THREAD: &str = "lesson";
+pub(crate) const THREAD: &str = "lesson";
 
-pub fn map(e: &TestEnvironment) {
+pub(crate) fn map(e: &TestEnvironment) {
     let map = json!({"action": "write", "target": "m",
         "facts": {"label": "Midterm", "at": "2999-01-02 09:00"},
         "items": [{"kind": "task", "title": "sign of b", "ref": "d1"}]});
     v2::tool(e, "map", "course_map", map);
 }
 
-pub fn prompt(e: &TestEnvironment, id: &str, text: &str) -> String {
+pub(crate) fn prompt(e: &TestEnvironment, id: &str, text: &str) -> String {
     let input = json!({"session_id": THREAD, "prompt": text, "prompt_id": id});
-    let output = run_hook_off(e, "UserPromptSubmit", input);
+    let output = run_hook(e, "UserPromptSubmit", input);
     assert!(output.status.success(), "{output:?}");
     v2::context(&output)
 }
 
-pub fn turn(e: &TestEnvironment, request: Value) -> Value {
+pub(crate) fn turn(e: &TestEnvironment, request: Value) -> Value {
     v2::tool(e, THREAD, "turn", request)
 }
 
-pub fn stop(e: &TestEnvironment, id: &str, said: &str) -> Value {
+pub(crate) fn stop(e: &TestEnvironment, id: &str, said: &str) -> Value {
     let input = json!({"session_id": THREAD, "prompt_id": id, "last_assistant_message": said});
-    let output = run_hook_off(e, "Stop", input);
+    let output = run_hook(e, "Stop", input);
     assert!(output.status.success(), "{output:?}");
     serde_json::from_slice(&output.stdout).unwrap_or(json!({}))
 }
 
-pub fn answered_before(e: &TestEnvironment, item: &str, days_ago: u64, mark: &str, outcome: &str) {
+pub(crate) fn answered_before(
+    e: &TestEnvironment,
+    item: &str,
+    days_ago: u64,
+    mark: &str,
+    outcome: &str,
+) {
     let day = study_day_of(Local::now().timestamp_millis()) - Days::new(days_ago);
     let at = noon_of(day);
     let day = day.to_string();

@@ -13,7 +13,7 @@ if (!window || !program) throw new Error("run sh scripts/check.sh --window, or s
 const LESSON = [
   {
     when: "^/magnesium:learn",
-    say: 'A line is $y = mx + b$.\n\n```visual\nvisual({ title: "Slope", draw: () => `the slope is ${6 / 2}` });\n```\n\n**Task.** What is the slope from $(0, 0)$ to $(2, 6)$?',
+    say: 'A line is $y = mx + b$.\n\n**Task.** What is the slope from $(0, 0)$ to $(2, 6)$?',
   },
 ];
 const work = mkdtempSync(join(tmpdir(), "mg-window-"));
@@ -69,8 +69,7 @@ try {
   await send("the slope of a line");
   await shows("What is the slope from");
   await until("the formulas are drawn", () => run(`document.querySelectorAll(".in-front .prose .formula[data-tex]").length > 0`));
-  await shows("the slope is 3");
-  console.log("  a lesson runs in the real window, with its formulas and its drawing");
+  console.log("  a lesson runs in the real window, with its formulas");
 
   await ask({ op: "menu_click", path: ["View", "Show Plan"] });
   await until("the plan opens", () => run(`document.querySelector('.app').dataset.panel === "shown"`));

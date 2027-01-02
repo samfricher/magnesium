@@ -16,3 +16,9 @@ pub fn now() -> DateTime<Local> {
 pub fn now_ms() -> i64 {
     now().timestamp_millis()
 }
+
+pub fn minute(ms: i64) -> String {
+    let at = DateTime::from_timestamp_millis(ms).unwrap_or_default();
+    let at = at.with_timezone(&Local);
+    at.format("%Y-%m-%d %H:%M").to_string()
+}

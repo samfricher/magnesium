@@ -145,7 +145,7 @@ def facts_of(lesson: Lesson, errors: list[str], after: str) -> dict:
     return {"replies": len(waits), "median_wait_s": waits[len(waits) // 2], "longest_wait_s": waits[-1],
             "failed_replies": sum(len(row.get("failed", [])) for row in lesson.rows), "window_errors": errors,
             "formulas": max((s["formulas"] for s in lesson.shown), default=0), "formulas_not_drawn": sorted({t for s in lesson.shown for t in s["undrawn"]}),
-            "pictures_failed": sorted({t for s in lesson.shown for t in s["failed"]}), "wider_than_the_page": sorted({t for s in lesson.shown for t in s["wide"]}),
+            "wider_than_the_page": sorted({t for s in lesson.shown for t in s["wide"]}),
             "answers_recorded": lesson.player.rows(), "ran_on": lesson.player.ran_on(), "next_after": after}
 
 

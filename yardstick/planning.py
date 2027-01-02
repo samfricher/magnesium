@@ -17,8 +17,8 @@ import frozen_web
 import model
 import reader
 import served
-from common import HERE, PRIVATE, copied, json_lines, load, opened, save
-from course_world import PLUGIN, Folder, blocks_in
+from common import HERE, PRIVATE, copied, json_lines, load, save
+from course_world import PLUGIN, Folder, blocks_in, items_in
 
 PLANS = HERE / "plans"
 LESSON, QUICKEST = 1.4, 3.0
@@ -68,9 +68,9 @@ class Fixture:
 
 
 def of_the_course(map_file: Path) -> int:
-    with opened(map_file) as db:
-        own = {ref for ref, in db.execute("SELECT id FROM items WHERE kind IN ('exercise', 'question')")}
-        linked = {item for item, used in db.execute("SELECT item, uses FROM uses") if used in own}
+    items = items_in(map_file)
+    own = {ref for ref, item in items.items() if item["kind"] in ("exercise", "question")}
+    linked = {ref for ref, item in items.items() if own & set(item["uses"])}
     tasks = [task for block in blocks_in(map_file) for task in block["tasks"]]
     return round(100 * sum(task in own or task in linked for task in tasks) / len(tasks)) if tasks else 0
 

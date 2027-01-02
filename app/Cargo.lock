@@ -1761,7 +1761,6 @@ name = "magnesium-window"
 version = "0.1.0"
 dependencies = [
  "block2",
- "libc",
  "mg-core",
  "objc2",
  "objc2-app-kit",
@@ -1772,7 +1771,6 @@ dependencies = [
  "tauri",
  "tauri-build",
  "tauri-plugin-dialog",
- "webkit2gtk",
 ]
 
 [[package]]

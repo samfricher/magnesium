@@ -1,8 +1,9 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use super::evidence::Evidence;
 use super::in_group;
-use super::map::{Block, Carry, LeftOut, Map, Target};
+use super::map::{Block, Carry, Map, Target};
+use super::request::ItemKind;
 use super::scope::Scoped;
 
 pub(crate) struct Standing<'a> {
@@ -72,11 +73,11 @@ impl<'a> Standing<'a> {
     }
 
     pub(crate) fn carried(&self, id: &str) -> Option<&'a Carry> {
-        let mut carried = self.target.carried.iter();
-        carried.find(|carry| {
-            let mut blocks = self.target.blocks.iter();
-            carry.idea == id && blocks.any(|block| block.tasks.contains(&carry.by_item))
-        })
+        let carry = self.target.carried.get(id)?;
+        let mut blocks = self.target.blocks.iter();
+        blocks
+            .any(|block| block.tasks.contains(&carry.by))
+            .then_some(carry)
     }
 
     pub(crate) fn asked(&self, id: &str) -> bool {
@@ -146,89 +147,6 @@ impl<'a> Standing<'a> {
             .collect()
     }
 
-    pub(crate) fn owed(&self, now_ms: i64) -> Vec<LeftOut> {
-        let mut out = self.target.left_out.clone();
-        let mut add = |item: &str, what: &str, block: &Block| {
-            if !out.iter().any(|row| row.item == item) {
-                out.push(LeftOut {
-                    target: self.target.slug.clone(),
-                    item: item.to_owned(),
-                    what: what.to_owned(),
-                    from_block: block.title.clone(),
-                    at_ms: now_ms,
-                });
-            }
-        };
-        for block in &self.target.blocks {
-            let mut tasks = self.still_owed(block);
-            tasks.retain(|task| self.evidence.answered_at(task).is_none());
-            for task in &tasks {
-                add(task, "task", block);
-                for id in self.map.asks(task) {
-                    if self.map.is_form(id) && self.evidence.tried_by(id).is_empty() {
-                        add(id, "form", block);
-                    }
-                }
-            }
-            if block.done.is_none() && (block.tasks.is_empty() || !tasks.is_empty()) {
-                for section in block.sections.iter() {
-                    add(section, "section", block);
-                }
-            }
-        }
-        out
-    }
-
-    pub(crate) fn asked_by_others(&self, task: &str) -> bool {
-        let map = self.map;
-        let asks = map.asks(task);
-        if !asks.iter().any(|id| map.is_form(id)) {
-            return false;
-        }
-        let tasks = self.open_blocks().flat_map(|block| block.tasks.iter());
-        let mut others = tasks
-            .filter(|other| *other != task)
-            .flat_map(|other| map.asks(other))
-            .collect::<BTreeSet<_>>();
-        let behind = others
-            .iter()
-            .chain(&asks)
-            .flat_map(|id| map.ideas_behind(id));
-        let behind = behind.collect::<Vec<_>>();
-        others.extend(behind);
-        asks.iter()
-            .filter(|id| map.is_form(id) || map.counted(id) || map.has_forms(id))
-            .all(|id| others.contains(id) || !self.evidence.tried_by(id).is_empty())
-    }
-
-    pub(crate) fn left_out(&self, owed: &[LeftOut]) -> Vec<LeftOut> {
-        let map = self.map;
-        let blocks = self.open_blocks();
-        let sections: BTreeSet<&str> = blocks.clone().flat_map(|b| words(&b.sections)).collect();
-        let tasks: BTreeSet<&str> = blocks.flat_map(|b| words(&b.tasks)).collect();
-        let asks: BTreeSet<&str> = tasks.iter().flat_map(|task| map.asks(task)).collect();
-        let held = || sections.iter().chain(&tasks).chain(&asks).copied();
-        let places: BTreeSet<&str> = held().chain(held().flat_map(|id| map.above(id))).collect();
-        let still_out = |row: &&LeftOut| {
-            let id = row.item.as_str();
-            map.item(id).is_some()
-                && !self.scoped.is_cut(id)
-                && match row.what.as_str() {
-                    "task" => {
-                        !tasks.contains(id)
-                            && self.evidence.answered_at(id).is_none()
-                            && !self.asked_by_others(id)
-                    }
-                    "form" => !asks.contains(id) && self.evidence.tried_by(id).is_empty(),
-                    _ => {
-                        !places.contains(id)
-                            && !map.above(id).iter().any(|up| sections.contains(up))
-                    }
-                }
-        };
-        owed.iter().filter(still_out).cloned().collect()
-    }
-
     pub(crate) fn forms(&self) -> Forms<'a> {
         let map = self.map;
         let mut out = Forms::default();
@@ -239,23 +157,26 @@ impl<'a> Standing<'a> {
             }
         };
         for id in self.scoped.items.iter().chain(&self.scoped.cut).copied() {
-            let forms = map.children(id).filter(|child| map.kind(child) == "form");
-            match map.kind(id) {
-                "form" | "bridge" => map
+            let forms = map
+                .children(id)
+                .filter(|child| map.is(child, ItemKind::Form));
+            let Some(kind) = map.kind(id) else { continue };
+            match kind {
+                ItemKind::Form | ItemKind::Bridge => map
                     .ideas_behind(id)
                     .into_iter()
                     .for_each(|idea| under(idea, id)),
-                "idea" | "foundation" if !self.scoped.leaves_out(id) => {
+                ItemKind::Idea | ItemKind::Foundation if !self.scoped.leaves_out(id) => {
                     if map.counted(id) {
                         out.without.push(id);
                     }
                     forms.for_each(|form| under(id, form));
                 }
-                "exercise" | "question" | "example"
-                    if !self.scoped.leaves_out(id)
-                        && map.counted(id)
-                        && map.uses(id).any(|used| map.has_forms(used))
-                        && !map.uses(id).any(|used| map.is_form(used)) =>
+                _ if kind.is_problem()
+                    && !self.scoped.leaves_out(id)
+                    && map.counted(id)
+                    && map.uses(id).any(|used| map.has_forms(used))
+                    && !map.uses(id).any(|used| map.is_form(used)) =>
                 {
                     out.no_form_link.push(id);
                 }

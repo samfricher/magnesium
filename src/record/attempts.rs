@@ -4,13 +4,13 @@ use serde_json::{Value, json};
 
 use super::book::{Answer, Book, Part, Task};
 use super::schedule::{Schedule, current_target, pass_days};
-use super::turn::Mark;
+use super::turn::{Mark, Outcome};
 use crate::attempts::local_time;
-use crate::course_map::RecordView;
+use crate::course_map::Map;
 use crate::pass_receipts::{Miss, receipt};
 
-fn title<'a>(view: &'a RecordView, part: &'a Part) -> &'a String {
-    let named = |item| view.items.get(item);
+fn title<'a>(map: &'a Map, part: &'a Part) -> &'a String {
+    let named = |id| map.item(id).map(|item| &item.title);
     named(&part.item)
         .or_else(|| named(&part.home))
         .unwrap_or(&part.item)
@@ -33,8 +33,8 @@ pub(super) fn papers_sat<'a>(book: &'a Book) -> BTreeSet<&'a String> {
         .collect()
 }
 
-fn row(view: &RecordView, answer: &Answer, part: &Part, task: Option<&Task>) -> Value {
-    let title = title(view, part);
+fn row(map: &Map, answer: &Answer, part: &Part, task: Option<&Task>) -> Value {
+    let title = title(map, part);
     let on_test = answer.is_test();
     let reference = answer.reference.as_ref();
     let asked = reference
@@ -55,15 +55,15 @@ fn row(view: &RecordView, answer: &Answer, part: &Part, task: Option<&Task>) -> 
 }
 
 pub(super) fn rows(book: &Book) -> Vec<Value> {
-    let view = book.view;
+    let map = &book.course.map;
     let pass_day = pass_days(book);
     let mut before: BTreeMap<&str, Vec<Miss>> = BTreeMap::new();
     let mut passes: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
     let mut rows = Vec::new();
     for (answer, part) in book.marks_by_time() {
-        let mut row = row(view, answer, part, book.task(answer.task));
+        let mut row = row(map, answer, part, book.task(answer.task));
         let pass = pass_day.get(&(answer.no, &*part.home));
-        row["cold"] = json!(part.outcome == "pass");
+        row["cold"] = json!(part.outcome == Outcome::Pass);
         row["outcome"] = json!(part.outcome);
         row["error"] = json!(part.error);
         row["pass"] = json!(pass);
@@ -86,7 +86,7 @@ pub(super) fn rows(book: &Book) -> Vec<Value> {
             .map(|note| note.trim().trim_end_matches('.'));
         let label = note
             .filter(|note| !note.is_empty())
-            .unwrap_or(title(view, part));
+            .unwrap_or(title(map, part));
         earlier.push(Miss {
             day: answer.day,
             label: label.to_owned(),

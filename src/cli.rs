@@ -5,29 +5,21 @@ use clap::{Arg, ArgAction, ArgMatches, Command, value_parser};
 use serde_json::Value;
 
 use crate::{
-    adapter, attempts, closing, course_map, diagnostics, digest, hooks, lesson, mcp, record,
+    adapter, attempts, closing, course_map, diagnostics, home, hooks, lesson, mcp, record,
     retrieval, workspace,
 };
 
-const AS_OF: &str = "This time (RFC 3339, such as 2026-11-21T14:00:00-05:00)";
-
-pub(crate) fn show(
-    found: Result<Value, String>,
-    as_json: bool,
-    text: impl FnOnce(&Value) -> String,
-) -> ExitCode {
+pub(crate) fn show(found: Result<Value, String>) -> ExitCode {
     match found {
-        Ok(value) if as_json => {
-            let whole = format!("{value:#}\n");
-            print!("{whole}");
+        Ok(value) => {
+            println!("{value:#}");
+            ExitCode::SUCCESS
         }
-        Ok(value) => print!("{}", text(&value)),
         Err(error) => {
             eprintln!("magnesium: {error}");
-            return ExitCode::FAILURE;
+            ExitCode::FAILURE
         }
     }
-    ExitCode::SUCCESS
 }
 
 fn flag(name: &'static str, help: &'static str) -> Arg {
@@ -41,8 +33,7 @@ fn option(name: &'static str, value: &'static str, help: &'static str) -> Arg {
     Arg::new(name).long(name).value_name(value).help(help)
 }
 
-fn public() -> [Command; 9] {
-    let json = |help| flag("json", help);
+fn public() -> [Command; 8] {
     let target = || {
         option(
             "target",
@@ -53,39 +44,26 @@ fn public() -> [Command; 9] {
     [
         Command::new("init")
             .about("Initialize Magnesium in a workspace")
-            .arg(Arg::new("path").value_name("PATH").value_parser(value_parser!(PathBuf)))
-            .arg(json("Emit stable machine-readable workspace status")),
+            .arg(Arg::new("path").value_name("PATH").value_parser(value_parser!(PathBuf))),
         Command::new("info")
-            .about("Report passive Magnesium status")
-            .arg(json("Print the status as JSON on one line instead of pretty-printed")),
-        Command::new("digest").about(
-            "Summarize this study folder and its learner record without changing them",
-        ),
+            .about("Report passive Magnesium status"),
         Command::new("attempts")
-            .about("List every answer the tutor marked, with its question, mark, date, help and confidence")
-            .arg(json("Print the answers as JSON instead of text")),
+            .about("List every answer the tutor marked, with its question, mark, date, help and confidence"),
         Command::new("lesson")
             .about("Show the lesson a conversation is in: what it is for, the day it was last studied and the task open now")
             .arg(option(
                 "conversation",
                 "ID",
                 "The Claude Code conversation's id; without it, the folder's most recently changed lesson",
-            ))
-            .arg(json("Print the lesson as JSON instead of text")),
+            )),
         Command::new("map")
             .about("Show the course map for a test or goal: every item in scope, what each uses, and what was never asked")
-            .arg(target())
-            .arg(option("as-of", "TIME", AS_OF).long_help(
-                "Print the test date, hours, cuts and other facts as the map held them at this time (RFC 3339, such as 2026-11-21T14:00:00-05:00), instead of the map as it is now",
-            ))
-            .arg(json("Print the map as JSON, with every item in scope, instead of text")),
+            .arg(target()),
         Command::new("schedule")
             .about("Show the ask-again list for a test or goal: what is due, each item's passes and last result, and the order they are asked in")
-            .arg(target())
-            .arg(json("Print the schedule as JSON, with every item, instead of text")),
+            .arg(target()),
         Command::new("closing")
-            .about("Show what today earned and when each skill answered today can count next, as a sitting's end shows it")
-            .arg(json("Print the lines and the current sitting as JSON instead of text")),
+            .about("Show what today earned and when each skill answered today can count next, as a sitting's end shows it"),
         Command::new("searchable")
             .about("Report whether the tutor's source search will read each named file, and why not")
             .arg(
@@ -95,8 +73,7 @@ fn public() -> [Command; 9] {
                     .num_args(1..)
                     .required(true)
                     .help("Files in this study folder, from its root or from where you are"),
-            )
-            .arg(json("Print the answers as JSON instead of text")),
+            ),
     ]
 }
 
@@ -110,7 +87,7 @@ fn internal() -> Command {
             Command::new("index"),
             Command::new("message").arg(Arg::new("event").long("event").required(true)),
             Command::new("home"),
-            Command::new("map").arg(Arg::new("target").long("target")),
+            Command::new("reply").arg(Arg::new("lesson").long("lesson").required(true)),
             Command::new("standing")
                 .arg(Arg::new("add").long("add").allow_hyphen_values(true))
                 .arg(Arg::new("end").long("end").conflicts_with("add"))
@@ -136,6 +113,7 @@ fn command() -> Command {
         .about("Local workspace-attached learning support for the individual human learner")
         .disable_help_subcommand(true)
         .arg_required_else_help(true)
+        .arg(flag("json", "").global(true).hide(true))
         .subcommands(public())
         .subcommand(
             Command::new("adapter")
@@ -156,16 +134,14 @@ pub fn run() -> ExitCode {
     let matches = command().get_matches();
     let (name, given) = matches.subcommand().expect("clap requires it");
     let text = |name: &str| given.get_one::<String>(name).map(String::as_str);
-    let json = || given.get_flag("json");
     match name {
-        "init" => workspace::run_init(given.get_one::<PathBuf>("path"), json()),
-        "info" => diagnostics::print_info(json()),
-        "digest" => digest::print_digest(),
-        "attempts" => attempts::print_attempts(json()),
-        "lesson" => lesson::print_lesson(text("conversation"), json()),
-        "map" => course_map::print_map(text("target"), text("as-of"), json()),
-        "schedule" => record::print_schedule(text("target"), json()),
-        "closing" => closing::print_closing(json()),
+        "init" => workspace::run_init(given.get_one::<PathBuf>("path")),
+        "info" => diagnostics::print_info(),
+        "attempts" => attempts::print_attempts(),
+        "lesson" => lesson::print_lesson(text("conversation")),
+        "map" => record::by_hand(|workspace, _| course_map::for_window(workspace, text("target"))),
+        "schedule" => record::print_schedule(text("target")),
+        "closing" => closing::print_closing(),
         "searchable" => {
             let paths: Vec<PathBuf> = given
                 .get_many("paths")
@@ -173,7 +149,7 @@ pub fn run() -> ExitCode {
                 .flatten()
                 .cloned()
                 .collect();
-            retrieval::run_searchable(&paths, json())
+            retrieval::run_searchable(&paths)
         }
         _ => match given.subcommand() {
             Some((name, given)) => run_internal(name, given),
@@ -193,8 +169,8 @@ fn run_internal(name: &str, given: &ArgMatches) -> ExitCode {
         "message" => {
             record::by_hand(|workspace, _| record::message_by_hand(workspace, needed("event")))
         }
-        "home" => digest::print_for_window(),
-        "map" => record::by_hand(|workspace, _| course_map::for_window(workspace, text("target"))),
+        "home" => home::print_home(),
+        "reply" => record::by_hand(|workspace, _| home::after_a_reply(workspace, needed("lesson"))),
         "standing" => record::by_hand(|workspace, now_ms| {
             record::standing_by_hand(
                 workspace,

@@ -102,7 +102,10 @@ const OPS = {
   focus: async (op) => (await named(op)).focus(),
   type: async ({ text, replace }) => {
     if (replace) await page.keyboard.press("ControlOrMeta+A");
-    await page.keyboard.type(text);
+    for (const [n, line] of text.split("\n").entries()) {
+      if (n) await page.keyboard.press("Shift+Enter");
+      await page.keyboard.type(line);
+    }
   },
   key: ({ key }) => page.keyboard.press(key),
 };
@@ -117,7 +120,6 @@ const MOVES = {
       return {
         formulas: all(".formula").length,
         undrawn: all(".formula:not([data-tex])").map(words),
-        failed: all('[data-role="visual"][data-failed]').map((each) => each.dataset.failed || words(each)),
         wide: document.documentElement.scrollWidth > window.innerWidth + 1 ? [document.title || "the window"] : [],
       };
     }),

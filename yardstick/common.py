@@ -10,6 +10,8 @@ from contextlib import closing
 from datetime import datetime
 from pathlib import Path
 
+import old_map
+
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent
 
@@ -57,6 +59,42 @@ def luck(gaps: list[float]) -> float:
 
 def opened(path: Path):
     return closing(sqlite3.connect(f"file:{path}?mode=ro", uri=True))
+
+
+def course_map(path: Path) -> dict:
+    with opened(path) as db:
+        return old_map.document(db) if old_map.has_tables(db) else json.loads(db.execute("SELECT document FROM map").fetchone()[0])
+
+
+def in_tables(path: Path) -> bool:
+    with opened(path) as db:
+        return old_map.has_tables(db)
+
+
+def fit_map(path: Path, binary: Path):
+    wants_tables = b"facts_now" in Path(binary).read_bytes()
+    if not in_tables(path):
+        if wants_tables:
+            raise SystemExit(f"{binary} is too old to read this course's map. Use a course saved by a version as old as it.")
+    elif wants_tables:
+        with closing(sqlite3.connect(path)) as db, db:
+            old_map.complete(db)
+    else:
+        map_file(path, course_map(path))
+
+
+def map_file(path: Path, value: dict):
+    Path(path).unlink(missing_ok=True)
+    with closing(sqlite3.connect(path)) as db, db:
+        db.execute("CREATE TABLE map(document TEXT NOT NULL)")
+        db.execute("CREATE TABLE pages(path TEXT PRIMARY KEY, sha256 TEXT NOT NULL)")
+        db.execute("INSERT INTO map VALUES (?)", (json.dumps({"files": [], "items": [], "uses": {}, "targets": [], **value}),))
+
+
+def change_map(path: Path, change):
+    with closing(sqlite3.connect(path)) as db, db:
+        value = json.loads(db.execute("SELECT document FROM map").fetchone()[0])
+        db.execute("UPDATE map SET document = ?", (json.dumps(change(value), ensure_ascii=False),))
 
 
 def copied(source: Path, to: Path):

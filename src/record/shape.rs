@@ -195,9 +195,9 @@ enum Place {
 
 fn place(book: &Book, id: &str) -> Place {
     let answered = || book.marks().any(|(_, part)| part.item == id);
-    if book.view.has_no_map() || book.view.items.contains_key(id) {
+    if book.course.map.items.is_empty() || book.course.map.item(id).is_some() {
         Place::Known
-    } else if book.view.retired.contains(id) || book.moves.gone(id) {
+    } else if book.course.map.retired.contains(id) || book.moves.gone(id) {
         Place::Removed
     } else if answered() {
         Place::Known
@@ -207,7 +207,7 @@ fn place(book: &Book, id: &str) -> Place {
 }
 
 pub(super) fn place_items(book: &Book, request: &mut TurnRequest) -> Result<Vec<String>, String> {
-    let on_map = |id: &str| book.view.items.contains_key(id);
+    let on_map = |id: &str| book.course.map.item(id).is_some();
     let follow = |id: &mut String| {
         if id.trim().len() < id.len() {
             *id = id.trim().to_owned();
@@ -227,8 +227,8 @@ pub(super) fn place_items(book: &Book, request: &mut TurnRequest) -> Result<Vec<
             Ok(Place::Removed) => "removed from the course map",
             Ok(Place::Unknown) => "not on the course map",
         };
-        let near = crate::course_map::nearest_items(&book.view.items, &one.item, 3);
-        let near: Vec<String> = near.iter().map(|id| book.view.named(id)).collect();
+        let near = crate::course_map::nearest_items(&book.course.map, &one.item, 3);
+        let near: Vec<String> = near.iter().map(|id| book.course.map.named(id)).collect();
         let next = if near.is_empty() {
             "find its id with course_map read".to_owned()
         } else {

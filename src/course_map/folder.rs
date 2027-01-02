@@ -4,13 +4,13 @@ use std::path::Path;
 use serde_json::{Value, json};
 
 use super::find::inside;
-use super::map::{Item, Map};
+use super::map::{Item, Map, Origin, Placed};
 use super::plan::Standing;
 use super::views::noted;
 use super::without_nulls;
 use crate::retrieval::{
-    DOCUMENT_EXTENSIONS, IMAGE_EXTENSIONS, IndexedFile, PAGE_CODE_EXTENSIONS, SUPPORTED_EXTENSIONS,
-    has_extension, page_code_folder, parent,
+    DOCUMENT_EXTENSIONS, IMAGE_EXTENSIONS, LeftOut, ListedFile, PAGE_CODE_EXTENSIONS,
+    SUPPORTED_EXTENSIONS, State, has_extension, page_code_folder, parent,
 };
 use crate::workspace::{Workspace, source_index_path};
 
@@ -24,17 +24,17 @@ pub(crate) fn page_code(path: &str) -> bool {
         || (page_code_folder(path).is_some() && !course_document)
 }
 
-fn kind_of(file: &IndexedFile) -> &'static str {
+fn kind_of(file: &ListedFile) -> &'static str {
     let is = |extensions| has_extension(Path::new(&file.path), extensions);
-    match (file.source_kind.as_str(), file.exclusion_reason.as_deref()) {
-        (_, Some("sensitive" | "sensitive_content")) => "private",
-        ("pdf", _) => "pdf",
-        ("text", _) => "text",
-        _ if is(IMAGE_EXTENSIONS) => "image",
-        _ if is(DOCUMENT_EXTENSIONS) => "document",
-        (_, Some("too_large")) if is(&["pdf"]) => "pdf",
-        (_, Some("too_large")) if is(SUPPORTED_EXTENSIONS) => "text",
-        _ => "other",
+    match file.state {
+        State::LeftOut(LeftOut::PrivateName | LeftOut::SecretText) => "private",
+        State::LeftOut(_) if is(IMAGE_EXTENSIONS) => "image",
+        State::LeftOut(_) if is(DOCUMENT_EXTENSIONS) => "document",
+        State::LeftOut(LeftOut::TooLarge) if is(&["pdf"]) => "pdf",
+        State::LeftOut(LeftOut::TooLarge) if is(SUPPORTED_EXTENSIONS) => "text",
+        State::LeftOut(_) => "other",
+        _ if is(&["pdf"]) => "pdf",
+        _ => "text",
     }
 }
 
@@ -46,7 +46,7 @@ pub(crate) fn is_a_page_of(map: &Map, path: &str) -> bool {
         })
 }
 
-fn listing(list: &[&IndexedFile], shown: usize, note: &str) -> Value {
+fn listing(list: &[&ListedFile], shown: usize, note: &str) -> Value {
     if list.is_empty() {
         return Value::Null;
     }
@@ -55,7 +55,7 @@ fn listing(list: &[&IndexedFile], shown: usize, note: &str) -> Value {
 
 pub(crate) fn beside_the_scope(
     standing: &Standing<'_>,
-    files: &[IndexedFile],
+    files: &[ListedFile],
     shown: usize,
 ) -> Value {
     let Standing { map, scoped, .. } = standing;
@@ -63,33 +63,31 @@ pub(crate) fn beside_the_scope(
         let file = map.file(id).or_else(|| map.file_of(map.item(id)?));
         file.map(|file| file.path.as_str())
     };
-    let rows = |state: &'static str| {
+    let rows = |cut: bool| {
         let rows = standing.target.scope.iter();
-        let rows = rows.filter(move |row| row.state == state);
+        let rows = rows.filter(move |row| (row.placed != Placed::In) == cut);
         rows.filter_map(|row| path_of(&row.r#ref))
     };
-    let files_of = |ids: &[&str], state: &'static str| {
+    let files_of = |ids: &[&str], cut: bool| {
         let paths = ids.iter().filter_map(|id| path_of(id));
-        paths.chain(rows(state)).collect::<BTreeSet<_>>()
+        paths.chain(rows(cut)).collect::<BTreeSet<_>>()
     };
-    let cut = files_of(&scoped.cut, "cut");
-    let put_in = files_of(&scoped.items, "in");
-    let named: BTreeSet<&str> = rows("in").collect();
+    let cut = files_of(&scoped.cut, true);
+    let put_in = files_of(&scoped.items, false);
+    let named: BTreeSet<&str> = rows(false).collect();
     let folders: BTreeSet<Option<&Path>> = named.iter().map(|p| Path::new(p).parent()).collect();
     let stem = |path: &str| Path::new(path).with_extension("");
     let stems: BTreeSet<_> = named.iter().map(|path| stem(path)).collect();
 
-    let readable = |file: &IndexedFile| file.index_status == "indexed" && file.has_text;
-    let by_eye = |file: &IndexedFile| {
-        let left_out = file.exclusion_reason.as_deref();
-        !readable(file)
+    let by_eye = |file: &ListedFile| {
+        !file.readable()
             && matches!(kind_of(file), "image" | "document" | "pdf" | "text")
-            && matches!(left_out, None | Some("unsupported" | "too_large"))
+            && !matches!(file.state, State::LeftOut(why) if !matches!(why, LeftOut::Unsupported | LeftOut::TooLarge))
     };
     let undecided = files.iter().filter(|file| {
         let path = file.path.as_str();
         !page_code(path)
-            && (readable(file) || by_eye(file))
+            && (file.readable() || by_eye(file))
             && folders.contains(&Path::new(path).parent())
             && !is_a_page_of(map, path)
             && !put_in.contains(path)
@@ -103,13 +101,13 @@ pub(crate) fn beside_the_scope(
         files.map(|file| &*file.path).collect::<BTreeSet<_>>()
     };
     let read = with_items(|_| true);
-    let sectioned = with_items(|item| item.origin == "extracted");
+    let sectioned = with_items(|item| item.origin == Origin::Extracted);
     let mut unread = cut_too;
     unread.retain(|file| by_eye(file) && !read.contains(file.path.as_str()));
 
     let titled = files
         .iter()
-        .filter(|file| readable(file) && !page_code(&file.path) && file.titled > 0)
+        .filter(|file| file.readable() && !page_code(&file.path) && file.titled > 0)
         .map(|file| (stem(&file.path), file))
         .collect::<BTreeMap<_, _>>();
     let copies = named.iter().filter(|path| !sectioned.contains(*path));
@@ -131,8 +129,7 @@ pub(crate) fn inventory(workspace: &Workspace, prefix: Option<&str>) -> Result<V
             json!({"indexed": false, "note": "The folder has not been indexed yet. Ask again in a moment."}),
         );
     }
-    let files = crate::retrieval::indexed_files(&index).map_err(|e| e.to_string())?;
-    let status = crate::retrieval::folder_files(&index).ok();
+    let files = crate::retrieval::list_files(&index).map_err(|e| e.to_string())?;
     let map = super::store::load(workspace)?.map_or_else(Map::default, |(_, map)| map);
     let on_map: BTreeMap<&str, _> = map.files.iter().map(|file| (&*file.path, file)).collect();
     let mut changed = Vec::new();
@@ -141,10 +138,7 @@ pub(crate) fn inventory(workspace: &Workspace, prefix: Option<&str>) -> Result<V
     let mut listing = Vec::new();
     let mut page_files = 0;
     for file in &files {
-        if matches!(
-            file.exclusion_reason.as_deref(),
-            Some("magnesiumignore" | "built_in")
-        ) {
+        if let State::LeftOut(LeftOut::Ignored | LeftOut::BuiltIn) = file.state {
             continue;
         }
         if page_code(&file.path) {
@@ -157,8 +151,8 @@ pub(crate) fn inventory(workspace: &Workspace, prefix: Option<&str>) -> Result<V
             continue;
         }
         let text = matches!(kind, "text" | "pdf");
-        let readable = text && file.index_status == "indexed" && file.has_text;
-        let waiting = text && file.index_status == "pending";
+        let readable = text && file.readable();
+        let waiting = text && file.state == State::Waiting;
         let eye = !waiting && (!readable || (kind == "pdf" && file.titled == 0));
         let mapped = on_map.get(&*file.path);
         let counted = [true, readable, file.titled > 0, eye, mapped.is_some()];
@@ -181,12 +175,14 @@ pub(crate) fn inventory(workspace: &Workspace, prefix: Option<&str>) -> Result<V
             })));
         }
         if let Some(mapped) = mapped
-            && let (Some(then), Some(now)) = (&mapped.content_sha256, &file.content_sha256)
+            && let (Some(then), Some(now)) = (&mapped.content_sha256, file.sha256())
             && then != now
         {
             changed.push(json!({"path": file.path, "code": mapped.code}));
         }
     }
+    let count =
+        |wanted: fn(&State) -> bool| files.iter().filter(|file| wanted(&file.state)).count();
     let not_listed = folders.len().saturating_sub(LISTED_FOLDERS);
     let folders = folders.into_iter().take(LISTED_FOLDERS).map(|(folder, c)| json!({
         "folder": folder, "files": c[0], "readable": c[1], "with_titles": c[2], "read_by_eye": c[3], "on_map": c[4],
@@ -197,8 +193,8 @@ pub(crate) fn inventory(workspace: &Workspace, prefix: Option<&str>) -> Result<V
         "folders": folders.collect::<Vec<_>>(),
         "note": "read_by_eye counts images, documents, scans and PDFs with no titles: the runtime cannot name their sections, so the planning run reads them and adds their items. Files left out for privacy are counted under private and never listed.",
         "folders_not_listed": Some(not_listed).filter(|more| *more > 0),
-        "indexed": status.as_ref().map(|status| format!("{} of {} readable files", status.indexed, status.readable)),
-        "first_scan_done": status.map(|status| status.first_scan_done),
+        "indexed": format!("{} of {} readable files", count(|state| matches!(state, State::Read { .. })), count(|state| !matches!(state, State::LeftOut(_)))),
+        "first_scan_done": !files.is_empty(),
         "listing": prefix.map(|_| listing),
         "changed_since_mapped": noted("files", changed.into_iter(), "These files changed after their items were taken: read them again and revise their items."),
     })))

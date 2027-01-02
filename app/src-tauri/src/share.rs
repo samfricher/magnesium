@@ -7,7 +7,7 @@ use objc2::runtime::AnyObject;
 use objc2::MainThreadOnly;
 use objc2_app_kit::NSSharingServicePicker;
 use objc2_foundation::{NSArray, NSPoint, NSRect, NSRectEdge, NSSize, NSString, NSURL};
-use tauri::{State, WebviewWindow};
+use tauri::{Manager as _, WebviewWindow};
 
 use crate::webkit;
 
@@ -16,10 +16,8 @@ thread_local! {
 }
 
 #[tauri::command(async)]
-#[allow(clippy::too_many_arguments)]
 pub fn share_file(
     window: WebviewWindow,
-    manager: State<'_, Manager>,
     folder: PathBuf,
     path: String,
     x: f64,
@@ -27,6 +25,7 @@ pub fn share_file(
     width: f64,
     height: f64,
 ) -> Result<(), String> {
+    let manager = window.state::<Manager>();
     let file = manager.shareable_at(&folder, &path)?;
     webkit::on_view(&window, move |view, _| {
         let file = NSURL::fileURLWithPath(&NSString::from_str(&file.to_string_lossy()));

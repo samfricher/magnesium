@@ -1,8 +1,14 @@
+use std::fs;
+
+use rusqlite::Connection;
 use serde_json::{Value, json};
 
 use crate::support::TestEnvironment;
 use crate::support::mcp::McpClient;
-use crate::support::sources::{Course, eventually, open_index, source_test_guard, write_source};
+use crate::support::sources::{
+    Course, PdfLine, eventually, open_index, pdf_that_takes_minutes, pdf_with, source_test_guard,
+    write_source,
+};
 
 const LESSONS: usize = 200;
 const IN_BACKGROUND: &[(&str, &str)] = &[("MAGNESIUM_NO_BACKGROUND_INDEX", "0")];
@@ -20,8 +26,7 @@ fn write_lessons(environment: &TestEnvironment) {
 fn indexed(environment: &TestEnvironment, pattern: &str) -> usize {
     open_index(environment)
         .query_row(
-            "SELECT count(*) FROM source_manifest
-             WHERE display_path LIKE ?1 AND index_status = 'indexed'",
+            "SELECT count(*) FROM files WHERE path LIKE ?1 AND state LIKE '{\"read\"%'",
             [pattern],
             |row| row.get::<_, u32>(0),
         )
@@ -35,17 +40,23 @@ fn wait_for_lessons(environment: &TestEnvironment) {
 }
 
 #[test]
-fn one_search_leads_to_a_fully_indexed_folder() {
-    let mut course = Course::new(&[]);
-    write_lessons(&course.environment);
-    let first = course.search(json!({"query": "spaced retrieval"}));
-    assert_ne!(first["coverage"], "complete", "{first}");
-    wait_for_lessons(&course.environment);
-    let then = course.search_when_read(json!({"query": "spaced retrieval"}));
-    let readable = then["files"]["readable"].as_u64().unwrap();
-    assert!(readable > LESSONS as u64, "{then}");
-    assert_eq!(then["files"]["indexed"], readable, "{then}");
-    course.close();
+fn a_search_during_the_first_read_waits_and_finds_the_file_that_answers_it() {
+    let _one = source_test_guard();
+    let environment = TestEnvironment::study();
+    let line = |at: i64| PdfLine {
+        size: 10,
+        y: 760 - at % 720,
+        text: "the walrus theorem",
+    };
+    let pages = (0..10).map(|_| (0..2_000).map(line).collect());
+    let book = pdf_with(&pages.collect::<Vec<_>>(), &[]);
+    write_source(&environment.workspace, "book.pdf", book);
+    let mut client = McpClient::spawn(&environment, IN_BACKGROUND);
+    client.initialize();
+    let found = client.call_value(2, "search_sources", json!({"query": "walrus theorem"}));
+    assert_eq!(found["hits"][0]["path"], "book.pdf", "{found}");
+    assert!(found["still_reading"].is_null(), "{found}");
+    client.close_cleanly();
 }
 
 #[test]
@@ -56,7 +67,7 @@ fn init_indexes_the_folder_before_any_search() {
     let output = environment
         .command()
         .env("MAGNESIUM_NO_BACKGROUND_INDEX", "0")
-        .args(["init", "--json"])
+        .args(["init"])
         .output()
         .unwrap();
     let report: Value = serde_json::from_slice(&output.stdout).unwrap();
@@ -65,31 +76,76 @@ fn init_indexes_the_folder_before_any_search() {
 }
 
 #[test]
-fn a_running_server_keeps_up_with_the_folder_without_a_search() {
-    let course = Course::with_env(&[("notes/early.md", b"early\n")], IN_BACKGROUND);
-    eventually("the first file is indexed", || {
-        indexed(&course.environment, "notes/early.md") == 1
+fn a_damaged_index_is_built_again() {
+    let _one = source_test_guard();
+    let environment = TestEnvironment::study();
+    write_lessons(&environment);
+    environment.json(&["_internal", "index"]);
+    let path = environment.control("index/source-search.sqlite");
+    let index = Connection::open(&path).unwrap();
+    let (page, size): (u32, u32) = index
+        .query_row(
+            "SELECT rootpage, page_size FROM sqlite_schema, pragma_page_size
+             WHERE name = 'passages'",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+    drop(index);
+    let mut bytes = fs::read(&path).unwrap();
+    bytes[((page - 1) * size) as usize..(page * size) as usize].fill(0);
+    fs::write(&path, bytes).unwrap();
+    let mut client = McpClient::spawn(&environment, &[]);
+    client.initialize();
+    let mut search = || {
+        let request = json!({"query": "spaced retrieval note 7"});
+        client.call_value(2, "search_sources", request)
+    };
+    let first = search();
+    assert!(first["still_reading"].is_string(), "{first}");
+    eventually("the lessons are read again with nothing more asked", || {
+        indexed(&environment, "notes/lesson-%") == LESSONS
     });
+    assert_eq!(search()["hits"][0]["path"], "notes/lesson-007.md");
+    client.close_cleanly();
+    let found: String = open_index(&environment)
+        .query_row("PRAGMA quick_check(1)", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(found, "ok");
+    assert_eq!(indexed(&environment, "notes/lesson-%"), LESSONS);
+}
+
+#[test]
+fn a_file_added_during_a_lesson_is_known_to_the_very_next_call() {
+    let mut course = Course::with_env(&[("notes/early.md", b"early\n")], IN_BACKGROUND);
+    course.read_everything();
     write_lessons(&course.environment);
-    wait_for_lessons(&course.environment);
     course.write("notes/early.md", "edited afterwards\n");
-    eventually("the edit is indexed", || {
-        let body: String = course
-            .index()
-            .query_row(
-                "SELECT coalesce(max(body), '') FROM source_candidates
-                 WHERE manifest_id = (SELECT manifest_id FROM source_manifest
-                     WHERE display_path = 'notes/early.md')",
-                [],
-                |row| row.get(0),
-            )
-            .unwrap();
-        body == "edited afterwards\n"
-    });
-    std::fs::remove_file(course.folder().join("notes/early.md")).unwrap();
-    eventually("the deleted file is gone", || {
-        indexed(&course.environment, "notes/early.md") == 0
-    });
+    let map = json!({"action": "inventory"});
+    let found = course.call("course_map", map).unwrap();
+    assert_eq!(found["indexed"], "202 of 202 readable files", "{found}");
+    assert_eq!(course.found("afterwards"), ["notes/early.md"]);
+    course.close();
+}
+
+#[test]
+fn small_files_are_read_at_once_beside_pdfs_that_take_minutes() {
+    let book = pdf_that_takes_minutes();
+    let small = pdf_with(
+        &[vec![PdfLine {
+            size: 10,
+            y: 700,
+            text: "a walrus slide",
+        }]],
+        &[],
+    );
+    let mut course = Course::new(&[("slides.pdf", &small)]);
+    for name in ["one.pdf", "two.pdf", "three.pdf"] {
+        course.write(name, &book);
+    }
+    assert_eq!(course.inspect("slides.pdf")["text"], "a walrus slide\n");
+    course.write("late.md", "a late walrus\n");
+    assert_eq!(course.inspect("late.md")["text"], "a late walrus\n");
     course.close();
 }
 
@@ -99,10 +155,11 @@ fn closing_the_server_stops_the_pdf_it_is_reading() {
     use std::process::{Command, Stdio};
     use std::time::{Duration, Instant};
 
-    use crate::support::sources::pdf_that_takes_minutes;
-
     let mut course = Course::new(&[("textbook.pdf", &pdf_that_takes_minutes())]);
-    course.search(json!({"query": "textbook"}));
+    course.write("notes.md", "walrus\n");
+    let found = course.search(json!({"query": "walrus"}));
+    assert_eq!(found["hits"][0]["path"], "notes.md", "{found}");
+    assert!(found["still_reading"].is_string(), "{found}");
     let McpClient {
         mut child,
         stdin,

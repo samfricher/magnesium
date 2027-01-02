@@ -1,14 +1,13 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::map::{Item, Map, ScopeRow, Target};
-use super::request::SlotWrite;
+use super::map::{File, Item, Map, Origin, Placed, Target};
+use super::request::{ItemKind, SlotWrite};
 use super::tenth;
-use crate::record::is_problem;
 
 pub(crate) struct Scoped<'a> {
     pub(crate) map: &'a Map,
     pub(crate) target: &'a Target,
-    states: BTreeMap<&'a str, &'a str>,
+    states: BTreeMap<&'a str, &'a Placed>,
     pub(crate) items: Vec<&'a str>,
     pub(crate) cut: Vec<&'a str>,
     placed: BTreeSet<&'a str>,
@@ -20,20 +19,23 @@ impl<'a> Scoped<'a> {
         let mut scoped = Self {
             map,
             target,
-            states: states.map(|row| (&*row.r#ref, &*row.state)).collect(),
+            states: states.map(|row| (&*row.r#ref, &row.placed)).collect(),
             items: Vec::new(),
             cut: Vec::new(),
             placed: BTreeSet::new(),
         };
+        let codes = map.files.iter().map(|file| (&*file.code, Vec::new()));
+        let mut files: BTreeMap<&str, Vec<&str>> = codes.collect();
+        for item in &map.items {
+            if let Some(inside) = item.file.as_deref().and_then(|code| files.get_mut(code)) {
+                inside.push(&item.id);
+            }
+        }
         let mut seen = BTreeSet::new();
-        for row in target.scope.iter().filter(|row| row.state == "in") {
-            let ids = if map.file(&row.r#ref).is_some() {
-                map.in_file(&row.r#ref).map(|item| &*item.id).collect()
-            } else {
-                map.under(&row.r#ref)
-            };
-            for id in ids {
-                if map.kind(id) == "task" || !seen.insert(id) {
+        for row in target.scope.iter().filter(|row| row.placed == Placed::In) {
+            let inside = files.get(&*row.r#ref).cloned();
+            for id in inside.unwrap_or_else(|| map.under(&row.r#ref)) {
+                if map.is(id, ItemKind::Task) || !seen.insert(id) {
                     continue;
                 }
                 if scoped.state_is_cut(id) {
@@ -49,7 +51,7 @@ impl<'a> Scoped<'a> {
         scoped.cut.extend(cut);
         scoped.placed = scoped.items.iter().copied().collect();
         let bridges = every().filter(|id| {
-            map.kind(id) == "bridge"
+            map.is(id, ItemKind::Bridge)
                 && !scoped.holds(id)
                 && !scoped.leaves_out(id)
                 && map.uses.contains_key(*id)
@@ -68,11 +70,12 @@ impl<'a> Scoped<'a> {
     fn state_is_cut(&self, id: &str) -> bool {
         let file = self.map.item(id).and_then(|item| item.file.as_deref());
         let mut places = std::iter::once(id).chain(self.map.above(id)).chain(file);
-        places.find_map(|place| self.states.get(place)) == Some(&"cut")
+        let nearest = places.find_map(|place| self.states.get(place));
+        matches!(nearest, Some(Placed::Cut { .. }))
     }
 
     pub(crate) fn leaves_out(&self, id: &str) -> bool {
-        self.map.kind(id) != "task" && self.state_is_cut(id)
+        !self.map.is(id, ItemKind::Task) && self.state_is_cut(id)
     }
 
     pub(crate) fn is_cut(&self, id: &str) -> bool {
@@ -81,17 +84,28 @@ impl<'a> Scoped<'a> {
                 && self.map.uses(id).all(|used| self.state_is_cut(used)))
     }
 
-    pub(crate) fn cuts(&self) -> impl Iterator<Item = &'a ScopeRow> + use<'a> {
-        self.target.scope.iter().filter(|row| row.state == "cut")
+    pub(crate) fn cuts(&self) -> impl Iterator<Item = Cut<'a>> + use<'a> {
+        self.target
+            .scope
+            .iter()
+            .filter_map(|row| match &row.placed {
+                Placed::In => None,
+                Placed::Cut { reason, agreed } => Some(Cut {
+                    r#ref: &row.r#ref,
+                    reason,
+                    agreed: *agreed,
+                }),
+            })
     }
 
     pub(crate) fn is_spare(&self, id: &str) -> bool {
         let map = self.map;
-        let problem = |id: &str| matches!(map.kind(id), "exercise" | "example");
         let direct = |used: &str| {
-            problem(id) && !problem(used) && !matches!(map.kind(used), "question" | "task")
+            !map.is(id, ItemKind::Question)
+                && !map.is_problem(used)
+                && !map.is(used, ItemKind::Task)
         };
-        (problem(id) || map.kind(id) == "question")
+        map.is_problem(id)
             && map
                 .uses(id)
                 .any(|used| self.holds(used) && (map.is_form(used) || direct(used)))
@@ -107,7 +121,7 @@ impl<'a> Scoped<'a> {
                 .filter(|id| map.item(id).is_some() && !self.leaves_out(id))
                 .map(|id| {
                     let mut inside = map.under(id);
-                    if crate::record::asks_what_it_uses(map.kind(id)) {
+                    if map.asks_what_it_uses(id) {
                         inside.extend(map.uses(id));
                     }
                     (id, inside)
@@ -145,15 +159,26 @@ impl<'a> Scoped<'a> {
         let map = self.map;
         let tops = self.items.iter().copied().filter(|id| {
             let parent = map.item(id).and_then(|item| item.parent.as_deref());
-            matches!(map.kind(id), "section" | "reading" | "idea")
-                && parent.is_none_or(|parent| !self.holds(parent))
+            matches!(
+                map.kind(id),
+                Some(ItemKind::Section | ItemKind::Reading | ItemKind::Idea)
+            ) && parent.is_none_or(|parent| !self.holds(parent))
         });
         let mut rows = tops
             .map(|id| Weight::new(map, id))
             .collect::<Vec<Weight<'_>>>();
-        let hit = |rows: &[Weight<'_>], id: &str| {
-            let hit = (0..rows.len()).filter(|at| rows[*at].touched_by(map, id));
-            hit.collect::<Vec<_>>()
+        let mut holders: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
+        for (at, row) in rows.iter().enumerate() {
+            for id in &row.inside {
+                holders.entry(id).or_default().push(at);
+            }
+        }
+        let hit = |id: &str| {
+            let bridges = map.uses(id).filter(|used| map.is(used, ItemKind::Bridge));
+            let behind = bridges.flat_map(|bridge| map.ideas_behind(bridge));
+            let touched = std::iter::once(id).chain(map.uses(id)).chain(behind);
+            let hit = touched.filter_map(|id| holders.get(id)).flatten().copied();
+            hit.collect::<BTreeSet<_>>()
         };
 
         let others = map
@@ -166,35 +191,40 @@ impl<'a> Scoped<'a> {
             .collect::<BTreeSet<_>>();
         let whole = |item: &Item| {
             let parent = map.item(item.parent.as_deref()?)?;
-            is_problem(&parent.kind).then_some(parent)
+            parent.kind.is_problem().then_some(parent)
         };
-        let exercises = map.items.iter().filter(|item| item.kind == "exercise");
+        let exercises = map
+            .items
+            .iter()
+            .filter(|item| item.kind == ItemKind::Exercise);
         for item in exercises.filter(|item| whole(item).is_none()) {
             let listed = self.holds(&item.id)
                 || (!self.leaves_out(&item.id)
                     && !map.uses(&item.id).any(|used| elsewhere.contains(used)));
-            for at in hit(&rows, &item.id).into_iter().filter(|_| listed) {
+            for at in hit(&item.id).into_iter().filter(|_| listed) {
                 rows[at].listed += 1;
             }
         }
-        let questions = map.items.iter().filter(|item| item.kind == "question");
+        let questions = map
+            .items
+            .iter()
+            .filter(|item| item.kind == ItemKind::Question);
         let marked = |id: &str| {
-            let above = map.item(id).filter(|above| above.kind == "question");
+            let above = map
+                .item(id)
+                .filter(|above| above.kind == ItemKind::Question);
             above.is_some_and(|above| above.marks.is_some())
         };
         for question in questions.filter(|item| !map.above(&item.id).into_iter().any(marked)) {
-            let traces = map.traces.iter();
-            let traced = traces.filter(|trace| trace.question == question.id);
-            let from = std::iter::once(&question.id).chain(traced.map(|trace| &trace.source));
-            let hit = from
-                .flat_map(|id| hit(&rows, id))
-                .collect::<BTreeSet<usize>>();
+            let sources = map.uses(&question.id).filter(|used| map.is_problem(used));
+            let traced = std::iter::once(&*question.id).chain(sources);
+            let hit: BTreeSet<_> = traced.flat_map(hit).collect();
             for at in &hit {
                 rows[*at].paper_marks += question.marks.unwrap_or(0.0) / hit.len() as f64;
             }
         }
         for LiveSlot { slot, asks } in self.live_slots() {
-            let hits = asks.iter().map(|(id, _)| hit(&rows, id));
+            let hits = asks.iter().map(|(id, _)| hit(id));
             let hits = hits.filter(|hit| !hit.is_empty()).collect::<Vec<_>>();
             for hit in &hits {
                 for at in hit {
@@ -229,6 +259,12 @@ impl<'a> Scoped<'a> {
     }
 }
 
+pub(crate) struct Cut<'a> {
+    pub(crate) r#ref: &'a str,
+    pub(crate) reason: &'a str,
+    pub(crate) agreed: bool,
+}
+
 struct LiveSlot<'a> {
     slot: &'a SlotWrite,
     asks: Vec<(&'a str, Vec<&'a str>)>,
@@ -259,13 +295,14 @@ impl<'a> Weight<'a> {
         let item = map.item(id);
         let (material, unit) = if item
             .and_then(|item| map.file_of(item))
-            .is_some_and(|f| f.pdf())
+            .is_some_and(File::pdf)
         {
             let span = item.and_then(|item| item.anchor_end.zip(item.anchor_start));
             let pages = span.map_or(1, |(end, start)| end.saturating_sub(start) + 1);
             (pages, "pages")
         } else {
-            let of_the_file = |id: &&&str| map.item(id).is_some_and(|i| i.origin == "extracted");
+            let of_the_file =
+                |id: &&&str| map.item(id).is_some_and(|i| i.origin == Origin::Extracted);
             let headings = inside.iter().filter(of_the_file).count();
             (headings.max(1) as u32, "headings")
         };
@@ -281,18 +318,6 @@ impl<'a> Weight<'a> {
             beyond: 0.0,
         }
     }
-
-    fn touched_by(&self, map: &Map, id: &str) -> bool {
-        self.inside.contains(id)
-            || map.uses(id).any(|used| {
-                self.inside.contains(used)
-                    || (map.kind(used) == "bridge"
-                        && map
-                            .ideas_behind(used)
-                            .iter()
-                            .any(|idea| self.inside.contains(idea)))
-            })
-    }
 }
 
 const SHARE_FLOOR: f64 = 1.0 / 3.0;
@@ -306,19 +331,25 @@ fn share_out(map: &Map, rows: &mut [Weight<'_>], whole_paper: f64) {
     let sure = of(placed, whole_paper);
     let told_by = [listed, paper].iter().filter(|told| **told > 0.0).count();
 
-    let holds = |row: &Weight<'_>, kinds: &[&str]| {
-        let mut inside = row.inside.iter();
-        inside.any(|id| kinds.contains(&map.kind(id)))
+    let holds = |row: &Weight<'_>, what: fn(ItemKind) -> bool| {
+        let mut inside = row.inside.iter().filter_map(|id| map.kind(id));
+        inside.any(what)
     };
-    let ideas = ["idea", "foundation", "form"];
-    let taught = rows.iter().any(|row| holds(row, &ideas));
+    let teaches = |kind: ItemKind| kind.is_idea() || kind == ItemKind::Form;
+    let tests = |kind| {
+        matches!(
+            kind,
+            ItemKind::Bridge | ItemKind::Exercise | ItemKind::Question
+        )
+    };
+    let taught = rows.iter().any(|row| holds(row, teaches));
     let asks = |row: &Weight<'_>| {
         !taught
             || row.listed > 0
             || row.paper_marks > 0.0
             || row.expected > 0.0
-            || holds(row, &ideas)
-            || holds(row, &["bridge", "exercise", "question"])
+            || holds(row, teaches)
+            || holds(row, tests)
     };
     let asked = rows.iter().filter(|row| asks(row));
     let material: f64 = asked.clone().map(|row| f64::from(row.material)).sum();

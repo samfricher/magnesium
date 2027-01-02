@@ -1,53 +1,61 @@
-import { useId, useLayoutEffect, useRef, useState } from "react";
+import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode, type SyntheticEvent } from "react";
+
+import { closest, composing, onPage } from "../stable";
 
 export type Row = { id: string; label: string; text: string; hint?: string; thing?: boolean; drive?: string; run: () => void };
+
+type ModalProps = { name: string; className?: string; onClose: () => void; onKey: (event: KeyboardEvent) => boolean; children: ReactNode };
+
+export function Modal({ name, className = "", onClose, onKey, children }: ModalProps) {
+  const box = useRef<HTMLDialogElement>(null);
+  useLayoutEffect(() => {
+    const dialog = onPage(box);
+    dialog.showModal();
+    return () => dialog.close();
+  }, []);
+  const onKeyDown = (event: KeyboardEvent) => {
+    if (!composing(event.nativeEvent) && onKey(event)) event.preventDefault();
+  };
+  const onCancel = (event: SyntheticEvent) => {
+    event.preventDefault();
+    onClose();
+  };
+  const onMouseDown = (event: MouseEvent) => {
+    if (event.target === event.currentTarget) onClose();
+    else if (!closest(event, "input, textarea")) event.preventDefault();
+  };
+  return (
+    <dialog ref={box} className={`layer${className}`} aria-label={name} onCancel={onCancel} onKeyDown={onKeyDown} onMouseDown={onMouseDown}>
+      {children}
+    </dialog>
+  );
+}
 
 type Props = { name: string; placeholder: string; rows: Row[]; onClose: () => void };
 
 export function Layer({ name, placeholder, rows, onClose }: Props) {
   const [text, setText] = useState("");
   const [at, setAt] = useState(0);
-  const box = useRef<HTMLDialogElement>(null);
+  const list = useRef<HTMLDivElement>(null);
   const id = useId();
   const words = text.toLowerCase().split(/\s+/);
   const found = rows.filter((row) => words.every((word) => row.text.toLowerCase().includes(word)));
   const selected = at < found.length ? at : 0;
 
-  useLayoutEffect(() => {
-    const dialog = box.current!;
-    dialog.showModal();
-    return () => dialog.close();
-  }, []);
-  useLayoutEffect(() => {
-    box.current?.querySelector(`[data-at="${selected}"]`)?.scrollIntoView({ block: "nearest" });
-  }, [selected]);
+  useLayoutEffect(() => list.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest" }), [selected]);
 
-  const onKeyDown = (event: React.KeyboardEvent) => {
-    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+  const onKey = (event: KeyboardEvent): boolean => {
     const by = event.key === "ArrowDown" || (event.key === "Tab" && !event.shiftKey) ? 1 : event.key === "ArrowUp" || event.key === "Tab" ? -1 : 0;
     if (by !== 0) setAt((selected + by + found.length) % Math.max(1, found.length));
     else if (event.key === "Enter") found[selected]?.run();
-    else if (event.key === "Escape") onClose();
-    else return;
-    event.preventDefault();
-    if (event.key === "Escape") event.stopPropagation();
+    else return false;
+    return true;
   };
 
   return (
-    <dialog
-      ref={box}
-      className="layer"
-      aria-label={name}
-      onKeyDown={onKeyDown}
-      onMouseDown={(event) => event.target === event.currentTarget && onClose()}
-      onCancel={(event) => {
-        event.preventDefault();
-        onClose();
-      }}
-    >
+    <Modal name={name} onClose={onClose} onKey={onKey}>
       <div className="layer-line">
         <input
-          autoFocus
           data-drive="layer"
           role="combobox"
           aria-expanded="true"
@@ -66,12 +74,11 @@ export function Layer({ name, placeholder, rows, onClose }: Props) {
           }}
         />
       </div>
-      <div className="rows" id={`${id}-rows`} tabIndex={-1} role="listbox" aria-label={name}>
+      <div className="rows" id={`${id}-rows`} tabIndex={-1} role="listbox" aria-label={name} ref={list}>
         {found.map((row, index) => (
           <div
             key={row.id}
             id={`${id}-row-${index}`}
-            data-at={index}
             data-drive={row.drive}
             role="option"
             aria-selected={index === selected}
@@ -86,6 +93,6 @@ export function Layer({ name, placeholder, rows, onClose }: Props) {
         ))}
         {found.length === 0 && <p className="row note empty">Nothing matches.</p>}
       </div>
-    </dialog>
+    </Modal>
   );
 }

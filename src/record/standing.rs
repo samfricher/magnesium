@@ -118,24 +118,11 @@ fn add_line(
     Ok(lines)
 }
 
-fn lacks_no_checks(conn: &Connection) -> rusqlite::Result<bool> {
-    conn.value(
-        "SELECT NOT EXISTS(SELECT 1 FROM pragma_table_info('standing') WHERE name = 'no_checks')",
-        [],
-    )
-}
-
 fn of_course(conn: &Connection) -> Result<Vec<Wish>, String> {
-    let no_checks = match lacks_no_checks(conn).map_err(fail)? {
-        true => "0",
-        false => "no_checks",
-    };
     let kept = conn.rows::<(i64, String, bool, i64)>(
-        &format!(
-            "SELECT standing_no, text, {no_checks}, at_ms FROM standing s
-              WHERE NOT EXISTS (SELECT 1 FROM standing_ends e WHERE e.standing_no = s.standing_no)
-              ORDER BY standing_no"
-        ),
+        "SELECT standing_no, text, no_checks, at_ms FROM standing s
+          WHERE NOT EXISTS (SELECT 1 FROM standing_ends e WHERE e.standing_no = s.standing_no)
+          ORDER BY standing_no",
         [],
     );
     let wish = |(no, words, no_checks, at_ms)| Wish {
@@ -211,11 +198,6 @@ pub(crate) fn add(
     let before = replaced(&of_course(conn)?)?;
     if let Some(wish) = before.clone().filter(says_it_all) {
         return Ok(wish);
-    }
-    if lacks_no_checks(conn)? {
-        conn.execute_batch(
-            "ALTER TABLE standing ADD COLUMN no_checks INTEGER NOT NULL DEFAULT 0 CHECK (no_checks IN (0,1))",
-        )?;
     }
     conn.execute(
         "INSERT INTO standing(turn_no, text, at_ms, no_checks) VALUES(?1, ?2, ?3, ?4)",
@@ -305,96 +287,15 @@ pub(crate) fn rescope(
     Ok(end(conn, id, now_ms)?.1)
 }
 
-struct Said<'a> {
-    words: Vec<(String, usize, std::ops::Range<usize>)>,
-    sentences: Vec<(usize, &'a str)>,
-}
-
-fn words_of(text: &str) -> Said<'_> {
-    let mut said = Said {
-        words: Vec::new(),
-        sentences: Vec::new(),
+fn said_by_them(words: &str, message: &str) -> bool {
+    let plain = |text: &str| {
+        let words = text
+            .unicode_words()
+            .map(|word| word.to_lowercase().replace('\u{2019}', "'"));
+        format!(" {} ", words.collect::<Vec<_>>().join(" "))
     };
-    for (from, sentence) in text.split_sentence_bound_indices() {
-        for (at, word) in sentence.unicode_word_indices() {
-            let found = word.to_lowercase().replace('\u{2019}', "'");
-            let at = from + at;
-            said.words
-                .push((found, said.sentences.len(), at..at + word.len()));
-        }
-        said.sentences.push((from, sentence));
-    }
-    said
-}
-
-fn fits(words: &str) -> bool {
-    one_line(words).len() <= WORDS_BYTES
-}
-
-fn around(own: &str, said: &Said, run: std::ops::RangeInclusive<usize>) -> Option<String> {
-    let (first, last) = (said.words[*run.start()].1, said.words[*run.end()].1);
-    let within: Vec<usize> = (0..said.words.len())
-        .filter(|at| (first..=last).contains(&said.words[*at].1))
-        .collect();
-    let (start, end) = (within[0], within[within.len() - 1]);
-    let text = |lo: usize, hi: usize| {
-        format!(
-            "{}{}{}",
-            if lo > start { "\u{2026}" } else { "" },
-            &own[said.words[lo].2.start..said.words[hi].2.end],
-            if hi < end { "\u{2026}" } else { "" }
-        )
-    };
-    let (mut lo, mut hi) = (*run.start(), *run.end());
-    if !fits(&text(lo, hi)) {
-        return None;
-    }
-    loop {
-        let before = (lo > start && fits(&text(lo - 1, hi))).then(|| lo -= 1);
-        let after = (hi < end && fits(&text(lo, hi + 1))).then(|| hi += 1);
-        if before.is_none() && after.is_none() {
-            return Some(text(lo, hi));
-        }
-    }
-}
-
-fn sentences_holding(words: &str, message: &str) -> Result<String, String> {
-    let not_theirs = || "send the learner's own words, copied from this message".to_owned();
-    let wanted: Vec<String> = words_of(words)
-        .words
-        .into_iter()
-        .map(|(word, _, _)| word)
-        .collect();
-    if wanted.is_empty() {
-        return Err(not_theirs());
-    }
-    let own = super::said::own_words(message);
-    let said = words_of(own);
-    let runs: Vec<std::ops::RangeInclusive<usize>> = said
-        .words
-        .windows(wanted.len())
-        .enumerate()
-        .filter(|(_, run)| run.iter().map(|(word, _, _)| word).eq(&wanted))
-        .map(|(at, _)| at..=at + wanted.len() - 1)
-        .collect();
-    let Some(first) = runs.first() else {
-        return Err(not_theirs());
-    };
-    let held: BTreeSet<usize> = runs
-        .iter()
-        .flat_map(|run| said.words[*run.start()].1..=said.words[*run.end()].1)
-        .collect();
-    let whole = held
-        .iter()
-        .map(|at| said.sentences[*at].1.trim())
-        .collect::<Vec<_>>()
-        .join(" ");
-    if fits(&whole) {
-        return Ok(whole);
-    }
-    around(own, &said, first.clone()).ok_or_else(|| {
-        format!("the words sent are longer than {WORDS_BYTES} bytes; send the part of theirs that is the request")
-    })
+    let wanted = plain(words);
+    !wanted.trim().is_empty() && plain(super::said::own_words(message)).contains(&wanted)
 }
 
 pub(crate) fn from_turn(
@@ -408,9 +309,11 @@ pub(crate) fn from_turn(
     let mut told = Vec::new();
     let mut ended = Vec::new();
     let keep = |wish: &StandingWish, words: &str| -> Done<String> {
-        let words = sentences_holding(words, message.unwrap_or_default())?;
+        if !said_by_them(words, message.unwrap_or_default()) {
+            return Err("send the learner's own words, copied from this message".into());
+        }
         let (every_course, no_checks) = (wish.every_course, wish.no_checks);
-        let kept = add(tx, Some(turn_no), &words, every_course, no_checks, now_ms)?;
+        let kept = add(tx, Some(turn_no), words, every_course, no_checks, now_ms)?;
         let course = if kept.every_course {
             "every course"
         } else {

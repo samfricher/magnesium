@@ -40,15 +40,14 @@ Magnesium runs inside Claude Code and uses its model, limits and billing. It nee
 
 ## Get started
 
-**With a coding agent:** hand it this repository and ask it to install Magnesium by following [docs/install.md](docs/install.md). It asks before it installs anything beyond the build. Then, in Claude Code in your study folder, type:
+**With a coding agent:** hand it this repository and ask it to install Magnesium by following [docs/install.md](docs/install.md). It asks before it installs anything beyond the build. Then open Claude Code in your study folder and say what you want to study:
 
 ```text
-/magnesium:help
-/magnesium:learn Teach me how confidence intervals work using the notes in this folder.
-/magnesium:papers I have a midterm Monday
+Teach me how confidence intervals work using the notes in this folder.
+I have a midterm Monday. Plan it with me and write practice papers.
 ```
 
-The first suggests a next step, the second starts a lesson, and the third writes a plan and practice papers for a test. Magnesium is off in each new session until you type one of the last two. The [user guide](docs/user-guide.md) covers the rest.
+There is no command to learn: Magnesium is on in every study folder. The [user guide](docs/user-guide.md) covers the rest.
 
 **With the study window:** on an Apple Silicon Mac you can download an app instead, and need no terminal. It is a window made for studying, over the same Magnesium and the same Claude Code.
 

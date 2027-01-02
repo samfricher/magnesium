@@ -32,7 +32,7 @@ export function untriedGroups(items: NotTriedItem[]): UntriedGroup[] {
   }
   return [...groups].map(([key, { title, items }]) => {
     const files = new Set(items.map((item) => item.file));
-    const one = files.size === 1 ? items[0].file : null;
+    const one = files.size === 1 ? (items[0]?.file ?? null) : null;
     const from = one && wordsOf(fileTitle(one)) !== wordsOf(title) ? fileTitle(one) : null;
     return {
       key,

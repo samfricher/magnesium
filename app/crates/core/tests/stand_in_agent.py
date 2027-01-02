@@ -28,6 +28,7 @@ MODELS = [
 args = sys.argv[1:]
 write_lock = threading.Lock()
 replies = {}
+hooks = {}
 reply_ready = threading.Condition()
 interrupted = threading.Event()
 
@@ -59,9 +60,10 @@ signed_out = os.path.join(STATE, "signed-out")
 key_source = os.environ.get("STAND_IN_KEY_SOURCE") or ("ANTHROPIC_API_KEY" if os.environ.get("ANTHROPIC_API_KEY") else "none")
 log("start", {
     "args": args,
+    "pid": os.getpid(),
     "api_key": "ANTHROPIC_API_KEY" in os.environ,
     **{name: os.environ.get(name) for name in (
-        "MAGNESIUM_SURFACE", "MAGNESIUM_SESSION", "MAGNESIUM_LESSON", "MAGNESIUM_GUIDANCE", "ENABLE_CLAUDEAI_MCP_SERVERS")},
+        "MAGNESIUM_SURFACE", "MAGNESIUM_LESSON", "MAGNESIUM_GUIDANCE", "ENABLE_CLAUDEAI_MCP_SERVERS")},
 })
 
 if args[:2] == ["auth", "status"]:
@@ -73,12 +75,6 @@ if args[:2] == ["auth", "status"]:
     sys.exit(0)
 if args[:2] == ["auth", "login"]:
     os.remove(signed_out)
-    sys.exit(0)
-if "--agent" in args:
-    sys.stdin.readline()
-    while os.environ.get("STAND_IN_PLANNER_WAITS") and not os.path.exists(os.path.join(STATE, "planner-goes")):
-        time.sleep(0.05)
-    emit({"type": "result", "subtype": "success", "is_error": False, "result": "Plan built."})
     sys.exit(0)
 
 session = next((arg.split("=", 1)[1] for arg in args if arg.startswith("--resume=")), None)
@@ -137,6 +133,32 @@ def say(text, slow=0):
     return True
 
 
+def over(prompt, *calls):
+    request_id = "step_" + uuid.uuid4().hex[:8]
+    told = {"session_id": session, "cwd": os.getcwd(), "prompt_id": prompt, "hook_event_name": "PostToolBatch", "tool_calls": [
+        {"tool_name": OWN + tool, "tool_input": given, "tool_response": answer} for tool, given, answer in calls]}
+    emit({"type": "control_request", "request_id": request_id, "request": {
+        "subtype": "hook_callback", "callback_id": hooks["PostToolBatch"][0]["hookCallbackIds"][0], "input": told}})
+    with reply_ready:
+        reply_ready.wait_for(lambda: request_id in replies)
+        return replies.pop(request_id).get("continue") is False
+
+
+def write_reply(text, slow=0, answer='{"shown":true}'):
+    tool_id = "toolu_" + uuid.uuid4().hex[:12]
+    stream("message_start")
+    stream("content_block_start", index=0, content_block={"type": "tool_use", "id": tool_id, "name": OWN + "say", "input": {}})
+    for piece in re.findall(r"\S+\s*|\s+", json.dumps({"reply": text})):
+        if interrupted.is_set():
+            return False
+        stream("content_block_delta", index=0, delta={"type": "input_json_delta", "partial_json": piece})
+        time.sleep(slow)
+    stream("content_block_stop", index=0)
+    message("assistant", [{"type": "tool_use", "id": tool_id, "name": OWN + "say", "input": {"reply": text}}])
+    message("user", [{"type": "tool_result", "tool_use_id": tool_id, "content": answer, "is_error": answer[0] != "{"}])
+    return "say", {"reply": text}, answer
+
+
 def use_tool(name, tool_input, answer=None):
     tool_id = "toolu_" + uuid.uuid4().hex[:12]
     stream("message_start")
@@ -145,6 +167,30 @@ def use_tool(name, tool_input, answer=None):
     message("assistant", [{"type": "tool_use", "id": tool_id, "name": name, "input": tool_input}])
     if answer is not None:
         message("user", [{"type": "tool_result", "tool_use_id": tool_id, "content": answer}])
+
+
+def wait_for(path):
+    while not os.path.exists(path):
+        if os.getppid() == 1:
+            sys.exit()
+        time.sleep(0.05)
+
+
+def save_plan(tool, *blocks):
+    with open(".magnesium/home.json", "w", encoding="utf-8") as handle:
+        json.dump({"active": True, "plans": [{"target": "midterm-2", "days_left": 5, "blocks": [{"title": title, "done": False} for title in blocks]}]}, handle)
+    use_tool(tool, {"action": "write"}, "{}")
+
+
+if "--agent" in args:
+    sys.stdin.readline()
+    if os.environ.get("STAND_IN_PLANNER_WAITS"):
+        wait_for(os.path.join(STATE, "planner-saves"))
+        save_plan("mcp__magnesium__course_map", "Lines")
+    if os.environ.get("STAND_IN_PLANNER_WAITS"):
+        wait_for(os.path.join(STATE, "planner-goes"))
+    emit({"type": "result", "subtype": "success", "is_error": False, "result": os.environ.get("STAND_IN_REPORT", "Plan built.")})
+    sys.exit(0)
 
 
 def ask(name, tool_input, suggestions=None):
@@ -163,6 +209,7 @@ def result(text, error=None, **fields):
 
 
 def stopped():
+    message("user", [{"type": "text", "text": "[Request interrupted by user]"}])
     result("", error="error_during_execution", errors=["[ede_diagnostic] result_type=user last_content_type=n/a stop_reason=null"])
 
 
@@ -202,9 +249,9 @@ def scripted(text, count):
     hook("UserPromptSubmit", prompt=text, prompt_id=f"prompt-{count}")
     for tool, arguments in found.get("calls", []):
         call(tool, arguments)
-    if say(found["say"], slow=found.get("pace", 0)):
-        hook("Stop", prompt_id=f"prompt-{count}", stop_hook_active=False, last_assistant_message=found["say"])
-        result(found["say"])
+    said = write_reply(found["say"], slow=found.get("pace", 0))
+    if said and over(f"prompt-{count}", said):
+        result("")
     else:
         stopped()
     return True
@@ -246,7 +293,13 @@ def reply_to(text, count):
 
 
 def turn(text):
-    global opened_record
+    global opened_record, session
+    if "STALLS" in text and once("stalls"):
+        time.sleep(60)
+    if text == "/clear":
+        session = str(uuid.uuid4())
+        send_init()
+        return result("")
     send_init()
     count = remember(text)
     if SCRIPT and scripted(text, count):
@@ -262,16 +315,30 @@ def turn(text):
         stream("content_block_delta", index=0, delta={"type": "text_delta", "text": "The first words of a reply"})
         time.sleep(0.3)
         os._exit(3)
+    if "HALVES" in text:
+        stream("message_start")
+        stream("content_block_start", index=0, content_block={"type": "tool_use", "id": "toolu_half", "name": OWN + "say", "input": {}})
+        stream("content_block_delta", index=0, delta={"type": "input_json_delta", "partial_json": '{"reply": "Because $y$\\nri'})
+        if "STOPS" in text:
+            interrupted.wait(10)
+            return stopped()
+        ended = "REFUSED" in text and over("p", write_reply("Because of", answer="Magnesium crashed in this call"))
+        early = "EARLY" in text
+        ended = ended or over("p", write_reply("Because $y$\nrises.", answer='{"shown":true,"next":"Call turn."}' if early else '{"shown":true}'))
+        if ended == early or (early and not over("p", ("turn", {}, "{}"))):
+            say("Stray.")
+        return result("")
     if "PLANNING" in text:
         use_tool("Bash" if "PRINTED" in text else OWN + "turn", {}, json.dumps({"planning": {"target": "midterm-2", "brief": "Plan it.", "by": "tutor"}}))
-    elif "MARKED" in text:
-        for said, mark in (("recorded", "wrong"), ("corrected", "right")):
-            with open("marks.json", "w", encoding="utf-8") as handle:
-                json.dump({"attempts": [{"attempt_id": "a:1", "answered_at": "2099-12-01 10:00", "label": "Bayes",
-                                         "mark": mark, "help": "none", "cold": True, "corrected": said == "corrected"}]}, handle)
-            use_tool(OWN + "turn", {}, json.dumps({said: [f"bayes {mark}"]}))
-            while not os.path.exists(f"seen-{mark}"):
-                time.sleep(0.05)
+    elif "MAPPED" in text:
+        save_plan(OWN + "course_map", "Lines", "Practice")
+        wait_for(os.path.join(STATE, "seen-plan"))
+    elif os.path.exists(os.path.join(STATE, "marks.json")):
+        opened_record = True
+        os.replace(os.path.join(STATE, "marks.json"), ".magnesium/attempts.json")
+        use_tool(OWN + "turn", {}, json.dumps({"recorded": []}))
+        if "WAITS" in text:
+            wait_for(os.path.join(STATE, "seen-mark"))
     elif not opened_record and "UNOPENED" not in text:
         opened_record = True
         use_tool(OWN + "turn", {"message": text}, "{}")
@@ -291,13 +358,15 @@ def turn(text):
 def turn_after(earlier, text):
     if earlier is not None:
         earlier.join()
-        interrupted.clear()
+        if interrupted.is_set():
+            return
     turn(text)
 
 
 def control(request):
     subtype = request["subtype"]
     if subtype == "initialize":
+        hooks.update(request["hooks"] or {})
         return {"commands": [], "models": MODELS}
     if subtype == "interrupt":
         interrupted.set()
@@ -305,8 +374,6 @@ def control(request):
         running["model"] = next(row["resolvedModel"] for row in MODELS if request["model"] in (row["value"], row["resolvedModel"]))
     if subtype == "apply_flag_settings":
         running["effort"] = request["settings"]["effortLevel"] or "medium"
-    if subtype == "get_settings":
-        return {"applied": running}
     return {}
 
 

@@ -10,21 +10,21 @@ use sha2::{Digest, Sha256};
 
 use super::{TestEnvironment, mcp::McpClient};
 
-pub const PATIENCE: Duration = Duration::from_secs(30);
+pub(crate) const PATIENCE: Duration = Duration::from_secs(30);
 
-pub fn source_test_guard() -> MutexGuard<'static, ()> {
+pub(crate) fn source_test_guard() -> MutexGuard<'static, ()> {
     static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
     ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-pub fn fixture_hash(bytes: impl AsRef<[u8]>) -> String {
+pub(crate) fn fixture_hash(bytes: impl AsRef<[u8]>) -> String {
     Sha256::digest(bytes.as_ref())
         .iter()
         .map(|byte| format!("{byte:02x}"))
         .collect()
 }
 
-pub fn eventually(what: &str, mut happened: impl FnMut() -> bool) {
+pub(crate) fn eventually(what: &str, mut happened: impl FnMut() -> bool) {
     let deadline = Instant::now() + PATIENCE;
     while !happened() {
         assert!(Instant::now() < deadline, "never happened: {what}");
@@ -32,39 +32,40 @@ pub fn eventually(what: &str, mut happened: impl FnMut() -> bool) {
     }
 }
 
-pub fn prepare_text_fixture(environment: &TestEnvironment, path: &str, bytes: impl AsRef<[u8]>) {
+pub(crate) fn prepare_text_fixture(
+    environment: &TestEnvironment,
+    path: &str,
+    bytes: impl AsRef<[u8]>,
+) {
     let hash = fixture_hash(bytes);
-    let mut client = McpClient::spawn(environment, &[]);
-    client.initialize();
-    let mut id = 1;
-    eventually(&format!("{path} is indexed"), || {
-        id += 1;
-        let request = json!({"query": path, "path_prefix": path});
-        let found = client.call_value(id, "search_sources", request);
-        found["hits"][0]["content_sha256"] == hash
-    });
-    client.close_cleanly();
+    environment.json(&["_internal", "index"]);
+    let read: String = open_index(environment)
+        .query_row("SELECT state FROM files WHERE path = ?1", [path], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    assert!(read.contains(&hash), "{path}: {read}");
 }
 
-pub fn write_source(root: &Path, path: &str, bytes: impl AsRef<[u8]>) {
+pub(crate) fn write_source(root: &Path, path: &str, bytes: impl AsRef<[u8]>) {
     let path = root.join(path);
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     fs::write(path, bytes).unwrap();
 }
 
-pub struct Course {
-    pub environment: TestEnvironment,
-    pub client: McpClient,
+pub(crate) struct Course {
+    pub(crate) environment: TestEnvironment,
+    pub(crate) client: McpClient,
     asked: u64,
     _one: MutexGuard<'static, ()>,
 }
 
 impl Course {
-    pub fn new(files: &[(&str, &[u8])]) -> Self {
+    pub(crate) fn new(files: &[(&str, &[u8])]) -> Self {
         Self::with_env(files, &[])
     }
 
-    pub fn with_env(files: &[(&str, &[u8])], variables: &[(&str, &str)]) -> Self {
+    pub(crate) fn with_env(files: &[(&str, &[u8])], variables: &[(&str, &str)]) -> Self {
         let one = source_test_guard();
         let environment = TestEnvironment::study();
         for (path, bytes) in files {
@@ -80,75 +81,73 @@ impl Course {
         }
     }
 
-    pub fn folder(&self) -> &Path {
+    pub(crate) fn folder(&self) -> &Path {
         &self.environment.workspace
     }
 
-    pub fn write(&self, path: &str, bytes: impl AsRef<[u8]>) {
+    pub(crate) fn write(&self, path: &str, bytes: impl AsRef<[u8]>) {
         write_source(self.folder(), path, bytes);
     }
 
-    pub fn call(&mut self, tool: &str, arguments: Value) -> Result<Value, String> {
+    pub(crate) fn call(&mut self, tool: &str, arguments: Value) -> Result<Value, String> {
         self.asked += 1;
         self.client.try_call(self.asked, tool, arguments)
     }
 
-    pub fn search(&mut self, arguments: Value) -> Value {
+    pub(crate) fn search(&mut self, arguments: Value) -> Value {
         self.call("search_sources", arguments).unwrap()
     }
 
-    pub fn search_when_read(&mut self, arguments: Value) -> Value {
+    pub(crate) fn search_when_read(&mut self, arguments: Value) -> Value {
         let mut found = Value::Null;
         eventually("every file is read", || {
             found = self.search(arguments.clone());
-            found["reconciliation"].is_null() && found["files"]["waiting"] == 0
+            found["still_reading"].is_null()
         });
         found
     }
 
-    pub fn found(&mut self, query: &str) -> Vec<String> {
+    pub(crate) fn found(&mut self, query: &str) -> Vec<String> {
         paths(&self.search_when_read(json!({"query": query, "limit": 64})))
     }
 
-    pub fn sources(&mut self, arguments: Value) -> Value {
+    pub(crate) fn sources(&mut self, arguments: Value) -> Value {
         self.call("sources", arguments).unwrap()
     }
 
-    pub fn inspect(&mut self, path: &str) -> Value {
+    pub(crate) fn inspect(&mut self, path: &str) -> Value {
         self.sources(json!({"action": "inspect", "path": path}))
     }
 
-    pub fn read_everything(&mut self) {
+    pub(crate) fn read_everything(&mut self) {
         self.search_when_read(json!({"query": "anything"}));
     }
 
-    pub fn index(&self) -> Connection {
+    pub(crate) fn index(&self) -> Connection {
         open_index(&self.environment)
     }
 
-    pub fn close(self) {
+    pub(crate) fn close(self) {
         self.client.close_cleanly();
     }
 }
 
-pub fn open_index(environment: &TestEnvironment) -> Connection {
+pub(crate) fn open_index(environment: &TestEnvironment) -> Connection {
     let path = environment.control("index/source-search.sqlite");
     Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap()
 }
 
-pub fn search_words_match_the_passages(environment: &TestEnvironment) {
-    let index = Connection::open(environment.control("index/source-search.sqlite")).unwrap();
-    for table in ["source_search", "source_search_ranked"] {
-        index
-            .execute(
-                &format!("INSERT INTO {table}({table}, rank) VALUES ('integrity-check', 1)"),
-                [],
-            )
-            .unwrap_or_else(|error| panic!("{table}: {error}"));
-    }
+pub(crate) fn search_words_match_the_passages(environment: &TestEnvironment) {
+    let sql = "SELECT count(*) FROM (SELECT id FROM passages WHERE file IN (SELECT id FROM files)
+        INTERSECT SELECT id FROM words_docsize)
+        UNION SELECT count(*) FROM passages UNION SELECT count(*) FROM words_docsize";
+    let index = open_index(environment);
+    let mut counts = index.prepare(sql).unwrap();
+    let counts = counts.query_map([], |row| row.get::<_, i64>(0)).unwrap();
+    assert_eq!(counts.count(), 1, "words were left behind or lost");
 }
 
-pub fn paths(found: &Value) -> Vec<String> {
+pub(crate) fn paths(found: &Value) -> Vec<String> {
     let mut paths: Vec<String> = Vec::new();
     for hit in found["hits"].as_array().unwrap() {
         let path = hit["path"].as_str().unwrap().to_owned();
@@ -159,13 +158,13 @@ pub fn paths(found: &Value) -> Vec<String> {
     paths
 }
 
-pub struct PdfLine<'a> {
-    pub size: i64,
-    pub y: i64,
-    pub text: &'a str,
+pub(crate) struct PdfLine<'a> {
+    pub(crate) size: i64,
+    pub(crate) y: i64,
+    pub(crate) text: &'a str,
 }
 
-pub fn pdf(pages: &[&str]) -> Vec<u8> {
+pub(crate) fn pdf(pages: &[&str]) -> Vec<u8> {
     let line = |text| PdfLine {
         size: 18,
         y: 720,
@@ -183,7 +182,7 @@ pub fn pdf(pages: &[&str]) -> Vec<u8> {
     pdf_with(&pages, &[])
 }
 
-pub fn with_operations(bytes: &[u8], pages: &[&[Operation]]) -> Vec<u8> {
+pub(crate) fn with_operations(bytes: &[u8], pages: &[&[Operation]]) -> Vec<u8> {
     let mut document = Document::load_mem(bytes).unwrap();
     for (operations, page) in pages.iter().zip(document.get_pages().into_values()) {
         let operations = operations.to_vec();
@@ -195,7 +194,7 @@ pub fn with_operations(bytes: &[u8], pages: &[&[Operation]]) -> Vec<u8> {
     bytes
 }
 
-pub fn pdf_that_takes_minutes() -> Vec<u8> {
+pub(crate) fn pdf_that_takes_minutes() -> Vec<u8> {
     let text = "recursion base case induction proof lemma";
     let line = |at: i64| PdfLine {
         size: 10,
@@ -217,7 +216,7 @@ pub fn pdf_that_takes_minutes() -> Vec<u8> {
     bytes
 }
 
-pub fn pdf_with(pages: &[Vec<PdfLine<'_>>], bookmarks: &[(&str, usize)]) -> Vec<u8> {
+pub(crate) fn pdf_with(pages: &[Vec<PdfLine<'_>>], bookmarks: &[(&str, usize)]) -> Vec<u8> {
     let mut document = Document::with_version("1.5");
     let tree = document.new_object_id();
     let font = document
