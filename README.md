@@ -1,6 +1,6 @@
 # Magnesium
 
-A learning engine for Claude Code. It works with whatever model your Claude Code runs.
+A learning engine for Claude Code. The study window also supports [ChatGPT through Codex](#chatgpt-through-codex).
 
 In the brain, a single magnesium ion (Mg²⁺) sits in the channel of a synapse's NMDA receptor and blocks it. Weak or one-sided signals leave it in place. It moves aside only when both neurons fire together, and that lets the connection strengthen. Magnesium brings the same rule to your learning. It finds the missing piece in your mental model through Socratic questions, diagrams when they help, and active recall. Then it remembers what you know across every session in your study folder.
 
@@ -36,7 +36,7 @@ Magnesium works in a study folder: any course or project folder where you ran `m
 - **Correct a wrong mark.** Tell the tutor what really happened. It checks your original work again and corrects the record.
 - **Keep your record in your folder.** What you type in a lesson, your answers and their marks stay in `.magnesium/` in the study folder, on your computer. The [user guide](docs/user-guide.md#privacy) says what is kept and what the model is sent.
 
-Magnesium runs inside Claude Code and uses its model, limits and billing. It needs no API key, embedding model or database server of its own. It is built and tested for Claude Code only.
+Magnesium runs inside Claude Code and uses its model, limits and billing. It needs no API key, embedding model or database server of its own.
 
 ## Get started
 
@@ -68,6 +68,21 @@ The first screen shows what the app sets up:
 - **Claude Code.** The app checks that it is installed and signed in, and offers Claude Code's own sign-in. It never installs Claude Code, and never reads or stores a credential.
 - **How lessons are paid for.** Choose your Claude plan, the default, or an API key. With the plan chosen, the app starts Claude Code without the `ANTHROPIC_API_KEY` and `ANTHROPIC_AUTH_TOKEN` variables. It cannot hold back a key that Claude Code keeps in its own settings, and says so when a lesson is not paid with the plan.
 - **Your study folders,** which the window calls spaces. Open a folder, make a new one, or let the app look through your home folder for ones you set up in a terminal. It looks only when you press the button, and reads only folder names.
+
+### ChatGPT through Codex
+
+Quit Magnesium. From this checkout on macOS, with Python 3.9+ and a recent [Codex CLI](https://developers.openai.com/codex/cli/) on your PATH, sign in with ChatGPT and launch the window:
+
+```sh
+codex login
+MAGNESIUM_APP_AGENT="$PWD/scripts/chatgpt.py" \
+MAGNESIUM_APP_HOME="$HOME/Library/Application Support/Magnesium-ChatGPT" \
+/Applications/Magnesium.app/Contents/MacOS/magnesium-window
+```
+
+Open your study folder. Lessons start on GPT-6.2-Sol at medium effort. The model menu lists your Codex models. Some labels still say Claude Code. Codex handles sign-in and usage under your ChatGPT account. The adapter refuses API-key sessions.
+
+The separate window folder keeps model choices and transcripts apart. Marks and course maps stay in the study folder. Reopening a lesson starts a fresh Codex thread with Magnesium’s saved context. Only Magnesium tools are available, so the tutor can read indexed text and save marks and plans, but cannot inspect photos, browse the web or write drill files. Launch Magnesium normally to use Claude Code again.
 
 ## Contributing
 
