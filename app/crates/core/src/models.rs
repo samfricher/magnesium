@@ -303,8 +303,8 @@ impl Manager {
         model: &str,
         effort: Option<String>,
     ) -> Result<ModelChoice, String> {
-        let pick = self.checked(provider, model, effort)?;
         let _opening = lock(&self.opening);
+        let pick = self.checked(provider, model, effort)?;
         let lesson = self.lesson_at(folder, session, live);
         if let Some(lesson) = &lesson {
             if lesson.provider == provider {

@@ -108,7 +108,7 @@ pub(crate) fn at_a_limit(limit: &RateLimit) -> Option<Notice> {
     let resets = resets.unwrap_or_default();
     Some((
         NoticeKind::UsageLimit,
-        format!("You reached your usage limit.{resets}"),
+        format!("You reached your Claude usage limit.{resets}"),
     ))
 }
 
@@ -144,6 +144,7 @@ pub(crate) fn signed_out(text: &str) -> bool {
         "/login",
         "invalid api key",
         "not logged in",
+        "sign in with chatgpt to use your subscription",
         "authentication_error",
         "oauth token",
         "failed to authenticate",
@@ -210,7 +211,7 @@ fn limit_words(said: &str) -> String {
         "Send your message again later."
     };
     let said = if said.is_empty() {
-        "You reached your usage limit."
+        "You reached your Claude usage limit."
     } else {
         said
     };
