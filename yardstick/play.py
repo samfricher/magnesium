@@ -18,7 +18,7 @@ from course_world import World, courses, outside_instructions
 
 APP = Path(__file__).resolve().parents[1] / "app"
 LONG = 1500
-SET_AS = {"new": "new", "due": "a check that is due", "again": "asked again after a miss"}
+SET_AS = {"new": "new", "due": "a check that is due", "again": "asked again after a miss", "given": "its solution was given and never answered"}
 AGENT = """#!/usr/bin/env -S python3 -I
 import json, os, sys, time
 at = time.localtime(time.time() + int(open({ahead!r}).read()) / 1000)

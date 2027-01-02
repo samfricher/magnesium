@@ -6,7 +6,7 @@ from dataclasses import replace
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from common import opened
+from common import CHECKS, opened
 from course_world import START, Course, World, asks_of, blocks_in, items_in
 from learner import MARKS, Learner, after
 from scenarios import Scenario
@@ -77,16 +77,16 @@ class Study:
     def pick(self, plan: dict) -> tuple[str, list[str], str, str] | None:
         sitting = plan["sitting"]
         if self.scenario.only_checks:
-            left = [e for e in sitting["queue"] if e["why"] != "new" and e["item"] not in self.done_here]
+            left = [e for e in sitting["queue"] if e["why"] in CHECKS and e["item"] not in self.done_here]
             return self.check(left[0]) if left else None
         for entry in sitting["queue"]:
             if entry["item"] in self.done_here or self.stopped and entry["why"] == "due":
                 continue
             if entry["paper"]:
                 return entry["item"], entry["paper"], "as_source", "paper"
-            if entry["why"] == "new":
-                return entry["item"], asks_of(self.items, entry["item"], entry["carries"]), "as_source", "new"
-            return self.check(entry)
+            if entry["why"] in CHECKS:
+                return self.check(entry)
+            return entry["item"], asks_of(self.items, entry["item"], entry["carries"]), "as_source", entry["why"]
         for ref in self.planned:
             if ref not in self.done_here and ref not in self.met:
                 return ref, asks_of(self.items, ref), "as_source", "new"
