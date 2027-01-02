@@ -3,6 +3,7 @@ mod asides;
 mod attempts;
 mod cli;
 mod closing;
+mod codex;
 mod compute;
 mod course_map;
 mod diagnostics;

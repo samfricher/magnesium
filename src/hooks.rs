@@ -11,7 +11,7 @@ use crate::adapter::native_capture::{event_key, from_claude_code, reply_cut_off}
 use crate::diagnostics::record_hook_error;
 use crate::workspace::Workspace;
 
-mod notices;
+pub(crate) mod notices;
 
 const FROM_CLAUDE_CODE: &str = "Magnesium: Claude Code sent this prompt, not the learner. It is not a learner message, and Magnesium recorded nothing for it.";
 
@@ -96,11 +96,7 @@ fn handle(input: &Input, workspace: &Workspace) -> Result<Option<Value>, String>
             notices::session_start(workspace, &host)?
         }
         Event::UserPromptSubmit { prompt, prompt_id } => {
-            let told = prompted(workspace, &host, transcript, prompt, prompt_id.as_deref());
-            told.unwrap_or_else(|_| {
-                record_hook_error(workspace, input.event.name(), "PromptNotKept");
-                NOT_KEPT.to_owned()
-            })
+            prompted(workspace, &host, transcript, prompt, prompt_id.as_deref())
         }
         Event::Stop {
             prompt_id,
@@ -126,7 +122,20 @@ fn handle(input: &Input, workspace: &Workspace) -> Result<Option<Value>, String>
     })))
 }
 
-fn prompted(
+pub(crate) fn prompted(
+    workspace: &Workspace,
+    host: &HostIdentity,
+    transcript: Option<&Path>,
+    prompt: &str,
+    prompt_id: Option<&str>,
+) -> String {
+    keep_prompt(workspace, host, transcript, prompt, prompt_id).unwrap_or_else(|_| {
+        record_hook_error(workspace, "UserPromptSubmit", "PromptNotKept");
+        NOT_KEPT.to_owned()
+    })
+}
+
+fn keep_prompt(
     workspace: &Workspace,
     host: &HostIdentity,
     transcript: Option<&Path>,
@@ -169,7 +178,7 @@ fn keep_replies_cut_short(
     crate::record::keep_replies_cut_short(workspace, &host.context(), unkept)
 }
 
-fn stopped(
+pub(crate) fn stopped(
     workspace: &Workspace,
     host: &HostIdentity,
     transcript: Option<&Path>,

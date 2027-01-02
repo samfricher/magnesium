@@ -18,7 +18,7 @@ fn lesson_on(workspace: &Workspace, host: &HostContext) -> Result<bool, String> 
     Ok(crate::mcp::catalog::window_surface() || crate::record::lesson_begun(workspace, host)?)
 }
 
-pub(super) fn session_start(
+pub(crate) fn session_start(
     workspace: &Workspace,
     conversation: &HostIdentity,
 ) -> Result<String, String> {

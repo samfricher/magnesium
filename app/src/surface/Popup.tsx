@@ -12,7 +12,7 @@ export function Popup({ id, className, role, label, busy, onOpen, children }: Pr
   const opened = useStable(() => {
     if (!box.current?.matches(":popover-open")) return;
     onOpen?.();
-    (box.current.querySelector<HTMLElement>("[data-nav].on") ?? box.current.querySelector<HTMLElement>("[data-nav]") ?? box.current).focus({ preventScroll: true });
+    (box.current.querySelector<HTMLElement>('input[type="search"]') ?? box.current.querySelector<HTMLElement>("[data-nav].on") ?? box.current.querySelector<HTMLElement>("[data-nav]") ?? box.current).focus({ preventScroll: true });
   });
   useEffect(() => {
     const { current } = box;
@@ -24,7 +24,7 @@ export function Popup({ id, className, role, label, busy, onOpen, children }: Pr
     if (event.key === "Escape") event.stopPropagation();
     const at = document.activeElement;
     const rows = Array.from(event.currentTarget.querySelectorAll<HTMLElement>("[data-nav]")).filter((row) => row.checkVisibility());
-    stepRows(event, rows, true, at?.closest(".model-effort")?.previousElementSibling ?? at);
+    stepRows(event, rows, true, at);
   };
   return (
     <div {...{ popover: "auto" }} id={id} ref={box} tabIndex={-1} className={`popup ${className}`} role={role} aria-label={label} aria-busy={busy} onKeyDown={onKeyDown}>

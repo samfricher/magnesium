@@ -12,6 +12,8 @@ mod support;
 mod asides;
 mod carried_on;
 mod closing;
+#[cfg(unix)]
+mod codex;
 mod course_map;
 mod disputes;
 mod home;

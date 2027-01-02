@@ -12,6 +12,7 @@ use crate::agent::{Payment, clip, lock};
 use crate::claude::{self, SURFACE, SURFACE_ENV};
 use crate::models::Running;
 use crate::process::Process;
+use crate::provider::{Agent, Provider};
 use crate::stream::{Ended, Line, MapWrites};
 use crate::{paths, runtime};
 
@@ -40,7 +41,7 @@ pub(crate) const PLAN_TIME: Time = Time {
 };
 
 pub(crate) struct Run {
-    pub claude: PathBuf,
+    pub agent: Agent,
     pub runtime: PathBuf,
     pub folder: PathBuf,
     pub root: PathBuf,
@@ -52,6 +53,7 @@ pub(crate) struct Run {
 }
 
 struct Going {
+    provider: Provider,
     asked: bool,
     process: Arc<Process>,
 }
@@ -99,7 +101,15 @@ impl Run {
             "args": runtime::TOOL_SERVER,
             "env": {SURFACE_ENV: SURFACE},
         }}});
-        let mut command = claude::command(&self.claude, &self.folder, self.payment);
+        if self.agent.provider == Provider::ChatGPT {
+            return self.agent.codex(
+                &self.runtime,
+                &self.folder,
+                &self.on,
+                agents["planner"]["prompt"].as_str(),
+            );
+        }
+        let mut command = claude::command(&self.agent.program, &self.folder, self.payment);
         command
             .env_remove("CLAUDE_CODE_SESSION_ID")
             .envs(ON_ITS_OWN)
@@ -204,6 +214,14 @@ impl Planning {
         lock(&self.now).is_some()
     }
 
+    pub(crate) fn stop_for(&self, provider: Provider) {
+        if let Some(going) = &*lock(&self.now)
+            && going.provider == provider
+        {
+            going.process.kill();
+        }
+    }
+
     pub(crate) fn stop(&self) {
         if let Some(going) = &*lock(&self.now) {
             going.process.kill();
@@ -257,6 +275,7 @@ impl Planning {
         let _ = process.say(&run.prompt(brief));
         let running = run.watch(&process);
         *now = Some(Going {
+            provider: run.agent.provider,
             asked: run.asked,
             process: Arc::clone(&process),
         });
@@ -293,7 +312,10 @@ exec sleep 60
 
     fn run(root: &Path, seconds: u64, asked: bool) -> Run {
         Run {
-            claude: root.join("claude"),
+            agent: Agent {
+                provider: Provider::Claude,
+                program: root.join("claude"),
+            },
             runtime: "/usr/bin/false".into(),
             folder: root.join("stats"),
             root: root.into(),

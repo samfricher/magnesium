@@ -12,8 +12,8 @@ use crate::stream::{Call, Ended, Init, RateLimit};
 pub(crate) type Notice = (NoticeKind, String);
 
 pub(crate) const SIGN_IN: &str =
-    "Claude Code is signed out. Sign in, then send your message again.";
-const BILLING: &str = "Claude Code reports a billing problem on your account. Fix it in a terminal or on the web, then send your message again.";
+    "Your provider is signed out. Sign in, then send your message again.";
+const BILLING: &str = "Your provider reports a billing problem on your account. Fix it in a terminal or on the web, then send your message again.";
 
 pub(crate) fn plugin_missing(init: &Init) -> bool {
     init.plugins.iter().all(|plugin| plugin.name != "magnesium")
@@ -130,7 +130,7 @@ pub(crate) fn unopened(on: &Running, models: &[ModelOption]) -> Notice {
     let name = models::find(models, id).map_or(id, |row| &row.name);
     (
         NoticeKind::RecordUnopened,
-        format!("{unopened} It ran on {name} at Claude Code’s usual effort."),
+        format!("{unopened} It ran on {name} at its usual effort."),
     )
 }
 
@@ -144,6 +144,7 @@ pub(crate) fn signed_out(text: &str) -> bool {
         "/login",
         "invalid api key",
         "not logged in",
+        "sign in with chatgpt to use your subscription",
         "authentication_error",
         "oauth token",
         "failed to authenticate",
@@ -178,7 +179,7 @@ pub(crate) fn of_a_turn(
         ),
         "overloaded" | "server_error" => (
             NoticeKind::Turn,
-            "Claude couldn’t answer just now. Send your message again in a moment.".into(),
+            "The tutor couldn’t answer just now. Send your message again in a moment.".into(),
         ),
         _ if ended.subtype == "error_max_turns" => {
             return Err(

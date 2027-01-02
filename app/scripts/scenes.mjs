@@ -83,7 +83,7 @@ const MODELS = [
 ];
 const fable = { model: "claude-fable-5-2", name: "Fable 5.2" };
 const sonnet = { model: "claude-sonnet-5-5", name: "Sonnet 5.5", effort: "low" };
-const choice = (pick, more = {}) => ({ models: MODELS, failed: false, pick, not_offered: false, waiting: [], ...more });
+const choice = (pick, { models = MODELS, failed = false, ...more } = {}) => ({ provider: "claude", catalogs: { claude: { models, failed } }, pick, not_offered: false, waiting: [], ...more });
 const runningOn = (pick, more) => ({ session_models: () => choice(pick, { ...more, on: pick && { ...pick, live: true } }) });
 
 const paper = (name, sat) => ({ target: "midterm-1", name, path: `Study/midterm-1/papers/${name}.pdf`, minutes: 50, sat });
@@ -132,7 +132,7 @@ const HOME = {
   papers: [paper("Paper B", false), paper("Paper A", true)],
 };
 const ACCOUNT = { installed: true, signed_in: true, problem: null };
-const SETUP = { runtime: { state: "ready", version: "0.3.0+4f1c2ad9e0b7" }, account: ACCOUNT, payment: "plan", permissions: "auto" };
+const SETUP = { runtime: { state: "ready", version: "0.3.0+4f1c2ad9e0b7" }, accounts: { claude: ACCOUNT }, payment: "plan", permissions: "auto" };
 
 const KINETICS = "Study/materials/enzyme-kinetics-notes.md";
 const mapItem = (id, parent, title, evidence, more = {}) => ({
@@ -191,7 +191,7 @@ const COURSE = {
   workspaces: () => spaces,
   home: ({ folder }) => (folder === FOLDER ? HOME : { ...HOME, folder, name: folder.split("/").pop(), papers: [] }),
   setup: () => SETUP,
-  account: () => ACCOUNT,
+  ask_models: () => null,
   about: () => ({ version: "0.3.0", commit: "4f1c2ad9e0b7" }),
   lessons: () => [spaces[0].latest, info("demo-0", "Taking reciprocals of the rate equation", ago(5))],
   lesson_page: ({ session }) => page(session === "demo-0" ? reciprocals : plot),
@@ -242,7 +242,7 @@ const opened = (on) => on.page.locator('.in-front [data-drive="composer"]').wait
 const lesson = (...steps) => ({ ...inLesson, steps: [opened, ...steps] });
 const answered = (...steps) => lesson(answers, ...steps);
 const fresh = (...steps) => ({ ...inCourse, steps: [click("new-session"), ...steps] });
-const without = (account) => ({ ...atHome, setup: () => ({ ...SETUP, account: { ...ACCOUNT, signed_in: false, ...account } }) });
+const without = (account) => ({ ...atHome, setup: () => ({ ...SETUP, accounts: { claude: { ...ACCOUNT, signed_in: false, ...account } } }) });
 const NO_MODELS = { models: [], failed: true };
 const refuses = () => {
   throw "Claude Code did not change the model: Model 'claude-opus-4-6' not found.";
@@ -542,6 +542,14 @@ const SCENES = {
   symbols: lesson(menu("symbols"), findsSymbols),
   attach: lesson(menu("attach")),
   "model-list": fresh(...listsModels),
+  "model-subscriptions": {
+    ...fresh(click("pick-model")),
+    setup: () => ({ ...SETUP, accounts: { chatgpt: ACCOUNT, claude: ACCOUNT } }),
+    session_models: () => choice({ model: "gpt-6.2-sol", effort: "medium" }, {
+      provider: "chatgpt",
+      catalogs: { ...choice(null).catalogs, chatgpt: { models: [model("gpt-6.2-sol", null, "GPT-6.2-Sol"), model("gpt-6-luna", null, "GPT-6-Luna")] } },
+    }),
+  },
   "model-list-waiting": { ...fresh(...listsModels), ...runningOn(fable, { waiting: ["Opus 5.6", "Sonnet 5.6"] }) },
   "model-effort": { ...fresh(...listsModels), ...runningOn(sonnet) },
   "model-asking": { ...fresh(...listsModels), ...runningOn(null, { models: [] }), ask_models: () => new Promise(() => {}) },
@@ -588,7 +596,8 @@ const SCENES = {
     ...inCourse,
     home: () => ({ ...HOME, state: "not_set_up", message: "This space isn’t set up for Magnesium yet. Setting it up adds a hidden folder for the record of your answers and leaves your own files as they are." }),
   },
-  "setup-signed-out": without({ problem: "Claude Code is not signed in. Sign in with your Claude account." }),
+  "setup-new": { ...atHome, workspaces: () => [], setup: () => ({ ...SETUP, accounts: {} }) },
+  "setup-signed-out": without({}),
   "setup-no-claude": without({ installed: false, problem: "Claude Code is not on this Mac, or the window cannot find it." }),
 };
 

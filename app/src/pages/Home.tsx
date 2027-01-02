@@ -1,55 +1,33 @@
 import { useLayoutEffect, useRef, useState } from "react";
 
 import { api } from "../bridge";
-import { checkAgain, findFolders, goWorkspace, mostRecent, newFolder, pickFolder, signIn } from "../shell";
+import { checkAgain, findFolders, goWorkspace, mostRecent, newFolder, pickFolder } from "../shell";
 import { onPage } from "../stable";
 import { useShell } from "../state";
-import type { Setup } from "../types";
+import { Accounts } from "../surface/Accounts";
 import { displayName } from "../words";
-import { Act, Part, stepRows, useMargin, usePlacesFocus } from "./Margin";
+import { Part, stepRows, useMargin, usePlacesFocus } from "./Margin";
 
 const GUIDE = "https://github.com/samfricher/magnesium/blob/main/docs/install.md";
-const INSTALL_PAGE = "https://code.claude.com/docs/en/setup";
-
-type Choice = { label: string; run: () => unknown };
-type Step = { next: string; where: string; choices: [Choice, ...Choice[]] };
-
-function setupStep(setup: Setup | null, signingIn: boolean): Step | null {
+function SetupPart() {
+  const { setup } = useShell();
   if (!setup) return null;
-  const { runtime, account } = setup;
-  const again: Choice = { label: "Check again", run: checkAgain };
-  if (runtime.state !== "ready")
-    return {
-      next: "The magnesium program could not be set up",
-      where: "Lessons need the magnesium program, which this window could not put in place.",
-      choices: runtime.state === "missing" ? [{ label: "Open the install guide", run: () => api.openUrl(GUIDE) }, again] : [again],
-    };
-  if (!account.installed)
-    return {
-      next: "Install Claude Code",
-      where: "Magnesium teaches through Claude Code, which this window cannot find on this Mac. It needs a paid Claude plan or an Anthropic Console account.",
-      choices: [{ label: "Open Anthropic’s install page", run: () => api.openUrl(INSTALL_PAGE) }, again],
-    };
-  if (account.signed_in) return null;
-  return { next: "Sign in to Claude Code", where: signingIn ? "Waiting for the sign-in to finish in your browser." : (account.problem ?? "Lessons use your own Claude Code account."), choices: [{ label: "Sign in", run: signIn }, again] };
-}
-
-function SetupPart({ step, focus }: { step: Step; focus: boolean }) {
-  const [first, ...others] = step.choices;
   return (
     <Part head="Set up" className="home-setup" label="This Mac">
-      <h1 className="setup-step">{step.next}</h1>
-      <p className="mg-where">{step.where}</p>
-      <p className="mg-controls" role="group">
-        <button key={first.label} className="mg-start" autoFocus={focus} onClick={() => void first.run()}>
-          {first.label} <span className="keys">↩</span>
-        </button>
-        {others.map(({ label, run }) => (
-          <Act key={label} onClick={run}>
-            {label}
-          </Act>
-        ))}
-      </p>
+      {setup.runtime.state !== "ready" ? (
+        <>
+          <h1 className="setup-step">Magnesium could not set up the study tools</h1>
+          <p className="mg-controls">
+            <button className="mg-start" onClick={() => void api.openUrl(GUIDE)}>Open the install guide</button>
+            <button className="mg-act" onClick={() => void checkAgain()}>Check again</button>
+          </p>
+        </>
+      ) : (
+        <>
+          <h1 className="setup-step">Connect your subscriptions</h1>
+          <Accounts welcome />
+        </>
+      )}
     </Part>
   );
 }
@@ -93,26 +71,26 @@ function AddSpace({ first }: { first: boolean }) {
 }
 
 export function HomePage({ focus }: { focus: boolean }) {
-  const { spaces, setup, signingIn, tabs } = useShell();
+  const { spaces, setup, tabs } = useShell();
   const places = usePlacesFocus();
   const column = useRef<HTMLDivElement>(null);
   const [chosen, setChosen] = useState<string | null>(null);
-  const step = setupStep(setup, signingIn);
+  const step = !!setup && (setup.runtime.state !== "ready" || !Object.values(setup.accounts).some((account) => account.signed_in));
   const lead = mostRecent(spaces)?.folder;
   const here = spaces.find((space) => space.folder === chosen)?.folder ?? lead;
-  const hung = useMargin(column, ".home-scroll", [spaces.length, step !== null]);
+  const hung = useMargin(column, ".home-scroll", [spaces.length, step]);
   const rows = () => Array.from(onPage(column).querySelectorAll<HTMLElement>("[data-row]"));
 
   useLayoutEffect(() => {
     if (!focus || step || onPage(column).contains(document.activeElement)) return;
     (rows().find((row) => row.dataset.folder === here) ?? rows()[0])?.focus({ preventScroll: true });
-  }, [focus, step !== null, spaces.length, here]);
+  }, [focus, step, spaces.length, here]);
 
   return (
     <div className="page home-page home-scroll" data-page="home">
       <div className={`page-column mg home-column${hung ? "" : " stacked"}`} ref={column} onKeyDown={(event) => stepRows(event, rows(), true)}>
-        {step && <SetupPart step={step} focus={focus} />}
-        <Part head="Spaces" className={`home-spaces${spaces.length === 0 ? " empty" : ""}`}>
+        {(step || spaces.length === 0) && <SetupPart />}
+        {(!step || spaces.length > 0) && <Part head="Spaces" className={`home-spaces${spaces.length === 0 ? " empty" : ""}`}>
           <h1 className="visually-hidden">Spaces</h1>
           {spaces.length === 0 && (
             <p className="home-empty">A space is a folder of what you are learning from: notes, slides, past papers. Lessons, your record and the plan live beside them.</p>
@@ -143,8 +121,8 @@ export function HomePage({ focus }: { focus: boolean }) {
               })}
             </div>
           )}
-          {!step && <AddSpace key={spaces.length === 0 ? "first" : "more"} first={spaces.length === 0} />}
-        </Part>
+          {setup && !step && <AddSpace key={spaces.length === 0 ? "first" : "more"} first={spaces.length === 0} />}
+        </Part>}
       </div>
     </div>
   );

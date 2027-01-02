@@ -5,7 +5,7 @@ import { applyPrefs, keepPlace, movePlace, panelWidthKept, placeKey, placeOf, sa
 import { widenPanel } from "./space";
 import { attempt, change, note, state, type Checking, type HomeTab, type LessonNow, type Saved, type Tab } from "./state";
 import type { SessionHandle, SessionTab } from "./surface/Session";
-import type { Account, Added, AgentEvent, MenuChoice, Payment, Permissions, Setup, Workspace } from "./types";
+import type { Account, Added, AgentEvent, MenuChoice, Payment, Permissions, Provider, Setup, Workspace } from "./types";
 import { displayName, fileName } from "./words";
 
 const NEW_TITLE = "New session";
@@ -273,31 +273,79 @@ export function run(command: string, arg?: string | null): void {
 }
 
 const keepSetup = (more: Partial<Setup>) => state.setup && change({ setup: { ...state.setup, ...more } });
-const keptAccount = (account: Account) => keepSetup({ account });
+const keptAccount = (provider: Provider, account: Account) => {
+  const setup = state.setup;
+  if (setup) keepSetup({ accounts: {...setup.accounts, [provider]: account} });
+};
 
 export async function checkAgain(): Promise<void> {
   change({ setup: await api.setup() });
   void loadSpaces();
 }
 
-export const signIn = () =>
+const setLogin = (provider: Provider, login?: "checking" | symbol) =>
+  change({ logins: { ...state.logins, [provider]: login } });
+
+export const connect = (provider: Provider, payment?: Payment) =>
   attempt(async () => {
-    await api.signIn();
-    if (state.signingIn) return;
-    change({ signingIn: true });
-    const until = Date.now() + SIGN_IN_MS;
-    const timer = window.setInterval(async () => {
-      if (Date.now() < until) keptAccount(await api.account());
-      if (Date.now() < until && !state.setup?.account.signed_in) return;
-      window.clearInterval(timer);
-      change({ signingIn: false });
-    }, 2000);
+    if (state.logins[provider]) return;
+    setLogin(provider, "checking");
+    try {
+      const account = payment ? await api.setPayment(payment) : await api.connect(provider);
+      if (payment) keepSetup({ payment });
+      keptAccount(provider, account);
+    } finally {
+      setLogin(provider);
+    }
   });
 
-export async function choosePayment(payment: Payment): Promise<void> {
-  keepSetup({ payment });
-  keptAccount(await api.setPayment(payment));
+export function releaseTutor() {
+  if (state.live) handles[state.live]?.release();
+  change({ live: null, busy: null });
 }
+
+export const disconnect = (provider: Provider) =>
+  attempt(async () => {
+    if (await api.disconnect(provider)) releaseTutor();
+    const accounts = {...state.setup?.accounts};
+    delete accounts[provider];
+    keepSetup({ accounts, ...(provider === "claude" && { payment: "plan" }) });
+  });
+
+export const cancelSignIn = (provider: Provider) =>
+  attempt(async () => {
+    setLogin(provider, "checking");
+    try {
+      await api.cancelSignIn(provider);
+    } finally {
+      setLogin(provider);
+    }
+  });
+
+export const signIn = (provider: Provider) =>
+  attempt(async () => {
+    if (state.logins[provider]) return;
+    const login = Symbol();
+    const current = () => state.logins[provider] === login;
+    setLogin(provider, login);
+    try {
+      await api.signIn(provider);
+      const until = Date.now() + SIGN_IN_MS;
+      while (Date.now() < until) {
+        await new Promise((done) => window.setTimeout(done, 2000));
+        if (!current()) return;
+        const account = await api.account(provider);
+        if (!current()) return;
+        if (account.signed_in) {
+          setLogin(provider);
+          await connect(provider);
+          return;
+        }
+      }
+    } finally {
+      if (current()) setLogin(provider);
+    }
+  });
 
 export function choosePermissions(permissions: Permissions): void {
   keepSetup({ permissions });
@@ -342,7 +390,7 @@ const CHANGES_PAGES = ["turn_ended", "marked", "plan_changed", "closing", "exite
 function heard(event: AgentEvent): void {
   if (state.live) handles[state.live]?.event(event);
   if (CHANGES_PAGES.includes(event.type)) readPagesSoon();
-  if (event.type === "notice" && event.kind === "sign_in") void api.account().then(keptAccount, () => {});
+  if (event.type === "notice" && event.kind === "sign_in") void checkAgain();
 }
 
 const pressed: Record<string, number> = {};
@@ -425,5 +473,8 @@ export async function start(): Promise<void> {
   restore(saved ?? { tabs: [], active: 0, panel: false, seen_ms: 0 }, asked);
   saved?.checking?.forEach(hearFromSearch);
   if (asked) void api.visitFolder(asked).then(loadSpaces, () => {});
-  void setupWait.then((setup) => change({ setup }));
+  void setupWait.then((setup) => {
+    change({ setup });
+    if (!Object.keys(setup.accounts).length && frontTab().kind !== "settings") goWorkspace(null);
+  });
 }

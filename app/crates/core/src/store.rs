@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::env;
 use std::fs::{self, File};
 use std::io::{self, ErrorKind, Read, Seek, SeekFrom, Write};
@@ -12,6 +12,7 @@ use crate::agent::{Payment, Permissions, Signals, lock};
 use crate::clock::now_ms;
 use crate::models::{self, ModelOption, Pick, Running};
 use crate::paths;
+use crate::provider::Provider;
 use crate::study::named;
 
 const MOST_SPACES: usize = 24;
@@ -26,6 +27,7 @@ pub struct FolderState {
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SessionNote {
+    pub provider: Option<Provider>,
     pub title: Option<String>,
     pub opened_ms: Option<i64>,
     pub model: Option<String>,
@@ -65,7 +67,7 @@ impl SessionNote {
 struct Data {
     recent: Vec<String>,
     folders: BTreeMap<String, FolderState>,
-    models: ModelList,
+    catalogs: BTreeMap<Provider, ModelList>,
     #[serde(flatten)]
     settings: Settings,
 }
@@ -73,6 +75,8 @@ struct Data {
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
+    pub provider: Option<Provider>,
+    pub providers: BTreeSet<Provider>,
     pub payment: Option<Payment>,
     pub permissions: Permissions,
     pub pick: Option<Pick>,
@@ -269,18 +273,44 @@ impl Store {
         self.change(|data| change(&mut data.settings));
     }
 
-    pub fn models(&self) -> ModelList {
-        lock(&self.data).models.clone()
+    pub(crate) fn disconnect(&self, provider: Provider) {
+        self.change(|data| {
+            data.catalogs.remove(&provider);
+            let s = &mut data.settings;
+            s.providers.remove(&provider);
+            if provider == Provider::Claude {
+                s.payment = None;
+            }
+            if s.provider == Some(provider) {
+                s.provider = s.providers.first().copied();
+                s.pick = s
+                    .provider
+                    .and_then(|p| models::usual(&data.catalogs.get(&p)?.models));
+            }
+        });
     }
 
-    pub fn received_models(&self, received: Option<Vec<ModelOption>>) {
+    pub fn models(&self, provider: Provider) -> ModelList {
+        lock(&self.data)
+            .catalogs
+            .get(&provider)
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    pub fn received_models(&self, provider: Provider, received: Option<Vec<ModelOption>>) {
         self.change(|data| {
-            data.models.failed = received.is_none();
+            if !data.settings.providers.contains(&provider) {
+                return;
+            }
+            let list = data.catalogs.entry(provider).or_default();
+            list.failed = received.is_none();
             if let Some(models) = received {
-                let pick = data.settings.pick.take();
-                data.settings.pick = pick.or_else(|| models::usual(&models));
-                data.models.models = models;
-                data.models.at_ms = Some(now_ms());
+                if data.settings.pick.is_none() && data.settings.provider == Some(provider) {
+                    data.settings.pick = models::usual(&models);
+                }
+                list.models = models;
+                list.at_ms = Some(now_ms());
             }
         });
     }

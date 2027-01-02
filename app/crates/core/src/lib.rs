@@ -15,6 +15,7 @@ pub mod paths;
 mod plan;
 mod planner;
 mod process;
+pub mod provider;
 pub mod runtime;
 mod say;
 pub mod store;

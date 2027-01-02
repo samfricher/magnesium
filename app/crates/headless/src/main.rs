@@ -82,7 +82,6 @@ fn main() -> io::Result<()> {
     println!("mg-headless http://{}/", pages.local_addr()?);
     io::stdout().flush()?;
     std::thread::scope(|all| {
-        all.spawn(|| manager.ask_models());
         for stream in pages.incoming().flatten() {
             all.spawn(|| serve_page(stream, &manager, &dist));
         }

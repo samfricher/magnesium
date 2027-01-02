@@ -82,6 +82,9 @@ fn internal() -> Command {
         .hide(true)
         .subcommand_required(true)
         .subcommands([
+            Command::new("codex")
+                .arg(Arg::new("program").required(true))
+                .arg(Arg::new("options").required(true)),
             Command::new("mcp-server"),
             Command::new("extract-pdf"),
             Command::new("index"),
@@ -163,6 +166,10 @@ fn run_internal(name: &str, given: &ArgMatches) -> ExitCode {
     let needed = |name: &str| text(name).expect("clap requires it");
     match name {
         "call" => adapter::run_cli_call(needed("operation")),
+        "codex" => match crate::codex::run(needed("program"), needed("options")) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(why) => show(Err(why)),
+        },
         "mcp-server" => mcp::run(),
         "extract-pdf" => retrieval::run_pdf_extractor(),
         "index" => retrieval::run_index(),

@@ -445,32 +445,25 @@ button.next:hover { color: color-mix(in srgb, var(--text) 82%, var(--ink)); }
 }
 @keyframes plus-in { from { opacity: 0; transform: scale(0.97) translateY(3px); } }
 .now { anchor-scope: --last-plus; }
-.model-list { position-anchor: --last-plus; width: min(24rem, calc(100vw - 32px)); padding: 0.3rem 0 0.45rem; }
-.model-list[aria-busy="true"] :is(.model-row, .segment) { cursor: progress; }
-.model-list .row { width: 100%; }
-.model-list .row.on { background: none; }
-.model-fold { list-style: none; }
+.pick-model { margin-top: 0.8rem; }
+.model-list { position-anchor: --last-plus; width: min(19rem, calc(100vw - 32px)); padding: 0; font: 400 0.8rem/1.4 var(--app); }
+.model-list:popover-open { display: flex; flex-direction: column; }
+.model-list[aria-busy="true"] :is(.model-row, select) { cursor: progress; }
+.model-list input { padding: 0.75rem 1rem; border: none; border-bottom: 1px solid var(--faint); background: transparent; color: inherit; outline: none; font: inherit; }
+.model-results { overflow-y: auto; max-height: min(22rem, 49vh); padding: 0.15rem 0.4rem 0.45rem; }
+.model-provider { margin: 0.65rem 0.6rem 0.15rem; font-size: 0.72rem; font-weight: 600; color: var(--quiet); }
+.model-list .row { width: 100%; padding: 0.23rem 0.6rem; border-radius: 6px; }
+.model-list .row.on { background: var(--tint); }
+.model-fold { list-style: none; color: var(--quiet); }
 .model-fold::-webkit-details-marker { display: none; }
+details[open] > .model-fold .row-mark { transform: rotate(90deg); }
 .model-list .row:hover { background: var(--tint); }
-.model-row { padding-top: 0.28rem; padding-bottom: 0.28rem; }
-.model-row .row-mark { font: 400 0.82rem/1 var(--app); color: var(--ink); text-align: center; }
-.model-row .row-label { font: 400 0.882rem/1.4 var(--app); }
-.model-say { display: block; overflow: hidden; text-overflow: ellipsis; font: 400 0.72rem/1.35 var(--app); color: var(--quiet); }
-.model-effort {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 0.25rem 0.85rem;
-  padding: 0 1.1rem 0.35rem calc(1.35rem + var(--hang));
-  font: 400 0.72rem/1.6 var(--app);
-  color: var(--quiet);
-}
-.model-effort .segment { font-size: 0.72rem; padding: 0; }
-.model-effort-name { margin-right: 0.45rem; }
-.model-effort-name::after { content: ":"; }
-.model-fold .row-label { font: 400 0.824rem/1.5 var(--app); color: var(--quiet); }
-.model-note { margin: 0.35rem 1.1rem 0.1rem calc(1.35rem + var(--hang)); font: 400 0.72rem/1.45 var(--app); color: var(--quiet); text-wrap: balance; }
-.model-note[role="alert"] { position: sticky; bottom: -0.45rem; padding-bottom: 0.45rem; color: var(--text); background: var(--raised); }
+.model-list .row-mark { font: inherit; color: var(--ink); text-align: center; }
+.model-list .row-label { font: 400 0.824rem/1.4 var(--app); }
+.model-controls { display: flex; align-items: center; padding: 0.65rem 1rem; font-size: 0.76rem; color: var(--quiet); border-top: 1px solid var(--faint); }
+.model-controls select { margin-left: 0.4rem; font: inherit; color: var(--ink); background: transparent; border: none; cursor: pointer; }
+.model-controls button { margin-left: auto; color: var(--ink); }
+.model-note { margin: 0.5rem 0.75rem; font-size: 0.75rem; color: var(--quiet); }
 :root[data-input="key"] .model-list .row:focus-visible { outline: none; background: var(--tint); }
 :root[data-input="key"] .segment:focus-visible,
 :root[data-input="key"] .segment input:focus-visible + span { outline: none; text-decoration: underline; text-decoration-color: var(--ink); text-decoration-style: dotted; text-underline-offset: 4px; }

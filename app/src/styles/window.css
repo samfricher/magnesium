@@ -430,3 +430,16 @@ input[type="range"]::-webkit-slider-thumb {
   .bar-end, .mg-hit .mg-row-name, .mg-name-act, .place { transition: none; }
   .panel-items li.changed, .open-dot.live { animation: none; }
 }
+
+.accounts { font: 400 0.8rem/1.5 var(--app); color: var(--quiet); }
+.accounts p { margin: 0.4rem 0 0; text-wrap: pretty; }
+.accounts .plain { color: var(--ink); }
+.account { padding: 0.6rem 0; border-bottom: 1px solid var(--faint); }
+.account > div { display: flex; align-items: baseline; flex-wrap: wrap; gap: 0.35rem 0.8rem; }
+.account > :is(label, div:not(:first-child)) { display: flex; margin-top: 0.45rem; }
+.account label { align-items: center; justify-content: space-between; flex-wrap: wrap; }
+.account select { font: inherit; color: var(--ink); background: transparent; border: none; }
+.account strong { color: var(--ink); font-weight: 500; margin-right: auto; }
+.account button:hover { text-decoration: underline; }
+.home-setup .accounts { margin-top: 1.15rem; }
+.setting-control .accounts { width: 100%; }
